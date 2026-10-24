@@ -1,4 +1,4 @@
-"""汇率缺天补、手填不覆盖（方案第 9 节）；Polaris 没开时用上次的数（第 2 节）。"""
+"""汇率缺天补（方案第 9 节）；Polaris 没开时用上次的数（第 2 节）。"""
 
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -24,24 +24,38 @@ def fake_fetch(series: dict):
     return fetch
 
 
-def test_backfills_missing_days_and_keeps_manual(conn):
+def test_backfills_missing_days(conn):
     add(conn, "balances", account_id=add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")["id"],
         currency="HKD", on_date="2026-10-01", amount="1000")
-    days = [date(2026, 9, 24) + timedelta(days=k) for k in range(31)]
-    fetch = fake_fetch({"HKDCNY=X": [(x, 0.85 + k / 10000) for k, x in enumerate(days)]})
-    db.set_manual_rate(conn, "2026-10-10", "HKD", "0.8400")
+    days = [date(2024, 12, 20) + timedelta(days=k) for k in range(674)]
+    fetch = fake_fetch({"HKDCNY=X": [(x, 0.85 + k / 100000) for k, x in enumerate(days)], "USDCNY=X": [(x, 6.66) for x in days]})
     r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0)
-    assert r["ok"] == ["HKDCNY=X"] and not r["errors"]
-    # 从最早那条记录往前几天开始补
-    assert fetch.calls[0][1] <= date(2026, 10, 1)
+    assert sorted(r["ok"]) == ["HKDCNY=X", "USDCNY=X"] and not r["errors"]  # 美元能当本位币，没用到也取
+    # 记录是 10-01 的，汇率也从 2025-01-01 往前几天开始补
+    assert all(start <= date(2025, 1, 1) for _, start, _ in fetch.calls)
     got = {x["on_date"]: x for x in db.rows(conn, "SELECT * FROM rates WHERE currency = 'HKD'")}
-    assert "2026-10-01" in got and "2026-10-24" in got
-    assert (got["2026-10-10"]["cny"], got["2026-10-10"]["source"]) == ("0.8400", "manual")  # 手填的不覆盖
-    # 第二次只从库里最后一天往前几天重取
-    fetch2 = fake_fetch({"HKDCNY=X": [(x, 0.86) for x in days]})
+    assert "2025-01-01" in got and "2026-10-01" in got and "2026-10-24" in got
+    # 第二次只从库里最后一天往前几天重取，重取到的盖掉原来的
+    fetch2 = fake_fetch({"HKDCNY=X": [(x, 0.86) for x in days], "USDCNY=X": [(x, 6.66) for x in days]})
     market.refresh(conn, date(2026, 10, 24), fetch=fetch2, pause=0)
     assert fetch2.calls[0][1] >= date(2026, 10, 10)
-    assert db.rows(conn, "SELECT cny FROM rates WHERE on_date = '2026-10-10'")[0]["cny"] == "0.8400"
+    hkd = {x["on_date"]: x["cny"] for x in db.rows(conn, "SELECT * FROM rates WHERE currency = 'HKD'")}
+    assert hkd["2026-10-24"] == "0.86" and hkd["2026-10-01"] != "0.86"
+
+
+def test_backfills_to_jan1_when_stored_starts_later(conn):
+    """库里的汇率是从 10 月才开始存的（以前只从最早那条记录起取）：往前补到 2025-01-01，之后只取最近几天。"""
+    for d in ("2026-10-20", "2026-10-23"):
+        rate(conn, d, "USD", "6.66")
+        rate(conn, d, "HKD", "0.85")
+    days = [date(2024, 12, 20) + timedelta(days=k) for k in range(674)]
+    fetch = fake_fetch({"HKDCNY=X": [(x, 0.85) for x in days], "USDCNY=X": [(x, 6.66) for x in days]})
+    market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0)
+    assert all(start <= date(2025, 1, 1) for _, start, _ in fetch.calls)
+    assert db.rows(conn, "SELECT min(on_date) AS d FROM rates WHERE currency = 'USD'")[0]["d"] <= "2025-01-01"
+    fetch2 = fake_fetch({"HKDCNY=X": [(x, 0.85) for x in days], "USDCNY=X": [(x, 6.66) for x in days]})
+    market.refresh(conn, date(2026, 10, 24), fetch=fetch2, pause=0)
+    assert all(start >= date(2026, 10, 10) for _, start, _ in fetch2.calls)
 
 
 def test_empty_response_counts_as_failure_and_keeps_old(conn):
@@ -79,11 +93,9 @@ def test_rate_lookup_uses_nearest_earlier(conn):
     m = calc.Market(db.load_all(conn)["rates"], [])
     assert m.rate_info("USD", date(2026, 10, 22))["date"] == date(2026, 10, 20)
     assert m.rate_info("USD", date(2026, 10, 1))["date"] == date(2026, 10, 20)  # 再没有用之后最近的
-    assert m.rate_info("USD", date(2026, 10, 1), before_only=True) is None
 
 
 def test_polaris_down_uses_last(conn):
-    add(conn, "accounts", name="嘉信", region="us", kind="broker", method="polaris")
     ok = polaris.refresh(conn, fetch=lambda: {"day": "2026-10-23", "equity": "50000", "deposits": "40000"})
     assert ok["ok"] and ok["latest"]["equity"] == "50000"
 
@@ -101,13 +113,32 @@ def test_polaris_down_uses_last(conn):
     assert db.setting(conn, "polaris_error") is None
 
 
-def test_polaris_not_called_without_schwab_account(conn):
+def test_polaris_history_follows_polaris(conn):
+    """Polaris 返回里以前每天的数存成 history：没有的补上，变了的跟着改；那天已经有取到的最新数就不动。"""
+    hist = [{"day": "2026-10-21", "equity": "48000", "deposits": "40000"},
+            {"day": "2026-10-22", "equity": "49000", "deposits": "40000"},
+            {"day": "bad", "equity": "?", "deposits": "40000"},  # 格式不对的那天不要，别的照存
+            {"day": "2026-10-23", "equity": "50000", "deposits": "40000"}]
+    got = lambda last, h: (lambda: {"day": last, "equity": "50000", "deposits": "40000", "history": h})
+    assert polaris.refresh(conn, fetch=got("2026-10-23", hist))["ok"]
+    stored = lambda: [(r["day"], r["equity"], r["source"]) for r in
+                      db.rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")]
+    assert stored() == [("2026-10-21", "48000", "history"), ("2026-10-22", "49000", "history"),
+                        ("2026-10-23", "50000", "polaris")]
+    # 再取一次一样的不多存；Polaris 改了以前的数就跟着改
+    hist[0] = {"day": "2026-10-21", "equity": "47000", "deposits": "40000"}
+    polaris.refresh(conn, fetch=got("2026-10-23", hist))
+    assert stored()[0] == ("2026-10-21", "47000", "history") and len(stored()) == 3
+    # 第二天 10-23 也成了历史，那天已经有取到的最新数，不再补一条
+    polaris.refresh(conn, fetch=got("2026-10-24", hist))
+    assert [s for _, _, s in stored()] == ["history", "history", "polaris", "polaris"]
+    assert polaris.latest(conn)["day"] == "2026-10-24"
+
+
+def test_polaris_not_called_when_sync_closed(conn):
+    """自动同步的那条填了关掉的日期就不再去读 Polaris。"""
+    conn.execute("UPDATE accounts SET closed_on = '2026-10-01' WHERE method = 'polaris'")
+    conn.commit()
     called = []
     r = polaris.refresh(conn, fetch=lambda: called.append(1))
     assert r["skipped"] and called == []
-
-
-def test_polaris_manual(conn):
-    add(conn, "accounts", name="嘉信", region="us", kind="broker", method="polaris")
-    polaris.add_manual(conn, "2026-10-20", "48000", "40000")
-    assert summary(conn)["polaris"]["source"] == "manual"

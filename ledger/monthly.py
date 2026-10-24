@@ -1,0 +1,318 @@
+"""每月对账（方案第 10 节「每月对账」、第 7 节「工资这类收入」）：每个账户每月的账，每月净资产涨跌从哪来。
+
+和 calc.py 一样是纯计算。账户某天的数用 calc.account_state（最近一次填的数 + 之后的流水），在这上面：
+
+- 每个账户每种货币一个月一行：月初 + 收入 + 转进转出 + 记了的花出去 + 还贷 = 应剩，月底 − 应剩 = 没记的。
+  银行（按余额记的）没记的是花销、利息这些，别的账户没记的是投资涨跌。
+  嘉信（读 Polaris 的）的进出以 Polaris 的累计入金为准，流水里没记的那部分算「新记的」，没记的就只剩投资涨跌
+- 每月净资产的变化拆成收入、花销、投资涨跌、汇率、贷款利息、手续费和点差，几块加起来正好等于变化。
+  月中才开始记的账户，开始那天的数是「新记的」，不算增长
+- 折本位币（和总览一样能切换）按月底的汇率；汇率那一块是月初就有的钱 ×（月底汇率 − 月初汇率）
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+
+from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
+                   add_months, arrival_day, day, first_record_day, index, loan_schedule, month_end, month_key,
+                   move_kind, remaining_as_of)
+
+FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
+FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月底的余额还没填
+COMPONENTS = ["income", "spend", "invest", "fx", "interest", "costs"]
+
+
+# ---------- 提醒 ----------
+
+def missing_fills(ix: dict, me: date) -> list[dict]:
+    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（按余额记的，和填过现金的按持仓记的）；那个月才开始记的不算。"""
+    out = []
+    lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
+    for a in ix["accounts"].values():
+        if a["method"] == "polaris" or (a.get("closed_on") and day(a["closed_on"]) <= me):
+            continue
+        bals = ix["balances_by_account"].get(a["id"], [])
+        first = min((day(b["on_date"]) for b in bals), default=None)
+        if first is None or first >= lo:
+            continue
+        if not any(lo <= day(b["on_date"]) <= me for b in bals):
+            out.append({"account_id": a["id"], "name": a["name"]})
+    return out
+
+
+def fill_alerts(ix: dict, today: date) -> list[dict]:
+    if today.day > FILL_ALERT_UNTIL_DAY:
+        return []
+    me = today.replace(day=1) - timedelta(days=1)
+    miss = missing_fills(ix, me)
+    if not miss:
+        return []
+    names = "、".join(m["name"] for m in miss)
+    return [{"level": "warn", "tab": "monthly", "text": f"{me.month} 月底的余额还没填：{names}（到「每月」里一次填完，日期写 {me:%m-%d}）"}]
+
+
+def is_income(m: dict) -> bool:
+    """外面进来的流水（工资、奖金……，记的是税后到手的）算收入；期初不算。"""
+    return m["from_account"] is None and m["to_account"] is not None and not m.get("is_opening")
+
+
+def income_alerts(data: dict, today: date) -> list[dict]:
+    """每月 1–10 号：上上个月记了收入、上个月一笔都没记的，提醒一下（和填余额一起记）。"""
+    if today.day > FILL_ALERT_UNTIL_DAY:
+        return []
+    last = today.replace(day=1) - timedelta(days=1)
+    before = last.replace(day=1) - timedelta(days=1)
+    names: dict[str, set[str]] = defaultdict(set)
+    for m in data["moves"]:
+        if is_income(m):
+            names[month_key(day(m["on_date"]))].add(m.get("income_name") or "其他存入")
+    if names[month_key(last)] or not names[month_key(before)]:
+        return []
+    had = "、".join(sorted(names[month_key(before)]))
+    return [{"level": "warn", "tab": "monthly", "text": f"{last.month} 月还没记收入（{before.month} 月记了{had}）；税后到手的数到「每月」里记一笔"}]
+
+
+def add_to_summary(s: dict, data: dict, today: date) -> dict:
+    """提醒里加上上个月底没填的余额、上个月没记的收入。"""
+    s["alerts"] = [*s["alerts"], *fill_alerts(index(data), today), *income_alerts(data, today)]
+    return s
+
+
+# ---------- 每月的账 ----------
+
+def start_day(acct: dict, ix: dict) -> date | None:
+    """账户从哪天起算：第一次填余额或持仓那天（那天的数当期初，那天和以前的流水在填的数里）；嘉信是第一次读到
+    Polaris 那天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。"""
+    if acct["method"] == "polaris":
+        ds = [day(r["day"]) for r in ix["polaris_reads"]]
+        return min(ds) if ds else None
+    floor = first_record_day(acct["id"], ix)
+    if floor:
+        return floor
+    first = account_first_date(acct["id"], ix)
+    return first - timedelta(days=1) if first else None
+
+
+def loan_payments(loans: list[tuple[dict, dict]]) -> list[dict]:
+    """确认过的每一次还款：多少、其中本金和利息。"""
+    out = []
+    for loan, s in loans:
+        for p in s["periods"]:
+            if p["confirmed"]:
+                out.append({"loan": loan, "date": p["paid_on"], "amount": p["paid"], "principal": p["principal_paid"],
+                            "interest": p["paid"] - p["principal_paid"]})
+        for p in s["prepays"]:
+            out.append({"loan": loan, "date": p["paid_on"], "amount": p["amount"], "principal": p["principal"],
+                        "interest": p["amount"] - p["principal"]})
+    return out
+
+
+def build_monthly(data: dict, today: date, base: str = "CNY") -> dict:
+    """base 是本位币，和总览一样：折算、拆分都按它算。"""
+    book = _Book(data, today, base)
+    months = []
+    first = [d for d in book.starts.values() if d is not None]
+    if first:
+        # 开始那天的数当期初，从第二天算起：月底最后一天开始记的，从下个月起
+        m = (min(first) + timedelta(days=1)).replace(day=1)
+        while m <= today:
+            months.append(book.month(m))
+            m = add_months(m, 1)
+    return {"today": today, "base": base, "months": months, "missing_rates": sorted(book.conv.missing),
+            "accounts": [{k: a[k] for k in ("id", "name", "region", "kind", "method")} for a in book.accounts.values()]}
+
+
+class _Book:
+    """算每个月都要用的：每个账户从哪天起算、每个账户的进出、在途的进出、确认过的还款。"""
+
+    def __init__(self, data: dict, today: date, base: str):
+        self.today = today
+        self.ix = ix = index(data)
+        self.market = Market(data["rates"], data["prices"])
+        self.conv = Converter(self.market, base)
+        self.accounts = ix["accounts"]
+        self.moves = {m["id"]: m for m in data["moves"]}
+        self.loans = [(l, loan_schedule(l, ix["payments_by_loan"].get(l["id"], []), today)) for l in data["loans"]]
+        self.starts = {aid: start_day(a, ix) for aid, a in self.accounts.items()}
+        self.pays = loan_payments(self.loans)
+
+        # 每个账户的进出：流水，和从这个账户扣的还款（calc.account_flow_events 里 role 是 loan）
+        self.events = {aid: account_flow_events(aid, ix) for aid in self.accounts}
+
+        # 在途：汇出那天进、到账那天出，和 calc.in_transit 一样只算跨境汇款；other 是对面那一笔在哪个账户、哪天
+        self.transit_ev = []
+        for m in data["moves"]:
+            if m.get("is_opening") or move_kind(m, self.accounts) != "remit":
+                continue
+            amt, cur = D(m["from_amount"]), m["from_currency"]
+            self.transit_ev.append({"date": day(m["on_date"]), "amount": amt, "currency": cur,
+                                    "other": m["from_account"], "other_day": day(m["on_date"])})
+            arrived = arrival_day(m, "remit")
+            if arrived:
+                self.transit_ev.append({"date": arrived, "amount": -amt, "currency": cur,
+                                        "other": m["to_account"], "other_day": arrived})
+
+    def counted(self, aid: int | None, d: date | None) -> bool:
+        """这笔钱那天在那个账户里算进去了没有：账户开始记以后的才算。"""
+        sd = self.starts.get(aid)
+        return sd is not None and d is not None and d > sd
+
+    def rate(self, cur: str, d: date) -> Decimal:
+        """1 单位合多少本位币；缺汇率的按 0，记在 missing_rates 里。"""
+        return self.conv(ONE, cur, d)
+
+    def transit_at(self, d: date) -> dict[str, Decimal]:
+        out: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for e in self.transit_ev:
+            if e["date"] <= d:
+                out[e["currency"]] += e["amount"]
+        return out
+
+    def classify(self, e: dict) -> str:
+        """一笔进出算哪一类：外面进来的是收入，到外面的是记了的花出去，还款，账户之间的是转进转出；
+        对面的账户那天还没开始记的，钱是从没记的地方来、到没记的地方去，算「新记的」，不算增长。"""
+        if e.get("role") == "loan":
+            return "loans"
+        if e["role"] == "fee":
+            return "internal"
+        m = self.moves[e["move_id"]]
+        kind = move_kind(m, self.accounts)
+        if e["role"] == "in":
+            if m["from_account"] is None:
+                return "income"
+            if kind == "remit":  # 对面是在途
+                return "internal"
+            return "internal" if self.counted(m["from_account"], day(m["on_date"])) else "opening"
+        if m["to_account"] is None:
+            return "spent"
+        if kind == "remit":
+            return "internal"
+        return "internal" if self.counted(m["to_account"], arrival_day(m, kind)) else "opening"
+
+    def month(self, mstart: date) -> dict:
+        ix = self.ix
+        pe = mstart - timedelta(days=1)
+        me = month_end(mstart)
+        end = min(me, self.today)
+        comps = {k: ZERO for k in COMPONENTS}
+        spent_recorded = opening = net_prev = assets_end = ZERO
+        new_accounts, rows = [], []
+        by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
+        income_items: dict[tuple, dict] = {}
+
+        for aid, acct in self.accounts.items():
+            sd = self.starts[aid]
+            if sd is None or sd > end:
+                continue
+            ws = max(pe, sd)  # 这个月从哪天算起：上月底，或者这个月才开始记的那天
+            new = sd > pe
+            st0, st1 = account_state(acct, ix, self.market, ws), account_state(acct, ix, self.market, end)
+            v0, v1 = st0["values"], st1["values"]
+            flows: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
+            for e in self.events[aid]:
+                if e["date"] is None or not (ws < e["date"] <= end):
+                    continue
+                k = self.classify(e)
+                flows[e["currency"]][k] += e["amount"]
+                if k == "income":
+                    name = self.moves[e["move_id"]].get("income_name") or "其他存入"
+                    it = income_items.setdefault((name, e["currency"]), {"name": name, "currency": e["currency"],
+                                                                        "amount": ZERO, "base": ZERO})
+                    it["amount"] += e["amount"]
+                    it["base"] += e["amount"] * self.rate(e["currency"], end)
+            if acct["method"] == "polaris":
+                # 嘉信的进出以 Polaris 的累计入金为准：入金变了、流水里没记的那部分（券商之间来回转的）算新记的，
+                # 不然会当成投资涨跌
+                usd = flows["USD"]
+                usd["opening"] += st1["invested"].get("USD", ZERO) - st0["invested"].get("USD", ZERO) - sum(usd.values(), ZERO)
+            # 银行没记的是花销、利息这些；别的账户（券商、基金、理财、嘉信）没记的是投资涨跌
+            spend_like = acct["kind"] == "bank" and acct["method"] == "balance"
+            bals = ix["balances_by_account"].get(aid, [])
+            for cur in sorted(set(v0) | set(v1) | set(flows)):
+                q0, q1 = v0.get(cur, ZERO), v1.get(cur, ZERO)
+                f = flows[cur]
+                known = sum(f.values(), ZERO)
+                residual = q1 - q0 - known
+                r0, r1 = self.rate(cur, ws), self.rate(cur, end)
+                comps["income"] += f["income"] * r1
+                comps["costs"] += f["internal"] * r1
+                # 还贷和下面负债减少的本金、利息对消，剩下的是从没记的地方付的还款，算花销
+                comps["spend"] += (f["spent"] + f["loans"] + (residual if spend_like else ZERO)) * r1
+                comps["invest"] += ZERO if spend_like else residual * r1
+                comps["fx"] += q0 * (r1 - r0)
+                spent_recorded += f["spent"] * r1
+                opening += f["opening"] * r1 + (q0 * r0 if new else ZERO)
+                net_prev += ZERO if new else q0 * r0
+                assets_end += q1 * r1
+                by_region[acct["region"]] += q1 * r1
+                by_account[aid] += q1 * r1
+                fills = [day(b["on_date"]) for b in bals if b["currency"] == cur and ws < day(b["on_date"]) <= end]
+                fill_me = max((b for b in bals if b["currency"] == cur and day(b["on_date"]) == me),
+                              key=lambda b: b["id"], default=None)
+                rows.append({"account_id": aid, "name": acct["name"], "region": acct["region"], "kind": acct["kind"],
+                             "method": acct["method"], "currency": cur, "new": new, "from_day": ws,
+                             "start": q0, "income": f["income"], "internal": f["internal"], "spent": f["spent"],
+                             "loans": f["loans"], "opening": f["opening"], "expected": q0 + known, "end": q1,
+                             "residual": residual, "residual_kind": "spend" if spend_like else "invest",
+                             "end_base": q1 * r1, "filled_on": max(fills, default=None),
+                             "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
+            if new:
+                new_accounts.append(acct["name"])
+
+        # 在途
+        t0, t1 = self.transit_at(pe), self.transit_at(end)
+        for cur in set(t0) | set(t1):
+            r0, r1 = self.rate(cur, pe), self.rate(cur, end)
+            comps["fx"] += t0.get(cur, ZERO) * (r1 - r0)
+            net_prev += t0.get(cur, ZERO) * r0
+            assets_end += t1.get(cur, ZERO) * r1
+            by_region["transit"] += t1.get(cur, ZERO) * r1
+        for e in self.transit_ev:
+            if pe < e["date"] <= end:
+                x = e["amount"] * self.rate(e["currency"], end)
+                if self.counted(e["other"], e["other_day"]):
+                    comps["costs"] += x
+                else:
+                    opening += x
+
+        # 负债：还的本金让负债少，利息算「贷款利息」；还款从扣款账户出去的那一笔在上面的还贷里
+        debt_prev = debt_end = ZERO
+        for loan, s in self.loans:
+            cur = loan["currency"]
+            r0, r1 = self.rate(cur, pe), self.rate(cur, end)
+            R0, R1 = remaining_as_of(loan, s, pe), remaining_as_of(loan, s, end)
+            paid = sum((amt for when, amt in s["events"] if pe < when <= end), ZERO)
+            borrowed = R1 - R0 + paid  # 这个月新借的（放款以前剩余本金算 0）：钱进了哪个账户就在那边对消，没进就算花掉了
+            comps["fx"] -= R0 * (r1 - r0)
+            comps["spend"] += (paid - borrowed) * r1
+            debt_prev += R0 * r0
+            debt_end += R1 * r1
+        for p in self.pays:
+            if pe < p["date"] <= end:
+                r1 = self.rate(p["loan"]["currency"], end)
+                comps["interest"] -= p["interest"] * r1
+                comps["spend"] += p["interest"] * r1
+                # 扣款账户那天还没开始记：钱是从没记的地方出的，负债少的这一块算「新记的」
+                aid = p["loan"].get("account_id")
+                if aid in self.accounts and not self.counted(aid, p["date"]):
+                    comps["spend"] -= p["amount"] * r1
+                    opening += p["amount"] * r1
+        net_prev -= debt_prev
+        net_end = assets_end - debt_end
+        change = sum(comps.values(), ZERO)
+        return {
+            "month": month_key(mstart), "from": pe, "to": end, "partial": end < me,
+            "net_prev": net_prev, "opening": opening, "new_accounts": new_accounts, "net_start": net_prev + opening,
+            "change": change, "net_end": net_end, "assets_end": assets_end, "debt_end": debt_end,
+            "components": comps, "spend_recorded": spent_recorded,
+            # 按说是 0：几块加起来和净资产的变化对不上的部分
+            "unexplained": net_end - net_prev - opening - change,
+            "by_region_end": dict(by_region), "by_account_end": dict(by_account),
+            "income_items": sorted(income_items.values(), key=lambda x: -x["base"]),
+            "accounts": rows,
+            "missing_fills": [] if end < me else missing_fills(ix, me),
+        }

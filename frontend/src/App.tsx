@@ -1,23 +1,38 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
 import { api, Summary } from './api'
-import { byCurrency, md, num, ymd } from './fmt'
-import { ConfirmDialog, Dialog, FormDialog } from './ui'
+import { BASES, clockAt, curName, md, money, rate, syncName, ymd } from './fmt'
+import { ConfirmDialog, Dialog } from './ui'
 import Overview from './pages/Overview'
 import Loans from './pages/Loans'
 import Accounts from './pages/Accounts'
 import Moves from './pages/Moves'
 import Rates from './pages/Rates'
+import Monthly from './pages/Monthly'
 
 const TABS = [
   { path: 'overview', label: '总览' },
+  { path: 'monthly', label: '每月' },
   { path: 'loans', label: '贷款' },
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
 ]
-const REFRESH_MS = 5 * 60 * 1000
+// 汇率、价格服务器在后台一小时取一次；开着页面每 10 分钟重读一次库里的数
+const RELOAD_MS = 10 * 60 * 1000
+const CLOCK_MS = 10 * 60 * 1000
 
-export type PageProps = { s: Summary; reload: () => Promise<void>; open: (el: ReactNode | null) => void }
+// go('accounts#a3')：换到那个页签，# 后面是页签里要打开的那一条
+export type PageProps = { s: Summary; reload: () => Promise<void>; open: (el: ReactNode | null) => void; go: (path: string) => void }
+
+// 本位币记在这个浏览器里（只是看的偏好，不进库）
+function savedBase(): string {
+  try {
+    const b = localStorage.getItem('ledger.base')
+    return b && BASES.includes(b) ? b : 'CNY'
+  } catch {
+    return 'CNY'
+  }
+}
 
 function currentTab(): string {
   const p = window.location.pathname.replace(/^\//, '')
@@ -30,17 +45,27 @@ export default function App() {
   const [err, setErr] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [dlg, setDlg] = useState<ReactNode | null>(null)
+  const [base, setBase] = useState(savedBase)
 
   const reload = useCallback(async () => {
     try {
-      setS(await api('GET', '/api/summary'))
+      setS(await api('GET', `/api/summary?base=${base}`))
       setErr(null)
     } catch (e: any) {
       setErr(e.message)
     }
-  }, [])
+  }, [base])
 
-  // 打开页面时先用库里的数，再去取汇率、价格、嘉信，取完再刷一次；开着页面每 5 分钟一次
+  function pickBase(b: string) {
+    setBase(b)
+    try {
+      localStorage.setItem('ledger.base', b)
+    } catch {
+      /* 存不了就只管这一次 */
+    }
+  }
+
+  // 取汇率、价格、嘉信：打开页面时问一下（服务器一小时内取过的不再去取），点「刷新汇率」是 force
   const refresh = useCallback(async (force = false) => {
     setRefreshing(true)
     try {
@@ -52,35 +77,46 @@ export default function App() {
     await reload()
   }, [reload])
 
+  // 换了本位币、开着页面每 10 分钟，重读一次
   useEffect(() => {
-    reload().then(() => refresh())
-    const t = setInterval(() => refresh(), REFRESH_MS)
+    reload()
+    const t = setInterval(reload, RELOAD_MS)
+    return () => clearInterval(t)
+  }, [reload])
+
+  useEffect(() => {
+    refresh()
     const onPop = () => setTab(currentTab())
     window.addEventListener('popstate', onPop)
-    return () => {
-      clearInterval(t)
-      window.removeEventListener('popstate', onPop)
-    }
-  }, [reload, refresh])
+    return () => window.removeEventListener('popstate', onPop)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开页面时问一次
+
+  const nav = useCallback((path: string) => {
+    window.history.pushState(null, '', '/' + path)
+    setTab(path.split('#')[0])
+    window.scrollTo(0, 0)
+  }, [])
 
   function go(path: string, e: React.MouseEvent) {
     e.preventDefault()
-    window.history.pushState(null, '', '/' + path)
-    setTab(path)
+    nav(path)
   }
 
-  const props: PageProps | null = s ? { s, reload, open: setDlg } : null
+  const props: PageProps | null = s ? { s, reload, open: setDlg, go: nav } : null
   return (
     <div className="app">
       <header className="top">
         <div>
           <h1>ledger</h1>
-          {s && <RateLine s={s} />}
+          {s && <Status s={s} />}
         </div>
         <div className="tools">
+          <Clock />
+          <span className="seg" role="group" aria-label="本位币" title="汇总、折算用哪种货币">
+            {BASES.map((b) => <button key={b} className={b === base ? 'on' : ''} aria-pressed={b === base} onClick={() => pickBase(b)}>{curName(b)}</button>)}
+          </span>
           <button className="btn" onClick={() => refresh(true)} disabled={refreshing}>{refreshing ? '取数中…' : '刷新汇率'}</button>
           <button className="btn" onClick={() => setDlg(<Changes onClose={() => setDlg(null)} reload={reload} />)}>修改记录</button>
-          {s && <BackupButton s={s} open={setDlg} reload={reload} />}
         </div>
       </header>
       <nav className="tabs">
@@ -92,6 +128,7 @@ export default function App() {
       {!props ? <div className="muted">读数中…</div> : (
         <>
           {tab === 'overview' && <Overview {...props} />}
+          {tab === 'monthly' && <Monthly {...props} />}
           {tab === 'loans' && <Loans {...props} />}
           {tab === 'accounts' && <Accounts {...props} />}
           {tab === 'moves' && <Moves {...props} />}
@@ -103,58 +140,56 @@ export default function App() {
   )
 }
 
-const NAMES: Record<string, string> = { USD: '美元', HKD: '港币', EUR: '欧元', GBP: '英镑', JPY: '日元', SGD: '新加坡元' }
-
-// 标题下一行：汇率和价格是什么时候的，嘉信截至哪天
-function RateLine({ s }: { s: Summary }) {
-  const parts = Object.entries(s.rates_now as Record<string, any>)
-    .filter(([, v]) => v)
-    .sort(([a], [b]) => byCurrency(a, b))
-    .map(([c, v]) => `1 ${NAMES[c] ?? c} = ${num(v.rate, 4)}${v.source === 'manual' ? '（手填）' : ''}`)
-  const at = s.market_refreshed_at ? `Yahoo 北京 ${s.market_refreshed_at.slice(5)}` : '还没取过 Yahoo'
+// 标题下面只在出了岔子时写一行：汇率、价格没取到，缺汇率，嘉信取不到。现在的汇率在「汇率」页签最上面，
+// 不在每个页签的标题下面都写一遍（10-25 定的）
+function Status({ s }: { s: Summary }) {
+  const missing: string[] = s.missing_rates ?? []
+  if (!s.market_error && !s.polaris_error && !missing.length) return null
   return (
-    <div className="sub">
-      {parts.length ? parts.join('、') + ' 人民币，' + at : at}
-      {s.market_error && <span className="tag warn" title={s.market_error}>有的没取到</span>}
-      {s.polaris && <> · 嘉信截至 {md(s.polaris.day)}{s.polaris.source === 'manual' ? '（手填）' : ''}</>}
-      {s.polaris_error && <span className="tag warn">{s.polaris_error}</span>}
-      {s.missing_rates?.length > 0 && <span className="tag red">缺汇率：{s.missing_rates.join(', ')}</span>}
+    <div className="status">
+      {missing.length > 0 && <span className="tag red">缺{missing.map(curName).join('、')}的汇率，先按 0 算</span>}
+      {s.market_error && <span className="tag warn" title={s.market_error}>汇率、价格有的没取到，用的是上次的</span>}
+      {s.polaris_error && <span className="tag warn" title={s.polaris_error}>Polaris 取不到，{syncName(s)}用的是{s.polaris ? ` ${md(s.polaris.day)} ` : '上次'}的数</span>}
     </div>
   )
 }
 
-function BackupButton({ s, open, reload }: { s: Summary; open: (el: ReactNode | null) => void; reload: () => Promise<void> }) {
-  const last = s.backup?.last_at
-  const close = () => open(null)
-  const ask = (msg?: string) => open(
-    <FormDialog title="备份到移动硬盘" submitLabel="备份" initial={{ folder: s.backup?.dir ?? '' }}
-      fields={[{ key: 'folder', label: '移动硬盘上的文件夹', required: true, full: true, placeholder: '/Volumes/硬盘名/ledger-backup',
-        hint: msg ?? '第一次填，之后记住。建议硬盘在磁盘工具里格式化成加密的 APFS' }]}
-      onSubmit={async (d) => done(await api('POST', '/api/backup', d))} onClose={close} />,
-  )
-  const done = (r: any) => {
-    reload()
-    setTimeout(() => open(<Dialog title="备份好了" onClose={close}><div>拷到了 {r.path}</div>
-      <div className="actions"><button className="btn primary" onClick={close}>好</button></div></Dialog>), 0)
-  }
-  async function run() {
-    if (!s.backup?.dir) return ask()
-    try {
-      done(await api('POST', '/api/backup', {}))
-    } catch (e: any) {
-      ask(e.message)
+// 右上角的北京时间：电脑的时钟按授时服务器校过（后端去问），每秒跳一下，十分钟再对一次；没对上就按电脑的时钟走
+function Clock() {
+  const [offset, setOffset] = useState(0)
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    const ask = () => api<{ offset_ms?: number }>('GET', '/api/clock')
+      .then((r) => r.offset_ms !== undefined && setOffset(r.offset_ms), () => {})
+    ask()
+    const t = setInterval(ask, CLOCK_MS)
+    return () => clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    let t = 0
+    const tick = () => {
+      const n = Date.now() + offset
+      setNow(n)
+      t = window.setTimeout(tick, 1000 - (n % 1000) + 5) // 对准整秒跳
     }
-  }
+    tick()
+    return () => clearTimeout(t)
+  }, [offset])
+
+  const bj = clockAt(now)
+  const et = clockAt(now, 'America/New_York')
   return (
-    <button className="btn" onClick={run} title={s.backup?.dir ?? ''}>
-      备份{last ? `（上次 ${md(last)}）` : ''}
-    </button>
+    <span className="clock" title={`美东 ${et.day} ${et.time}`}>
+      <span className="muted">北京</span> {bj.day} <b>{bj.time}</b>
+    </span>
   )
 }
 
 const TABLE_NAMES: Record<string, string> = {
   accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', dca_plans: '定投计划',
-  moves: '流水', foreign_income: '年度收益', rates: '汇率',
+  moves: '流水', rates: '汇率',
 }
 const OP = { insert: '加', update: '改', delete: '删' } as Record<string, string>
 
@@ -167,12 +202,11 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
     const r = c.after ?? c.before ?? {}
     if (r.name) return r.name
     const when = r.on_date || r.paid_on ? ` · ${ymd(r.on_date ?? r.paid_on)}` : ''
-    if (c.tbl === 'moves') return `${r.from_amount} ${r.from_currency} → ${r.to_amount} ${r.to_currency}${when}`
+    if (c.tbl === 'moves') return `${money(Number(r.from_amount), r.from_currency)} → ${money(Number(r.to_amount), r.to_currency)}${when}`
     if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还 ') + r.amount + when
-    if (c.tbl === 'rates') return `${r.currency} ${r.cny}${when}`
+    if (c.tbl === 'rates') return `1 ${curName(r.currency)} = ${rate(Number(r.cny))} 人民币${when}`
     if (c.tbl === 'positions') return `${r.symbol} ${r.quantity} 股${when}`
-    if (c.tbl === 'foreign_income') return `${r.year} 年 ${r.currency}`
-    return (r.amount ? `${r.amount} ${r.currency ?? ''}` : '') + when
+    return (r.amount ? (r.currency ? money(Number(r.amount), r.currency) : r.amount) : '') + when
   }
   return (
     <Dialog title="修改记录" wide onClose={onClose}>
@@ -183,9 +217,9 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
           <tbody>
             {rows?.map((c) => (
               <tr key={c.id}>
-                <td className="muted">{c.at.slice(5, 16).replace('T', ' ')}</td>
-                <td>{TABLE_NAMES[c.tbl] ?? c.tbl} <span className="muted">#{c.pk}</span></td>
-                <td>{OP[c.op]}</td>
+                <td className="muted nw">{c.at.slice(5, 16).replace('T', ' ')}</td>
+                <td className="nw">{TABLE_NAMES[c.tbl] ?? c.tbl} <span className="muted">#{c.pk}</span></td>
+                <td className="nw">{OP[c.op]}</td>
                 <td>{desc(c)}</td>
                 <td className="num"><button className="btn small" onClick={() => setConfirm(
                   <ConfirmDialog title="放回去" text={`把这条「${OP[c.op]}${TABLE_NAMES[c.tbl] ?? c.tbl}」放回去？`}

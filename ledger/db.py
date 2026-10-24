@@ -173,11 +173,108 @@ CREATE TABLE changes (
   at TEXT NOT NULL
 );
 """),
+    # 账户加「机构」（ledger/institutions.py 里的代号）、地区加新加坡。SQLite 改不了 CHECK，只能重建这张表
+    (2, """
+CREATE TABLE accounts_new (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  institution TEXT,
+  region TEXT NOT NULL CHECK (region IN ('cn', 'hk', 'us', 'sg', 'other')),
+  kind TEXT NOT NULL CHECK (kind IN ('bank', 'broker', 'fund', 'wealth', 'other')),
+  method TEXT NOT NULL CHECK (method IN ('polaris', 'holdings', 'balance')),
+  last4 TEXT CHECK (last4 IS NULL OR length(last4) <= 4),
+  note TEXT,
+  closed_on TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO accounts_new (id, name, region, kind, method, last4, note, closed_on, version)
+  SELECT id, name, region, kind, method, last4, note, closed_on, version FROM accounts;
+DROP TABLE accounts;
+ALTER TABLE accounts_new RENAME TO accounts;
+"""),
+    # 工资这类每月进来的钱：一个收入计划，每期点「到账了」记一条从外面进来的流水，和定投一样
+    (3, """
+CREATE TABLE income_plans (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  name TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  freq TEXT NOT NULL CHECK (freq IN ('monthly', 'weekly', 'biweekly')),
+  day INTEGER NOT NULL,
+  start_on TEXT NOT NULL,
+  end_on TEXT,
+  paused_on TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+ALTER TABLE moves ADD COLUMN income_plan_id INTEGER REFERENCES income_plans(id);
+ALTER TABLE moves ADD COLUMN income_due TEXT;
+CREATE UNIQUE INDEX moves_one_per_income_due ON moves(income_plan_id, income_due) WHERE income_plan_id IS NOT NULL;
+"""),
+    # 收入每月不一样，不要计划了：到账一次记一笔税后的，流水上写个名目（工资、奖金……）。
+    # 带外键的列删不掉，重建流水这张表；以前按计划确认的，名目用计划的名称
+    (4, """
+CREATE TABLE moves_new (
+  id INTEGER PRIMARY KEY,
+  on_date TEXT NOT NULL,
+  from_account INTEGER REFERENCES accounts(id),
+  from_currency TEXT NOT NULL,
+  from_amount TEXT NOT NULL,
+  to_account INTEGER REFERENCES accounts(id),
+  to_currency TEXT NOT NULL,
+  to_amount TEXT NOT NULL,
+  arrived_on TEXT,
+  fees TEXT NOT NULL DEFAULT '[]',
+  is_opening INTEGER NOT NULL DEFAULT 0,
+  dca_plan_id INTEGER REFERENCES dca_plans(id),
+  dca_due TEXT,
+  income_name TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO moves_new (id, on_date, from_account, from_currency, from_amount, to_account, to_currency, to_amount,
+                       arrived_on, fees, is_opening, dca_plan_id, dca_due, income_name, note, version)
+  SELECT m.id, m.on_date, m.from_account, m.from_currency, m.from_amount, m.to_account, m.to_currency, m.to_amount,
+         m.arrived_on, m.fees, m.is_opening, m.dca_plan_id, m.dca_due, p.name, m.note, m.version
+  FROM moves m LEFT JOIN income_plans p ON p.id = m.income_plan_id;
+DROP TABLE moves;
+ALTER TABLE moves_new RENAME TO moves;
+CREATE UNIQUE INDEX moves_one_per_dca_due ON moves(dca_plan_id, dca_due) WHERE dca_plan_id IS NOT NULL;
+DROP TABLE income_plans;
+DELETE FROM changes WHERE tbl = 'income_plans';
+"""),
+    # 嘉信自动同步（读 Polaris）是固定的一条：建库就有，加不了第二条、删不了、记法改不了（在 insert、update、delete 里拦）
+    (5, """
+INSERT INTO accounts (name, institution, region, kind, method)
+  SELECT '嘉信', 'schwab', 'us', 'broker', 'polaris' WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE method = 'polaris');
+"""),
+    # 境外收益按年汇总（报个税用）不做了（10-24 定的）：表和它的修改记录一起删
+    (6, """
+DROP TABLE foreign_income;
+DELETE FROM changes WHERE tbl = 'foreign_income';
+"""),
+    # Polaris 返回里每天的历史（series 的日期、净值、累计入金）也存下来，来源记成 history（10-24 定的）。
+    # SQLite 改不了 CHECK，只能重建这张表
+    (7, """
+CREATE TABLE polaris_reads_new (
+  id INTEGER PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  day TEXT NOT NULL,
+  equity TEXT NOT NULL,
+  deposits TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'polaris' CHECK (source IN ('polaris', 'history', 'manual'))
+);
+INSERT INTO polaris_reads_new (id, fetched_at, day, equity, deposits, source)
+  SELECT id, fetched_at, day, equity, deposits, source FROM polaris_reads;
+DROP TABLE polaris_reads;
+ALTER TABLE polaris_reads_new RENAME TO polaris_reads;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "region", "kind", "method", "last4", "note", "closed_on"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note"],
@@ -186,8 +283,7 @@ COLUMNS: dict[str, list[str]] = {
     "dca_plans": ["account_id", "name", "symbol", "amount", "currency", "from_account", "freq", "day",
                   "start_on", "end_on", "paused_on", "note"],
     "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
-              "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "note"],
-    "foreign_income": ["account_id", "year", "currency", "realized", "dividends", "tax_withheld", "source", "note"],
+              "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
 }
 
 # 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
@@ -232,19 +328,29 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
     done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
-    for version, sql in MIGRATIONS:
-        if version in done:
-            continue
-        conn.execute("BEGIN")
-        try:
-            for stmt in _split(sql):
-                conn.execute(stmt)
-            conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                         (version, now_bj().isoformat(timespec="seconds")))
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+    todo = [(v, sql) for v, sql in MIGRATIONS if v not in done]
+    if not todo:
+        return
+    # 重建表的升级要先关外键（在事务里关不了），每一版升级完查一遍外键对得上再提交
+    fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for version, sql in todo:
+            conn.execute("BEGIN")
+            try:
+                for stmt in _split(sql):
+                    conn.execute(stmt)
+                bad = conn.execute("PRAGMA foreign_key_check").fetchall()
+                if bad:
+                    raise RuntimeError(f"升级到第 {version} 版以后有 {len(bad)} 处外键对不上，没升级")
+                conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                             (version, now_bj().isoformat(timespec="seconds")))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    finally:
+        conn.execute(f"PRAGMA foreign_keys = {'ON' if fk else 'OFF'}")
 
 
 def _split(sql: str) -> list[str]:
@@ -261,6 +367,11 @@ def get(conn: sqlite3.Connection, table: str, id: int) -> dict | None:
     _check_table(table)
     r = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (id,)).fetchone()
     return dict(r) if r else None
+
+
+def polaris_account(conn: sqlite3.Connection) -> dict:
+    """自动同步（读 Polaris）的嘉信那条：第 5 版升级建的，固定一条。"""
+    return rows(conn, "SELECT * FROM accounts WHERE method = 'polaris'")[0]
 
 
 def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
@@ -319,6 +430,8 @@ def insert_in_tx(conn: sqlite3.Connection, table: str, data: dict) -> dict:
     """不自己提交，给导入用（一份清单全部成功或者一条都不写）。"""
     cols = _clean(table, data)
     check_sensitive(cols)
+    if table == "accounts" and cols.get("method") == "polaris":
+        raise Refused("自动同步的只有一条，建库时就有了")
     names = ", ".join(cols)
     marks = ", ".join("?" for _ in cols)
     cur = conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", list(cols.values()))
@@ -336,6 +449,8 @@ def update(conn: sqlite3.Connection, table: str, id: int, data: dict, version: i
             raise NotFound(f"{table} 没有编号 {id}")
         if before["version"] != version:
             raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
+        if table == "accounts" and (before["method"] == "polaris") != (cols.get("method", before["method"]) == "polaris"):
+            raise Refused("自动同步那条的记法改不了；别的账户也改不成自动同步")
         sets = ", ".join(f"{c} = ?" for c in cols)
         conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ?", [*cols.values(), id])
         after = get(conn, table, id)
@@ -351,6 +466,8 @@ def delete(conn: sqlite3.Connection, table: str, id: int, version: int | None = 
             raise NotFound(f"{table} 没有编号 {id}")
         if version is not None and before["version"] != version:
             raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
+        if table == "accounts" and before["method"] == "polaris":
+            raise Refused("自动同步那条删不了；不用了可以填「关掉的日期」")
         for child, fk in CHILDREN.get(table, []):
             for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = ?", (id,)):
                 conn.execute(f"DELETE FROM {child} WHERE id = ?", (c["id"],))
@@ -378,9 +495,6 @@ def revert(conn: sqlite3.Connection, change_id: int) -> None:
     table, op = c["tbl"], c["op"]
     before = json.loads(c["before"]) if c["before"] else None
     after = json.loads(c["after"]) if c["after"] else None
-    if table == "rates":
-        _revert_rate(conn, before, after)
-        return
     _check_table(table)
     pk = int(c["pk"])
     current = get(conn, table, pk)
@@ -391,56 +505,16 @@ def revert(conn: sqlite3.Connection, change_id: int) -> None:
     elif op == "update":
         if current is None:
             raise Conflict("这一条已经删掉了，先放回删除那一条")
-        update(conn, table, pk, {k: before[k] for k in COLUMNS[table]}, current["version"])
+        # 加列以前记的修改没有新列，按空的放回去
+        update(conn, table, pk, {k: before.get(k) for k in COLUMNS[table]}, current["version"])
     else:
         if current is not None:
             raise Conflict("这个编号已经有一条了")
         with conn:
-            cols = {"id": pk, **{k: before[k] for k in COLUMNS[table]}, "version": before["version"] + 1}
+            cols = {"id": pk, **{k: before.get(k) for k in COLUMNS[table]}, "version": before["version"] + 1}
             names = ", ".join(cols)
             conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' for _ in cols)})", list(cols.values()))
             log_change(conn, table, str(pk), "insert", None, get(conn, table, pk))
-
-
-# ---------- 手填汇率（改的也记修改记录；Yahoo 取的不记） ----------
-
-def set_manual_rate(conn: sqlite3.Connection, on_date: str, currency: str, cny: str) -> None:
-    with conn:
-        set_manual_rate_in_tx(conn, on_date, currency, cny)
-
-
-def set_manual_rate_in_tx(conn: sqlite3.Connection, on_date: str, currency: str, cny: str) -> None:
-    before = _rate_row(conn, on_date, currency)
-    conn.execute("INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, 'manual') "
-                 "ON CONFLICT (on_date, currency) DO UPDATE SET cny = excluded.cny, source = 'manual'",
-                 (on_date, currency, cny))
-    log_change(conn, "rates", f"{on_date}|{currency}", "update" if before else "insert",
-               before, _rate_row(conn, on_date, currency))
-
-
-def clear_manual_rate(conn: sqlite3.Connection, on_date: str, currency: str) -> None:
-    """去掉手填，下次刷新时 Yahoo 补回来。"""
-    with conn:
-        before = _rate_row(conn, on_date, currency)
-        if before is None or before["source"] != "manual":
-            raise NotFound("那天没有手填的汇率")
-        conn.execute("DELETE FROM rates WHERE on_date = ? AND currency = ?", (on_date, currency))
-        log_change(conn, "rates", f"{on_date}|{currency}", "delete", before, None)
-
-
-def _rate_row(conn, on_date, currency) -> dict | None:
-    r = conn.execute("SELECT * FROM rates WHERE on_date = ? AND currency = ?", (on_date, currency)).fetchone()
-    return dict(r) if r else None
-
-
-def _revert_rate(conn, before: dict | None, after: dict | None) -> None:
-    key = before or after
-    with conn:
-        conn.execute("DELETE FROM rates WHERE on_date = ? AND currency = ?", (key["on_date"], key["currency"]))
-        if before:
-            conn.execute("INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, ?)",
-                         (before["on_date"], before["currency"], before["cny"], before["source"]))
-        log_change(conn, "rates", f"{key['on_date']}|{key['currency']}", "update", after, before)
 
 
 # ---------- 小工具 ----------

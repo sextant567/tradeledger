@@ -1,4 +1,4 @@
-"""接口（方案第 12、14 节）：GET /api/summary 整页的数；各张表的增改删；确认还款、定投；汇率手填；备份。
+"""接口（方案第 12、14 节）：GET /api/summary 整页的数；GET /api/monthly 每月对账；各张表的增改删；确认还款、定投。
 
 只监听 127.0.0.1:8100，只认 Host 是 127.0.0.1:8100 或 localhost:8100 的请求；改东西的请求还要是 JSON、
 Origin（有的话）是本站，别的网页借你的浏览器来读、来改都不行。
@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -19,13 +20,16 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import backup as backup_mod
-from . import calc, db, market, polaris
+from . import calc, clock, db, institutions, market, monthly, polaris
 
 PORT = int(os.environ.get("LEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "loans", "accounts", "moves", "rates"]
-REFRESH_MIN_SECONDS = 60
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates"]
+# 汇率、价格、嘉信一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
+REFRESH_SECONDS = 3600
+RETRY_SECONDS = 300
+TICK_SECONDS = 300
+BASES = ("CNY", "USD", "HKD")
 
 Currency = Field(pattern=r"^[A-Z]{3}$")
 
@@ -34,12 +38,27 @@ Currency = Field(pattern=r"^[A-Z]{3}$")
 
 class AccountIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    region: Literal["cn", "hk", "us", "other"]
+    institution: str | None = None
+    region: Literal["cn", "hk", "us", "sg", "other"]
     kind: Literal["bank", "broker", "fund", "wealth", "other"]
     method: Literal["polaris", "holdings", "balance"]
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
     closed_on: date | None = None
+
+    # 挑了机构的，没写的名称、地区、类型、记法按机构填（导入清单里只写 institution 就行）
+    @model_validator(mode="before")
+    @classmethod
+    def _from_institution(cls, data):
+        if isinstance(data, dict) and data.get("institution"):
+            inst = institutions.get(data["institution"])
+            if inst is None:
+                raise ValueError(f"机构清单里没有 {data['institution']}")
+            data = {**data}
+            for k, src in (("name", "short"), ("region", "region"), ("kind", "kind"), ("method", "method")):
+                if data.get(k) in (None, ""):
+                    data[k] = inst[src]
+        return data
 
 
 class LoanIn(BaseModel):
@@ -133,6 +152,8 @@ class MoveIn(BaseModel):
     is_opening: bool = False
     dca_plan_id: int | None = None
     dca_due: date | None = None
+    # 外面进来的才有：工资、奖金……，每月对账按它分开写；空着的算「其他存入」
+    income_name: str | None = Field(default=None, max_length=30)
     note: str | None = None
 
     @model_validator(mode="after")
@@ -143,23 +164,14 @@ class MoveIn(BaseModel):
             raise ValueError("同一个账户同一种货币，不是一条流水")
         if self.arrived_on and self.arrived_on < self.on_date:
             raise ValueError("到账日期早于汇出日期")
+        name = (self.income_name or "").strip()
+        self.income_name = name if name and self.from_account is None and not self.is_opening else None
         return self
-
-
-class ForeignIncomeIn(BaseModel):
-    account_id: int
-    year: int = Field(ge=2000, le=2100)
-    currency: str = Currency
-    realized: Decimal | None = None
-    dividends: Decimal | None = None
-    tax_withheld: Decimal | None = Field(default=None, ge=0)
-    source: str | None = None
-    note: str | None = None
 
 
 MODELS: dict[str, type[BaseModel]] = {
     "accounts": AccountIn, "loans": LoanIn, "loan_payments": LoanPaymentIn, "balances": BalanceIn,
-    "positions": PositionIn, "dca_plans": DcaPlanIn, "moves": MoveIn, "foreign_income": ForeignIncomeIn,
+    "positions": PositionIn, "dca_plans": DcaPlanIn, "moves": MoveIn,
 }
 
 
@@ -195,32 +207,54 @@ class ConfirmDcaIn(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0)
 
 
-class RateIn(BaseModel):
-    cny: Decimal = Field(gt=0)
-
-
-class PolarisManualIn(BaseModel):
-    day: date
-    equity: Decimal
-    deposits: Decimal
-
-
-class BackupIn(BaseModel):
-    folder: str | None = None
-
-
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
-               fetch_chart=None, fetch_polaris=None) -> FastAPI:
-    app = FastAPI(title="ledger", docs_url=None, redoc_url=None, openapi_url=None)
-    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    allowed_origins = {f"http://{h}" for h in allowed_hosts}
+               fetch_chart=None, fetch_polaris=None, ask_clock=None, auto_refresh: bool = False) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信（常驻的服务开着，测试不开）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None}
+    stop = threading.Event()
 
     def conn():
         return db.connect(db_path or db.db_path())
+
+    def do_refresh(force: bool = False) -> dict:
+        """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。"""
+        with refresh_lock:
+            prev = last_refresh["result"]
+            if prev and not force:
+                failed = prev["market"]["errors"] or prev["polaris"].get("error")
+                if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
+                    return {**prev, "cached": True}
+            c = conn()
+            try:
+                m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}))
+                p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
+            finally:
+                c.close()
+            result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}})
+            last_refresh.update(t=time.time(), result=result)
+            return result
+
+    def loop():
+        while not stop.is_set():
+            try:
+                do_refresh()
+            except Exception:  # 库一时打不开之类的，下一轮再试，线程不停
+                pass
+            stop.wait(TICK_SECONDS)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        if auto_refresh:
+            threading.Thread(target=loop, name="ledger-refresh", daemon=True).start()
+        yield
+        stop.set()
+
+    app = FastAPI(title="ledger", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_origins = {f"http://{h}" for h in allowed_hosts}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -246,34 +280,47 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     async def _rf(_, e):
         return JSONResponse({"detail": str(e)}, status_code=422)
 
-    @app.exception_handler(backup_mod.BackupError)
-    async def _bk(_, e):
-        return JSONResponse({"detail": str(e)}, status_code=422)
-
-    # 整页的数
+    # 整页的数；base 是汇总、折算用的本位币（页面右上角切换）
     @app.get("/api/summary")
-    def summary():
+    def summary(base: str = "CNY"):
+        if base not in BASES:
+            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         c = conn()
         try:
-            return calc.plain(calc.build_summary(db.load_all(c), calc.today_bj(), db.now_bj()))
+            data, today = db.load_all(c), calc.today_bj()
+            s = calc.build_summary(data, today, db.now_bj(), base=base)
+            return calc.plain(monthly.add_to_summary(s, data, today))
         finally:
             c.close()
 
-    # 取汇率、价格、嘉信。开着页面时几分钟一次；一分钟内重复的不再去取
+    # 「每月」页签：每月的账和净资产涨跌从哪来
+    @app.get("/api/monthly")
+    def monthly_report(base: str = "CNY"):
+        if base not in BASES:
+            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+        c = conn()
+        try:
+            return calc.plain(monthly.build_monthly(db.load_all(c), calc.today_bj(), base))
+        finally:
+            c.close()
+
+    # 常用机构清单：写在代码里，不在库里
+    @app.get("/api/institutions")
+    def institution_list():
+        return institutions.INSTITUTIONS
+
+    # 打开页面时问一下（一小时内取过的不再去取）；点「刷新汇率」是 force
     @app.post("/api/refresh")
     def refresh(force: bool = False):
-        with refresh_lock:
-            if not force and time.time() - last_refresh["t"] < REFRESH_MIN_SECONDS and last_refresh["result"]:
-                return {**last_refresh["result"], "cached": True}
-            c = conn()
-            try:
-                m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}))
-                p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
-            finally:
-                c.close()
-            result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}})
-            last_refresh.update(t=time.time(), result=result)
-            return result
+        return do_refresh(force)
+
+    # 右上角的时钟：问授时服务器电脑的时钟差多少（页面打开时问，之后十分钟一次）；没问到不算出错，页面上标一下
+    @app.get("/api/clock")
+    def clock_sync():
+        try:
+            return clock.sync(**({"ask": ask_clock} if ask_clock else {}))
+        except clock.ClockError as e:
+            return {"error": str(e)}
 
     # 还款：点「已还」，或者填实际金额
     @app.post("/api/loans/{id}/confirm")
@@ -334,35 +381,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 汇率手填：标「手填」，不再被 Yahoo 覆盖；去掉手填以后下次刷新补回来
-    @app.put("/api/rates/{currency}/{on_date}")
-    def set_rate(currency: str, on_date: date, body: RateIn):
-        if not currency.isalpha() or len(currency) != 3:
-            raise HTTPException(422, "币种写三个字母")
-        c = conn()
-        try:
-            db.set_manual_rate(c, on_date.isoformat(), currency.upper(), str(body.cny))
-            return {"ok": True}
-        finally:
-            c.close()
-
-    @app.delete("/api/rates/{currency}/{on_date}")
-    def clear_rate(currency: str, on_date: date):
-        c = conn()
-        try:
-            db.clear_manual_rate(c, on_date.isoformat(), currency.upper())
-            return {"ok": True}
-        finally:
-            c.close()
-
-    @app.post("/api/polaris/manual")
-    def polaris_manual(body: PolarisManualIn):
-        c = conn()
-        try:
-            return calc.plain(polaris.add_manual(c, body.day.isoformat(), str(body.equity), str(body.deposits)))
-        finally:
-            c.close()
-
     @app.get("/api/changes")
     def changes(limit: int = 200):
         c = conn()
@@ -377,14 +395,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             db.revert(c, id)
             return {"ok": True}
-        finally:
-            c.close()
-
-    @app.post("/api/backup")
-    def do_backup(body: BackupIn):
-        c = conn()
-        try:
-            return backup_mod.backup(c, body.folder)
         finally:
             c.close()
 
@@ -451,7 +461,7 @@ def _schedule(c, loan_id: int):
     return loan, calc.loan_schedule(loan, pays, calc.today_bj())
 
 
-app = create_app()
+app = create_app(auto_refresh=True)
 
 
 if __name__ == "__main__":

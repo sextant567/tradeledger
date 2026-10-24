@@ -33,6 +33,16 @@ cat > "$PLIST" <<PLIST
 </plist>
 PLIST
 
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+DOMAIN="gui/$(id -u)"
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+# bootout 不等旧的退干净就返回，这时 bootstrap 会报「5: Input/output error」、服务就停在那儿了；等它真退了再装（最多 10 秒）
+for i in {1..50}; do
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+  sleep 0.2
+done
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+  echo "旧的服务 10 秒还没退出，过一会儿再跑一次这个脚本" >&2
+  exit 1
+fi
+launchctl bootstrap "$DOMAIN" "$PLIST"
 echo "装好了：http://127.0.0.1:8100（卸掉用 scripts/uninstall-launchd.sh）"

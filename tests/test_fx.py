@@ -15,7 +15,7 @@ def setup(conn):
     rate(conn, "2026-10-01", "HKD", "0.849")
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
     hsbc = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")
-    schwab = add(conn, "accounts", name="嘉信", region="us", kind="broker", method="polaris")
+    schwab = db.polaris_account(conn)
     return conn, cmb["id"], hsbc["id"], schwab["id"]
 
 
@@ -69,20 +69,20 @@ def test_remit_example_cost_spread_fees(setup):
     s = summary(conn)
     rows = {m["id"]: m for m in s["moves"]}
     assert rows[fx["id"]]["kind"] == "exchange"
-    assert rows[fx["id"]]["costs"]["spread_cny"] == Decimal("200.00")
+    assert rows[fx["id"]]["costs"]["spread_base"] == Decimal("200.00")
     assert rows[fx["id"]]["costs"]["deal_rate"] == Decimal("6.68")
     w = rows[wire["id"]]
     assert w["kind"] == "remit"
-    assert w["costs"]["fees_cny"] == 150
+    assert w["costs"]["fees_base"] == 150
     assert w["costs"]["deducted"] == 15
-    assert w["costs"]["deducted_cny"] == Decimal("99.90")
+    assert w["costs"]["deducted_base"] == Decimal("99.90")
     # 一共 ¥200 + ¥150 + $15 ≈ ¥450，占付出的 ¥66,800 的 0.67%
-    total = rows[fx["id"]]["costs"]["total_cny"] + w["costs"]["total_cny"]
+    total = rows[fx["id"]]["costs"]["total_base"] + w["costs"]["total_base"]
     assert round(total) == 450
     assert round(total / Decimal("66800") * 100, 2) == Decimal("0.67")
     # 这 $9,985 的成本：(¥66,800 + ¥150) ÷ 9,985
     assert round(w["avg_cost_after"], 4) == Decimal("6.7051")
-    assert s["fees_year"]["spread_cny"] == 200
+    assert s["fees_year"]["spread_base"] == 200
 
 
 def test_sell_back_realizes_and_overdraw_uses_day_rate(setup):
@@ -120,4 +120,4 @@ def test_opening_lot(setup):
     assert r["pools"]["USD"]["cost"] / r["pools"]["USD"]["qty"] == Decimal("6.8")
     s = summary(conn)
     assert s["moves"][0]["kind"] == "opening"
-    assert s["fees_year"]["total_cny"] == 0  # 期初不算费用
+    assert s["fees_year"]["total_base"] == 0  # 期初不算费用

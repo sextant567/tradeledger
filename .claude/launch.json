@@ -4,8 +4,18 @@
     {
       "name": "ledger-demo",
       "runtimeExecutable": "/usr/bin/env",
-      "runtimeArgs": ["LEDGER_DB=data/demo.db", "LEDGER_POLARIS_URL=off", ".venv/bin/uvicorn", "ledger.server:app", "--host", "127.0.0.1", "--port", "8100"],
-      "port": 8100
+      "runtimeArgs": [
+        "LEDGER_DB=data/demo.db",
+        "LEDGER_POLARIS_URL=off",
+        "LEDGER_PORT=8101",
+        ".venv/bin/uvicorn",
+        "ledger.server:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8101"
+      ],
+      "port": 8101
     }
   ]
 }

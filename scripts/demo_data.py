@@ -12,11 +12,12 @@ from ledger import db, importer
 
 CHECKLIST = {
     "accounts": [
-        {"ref": "cmb", "name": "招行", "region": "cn", "kind": "bank", "method": "balance", "last4": "0001"},
-        {"ref": "ant", "name": "蚂蚁基金", "region": "cn", "kind": "fund", "method": "balance"},
-        {"ref": "hsbc", "name": "汇丰港币", "region": "hk", "kind": "bank", "method": "balance"},
-        {"ref": "futu", "name": "富途", "region": "hk", "kind": "broker", "method": "holdings"},
-        {"ref": "schwab", "name": "嘉信", "region": "us", "kind": "broker", "method": "polaris"},
+        {"ref": "cmb", "institution": "cmb", "last4": "0001"},
+        {"ref": "ant", "institution": "alipay", "name": "蚂蚁基金"},
+        {"ref": "hsbc", "institution": "hsbc_hk", "name": "汇丰港币"},
+        {"ref": "futu", "institution": "futu"},
+        {"ref": "dbs", "institution": "dbs"},
+        {"ref": "misc", "name": "某某理财", "region": "cn", "kind": "wealth", "method": "balance"},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -30,13 +31,18 @@ CHECKLIST = {
         {"loan": "car", "kind": "prepay", "paid_on": "2026-06-20", "amount": "30000", "recalc": "shorten"},
     ],
     "balances": [
-        {"account": "cmb", "currency": "CNY", "on_date": "2026-09-01", "amount": "80000", "is_opening": True},
+        {"account": "cmb", "currency": "CNY", "on_date": "2026-09-01", "amount": "200000", "is_opening": True},
+        {"account": "cmb", "currency": "CNY", "on_date": "2026-09-30", "amount": "120000"},
         {"account": "cmb", "currency": "CNY", "on_date": "2026-10-20", "amount": "62000"},
         {"account": "ant", "currency": "CNY", "on_date": "2026-09-01", "amount": "52000", "is_opening": True,
          "opening_invested": "50000"},
         {"account": "ant", "currency": "CNY", "on_date": "2026-09-10", "amount": "53100"},
+        {"account": "ant", "currency": "CNY", "on_date": "2026-09-30", "amount": "53600"},
         {"account": "hsbc", "currency": "HKD", "on_date": "2026-09-01", "amount": "20000", "is_opening": True},
+        {"account": "hsbc", "currency": "HKD", "on_date": "2026-09-30", "amount": "19500"},
         {"account": "futu", "currency": "HKD", "on_date": "2026-10-05", "amount": "25000"},
+        {"account": "dbs", "currency": "SGD", "on_date": "2026-10-01", "amount": "8000", "is_opening": True},
+        {"account": "misc", "currency": "CNY", "on_date": "2026-10-01", "amount": "30000", "is_opening": True},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
@@ -53,6 +59,12 @@ CHECKLIST = {
          "to_account": "futu", "to_currency": "HKD", "to_amount": "100000", "arrived_on": "2026-09-06"},
         {"on_date": "2026-09-08", "from_account": "cmb", "from_currency": "CNY", "from_amount": "1000",
          "to_account": "ant", "to_currency": "CNY", "to_amount": "1000", "dca_plan": "hs300", "dca_due": "2026-09-08"},
+        {"on_date": "2026-09-15", "from_account": None, "from_currency": "CNY", "from_amount": "18230",
+         "to_account": "cmb", "to_currency": "CNY", "to_amount": "18230", "income_name": "工资"},
+        {"on_date": "2026-10-15", "from_account": None, "from_currency": "CNY", "from_amount": "19640",
+         "to_account": "cmb", "to_currency": "CNY", "to_amount": "19640", "income_name": "工资"},
+        {"on_date": "2026-10-20", "from_account": None, "from_currency": "CNY", "from_amount": "6000",
+         "to_account": "cmb", "to_currency": "CNY", "to_amount": "6000", "income_name": "奖金", "note": "三季度"},
         {"on_date": "2026-10-10", "from_account": "cmb", "from_currency": "CNY", "from_amount": "66800",
          "to_account": "cmb", "to_currency": "USD", "to_amount": "10000"},
         {"on_date": "2026-10-11", "from_account": "cmb", "from_currency": "USD", "from_amount": "10000",
@@ -60,10 +72,6 @@ CHECKLIST = {
          "fees": [{"kind": "汇出行", "currency": "CNY", "amount": "150"}]},
         {"on_date": "2026-10-21", "from_account": "hsbc", "from_currency": "HKD", "from_amount": "10000",
          "to_account": "schwab", "to_currency": "USD", "to_amount": "1270"},
-    ],
-    "foreign_income": [
-        {"account": "futu", "year": 2025, "currency": "HKD", "realized": "-5000", "dividends": "1200",
-         "source": "编的"},
     ],
 }
 
@@ -76,7 +84,7 @@ def main(path: str) -> None:
     print(importer.run(conn, CHECKLIST))
     with conn:
         for day, equity, deposits in [("2026-09-01", "45000", "40000"), ("2026-10-23", "50600", "49985")]:
-            conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'manual')",
+            conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
                          (day + "T09:00:00+08:00", day, equity, deposits))
 
 

@@ -1,0 +1,282 @@
+"""每月对账：收入、每个账户每月的账、净资产的变化拆开（方案第 10 节）。数都是编的。"""
+
+import sqlite3
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ledger import db, monthly
+from ledger.calc import index
+from ledger.server import create_app
+
+from .conftest import add, d, rate
+
+
+def report(conn, today=date(2026, 11, 3)):
+    return monthly.build_monthly(db.load_all(conn), today)
+
+
+def month(r, key):
+    return next(m for m in r["months"] if m["month"] == key)
+
+
+def row(m, name, cur="CNY"):
+    return next(x for x in m["accounts"] if x["name"] == name and x["currency"] == cur)
+
+
+def adds_up(m):
+    """几块加起来正好是净资产的变化，月底 = 上月底 + 新记的 + 变化。"""
+    assert sum(m["components"].values()) == m["change"]
+    assert m["unexplained"] == 0
+    assert m["net_prev"] + m["opening"] + m["change"] == m["net_end"]
+
+
+def bank(conn, name="招行", region="cn"):
+    return add(conn, "accounts", name=name, region=region, kind="bank", method="balance")
+
+
+def test_income_is_a_move_from_outside_with_a_name(tmp_path):
+    db_file = tmp_path / "t.db"
+    client = TestClient(create_app(db_file, static_dir=None), base_url="http://127.0.0.1:8100")
+    j = lambda r: (r.raise_for_status(), r.json())[1]
+    cmb = j(client.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank", "method": "balance"}))
+    ant = j(client.post("/api/accounts", json={"name": "蚂蚁", "region": "cn", "kind": "fund", "method": "balance"}))
+    inc = lambda on, amt, name: j(client.post("/api/moves", json={
+        "on_date": on, "from_account": None, "from_currency": "CNY", "from_amount": amt,
+        "to_account": cmb["id"], "to_currency": "CNY", "to_amount": amt, "income_name": name}))
+    # 每月到手的不一样，到一次记一次税后的
+    assert inc("2026-09-15", "18200", " 工资 ")["income_name"] == "工资"
+    inc("2026-10-15", "19650", "工资")
+    inc("2026-10-20", "5000", "奖金")
+    inc("2026-10-22", "300", "")
+    # 账户之间的流水不带名目
+    mv = j(client.post("/api/moves", json={"on_date": "2026-10-08", "from_account": cmb["id"], "from_currency": "CNY",
+                                           "from_amount": "1000", "to_account": ant["id"], "to_currency": "CNY",
+                                           "to_amount": "1000", "income_name": "工资"}))
+    assert mv["income_name"] is None
+
+    r = j(client.get("/api/monthly"))
+    oct_ = next(m for m in r["months"] if m["month"] == "2026-10")
+    assert [(i["name"], i["amount"]) for i in oct_["income_items"]] == [("工资", 19650), ("奖金", 5000), ("其他存入", 300)]
+    assert oct_["components"]["income"] == 24950
+    s = j(client.get("/api/summary"))
+    assert "income" not in s["this_month"] and "income_plans" not in s
+
+
+def test_income_alert_when_last_month_has_none(conn):
+    cmb = bank(conn)
+    inc = lambda on, amt: add(conn, "moves", on_date=on, from_account=None, from_currency="CNY", from_amount=amt,
+                              to_account=cmb["id"], to_currency="CNY", to_amount=amt, income_name="工资")
+    inc("2026-09-15", "18200")
+    data = db.load_all(conn)
+    assert monthly.income_alerts(data, date(2026, 11, 3))[0]["text"] == "10 月还没记收入（9 月记了工资）；税后到手的数到「每月」里记一笔"
+    assert monthly.income_alerts(data, date(2026, 11, 12)) == []  # 过了 10 号不提醒
+    assert monthly.income_alerts(data, date(2026, 10, 3)) == []  # 9 月记了
+    assert monthly.income_alerts(data, date(2026, 9, 3)) == []  # 7 月也没有：不知道该有，不提醒
+    inc("2026-10-15", "19650")
+    assert monthly.income_alerts(db.load_all(conn), date(2026, 11, 3)) == []
+
+
+def test_upgrade_from_income_plans_keeps_the_name(tmp_path):
+    """第 3 版的库（有收入计划）升级以后：按计划确认过的流水名目用计划的名称，计划那张表没了，定投一期一条还管用。"""
+    path = tmp_path / "v3.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    for v, sql in db.MIGRATIONS[:3]:
+        old.executescript(sql)
+        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
+    old.execute("INSERT INTO accounts (id, name, region, kind, method) VALUES (1, '招行', 'cn', 'bank', 'balance')")
+    old.execute("INSERT INTO income_plans (id, account_id, name, amount, currency, freq, day, start_on) "
+                "VALUES (5, 1, '工资', '20000', 'CNY', 'monthly', 15, '2026-09-01')")
+    old.execute("INSERT INTO dca_plans (id, account_id, name, amount, currency, freq, day, start_on) "
+                "VALUES (3, 1, '沪深300', '1000', 'CNY', 'monthly', 8, '2026-09-01')")
+    old.execute("INSERT INTO moves (id, on_date, from_currency, from_amount, to_account, to_currency, to_amount, "
+                "income_plan_id, income_due, version) VALUES (9, '2026-09-15', 'CNY', '18200', 1, 'CNY', '18200', 5, '2026-09-15', 2)")
+    old.execute("INSERT INTO moves (on_date, from_currency, from_amount, to_account, to_currency, to_amount, note) "
+                "VALUES ('2026-09-20', 'CNY', '300', 1, 'CNY', '300', '退款')")
+    old.execute("INSERT INTO moves (on_date, from_account, from_currency, from_amount, to_account, to_currency, to_amount, "
+                "dca_plan_id, dca_due) VALUES ('2026-09-08', 1, 'CNY', '1000', 1, 'CNY', '1000', 3, '2026-09-08')")
+    old.execute("INSERT INTO changes (tbl, pk, op, before, after, at) VALUES ('income_plans', '5', 'insert', NULL, '{}', 'x')")
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    try:
+        mv = db.get(conn, "moves", 9)
+        assert (mv["income_name"], mv["to_amount"], mv["version"]) == ("工资", "18200", 2)
+        assert "income_plan_id" not in mv
+        assert [m["income_name"] for m in db.rows(conn, "SELECT * FROM moves ORDER BY id")] == ["工资", None, None]
+        assert not db.rows(conn, "SELECT name FROM sqlite_master WHERE name = 'income_plans'")
+        assert db.list_changes(conn) == []
+        with pytest.raises(sqlite3.IntegrityError):
+            with conn:
+                conn.execute("INSERT INTO moves (on_date, from_account, from_currency, from_amount, to_account, to_currency, "
+                             "to_amount, dca_plan_id, dca_due) VALUES ('2026-09-08', 1, 'CNY', '1', 1, 'CNY', '1', 3, '2026-09-08')")
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_bank_left_over_is_spending_and_fund_is_investment(conn):
+    cmb = bank(conn)
+    ant = add(conn, "accounts", name="蚂蚁", region="cn", kind="fund", method="balance")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "balances", account_id=ant["id"], currency="CNY", on_date="2026-09-30", amount="10000", is_opening=True)
+    add(conn, "moves", on_date="2026-10-15", from_account=None, from_currency="CNY", from_amount="20000",
+        to_account=cmb["id"], to_currency="CNY", to_amount="20000", income_name="工资")
+    add(conn, "moves", on_date="2026-10-08", from_account=cmb["id"], from_currency="CNY", from_amount="1000",
+        to_account=ant["id"], to_currency="CNY", to_amount="1000")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-31", amount="55000")
+    add(conn, "balances", account_id=ant["id"], currency="CNY", on_date="2026-10-31", amount="11200")
+
+    oct_ = month(report(conn), "2026-10")
+    c = row(oct_, "招行")
+    assert (c["start"], c["income"], c["internal"], c["expected"], c["end"], c["residual"]) == (50000, 20000, -1000, 69000, 55000, -14000)
+    assert c["residual_kind"] == "spend" and c["filled_on"] == date(2026, 10, 31)
+    assert c["fill_row"]["amount"] == "55000"
+    a = row(oct_, "蚂蚁")
+    assert (a["internal"], a["residual"], a["residual_kind"]) == (1000, 200, "invest")
+    assert oct_["components"] == {"income": 20000, "spend": -14000, "invest": 200, "fx": 0, "interest": 0, "costs": 0}
+    assert (oct_["net_prev"], oct_["net_end"], oct_["opening"]) == (60000, 66200, 0)
+    assert oct_["income_items"] == [{"name": "工资", "currency": "CNY", "amount": 20000, "base": 20000}]
+    assert oct_["missing_fills"] == []
+    adds_up(oct_)
+    # 11 月才过了几天：到今天，没填的按流水算，没记的是 0
+    nov = month(report(conn), "2026-11")
+    assert nov["partial"] and row(nov, "招行")["residual"] == 0 and nov["change"] == 0
+
+
+def test_loan_payment_comes_out_of_the_account_and_only_interest_is_lost(conn):
+    cmb = bank(conn)
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    loan = add(conn, "loans", name="消费贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
+               first_due="2026-10-15", method="annuity", account_id=cmb["id"])
+    add(conn, "loan_payments", loan_id=loan["id"], period=1, paid_on="2026-10-15", amount="8496.73", kind="scheduled")
+
+    oct_ = month(report(conn), "2026-10")
+    c = row(oct_, "招行")
+    # 10-31 没填余额：按 09-30 的数减掉这笔还款，没记的是 0
+    assert (c["loans"], c["end"], c["residual"], c["filled_on"]) == (d("-8496.73"), d("41503.27"), 0, None)
+    assert oct_["components"]["interest"] == -300 and oct_["components"]["spend"] == 0
+    assert (oct_["net_prev"], oct_["change"]) == (-50000, -300)
+    adds_up(oct_)
+
+    # 月底填了实际的：差的是花销
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-31", amount="41000")
+    oct_ = month(report(conn), "2026-10")
+    assert row(oct_, "招行")["residual"] == d("-503.27")
+    assert oct_["components"]["spend"] == d("-503.27")
+    adds_up(oct_)
+
+
+def test_loan_without_account_and_new_loan(conn):
+    """没填扣款账户的还款，钱从银行出去，算在银行没记的里，这里把它挪回来；新借的钱没进记着的账户，算花掉了。"""
+    cmb = bank(conn)
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    loan = add(conn, "loans", name="车贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
+               first_due="2026-10-15", method="annuity")
+    add(conn, "loan_payments", loan_id=loan["id"], period=1, paid_on="2026-10-15", amount="8496.73", kind="scheduled")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-31", amount="41503.27")
+    oct_ = month(report(conn), "2026-10")
+    assert oct_["components"]["spend"] == 0 and oct_["components"]["interest"] == -300
+    adds_up(oct_)
+
+    # 11 月借了一笔、11-15 放款（第一期 12-15），钱没进记着的账户：负债多了，算花掉了
+    add(conn, "loans", name="装修贷", currency="CNY", principal="30000", annual_rate_pct="3.6", months=12,
+        first_due="2026-12-15", method="annuity")
+    nov = month(report(conn, date(2026, 12, 1)), "2026-11")
+    assert nov["components"]["spend"] == -30000
+    adds_up(nov)
+
+
+def test_loan_paid_before_the_account_starts_is_opening(conn):
+    """刚开始用：10-15 从招行还了一期，招行 10-24 才第一次填余额；负债少的那块不算增长。"""
+    cmb = bank(conn)
+    loan = add(conn, "loans", name="消费贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
+               first_due="2026-10-15", method="annuity", account_id=cmb["id"])
+    add(conn, "loan_payments", loan_id=loan["id"], period=1, paid_on="2026-10-15", amount="8496.73", kind="scheduled")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-24", amount="50000", is_opening=True)
+    oct_ = month(report(conn), "2026-10")
+    assert oct_["components"]["spend"] == 0 and oct_["components"]["interest"] == -300
+    assert oct_["opening"] == d("58496.73")
+    adds_up(oct_)
+
+
+def test_new_account_transit_and_fx(conn):
+    cmb = bank(conn)
+    hsbc = bank(conn, "汇丰", "hk")
+    boa = bank(conn, "美国银行", "us")
+    for day_, hkd, usd in (("2026-09-30", "0.85", "7.0"), ("2026-10-10", "0.85", "7.0"), ("2026-10-31", "0.86", "7.1")):
+        rate(conn, day_, "HKD", hkd)
+        rate(conn, day_, "USD", usd)
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-09-30", amount="1000", is_opening=True)
+    # 汇丰 10-10 才开始记：那天的数是新记的，不算增长
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-10", amount="50000", is_opening=True)
+    # 10-20 从汇丰汇到美国，汇出行收 HK$100，月底还在路上
+    add(conn, "moves", on_date="2026-10-20", from_account=hsbc["id"], from_currency="HKD", from_amount="10000",
+        to_account=boa["id"], to_currency="USD", to_amount="1280",
+        fees=[{"kind": "汇出行", "currency": "HKD", "amount": "100"}])
+
+    oct_ = month(report(conn), "2026-10")
+    h = row(oct_, "汇丰", "HKD")
+    assert h["new"] and (h["start"], h["internal"], h["end"]) == (50000, -10100, 39900)
+    assert oct_["opening"] == d("42500.00") and oct_["new_accounts"] == ["汇丰"]
+    assert oct_["components"]["costs"] == d("-86.00")  # 只有那 HK$100，在途的还算着
+    assert oct_["components"]["fx"] == d("600.00")  # 汇丰 50000 × 0.01 + 美国 1000 × 0.1
+    assert oct_["by_region_end"]["transit"] == d("8600.00")
+    adds_up(oct_)
+
+
+def test_transfer_before_the_other_account_starts_is_opening(conn):
+    """转到一个还没开始记的账户：钱到了那边第一次填的余额里，这笔不算花掉，也不算增长。"""
+    cmb = bank(conn)
+    citic = bank(conn, "中信")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "moves", on_date="2026-10-05", from_account=cmb["id"], from_currency="CNY", from_amount="5000",
+        to_account=citic["id"], to_currency="CNY", to_amount="5000")
+    add(conn, "balances", account_id=citic["id"], currency="CNY", on_date="2026-10-10", amount="8000", is_opening=True)
+    oct_ = month(report(conn), "2026-10")
+    assert row(oct_, "招行")["opening"] == -5000
+    assert oct_["opening"] == 3000 and oct_["change"] == 0
+    adds_up(oct_)
+
+
+def test_schwab_moves_follow_polaris_deposits(conn):
+    """嘉信的进出以 Polaris 的累计入金为准：流水里没记的转出算新记的，不当成投资亏了；记了的照常算转进。"""
+    schwab = db.polaris_account(conn)
+    boa = bank(conn, "美国银行", "us")
+    for day_, equity, deposits, source in (("2026-09-01", "10000", "10000", "history"),
+                                           ("2026-09-30", "7400", "7000", "history"),  # 9 月转出 $3,000，流水里没有
+                                           ("2026-10-31", "9700", "9000", "polaris")):
+        conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, ?)",
+                     ("2026-10-31T09:00:00+08:00", day_, equity, deposits, source))
+    conn.commit()
+    add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-09-30", amount="5000", is_opening=True)
+    add(conn, "moves", on_date="2026-10-10", from_account=boa["id"], from_currency="USD", from_amount="2000",
+        to_account=schwab["id"], to_currency="USD", to_amount="2000")
+
+    r = monthly.build_monthly(db.load_all(conn), date(2026, 11, 3), "USD")
+    sep, oct_ = month(r, "2026-09"), month(r, "2026-10")
+    s = row(sep, "嘉信", "USD")
+    assert (s["start"], s["opening"], s["end"], s["residual"], s["residual_kind"]) == (10000, -3000, 7400, 400, "invest")
+    assert sep["components"]["invest"] == 400
+    s = row(oct_, "嘉信", "USD")
+    assert (s["internal"], s["opening"], s["residual"]) == (2000, 0, 300)
+    assert oct_["components"]["invest"] == 300 and oct_["components"]["costs"] == 0
+    adds_up(sep)
+    adds_up(oct_)
+
+
+def test_month_end_fill_alert(conn):
+    cmb = bank(conn)
+    hsbc = bank(conn, "汇丰", "hk")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-09-30", amount="1000", is_opening=True)
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-29", amount="1200")
+    ix = index(db.load_all(conn))
+    assert monthly.fill_alerts(ix, date(2026, 11, 3)) == [
+        {"level": "warn", "tab": "monthly", "text": "10 月底的余额还没填：招行（到「每月」里一次填完，日期写 10-31）"}]
+    assert monthly.fill_alerts(ix, date(2026, 11, 11)) == []
+    assert month(report(conn), "2026-10")["missing_fills"] == [{"account_id": cmb["id"], "name": "招行"}]

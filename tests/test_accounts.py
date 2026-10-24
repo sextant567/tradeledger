@@ -3,7 +3,9 @@
 from datetime import date
 from decimal import Decimal
 
-from ledger import calc, db
+import pytest
+
+from ledger import calc, db, importer
 
 from .conftest import add, price, rate, summary
 
@@ -42,28 +44,59 @@ def test_opening_invested_defaults_to_balance(conn):
     bank = acct(conn, "招行理财", "cn", "wealth", "balance")
     add(conn, "balances", account_id=bank, currency="CNY", on_date="2026-10-01", amount="30000", is_opening=True,
         opening_invested="28000")
-    rows = {a["id"]: a["rows"][0] for a in summary(conn)["accounts"]}
+    rows = {a["id"]: a["rows"][0] for a in summary(conn)["accounts"] if a["rows"]}
     assert rows[ant]["invested"] == 52000 and rows[ant]["gain"] == 1000
     assert rows[bank]["gain"] == 2000
 
 
-def test_schwab_cny_view(conn):
-    """累计入金 $40,000，平均成本 6.80，净值 $50,000，现在 6.66：投进去 ¥272,000，现值 ¥333,000，赚 ¥61,000（投资 +¥66,600、汇率 −¥5,600）。"""
+def test_sync_account_is_fixed(conn):
+    """自动同步（读 Polaris）的那条建库就有：加不了第二条、删不了、记法改不了，别的账户也改不成；换了账户能改名称、机构。"""
+    sync = db.polaris_account(conn)
+    assert (sync["name"], sync["institution"], sync["region"], sync["kind"]) == ("嘉信", "schwab", "us", "broker")
+    with pytest.raises(db.Refused):
+        add(conn, "accounts", name="又一个", region="us", kind="broker", method="polaris")
+    with pytest.raises(db.Refused):
+        db.delete(conn, "accounts", sync["id"])
+    cols = lambda a: {k: a[k] for k in db.COLUMNS["accounts"]}
+    with pytest.raises(db.Refused):
+        db.update(conn, "accounts", sync["id"], {**cols(sync), "method": "holdings"}, sync["version"])
+    cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
+    with pytest.raises(db.Refused):
+        db.update(conn, "accounts", cmb["id"], {**cols(cmb), "method": "polaris"}, cmb["version"])
+    after = db.update(conn, "accounts", sync["id"], {**cols(sync), "name": "盈透", "institution": "ibkr_us"}, sync["version"])
+    assert (after["name"], after["method"]) == ("盈透", "polaris")
+    # 再挑嘉信加的是另一个户头，按持仓记
+    assert add(conn, "accounts", institution="schwab")["method"] == "holdings"
+
+
+def test_importer_points_schwab_at_sync_account(conn):
+    """导入清单里不用加嘉信，流水直接用 schwab 指自动同步的那条；再加一个 ref 叫 schwab 的不收。"""
+    importer.run(conn, {"moves": [{"on_date": "2026-10-10", "from_account": None, "from_currency": "USD", "from_amount": "100",
+                                   "to_account": "schwab", "to_currency": "USD", "to_amount": "100", "fees": []}]})
+    assert db.rows(conn, "SELECT to_account FROM moves")[0]["to_account"] == db.polaris_account(conn)["id"]
+    with pytest.raises(importer.ImportError_, match="建库就有"):
+        importer.run(conn, {"accounts": [{"ref": "schwab", "institution": "schwab"}]})
+
+
+def test_schwab_in_base(conn):
+    """累计入金 $40,000，平均成本 6.80，净值 $50,000，现在 6.66：本位币是人民币时投进去 ¥272,000，现值 ¥333,000，
+    赚 ¥61,000（投资 +¥66,600、汇率 −¥5,600）。"""
     rate(conn, "2026-10-01", "USD", "6.66")
-    schwab = acct(conn, "嘉信", "us", "broker", "polaris")
+    schwab = db.polaris_account(conn)["id"]
     add(conn, "moves", on_date="2026-10-01", from_account=None, from_currency="CNY", from_amount="272000",
         to_account=schwab, to_currency="USD", to_amount="40000", is_opening=True)
     polaris_read(conn, "2026-10-23", "50000", "40000")
     a = next(a for a in summary(conn)["accounts"] if a["id"] == schwab)
-    v = a["cny_view"]
-    assert v["invested_cny"] == 272000 and v["value_cny"] == 333000 and v["gain_cny"] == 61000
+    v = a["rows"][0]["in_base"]
+    assert v["invested"] == 272000 and v["value"] == 333000 and v["gain"] == 61000
     assert v["investment_gain"] == 66600 and v["fx_gain"] == -5600
+
 
 
 def test_in_transit_counts_as_asset_and_alerts(conn):
     rate(conn, "2026-10-01", "USD", "6.66")
     cmb = acct(conn, "招行", "cn", "bank", "balance")
-    schwab = acct(conn, "嘉信", "us", "broker", "polaris")
+    schwab = db.polaris_account(conn)["id"]
     add(conn, "moves", on_date="2026-10-14", from_account=cmb, from_currency="USD", from_amount="10000",
         to_account=schwab, to_currency="USD", to_amount="9985")
     s = summary(conn, today=date(2026, 10, 16))
@@ -77,7 +110,7 @@ def test_in_transit_counts_as_asset_and_alerts(conn):
 
 def test_polaris_deposit_check(conn):
     cmb = acct(conn, "招行", "cn", "bank", "balance")
-    schwab = acct(conn, "嘉信", "us", "broker", "polaris")
+    schwab = db.polaris_account(conn)["id"]
     polaris_read(conn, "2026-10-01", "45000", "40000")
     add(conn, "moves", on_date="2026-10-11", from_account=cmb, from_currency="USD", from_amount="10000",
         to_account=schwab, to_currency="USD", to_amount="9985", arrived_on="2026-10-14")
@@ -96,11 +129,26 @@ def test_polaris_deposit_check(conn):
     assert any("嘉信入金对不上" in a["text"] for a in s["alerts"])
 
 
+def test_polaris_check_ignores_history(conn):
+    """从 Polaris 补过来的以前每天的数不拿来对：那时候券商之间来回转的钱没记成流水，对不上是正常的。"""
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    schwab = db.polaris_account(conn)["id"]
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'history')",
+                 ("2026-10-23T09:00:00+08:00", "2026-09-01", "12000", "10000"))
+    polaris_read(conn, "2026-10-01", "45000", "40000")
+    add(conn, "moves", on_date="2026-10-11", from_account=cmb, from_currency="USD", from_amount="10000",
+        to_account=schwab, to_currency="USD", to_amount="9985", arrived_on="2026-10-14")
+    polaris_read(conn, "2026-10-16", "55000", "49985")
+    data = db.load_all(conn)
+    check = calc.polaris_check(data["polaris_reads"], data["moves"], {schwab})
+    assert check["ok"] and check["expected"] == 49985
+
+
 def test_usd_hkd_pegged_group(conn):
     """嘉信 $50,000、富途 HK$102,200，按 6.66 和 0.849 合约 ¥419,800；美元、港币一起跌 5%，净资产少约 ¥21,000。"""
     rate(conn, "2026-10-01", "USD", "6.66")
     rate(conn, "2026-10-01", "HKD", "0.849")
-    schwab = acct(conn, "嘉信", "us", "broker", "polaris")
+    schwab = db.polaris_account(conn)["id"]
     futu = acct(conn, "富途", "hk", "broker", "balance")
     polaris_read(conn, "2026-10-23", "50000", "40000")
     add(conn, "balances", account_id=futu, currency="HKD", on_date="2026-10-20", amount="102200")
@@ -108,8 +156,61 @@ def test_usd_hkd_pegged_group(conn):
         first_due="2026-11-15", method="annuity")
     s = summary(conn)
     g = s["usd_hkd"]
-    assert g["net_cny"] == Decimal("419767.8")
+    assert g["net_base"] == Decimal("419767.8")
     assert round(g["per_5pct"]) == 20988
     cny = next(x for x in s["by_currency"] if x["currency"] == "CNY")
     assert cny["liabilities"] == 100000  # 人民币的贷款不跟着变
     assert s["schwab_share"] == Decimal("333000") / Decimal("419767.8") * 100
+
+
+def test_balance_follows_moves_between_fills(conn):
+    """汇丰 10-01 填 HK$50,000；10-10 换 HK$40,000 成 $5,120，10-11 汇到嘉信（汇出行收 HK$100），10-14 到账 $5,105。
+    下次填余额之前汇丰跟着流水变，路上和到了嘉信的不再和汇丰上次填的数重复算。"""
+    rate(conn, "2026-10-01", "USD", "6.66")
+    rate(conn, "2026-10-01", "HKD", "0.849")
+    hsbc = acct(conn, "汇丰", "hk", "bank", "balance")
+    schwab = db.polaris_account(conn)["id"]
+    add(conn, "balances", account_id=hsbc, currency="HKD", on_date="2026-10-01", amount="50000", is_opening=True)
+    polaris_read(conn, "2026-10-01", "45000", "40000")
+    add(conn, "moves", on_date="2026-10-10", from_account=hsbc, from_currency="HKD", from_amount="40000",
+        to_account=hsbc, to_currency="USD", to_amount="5120")
+    add(conn, "moves", on_date="2026-10-11", from_account=hsbc, from_currency="USD", from_amount="5120",
+        to_account=schwab, to_currency="USD", to_amount="5105", arrived_on="2026-10-14",
+        fees=[{"kind": "汇出行", "currency": "HKD", "amount": "100"}])
+    # 10-12 在路上：汇丰 HK$9,900、$0，在途 $5,120，嘉信还是 $45,000
+    s = summary(conn, today=date(2026, 10, 12))
+    rows = {r["currency"]: r for r in next(a for a in s["accounts"] if a["id"] == hsbc)["rows"]}
+    assert rows["HKD"]["value"] == 9900 and rows["USD"]["value"] == 0
+    assert rows["HKD"]["flow"] == -40100 and rows["HKD"]["flow_since"] == date(2026, 10, 1)
+    assert s["top"]["assets"] == Decimal("9900") * Decimal("0.849") + Decimal("50120") * Decimal("6.66")
+    # 10-16 到了，嘉信入金涨了：汇丰还是 HK$9,900（改之前是上次填的 HK$50,000，多算约 ¥34,000）
+    polaris_read(conn, "2026-10-16", "50105", "45105")
+    s = summary(conn, today=date(2026, 10, 16))
+    assert s["top"]["assets"] == Decimal("9900") * Decimal("0.849") + Decimal("50105") * Decimal("6.66")
+    # 10-20 再填一次：以填的数为准；填那天的流水算在填的数里，之后的接着加减
+    add(conn, "balances", account_id=hsbc, currency="HKD", on_date="2026-10-20", amount="9950")
+    add(conn, "moves", on_date="2026-10-20", from_account=hsbc, from_currency="HKD", from_amount="1000",
+        to_account=None, to_currency="HKD", to_amount="1000")
+    add(conn, "moves", on_date="2026-10-21", from_account=hsbc, from_currency="HKD", from_amount="500",
+        to_account=None, to_currency="HKD", to_amount="500")
+    s = summary(conn)
+    row = next(r for r in next(a for a in s["accounts"] if a["id"] == hsbc)["rows"] if r["currency"] == "HKD")
+    assert row["value"] == 9450 and row["flow"] == -500 and row["flow_since"] == date(2026, 10, 20)
+    assert s["cash"]["amount"] == Decimal("9450") * Decimal("0.849")
+
+
+def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
+    """第一次填余额以前的流水不算；一种货币没填过的从第一次填那天以后算；算成负数的写进提醒。"""
+    rate(conn, "2026-10-01", "USD", "6.66")
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    add(conn, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="10000", is_opening=True)
+    add(conn, "moves", on_date="2026-09-20", from_account=cmb, from_currency="CNY", from_amount="5000",
+        to_account=None, to_currency="CNY", to_amount="5000")
+    add(conn, "moves", on_date="2026-10-05", from_account=cmb, from_currency="CNY", from_amount="66800",
+        to_account=cmb, to_currency="USD", to_amount="10000")
+    s = summary(conn)
+    rows = {r["currency"]: r for r in next(a for a in s["accounts"] if a["id"] == cmb)["rows"]}
+    assert rows["CNY"]["value"] == -56800 and rows["CNY"]["cash_negative"]
+    assert rows["USD"]["value"] == 10000 and rows["USD"]["flow_since"] == date(2026, 10, 1)
+    assert not rows["USD"]["cash_negative"]
+    assert any("招行的人民币余额" in a["text"] and "负数" in a["text"] for a in s["alerts"])

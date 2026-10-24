@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import { compact, num, yuan } from './fmt'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { compact, money, rate } from './fmt'
 
-function useWidth(): [React.RefObject<HTMLDivElement>, number] {
-  const ref = useRef<HTMLDivElement>(null)
+// 图按外面那个框的宽画。框换了（数还没到时是「还不够画图」，到了换成图）就改量新的，不然宽度卡在 800，窄窗口横着撑出去
+export function useWidth(): [React.RefCallback<HTMLDivElement>, number] {
   const [w, setW] = useState(800)
-  useEffect(() => {
-    if (!ref.current) return
-    const ro = new ResizeObserver(([e]) => setW(Math.max(280, Math.floor(e.contentRect.width))))
-    ro.observe(ref.current)
-    return () => ro.disconnect()
+  const ro = useRef<ResizeObserver | null>(null)
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect()
+    ro.current = null
+    if (!el) return
+    ro.current = new ResizeObserver(([e]) => setW(Math.max(280, Math.floor(e.contentRect.width))))
+    ro.current.observe(el)
   }, [])
   return [ref, w]
 }
 
-function niceTicks(lo: number, hi: number, count = 5): number[] {
+export function niceTicks(lo: number, hi: number, count = 5): number[] {
   if (lo === hi) {
     hi = lo + 1
   }
@@ -35,7 +37,7 @@ const SERIES = [
 type TrendPoint = { month: string; assets: number; debt: number; net: number; kind: 'past' | 'now' | 'future' }
 
 // 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）
-export function TrendChart({ points }: { points: TrendPoint[] }) {
+export function TrendChart({ points, currency }: { points: TrendPoint[]; currency: string }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
   const H = 280
@@ -106,7 +108,8 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
           {SERIES.map((s) => (
             <div className="row" key={s.key}>
               <span><span className="swatch" style={{ background: s.color, display: 'inline-block', width: 10, height: 2, marginRight: 6, verticalAlign: 'middle' }} />{s.label}</span>
-              <span>{yuan((hp as any)[s.key])}</span>
+              <span>{money((hp as any)[s.key], currency, 0)}</span>
+
             </div>
           ))}
         </div>
@@ -115,44 +118,84 @@ export function TrendChart({ points }: { points: TrendPoint[] }) {
   )
 }
 
-type RatePoint = { date: string; cny: number; source: string }
+type RatePoint = { date: string; cny: number }
 
-// 一种货币每天的汇率：手填过的点画出来
-export function RateChart({ points, currency }: { points: RatePoint[]; currency: string }) {
+const DAY = 86400e3
+
+// 一种货币每天的汇率：只画最近 span 天（空的是全部），按住左右拖、或者触控板左右滑看别的时候，纵轴跟着看得见的那段
+export function RateChart({ points, label, span }: { points: RatePoint[]; label: string; span: number | null }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
+  const [end, setEnd] = useState<number | null>(null) // 最右边是哪天，空的是最近一天
+  const svg = useRef<SVGSVGElement>(null)
+  const drag = useRef<{ x: number; end: number } | null>(null)
   const H = 200
   const m = { l: 56, r: 16, t: 10, b: 26 }
   const iw = width - m.l - m.r
   const ih = H - m.t - m.b
+  const all = points.map((p) => Date.parse(p.date))
+  const first = all[0]
+  const last = all[all.length - 1]
+  const len = span ? Math.min(span * DAY, last - first) : last - first
+  const msPerPx = len / iw
+  const clampEnd = (t: number) => Math.min(last, Math.max(first + len, t))
+  // 触控板左右滑：只拦横着的，竖着的照样滚页面
+  useEffect(() => {
+    const el = svg.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+      e.preventDefault()
+      setHover(null)
+      setEnd((prev) => clampEnd((prev ?? last) + e.deltaX * msPerPx))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  })
   if (points.length < 2) return <div ref={ref} className="muted">还不够画图（{points.length} 天）</div>
-  const ts = points.map((p) => Date.parse(p.date))
-  const t0 = ts[0]
-  const t1 = ts[ts.length - 1]
-  const lo = Math.min(...points.map((p) => p.cny))
-  const hi = Math.max(...points.map((p) => p.cny))
+  const t1 = clampEnd(end ?? last)
+  const t0 = t1 - len
+  const a = all.findIndex((t) => t >= t0)
+  let b = a
+  while (b + 1 < all.length && all[b + 1] <= t1) b++
+  const shown = points.slice(a, b + 1)
+  const ts = all.slice(a, b + 1)
+  const pannable = len < last - first
+  const lo = Math.min(...shown.map((p) => p.cny))
+  const hi = Math.max(...shown.map((p) => p.cny))
   const pad = (hi - lo) * 0.1 || hi * 0.01
   const ticks = niceTicks(lo - pad, hi + pad, 4)
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
-  const x = (t: number) => m.l + ((t - t0) / (t1 - t0 || 1)) * iw
+  const x = (t: number) => m.l + ((t - t0) / (len || 1)) * iw
   const y = (v: number) => m.t + ih - ((v - y0) / (y1 - y0)) * ih
-  const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(ts[i]).toFixed(1)},${y(p.cny).toFixed(1)}`).join('')
+  const d = shown.map((p, i) => `${i ? 'L' : 'M'}${x(ts[i]).toFixed(1)},${y(p.cny).toFixed(1)}`).join('')
   const labels = niceDates(t0, t1, Math.max(2, Math.floor(iw / 90)))
   const step = (ticks[1] - ticks[0])
   const digits = step < 0.001 ? 5 : step < 0.01 ? 4 : step < 0.1 ? 3 : 2
+  const ymd = (t: number) => new Date(t).toISOString().slice(0, 10)
 
-  function onMove(e: React.MouseEvent<SVGRectElement>) {
-    const box = (e.target as SVGRectElement).getBoundingClientRect()
-    const t = t0 + ((e.clientX - box.left) / box.width) * (t1 - t0)
+  function onDown(e: React.PointerEvent<SVGRectElement>) {
+    if (!pannable) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { x: e.clientX, end: t1 }
+    setHover(null)
+  }
+  function onMove(e: React.PointerEvent<SVGRectElement>) {
+    if (drag.current) {
+      setEnd(clampEnd(drag.current.end - (e.clientX - drag.current.x) * msPerPx))
+      return
+    }
+    const box = e.currentTarget.getBoundingClientRect()
+    const t = t0 + ((e.clientX - box.left) / box.width) * len
     let best = 0
     ts.forEach((v, i) => { if (Math.abs(v - t) < Math.abs(ts[best] - t)) best = i })
     setHover(best)
   }
-  const hp = hover !== null ? points[hover] : null
+  const hp = hover !== null ? shown[hover] : null
   return (
     <div className="chart" ref={ref}>
-      <svg width={width} height={H} role="img" aria-label={`1 ${currency} 合多少人民币`}>
+      <svg ref={svg} width={width} height={H} role="img" aria-label={`${label}合多少人民币`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
@@ -160,27 +203,28 @@ export function RateChart({ points, currency }: { points: RatePoint[]; currency:
           </g>
         ))}
         {labels.map((t) => (
-          <text key={t} x={x(t)} y={H - 6} textAnchor="middle" fontSize={11} fill="var(--text-3)">{new Date(t).toISOString().slice(0, 7)}</text>
+          <text key={t} x={x(t)} y={H - 6} textAnchor="middle" fontSize={11} fill="var(--text-3)">{ymd(t).slice(0, 7)}</text>
         ))}
         <path d={d} fill="none" stroke="var(--series-1)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        {points.map((p, i) => p.source === 'manual' && (
-          <circle key={p.date} cx={x(ts[i])} cy={y(p.cny)} r={4} fill="var(--series-2)" stroke="var(--surface)" strokeWidth={2} />
-        ))}
         {hp && hover !== null && (
           <g>
             <line x1={x(ts[hover])} x2={x(ts[hover])} y1={m.t} y2={m.t + ih} stroke="var(--text-3)" />
             <circle cx={x(ts[hover])} cy={y(hp.cny)} r={4} fill="var(--series-1)" stroke="var(--surface)" strokeWidth={2} />
           </g>
         )}
-        <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
+        <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" style={{ cursor: pannable ? 'grab' : undefined, touchAction: 'pan-y' }}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onPointerLeave={() => setHover(null)} />
       </svg>
       {hp && hover !== null && (
         <div className="tip" style={{ left: Math.min(x(ts[hover]) + 12, width - 170), top: 20 }}>
           <div style={{ fontWeight: 600 }}>{hp.date}</div>
-          <div className="row"><span>1 {currency}</span><span>¥{num(hp.cny, 6)}</span></div>
-          <div className="row"><span>来源</span><span>{hp.source === 'manual' ? '手填' : 'Yahoo'}</span></div>
+          <div className="row"><span>{label}</span><span>{rate(hp.cny)} 人民币</span></div>
         </div>
       )}
+      <div className="hint" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 28 }}>
+        <span>{ymd(t0)} 到 {ymd(t1)}{pannable ? '，按住图左右拖看别的时候' : ''}</span>
+        {t1 < last && <button className="btn small" onClick={() => setEnd(null)}>回到最近</button>}
+      </div>
     </div>
   )
 }

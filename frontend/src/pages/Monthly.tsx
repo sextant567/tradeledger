@@ -1,0 +1,268 @@
+import { useEffect, useState } from 'react'
+import type { PageProps } from '../App'
+import { api, Row, save } from '../api'
+import { incomeDialog } from '../forms'
+import { cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
+import { BarSeries, MonthBars } from '../monthCharts'
+import { FormDialog, Names, Tag } from '../ui'
+
+// 净资产的变化拆成这几块（利息和手续费合成一块画）
+const COMP: BarSeries[] = [
+  { key: 'income', label: '工资等收入', color: 'var(--series-1)' },
+  { key: 'invest', label: '投资涨跌', color: 'var(--series-3)' },
+  { key: 'fx', label: '汇率', color: 'var(--series-4)' },
+  { key: 'spend', label: '花销（倒算）', color: 'var(--series-2)' },
+  { key: 'cost', label: '利息和手续费', color: 'var(--series-8)' },
+]
+const REGIONS: BarSeries[] = [
+  ...['cn', 'hk', 'us', 'sg', 'other'].map((k, i) => ({ key: k, label: REGION[k], color: `var(--series-${[1, 2, 3, 4, 7][i]})` })),
+  { key: 'transit', label: '在途', color: 'var(--text-3)' },
+]
+const TOP_ACCOUNTS = 7
+
+const comp = (m: Row, k: string) => (k === 'cost' ? m.components.interest + m.components.costs : m.components[k])
+
+// 方案第 10 节「每月对账」：每月底手里有多少、净资产涨跌从哪来、按月的表和每个账户的账、记的收入
+export default function Monthly({ s, reload, open }: PageProps) {
+  const [r, setR] = useState<Row | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [by, setBy] = useState<'region' | 'account'>('region')
+  const [openMonth, setOpenMonth] = useState<string | null>(null)
+  const base = s.base ?? 'CNY'
+  const b = (x: number | null | undefined) => money(x, base, 0)
+
+  useEffect(() => {
+    api('GET', `/api/monthly?base=${base}`).then((x) => { setR(x); setErr(null) }, (e) => setErr(e.message))
+  }, [s, base])
+
+  if (err) return <div className="error">{err}</div>
+  if (!r) return <div className="muted">读数中…</div>
+  const months: Row[] = r.months
+  const latest = [...months].reverse().find((m) => !m.partial) ?? months[months.length - 1]
+  const labels = months.map((m) => m.month)
+  const partialLast = months.length > 0 && months[months.length - 1].partial
+
+  // 按账户画时，最近一个月最多的几个单独画，别的合成「其他」
+  const lastByAccount: Record<string, number> = months.length ? months[months.length - 1].by_account_end : {}
+  const top = Object.entries(lastByAccount).sort((x, y) => y[1] - x[1]).slice(0, TOP_ACCOUNTS).map(([id]) => id)
+  const names = Object.fromEntries(r.accounts.map((a: Row) => [String(a.id), a.name]))
+  const accountSeries: BarSeries[] = [
+    ...top.map((id, i) => ({ key: id, label: names[id], color: `var(--series-${i + 1})` })),
+    { key: 'rest', label: '其他', color: 'var(--text-3)' },
+  ]
+  const stackSeries = by === 'region' ? REGIONS : accountSeries
+  const stackValues: Record<string, number[]> = {}
+  for (const se of stackSeries) {
+    stackValues[se.key] = months.map((m) => {
+      if (by === 'region') return m.by_region_end[se.key] ?? 0
+      if (se.key !== 'rest') return m.by_account_end[se.key] ?? 0
+      const rest = Object.entries(m.by_account_end as Record<string, number>).filter(([id]) => !top.includes(id))
+      return rest.reduce((a, [, v]) => a + v, 0) + (m.by_region_end.transit ?? 0)
+    })
+  }
+  const usedSeries = stackSeries.filter((se) => stackValues[se.key].some((v) => v))
+  const compValues = Object.fromEntries(COMP.map((c) => [c.key, months.map((m) => comp(m, c.key))]))
+  const shown = months.find((m) => m.month === openMonth) ?? latest
+
+  return (
+    <div>
+      {months.length === 0 && <div className="card muted">还没有账户的余额或流水；填了余额、记了流水以后按月算</div>}
+      {latest && (
+        <div className="tiles">
+          <div className="tile hero">
+            <div className="label">{latest.month} 月底净资产</div>
+            <div className="value">{b(latest.net_end)}</div>
+            <div className="note"><span className="nw">比上月 <span className={cls(latest.change)}>{signed(latest.change, base, 0)}</span></span>
+              {latest.opening ? <>，<span className="nw">另外新记的 {b(latest.opening)}</span></> : ''}</div>
+          </div>
+          <div className="tile"><div className="label">{latest.month} 收入</div><div className="value">{b(latest.components.income)}</div>
+            <div className="note">{latest.income_items.length ? <Names items={latest.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
+          <div className="tile"><div className="label">{latest.month} 花销</div><div className="value">{b(-latest.components.spend)}</div>
+            <div className="note">从银行余额倒算，含没记的利息</div></div>
+          <div className="tile"><div className="label">{latest.month} 投资涨跌</div>
+            <div className={'value ' + cls(latest.components.invest)}>{signed(latest.components.invest, base, 0)}</div>
+            <div className="note">汇率 {signed(latest.components.fx, base, 0)}</div></div>
+        </div>
+      )}
+      {r.missing_rates.length > 0 && <div className="error" style={{ marginBottom: 16 }}>缺{r.missing_rates.map(curName).join('、')}的汇率，先按 0 算</div>}
+
+      {months.length > 0 && (
+        <>
+          <div className="card">
+            <h2>每月底手里有多少
+              <span className="tools">
+                <span className="seg" role="group" aria-label="怎么分">
+                  <button className={by === 'region' ? 'on' : ''} aria-pressed={by === 'region'} onClick={() => setBy('region')}>按地区</button>
+                  <button className={by === 'account' ? 'on' : ''} aria-pressed={by === 'account'} onClick={() => setBy('account')}>按账户</button>
+                </span>
+              </span>
+            </h2>
+            <MonthBars months={labels} series={usedSeries} values={stackValues} currency={base} partialLast={partialLast}
+              totalLabel="资产合计" label="每月底各地区或各账户的资产，叠在一起" />
+            <div className="hint">按月底的汇率和收盘价折{curName(base)}，这个月是到今天；只算资产，不扣贷款</div>
+          </div>
+
+          <div className="card">
+            <h2>每月净资产涨跌从哪来</h2>
+            <MonthBars months={labels} series={COMP} values={compValues} net={months.map((m) => m.change)}
+              netLabel="净资产变化" currency={base} partialLast={partialLast} label="每月净资产变化拆成收入、投资涨跌、汇率、花销、利息和手续费" />
+            <div className="hint">
+              {'花销 = 银行月底的余额比「月初 + 收入 + 转进转出 − 还贷」少的部分；还本金不算（钱少了、欠的也少了同样多）。'}
+              {'月中才开始记的账户，那天的数是新记的，不算增长'}
+            </div>
+          </div>
+        </>
+      )}
+
+      {months.length > 0 && (
+        <div className="card">
+          <h2>每个月</h2>
+          <div className="scroll">
+            <table>
+              <thead><tr><th>月份</th>{COMP.map((c) => <th key={c.key} className="num">{c.label}</th>)}
+                <th className="num">净资产变化</th><th className="num">月底净资产</th><th /></tr></thead>
+              <tbody>
+                {[...months].reverse().map((m) => (
+                  <tr key={m.month} className={'click' + (shown?.month === m.month ? ' open' : '')} onClick={() => setOpenMonth(m.month)}>
+                    <td>{m.month}{m.partial && <span className="muted">（到今天）</span>}</td>
+                    {COMP.map((c) => <td key={c.key} className={'num ' + cls(comp(m, c.key))}>{signed(comp(m, c.key), base, 0)}</td>)}
+                    <td className={'num ' + cls(m.change)}><b>{signed(m.change, base, 0)}</b></td>
+                    <td className="num">{b(m.net_end)}</td>
+                    <td>{m.missing_fills.length > 0 && <Tag kind="warn">{m.missing_fills.length} 个账户月底没填</Tag>}
+                      {m.opening !== 0 && <Tag>新记的 {b(m.opening)}</Tag>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="hint">点一个月，下面是那个月每个账户的账</div>
+        </div>
+      )}
+
+      {shown && <MonthDetail m={shown} s={s} base={base} open={open} reload={reload} />}
+
+      <Income s={s} open={open} reload={reload} />
+    </div>
+  )
+}
+
+function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; base: string; open: PageProps['open']; reload: () => Promise<void> }) {
+  const z = (x: number, cur: string) => (x ? money(x, cur) : '')
+  // 这个月全是 0 的几列不画，表窄一点
+  const rows: Row[] = m.accounts
+  const has = (f: (a: Row) => number) => rows.some((a) => f(a) !== 0)
+  const multi = (a: Row) => rows.filter((x) => x.account_id === a.account_id).length > 1
+  const cols = [
+    { label: '收入', v: (a: Row) => a.income },
+    { label: '转进转出', v: (a: Row) => a.internal + a.opening },
+    { label: '还贷', v: (a: Row) => a.loans },
+    { label: '记了的花出去', v: (a: Row) => a.spent },
+  ].filter((c) => has(c.v))
+  return (
+    <div className="card">
+      <h2>{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}
+        <span className="tools">
+          <button className="btn small" onClick={() => incomeDialog(open, reload, s, null, m.partial ? todayBJ() : m.to)}>记 {m.month.slice(5)} 月的收入</button>
+          {!m.partial && <button className="btn small primary" onClick={() => fillDialog(open, reload, m)}>填 {m.month.slice(5)} 月底的余额</button>}
+        </span>
+      </h2>
+      {m.income_items.length > 0 && (
+        <div style={{ marginBottom: 6 }}>收入：{m.income_items.map((i: Row) => `${i.name} ${money(i.amount, i.currency)}`).join('，')}</div>
+      )}
+      {m.new_accounts.length > 0 && <div className="muted" style={{ marginBottom: 6 }}>这个月开始记的：<Names items={m.new_accounts} />（开始那天的数是新记的，不算增长）</div>}
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr><th>账户</th><th className="num">月初</th>{cols.map((c) => <th key={c.label} className="num">{c.label}</th>)}
+              <th className="num">应剩</th><th className="num">月底</th><th className="num">没记的</th><th>月底的数</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((a) => (
+              <tr key={`${a.account_id}-${a.currency}`}>
+                <td>{a.name}{multi(a) && <span className="muted">（{curName(a.currency)}）</span>}{a.new && <Tag>{md(a.from_day)} 开始记</Tag>}</td>
+                <td className="num">{money(a.start, a.currency)}</td>
+                {cols.map((c) => <td key={c.label} className="num">{z(c.v(a), a.currency)}</td>)}
+                <td className="num">{money(a.expected, a.currency)}</td>
+                <td className="num">{money(a.end, a.currency)}</td>
+                <td className={'num ' + cls(a.residual)} title={a.residual_kind === 'spend' ? '花销、利息这些没记的' : '投资涨跌'}>
+                  {z(a.residual, a.currency)}{a.residual ? <span className="muted">{a.residual_kind === 'spend' ? ' 花销等' : ' 投资'}</span> : ''}
+                </td>
+                <td>{a.method === 'polaris' ? <span className="muted">自动同步</span>
+                  : a.filled_on ? <span className="muted">{md(a.filled_on)} 填的</span>
+                    : m.partial ? <span className="muted">按流水算</span> : <Tag kind="warn">没填，按流水算</Tag>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="hint" style={{ marginTop: 8 }}>
+        {'应剩 = 月初 + 收入 + 转进转出 + 还贷 + 记了的花出去；月底 − 应剩是没记的：银行是花销、利息这些，券商、基金、嘉信是投资涨跌。'}
+        没填月底余额的按流水算，没记的是 0，挪到下次填的那个月。折{curName(base)}按 {md(m.to)} 的汇率
+      </div>
+    </div>
+  )
+}
+
+// 一次填完一个月底各账户的余额：日期写月底，空着的不填
+function fillDialog(open: PageProps['open'], reload: () => Promise<void>, m: Row) {
+  const rows: Row[] = m.accounts.filter((a: Row) => a.method !== 'polaris')
+  const key = (a: Row) => `a${a.account_id}_${a.currency}`
+  open(
+    <FormDialog title={`填 ${m.to} 的余额`} submitLabel="存"
+      initial={Object.fromEntries(rows.map((a) => [key(a), a.fill_row?.amount ?? '']))}
+      fields={rows.map((a) => ({
+        key: key(a), label: `${a.name}（${curName(a.currency)}${a.method === 'holdings' ? '现金' : ''}）`, type: 'money' as const,
+        hint: `按流水算 ${money(a.end, a.currency)}${a.filled_on ? `，${md(a.filled_on)} 填过` : ''}`,
+      }))}
+      extra={<div className="hint">填 {m.to} 那天晚上的数：App 交易明细里每笔后面的余额，或者月结单上的。空着的不填，按流水算</div>}
+      onSubmit={async (d) => {
+        for (const a of rows) {
+          const v = d[key(a)]
+          if (v === null || (a.fill_row && Number(a.fill_row.amount) === Number(v))) continue
+          await save('balances', a.fill_row, { account_id: a.account_id, currency: a.currency, on_date: m.to, amount: v })
+        }
+      }}
+      onDone={reload} onClose={() => open(null)} />,
+  )
+}
+
+const RECENT_INCOME = 12
+
+// 记的收入：外面进来的流水，最近的在上面
+function Income({ s, open, reload }: { s: PageProps['s']; open: PageProps['open']; reload: () => Promise<void> }) {
+  const [all, setAll] = useState(false)
+  const rows: Row[] = s.moves.filter((m: Row) => m.kind === 'deposit')
+  const names = Object.fromEntries(s.accounts.map((a: Row) => [a.id, a.name]))
+  return (
+    <div className="card">
+      <h2>收入<span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记一笔收入</button></span></h2>
+      {rows.length === 0 ? (
+        <div className="muted">工资、奖金这些到手的钱，到一次记一次税后的数，每月多少不一样没关系；每月对账按记的算收入</div>
+      ) : (
+        <>
+          <div className="scroll">
+            <table>
+              <thead><tr><th>到账日期</th><th>名目</th><th>进哪个账户</th><th className="num">到手</th><th>备注</th><th /></tr></thead>
+              <tbody>
+                {(all ? rows : rows.slice(0, RECENT_INCOME)).map((m) => (
+                  <tr key={m.id}>
+                    <td>{m.on_date}</td>
+                    <td>{m.income_name ?? <span className="muted">其他存入</span>}</td>
+                    <td>{names[m.to_account] ?? '—'}</td>
+                    <td className="num">{money(Number(m.to_amount), m.to_currency)}</td>
+                    <td className="muted">{m.note}</td>
+                    <td className="num"><button className="btn small" onClick={() => incomeDialog(open, reload, s, m)}>改</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {rows.length > RECENT_INCOME && (
+            <button className="btn link" onClick={() => setAll(!all)}>{all ? '只看最近的' : `看全部 ${rows.length} 笔`}</button>
+          )}
+        </>
+      )}
+      <div className="hint">只记税后到手的；「流水」里记一笔从外面进来的也算在这里</div>
+    </div>
+  )
+}

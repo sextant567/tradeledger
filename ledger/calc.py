@@ -1,7 +1,8 @@
 """纯计算：不读库、不联网。输入是从库里读出来的行（dict，金额是字符串），输出是页面要的数。
 
 对应方案：还款计划和提前还款（第 6 节）、流水的分类和在途、费用、点差（第 7 节）、外币平均成本（第 8 节）、
-账户的投入和收益（第 5 节）、汇总、提醒和走势（第 10 节）、境外收益按年汇总（第 11 节）。
+账户的投入和收益（第 5 节）、汇总、提醒和走势（第 10 节）。
+汇总和折算用的本位币能切换（人民币、美元、港币，第 9 节），名字里的 _base 都是折成本位币的数。
 """
 
 from __future__ import annotations
@@ -19,11 +20,16 @@ CENT = Decimal("0.01")
 ZERO = Decimal(0)
 ONE = Decimal(1)
 
-REGION_NAMES = {"cn": "内地", "hk": "香港", "us": "美国", "other": "其他"}
-FOREIGN_REGIONS = {"hk", "us", "other"}
+REGION_NAMES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡", "other": "其他"}
+# 页面上的字写币种的中文名，不写 USD 这种缩写（和 frontend/src/fmt.ts 的 curName 一样）
+CURRENCY_NAMES = {"CNY": "人民币", "USD": "美元", "HKD": "港币", "EUR": "欧元", "GBP": "英镑", "JPY": "日元",
+                  "SGD": "新加坡元", "AUD": "澳元", "CAD": "加元", "MOP": "澳门元"}
+# 币种的先后：人民币、美元、港币，别的按字母（和 fmt.ts 的 byCurrency 一样）
+CURRENCY_RANK = {"CNY": 0, "USD": 1, "HKD": 2}
+BASES = ("CNY", "USD", "HKD")
+RATES_FROM = date(2025, 1, 1)  # 汇率至少从这天起取、存（10-24 定的）
 STALE_BALANCE_DAYS = 40
 TRANSIT_ALERT_BUSINESS_DAYS = 5
-BACKUP_ALERT_DAYS = 30
 
 
 # ---------- 基础 ----------
@@ -100,49 +106,59 @@ class Market:
         for series in (*self._rates.values(), *self._prices.values()):
             series.sort(key=lambda t: t[0])
 
-    def rate_info(self, currency: str, d: date, before_only: bool = False) -> dict | None:
-        """那天的汇率；那天没有用之前最近的一个，再没有用之后最近的（before_only 时不往后找）。"""
+    def rate_info(self, currency: str, d: date) -> dict | None:
+        """那天的汇率；那天没有用之前最近的一个，再没有用之后最近的。"""
         if currency == "CNY":
             return {"rate": ONE, "date": d, "source": "fixed"}
-        hit = _nearest(self._rates.get(currency, []), d, before_only)
+        hit = _nearest(self._rates.get(currency, []), d)
         return {"rate": hit[1], "date": hit[0], "source": hit[2]} if hit else None
 
     def rate(self, currency: str, d: date) -> Decimal | None:
         info = self.rate_info(currency, d)
         return info["rate"] if info else None
 
+    def rate_in(self, currency: str, base: str, d: date) -> Decimal | None:
+        """1 单位合多少本位币。库里存的都是对人民币的，别的本位币用两种对人民币的相除
+        （1 港币合多少美元 = HKDCNY ÷ USDCNY），不用另外取。"""
+        if currency == base:
+            return ONE
+        a, b = self.rate(currency, d), self.rate(base, d)
+        return a / b if a is not None and b is not None else None
+
     def price_info(self, symbol: str, d: date) -> dict | None:
-        hit = _nearest(self._prices.get(symbol, []), d, before_only=False)
+        hit = _nearest(self._prices.get(symbol, []), d)
         return {"close": hit[1], "date": hit[0], "currency": hit[2]} if hit else None
 
     def history(self, currency: str) -> list[dict]:
         return [{"date": d, "cny": v, "source": s} for d, v, s in self._rates.get(currency, [])]
 
 
-def _nearest(series: list[tuple], d: date, before_only: bool):
+def _nearest(series: list[tuple], d: date):
     if not series:
         return None
     i = bisect.bisect_right([t[0] for t in series], d)
-    if i > 0:
-        return series[i - 1]
-    return None if before_only else series[0]
+    return series[i - 1] if i > 0 else series[0]
 
 
 class Converter:
-    """折人民币；缺汇率的币种记下来，页面上写出来。"""
+    """折成本位币；缺汇率的币种记下来，页面上写出来。"""
 
-    def __init__(self, market: Market):
+    def __init__(self, market: Market, base: str = "CNY"):
         self.market = market
+        self.base = base
         self.missing: set[str] = set()
+
+    def rate(self, currency: str, d: date) -> Decimal | None:
+        r = self.market.rate_in(currency, self.base, d)
+        if r is None:
+            self.missing.update(c for c in (currency, self.base) if self.market.rate(c, d) is None)
+        return r
 
     def __call__(self, amount: Decimal | None, currency: str, d: date) -> Decimal:
         if amount is None:
             return ZERO
-        r = self.market.rate(currency, d)
-        if r is None:
-            self.missing.add(currency)
-            return ZERO
-        return amount * r
+        r = self.rate(currency, d)
+        return amount * r if r is not None else ZERO
 
 
 # ---------- 贷款（第 6 节） ----------
@@ -396,54 +412,51 @@ def arrival_day(m: dict, kind: str) -> date | None:
 
 
 def move_costs(m: dict, kind: str, conv: Converter) -> dict:
-    """另外付的费用、中途扣掉的、点差，都折人民币，再算占汇出金额的百分之几。"""
+    """另外付的费用、中途扣掉的、点差，都折本位币，再算占汇出金额（sent_base）的百分之几。"""
     d = day(m["on_date"])
     fc, tc = m["from_currency"], m["to_currency"]
     fa_amt, ta_amt = D(m["from_amount"]), D(m["to_amount"])
     fees = parse_fees(m)
-    fees_cny = sum((conv(f["amount"], f["currency"], d) for f in fees), ZERO)
-    deducted = deducted_cny = spread_cny = ZERO
+    fees_base = sum((conv(f["amount"], f["currency"], d) for f in fees), ZERO)
+    deducted = deducted_base = spread_base = ZERO
     deal_rate = mid_rate = None
     if kind == "opening":
-        return {"fees": fees, "fees_cny": ZERO, "deducted": ZERO, "deducted_cny": ZERO, "spread_cny": ZERO,
-                "deal_rate": fa_amt / ta_amt if ta_amt else None, "mid_rate": None, "total_cny": ZERO,
-                "base_cny": ZERO, "pct": None}
+        return {"fees": fees, "fees_base": ZERO, "deducted": ZERO, "deducted_base": ZERO, "spread_base": ZERO,
+                "deal_rate": fa_amt / ta_amt if ta_amt else None, "mid_rate": None, "total_base": ZERO,
+                "sent_base": ZERO, "pct": None}
     if fc == tc:
         if m.get("from_account") is not None and m.get("to_account") is not None:
             deducted = fa_amt - ta_amt
-            deducted_cny = conv(deducted, fc, d)
+            deducted_base = conv(deducted, fc, d)
     else:
         deal_rate = fa_amt / ta_amt if ta_amt else None
-        rf, rt = conv.market.rate(fc, d), conv.market.rate(tc, d)
+        rf, rt = conv.rate(fc, d), conv.rate(tc, d)
         if rf is not None and rt is not None:
             mid_rate = rt / rf
-            spread_cny = fa_amt * rf - ta_amt * rt
-        else:
-            conv.missing.update(c for c, r in ((fc, rf), (tc, rt)) if r is None)
-    base = conv(fa_amt, fc, d)
-    total = fees_cny + deducted_cny + spread_cny
-    return {"fees": fees, "fees_cny": fees_cny, "deducted": deducted, "deducted_cny": deducted_cny,
-            "spread_cny": spread_cny, "deal_rate": deal_rate, "mid_rate": mid_rate, "total_cny": total,
-            "base_cny": base, "pct": (total / base * 100) if base else None}
+            spread_base = fa_amt * rf - ta_amt * rt
+    sent = conv(fa_amt, fc, d)
+    total = fees_base + deducted_base + spread_base
+    return {"fees": fees, "fees_base": fees_base, "deducted": deducted, "deducted_base": deducted_base,
+            "spread_base": spread_base, "deal_rate": deal_rate, "mid_rate": mid_rate, "total_base": total,
+            "sent_base": sent, "pct": (total / sent * 100) if sent else None}
 
 
 # ---------- 外币成本和汇兑盈亏（第 8 节） ----------
 
 def fx_pools(moves: list[dict], conv: Converter) -> dict:
-    """每种外币：换进来、还没换走的数量和它们的人民币成本，按日期顺序走一遍全部流水。
+    """本位币以外的每种货币：换进来、还没换走的数量和它们的本位币成本，按日期顺序走一遍全部流水。
 
+    本位币是人民币时就是第 8 节说的外币成本；切成美元时，人民币、港币是「外币」，成本按美元算。
     返回 pools（币种 -> qty、cost）、realized（实现的汇兑盈亏，一次一条）、after（每条流水之后到账币种的平均成本）。
     """
+    home = conv.base
     pools: dict[str, dict] = defaultdict(lambda: {"qty": ZERO, "cost": ZERO})
     realized: list[dict] = []
     after: dict[int, Decimal] = {}
 
     def rate(c, d):
-        r = conv.market.rate(c, d)
-        if r is None:
-            conv.missing.add(c)
-            return ZERO
-        return r
+        r = conv.rate(c, d)
+        return ZERO if r is None else r
 
     def take(c: str, amount: Decimal, d: date) -> Decimal:
         """按比例转出成本；比池子里多出来的那部分成本按当天估值汇率。"""
@@ -466,12 +479,14 @@ def fx_pools(moves: list[dict], conv: Converter) -> dict:
         f_amt, t_amt = D(m["from_amount"]), D(m["to_amount"])
         fees = sum((conv(f["amount"], f["currency"], d) for f in parse_fees(m)), ZERO)
         outside_in = fa is None and not m.get("is_opening")
-        if fc == "CNY":
-            if tc != "CNY":  # 人民币换外币：数量加到账金额，成本加付出的人民币和费用（期初也走这里）
+        if m.get("is_opening") and tc == home:
+            continue  # 本位币的期初没有成本可记（比如按美元看时，嘉信美元的期初）
+        if fc == home:
+            if tc != home:  # 本位币换外币：数量加到账金额，成本加付出的本位币和费用（期初也走这里）
                 pools[tc]["qty"] += t_amt
                 pools[tc]["cost"] += f_amt + fees
         elif outside_in or (m.get("is_opening") and fc == tc):
-            if tc != "CNY":  # 外面进来的外币，成本按当天估值汇率
+            if tc != home:  # 外面进来的外币，成本按当天估值汇率
                 pools[tc]["qty"] += t_amt
                 pools[tc]["cost"] += t_amt * rate(tc, d) + fees
         elif fc == tc and ta is not None:  # 同币种转账：中途扣掉的减数量、成本不变，另外付的费用加进成本
@@ -479,13 +494,13 @@ def fx_pools(moves: list[dict], conv: Converter) -> dict:
             pools[fc]["cost"] += fees
         else:
             out = take(fc, f_amt, d)
-            if ta is None or tc == "CNY":  # 换回人民币、花到外面：实现汇兑盈亏
+            if ta is None or tc == home:  # 换回本位币、花到外面：实现汇兑盈亏
                 realized.append({"date": d, "currency": fc, "move_id": m.get("id"),
                                  "amount": t_amt * rate(tc, d) - out - fees})
             else:  # 外币换外币：成本跟着转过去
                 pools[tc]["qty"] += t_amt
                 pools[tc]["cost"] += out + fees
-        if tc != "CNY" and pools[tc]["qty"] > 0:
+        if tc != home and pools[tc]["qty"] > 0:
             after[m.get("id")] = pools[tc]["cost"] / pools[tc]["qty"]
     return {"pools": dict(pools), "realized": realized, "after": after}
 
@@ -512,35 +527,99 @@ def polaris_as_of(reads: list[dict], as_of: date) -> dict | None:
     return best
 
 
-def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> dict[str, dict]:
-    """按余额记的余额、按持仓记的现金：最近一次填的数之后的流水，按币种加减，不然换汇、汇款的钱会算两遍。
+def account_flow_events(aid: int, ix: dict) -> list[dict]:
+    """这个账户的每一笔进出（期初的流水不算）：转出去的和从这个账户另外付的费用记在流水那天，
+    转进来的记在到账那天，跨境汇款还在路上的没有日期。on_date 是流水（或还款）那天，排先后用。
 
-    填余额那天的流水当作已经在填的数里；一种货币没填过的，从这个账户第一次记余额或持仓那天之后算起。
-    转出去的和从这个账户另外付的费用记在流水那天，转进来的记在到账那天（在途的另算）；期初的流水不算。
+    确认过的还款（按期的、提前还的）从贷款的扣款账户出去，记在还款那天（role 是 loan，第 6 节）。
     """
-    first = [day(b["on_date"]) for b in ix["balances_by_account"].get(aid, [])]
-    first += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
-    floor = min(first) if first else None
-    out: dict[str, dict] = {}
-
-    def add(cur: str, amount: Decimal, d: date) -> None:
-        since = day(bal[cur]["on_date"]) if cur in bal else floor
-        if d > as_of or (since is not None and d <= since):
-            return
-        out.setdefault(cur, {"amount": ZERO, "since": since})["amount"] += amount
-
+    out = []
     for m in ix["moves_by_account"].get(aid, []):
         if m.get("is_opening"):
             continue
+        on = day(m["on_date"])
         if m.get("from_account") == aid:
-            add(m["from_currency"], -D(m["from_amount"]), day(m["on_date"]))
+            out.append({"move_id": m["id"], "role": "out", "currency": m["from_currency"],
+                        "amount": -D(m["from_amount"]), "date": on, "on_date": on})
             for f in parse_fees(m):
-                add(f["currency"], -f["amount"], day(m["on_date"]))
+                out.append({"move_id": m["id"], "role": "fee", "fee_kind": f["kind"], "currency": f["currency"],
+                            "amount": -f["amount"], "date": on, "on_date": on})
         if m.get("to_account") == aid:
-            arrived = arrival_day(m, move_kind(m, ix["accounts"]))
-            if arrived is not None:
-                add(m["to_currency"], D(m["to_amount"]), arrived)
+            out.append({"move_id": m["id"], "role": "in", "currency": m["to_currency"], "amount": D(m["to_amount"]),
+                        "date": arrival_day(m, move_kind(m, ix["accounts"])), "on_date": on})
+    for loan in ix["loans"]:
+        if loan.get("account_id") != aid:
+            continue
+        for p in ix["payments_by_loan"].get(loan["id"], []):
+            paid = day(p["paid_on"])
+            out.append({"move_id": None, "role": "loan", "loan_id": loan["id"], "payment_id": p["id"],
+                        "loan_kind": p["kind"], "period": p.get("period"), "currency": loan["currency"],
+                        "amount": -D(p["amount"]), "date": paid, "on_date": paid})
     return out
+
+
+def first_record_day(aid: int, ix: dict) -> date | None:
+    first = [day(b["on_date"]) for b in ix["balances_by_account"].get(aid, [])]
+    first += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
+    return min(first) if first else None
+
+
+def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> tuple[dict[str, dict], list[dict]]:
+    """按余额记的余额、按持仓记的现金：最近一次填的数之后的流水，按币种加减，不然换汇、汇款的钱会算两遍。
+
+    填余额那天的流水当作已经在填的数里；一种货币没填过的，从这个账户第一次记余额或持仓那天之后算起。
+    返回按币种加起来的数，和每一笔算没算进去（status：counted 算进了、in_fill 在填的数里、
+    transit 还在路上、later 在那天以后）。
+    """
+    floor = first_record_day(aid, ix)
+    out: dict[str, dict] = {}
+    events = []
+    for e in account_flow_events(aid, ix):
+        since = day(bal[e["currency"]]["on_date"]) if e["currency"] in bal else floor
+        d = e["date"]
+        if d is None:
+            status = "transit"
+        elif d > as_of:
+            status = "later"
+        elif since is not None and d <= since:
+            status = "in_fill"
+        else:
+            status = "counted"
+            out.setdefault(e["currency"], {"amount": ZERO, "since": since})["amount"] += e["amount"]
+        events.append({**e, "status": status, "since": since})
+    return out, events
+
+
+def fill_checks(aid: int, ix: dict) -> dict[int, dict]:
+    """每次填余额（期初的除外）和「上次填的 + 之间的流水」比：差的是利息、收益、工资、花销这些没记流水的。
+
+    一种货币第一次填的，和这个账户第一次记余额或持仓那天以后的流水比。
+    """
+    bals = sorted(ix["balances_by_account"].get(aid, []), key=lambda b: (b["on_date"], b["id"]))
+    floor = first_record_day(aid, ix)
+    events = account_flow_events(aid, ix)
+    out = {}
+    for i, b in enumerate(bals):
+        d = day(b["on_date"])
+        prev = next((p for p in reversed(bals[:i]) if p["currency"] == b["currency"]), None)
+        if b["is_opening"] or (prev is None and (floor is None or floor >= d)):
+            continue
+        since = day(prev["on_date"]) if prev else floor
+        expected = (D(prev["amount"]) if prev else ZERO) + sum(
+            (e["amount"] for e in events if e["currency"] == b["currency"] and e["date"] is not None and since < e["date"] <= d),
+            ZERO)
+        out[b["id"]] = {"expected": expected, "diff": D(b["amount"]) - expected, "since": since}
+    return out
+
+
+def holdings_value(aid: int, ix: dict, market: Market, d: date) -> dict[str, Decimal]:
+    """按持仓记的账户某天持仓的市值，按币种；取不到价格的不算。"""
+    out: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    for sym, p in latest_by(ix["positions_by_account"].get(aid, []), "symbol", d).items():
+        price = market.price_info(sym, d)
+        if price:
+            out[price["currency"]] += D(p["quantity"]) * price["close"]
+    return dict(out)
 
 
 def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
@@ -552,13 +631,14 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     invested: dict[str, Decimal] = defaultdict(lambda: ZERO)
     cash: dict[str, Decimal] = defaultdict(lambda: ZERO)
     flows: dict[str, dict] = {}
+    events: list[dict] = []
     updated = None
     missing_prices: list[str] = []
     positions_out: list[dict] = []
     aid = acct["id"]
     if acct.get("closed_on") and day(acct["closed_on"]) <= as_of:
-        return {"values": {}, "invested": {}, "cash": {}, "flows": {}, "updated_on": None, "missing_prices": [],
-                "positions": [], "closed": True}
+        return {"values": {}, "invested": {}, "cash": {}, "flows": {}, "events": [], "updated_on": None,
+                "missing_prices": [], "positions": [], "closed": True}
     if acct["method"] == "polaris":
         r = polaris_as_of(ix["polaris_reads"], as_of)
         if r:
@@ -570,7 +650,7 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
         for cur, b in bal.items():
             cash[cur] += D(b["amount"])
             updated = max(updated, day(b["on_date"])) if updated else day(b["on_date"])
-        flows = flows_since_fill(aid, ix, as_of, bal)
+        flows, events = flows_since_fill(aid, ix, as_of, bal)
         for cur, f in flows.items():
             cash[cur] += f["amount"]
         for cur, v in cash.items():
@@ -592,11 +672,19 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 else:
                     missing_prices.append(sym)
                 positions_out.append(row)
-        for b in ix["balances_by_account"].get(aid, []):
-            if b["is_opening"] and day(b["on_date"]) <= as_of:
-                invested[b["currency"]] += Dn(b["opening_invested"]) if b["opening_invested"] not in (None, "") else D(b["amount"])
+        # 期初投入不填就当等于那天的现值（以前赚的不算）：按持仓记的是现金加上那天持仓的市值
+        openings = [b for b in ix["balances_by_account"].get(aid, []) if b["is_opening"] and day(b["on_date"]) <= as_of]
+        for b in openings:
+            if b["opening_invested"] not in (None, ""):
+                invested[b["currency"]] += D(b["opening_invested"])
+            else:
+                invested[b["currency"]] += D(b["amount"])
+                if acct["method"] == "holdings":
+                    invested[b["currency"]] += holdings_value(aid, ix, market, day(b["on_date"])).get(b["currency"], ZERO)
+        # 期初那天和以前的流水已经在期初投入里，不再加
+        opened = max((day(b["on_date"]) for b in openings), default=None)
         for m in ix["moves_by_account"].get(aid, []):
-            if m.get("is_opening") or day(m["on_date"]) > as_of:
+            if m.get("is_opening") or day(m["on_date"]) > as_of or (opened and day(m["on_date"]) <= opened):
                 continue
             if m.get("from_account") == aid:
                 invested[m["from_currency"]] -= D(m["from_amount"])
@@ -604,13 +692,21 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 kind = move_kind(m, ix["accounts"])
                 if not in_transit(m, kind, as_of):
                     invested[m["to_currency"]] += D(m["to_amount"])
-    return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "flows": flows, "updated_on": updated,
-            "missing_prices": missing_prices, "positions": positions_out, "closed": False}
+        # 从这个账户扣的还款和转出去的一样，投入跟着少
+        for loan in ix["loans"]:
+            if loan.get("account_id") != aid:
+                continue
+            for p in ix["payments_by_loan"].get(loan["id"], []):
+                paid = day(p["paid_on"])
+                if paid <= as_of and not (opened and paid <= opened):
+                    invested[loan["currency"]] -= D(p["amount"])
+    return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "flows": flows, "events": events,
+            "updated_on": updated, "missing_prices": missing_prices, "positions": positions_out, "closed": False}
 
 
-def assets_as_of(ix: dict, market: Market, as_of: date, rate_day: date | None = None) -> dict:
-    """某天的全部资产：每个账户各币种的现值，加上在途的（按汇出的金额）。"""
-    conv = Converter(market)
+def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None) -> dict:
+    """某天的全部资产：每个账户各币种的现值，加上在途的（按汇出的金额）；total 和 by_region 折本位币。"""
+    conv = Converter(market, base)
     rd = rate_day or as_of
     by_currency: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -628,7 +724,7 @@ def assets_as_of(ix: dict, market: Market, as_of: date, rate_day: date | None = 
             by_currency[m["from_currency"]] += D(m["from_amount"])
             by_region["transit"] += conv(D(m["from_amount"]), m["from_currency"], rd)
     total = sum((conv(v, c, rd) for c, v in by_currency.items()), ZERO)
-    return {"by_currency": dict(by_currency), "by_region": dict(by_region), "total_cny": total,
+    return {"by_currency": dict(by_currency), "by_region": dict(by_region), "total": total,
             "states": states, "transit": transit, "missing": conv.missing}
 
 
@@ -636,7 +732,9 @@ def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -
     """汇到嘉信的流水和 Polaris 的累计入金对一下：日期差 3 天以内、差 1 美元以内算对上。
 
     以第一次读到的累计入金为底，之后每次读到的数应该等于底 + 期间流水进嘉信的 − 从嘉信出去的。
+    从 Polaris 补过来的以前每天的数（history）不算：那时候券商之间来回转的钱没记成流水，对不上是正常的。
     """
+    reads = [r for r in reads if r.get("source") != "history"]
     if not polaris_ids or not reads:
         return None
     by_day: dict[str, dict] = {}
@@ -672,50 +770,6 @@ def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -
             "diff": actual - nearest}
 
 
-# ---------- 境外收益按年汇总（第 11 节） ----------
-
-def foreign_income_year(year: int, ix: dict, market: Market) -> dict:
-    """按那年 12-31 的汇率折人民币；那天没有用之前最近的一个，不往后找；只算境外账户。"""
-    ye = date(year, 12, 31)
-    rows, skipped, rate_used = [], [], {}
-    totals = {"realized_cny": ZERO, "dividends_cny": ZERO, "tax_withheld_cny": ZERO}
-    seen = set()
-    for r in ix["foreign_income"]:
-        if int(r["year"]) != year:
-            continue
-        acct = ix["accounts"][r["account_id"]]
-        if acct["region"] not in FOREIGN_REGIONS:
-            skipped.append(r)
-            continue
-        seen.add(acct["id"])
-        info = market.rate_info(r["currency"], ye, before_only=True)
-        if info:
-            rate_used[r["currency"]] = info
-        rate = info["rate"] if info else None
-        row = {"id": r["id"], "version": r["version"], "year": year, "account_id": acct["id"], "account": acct["name"],
-               "currency": r["currency"], "source": r.get("source"), "note": r.get("note"),
-               "rate": rate, "rate_date": info["date"] if info else None, "rate_source": info["source"] if info else None}
-        for f in ("realized", "dividends", "tax_withheld"):
-            v = Dn(r.get(f))
-            row[f] = v
-            row[f + "_cny"] = v * rate if (v is not None and rate is not None) else None
-            if row[f + "_cny"] is not None:
-                totals[f + "_cny"] += row[f + "_cny"]
-        rows.append(row)
-    missing = []
-    for a in ix["accounts"].values():
-        if a["region"] not in FOREIGN_REGIONS or a["id"] in seen:
-            continue
-        if a.get("closed_on") and day(a["closed_on"]) < date(year, 1, 1):
-            continue
-        first = account_first_date(a["id"], ix)
-        if first is not None and first <= ye:
-            missing.append({"account_id": a["id"], "account": a["name"]})
-    return {"year": year, "rows": rows, "totals": totals, "missing": missing, "skipped": skipped,
-            "rate_used": rate_used, "rate_day": ye,
-            "rate_missing": sorted({r["currency"] for r in rows if r["rate"] is None})}
-
-
 def account_first_date(aid: int, ix: dict) -> date | None:
     ds = [day(b["on_date"]) for b in ix["balances_by_account"].get(aid, [])]
     ds += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
@@ -728,13 +782,16 @@ def account_first_date(aid: int, ix: dict) -> date | None:
 # ---------- 用到哪些币种、代码（取 Yahoo 用） ----------
 
 def currencies_in_use(data: dict) -> dict[str, date]:
-    """每种外币最早的一条记录是哪天，从那天补起。"""
+    """每种外币从哪天补起：RATES_FROM，比它早的记录从最早那条起。美元、港币能当本位币，没记录也取，库里最早的记录比 RATES_FROM 早就从那天起。"""
     first: dict[str, date] = {}
+    earliest: list[date] = []
 
     def see(c, d):
-        if c and c != "CNY" and d:
+        if c and d:
             d = day(d)
-            first[c] = min(first.get(c, d), d)
+            earliest[:] = [min(earliest[0], d)] if earliest else [d]
+            if c != "CNY":
+                first[c] = min(first.get(c, d), d)
 
     for b in data["balances"]:
         see(b["currency"], b["on_date"])
@@ -747,14 +804,17 @@ def currencies_in_use(data: dict) -> dict[str, date]:
             see(f["currency"], m["on_date"])
     for p in data["dca_plans"]:
         see(p["currency"], p["start_on"])
-    for f in data["foreign_income"]:
-        see(f["currency"], f"{f['year']}-01-01")
     if any(a["method"] == "polaris" for a in data["accounts"]):
         ds = [r["day"] for r in data["polaris_reads"]]
         see("USD", min(ds) if ds else today_bj())
     for p in data["prices"]:
         see(p["currency"], p["on_date"])
-    return first
+    for p in data["positions"]:
+        see("CNY", p["on_date"])
+    for c in BASES[1:]:
+        first[c] = min([first.get(c, RATES_FROM), *earliest])
+    return {c: min(d, RATES_FROM) for c, d in first.items()}
+
 
 
 def symbols_in_use(data: dict) -> dict[str, date]:
@@ -786,11 +846,14 @@ def index(data: dict) -> dict:
     return ix
 
 
-def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
+def build_summary(data: dict, today: date, now: datetime | None = None, base: str = "CNY") -> dict:
+    """base 是本位币：汇总、折算、外币成本都按它算。"""
+    if base not in BASES:
+        raise ValueError(f"本位币只能是 {'、'.join(BASES)}")
     now = now or datetime.now(BJ)
     ix = index(data)
     market = Market(data["rates"], data["prices"])
-    conv = Converter(market)
+    conv = Converter(market, base)
     accounts = ix["accounts"]
     polaris_ids = {a["id"] for a in data["accounts"] if a["method"] == "polaris"}
 
@@ -801,22 +864,22 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
         loans.append({"loan": loan, "s": s})
 
     # 资产（现在）
-    now_assets = assets_as_of(ix, market, today)
+    now_assets = assets_as_of(ix, market, today, base)
     conv.missing |= now_assets["missing"]
     debt_by_currency: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for x in loans:
         if x["s"]["remaining"] > 0:
             debt_by_currency[x["loan"]["currency"]] += x["s"]["remaining"]
-    assets_cny = now_assets["total_cny"]
-    debt_cny = sum((conv(v, c, today) for c, v in debt_by_currency.items()), ZERO)
-    transit_cny = now_assets["by_region"].get("transit", ZERO)
+    assets_base = now_assets["total"]
+    debt_base = sum((conv(v, c, today) for c, v in debt_by_currency.items()), ZERO)
+    transit_base = now_assets["by_region"].get("transit", ZERO)
 
     # 流水、外币成本
     fx = fx_pools(data["moves"], conv)
     moves_out = []
     year = today.year
-    fees_year = {"by_kind": defaultdict(lambda: ZERO), "fees_cny": ZERO, "deducted_cny": ZERO, "spread_cny": ZERO,
-                 "total_cny": ZERO, "base_cny": ZERO}
+    fees_year = {"by_kind": defaultdict(lambda: ZERO), "fees_base": ZERO, "deducted_base": ZERO, "spread_base": ZERO,
+                 "total_base": ZERO, "sent_base": ZERO}
     for m in sorted(data["moves"], key=lambda m: (m["on_date"], m["id"]), reverse=True):
         kind = move_kind(m, accounts)
         costs = move_costs(m, kind, conv)
@@ -829,19 +892,17 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
         if day(m["on_date"]).year == year and kind not in ("opening", "invalid"):
             for f in costs["fees"]:
                 fees_year["by_kind"][f["kind"]] += conv(f["amount"], f["currency"], day(m["on_date"]))
-            fees_year["fees_cny"] += costs["fees_cny"]
-            fees_year["deducted_cny"] += costs["deducted_cny"]
-            fees_year["spread_cny"] += costs["spread_cny"]
-            fees_year["total_cny"] += costs["total_cny"]
-            if costs["total_cny"] or kind in ("exchange", "transfer", "remit"):
-                fees_year["base_cny"] += costs["base_cny"]
-    fees_year["pct"] = fees_year["total_cny"] / fees_year["base_cny"] * 100 if fees_year["base_cny"] else None
+            for k in ("fees_base", "deducted_base", "spread_base", "total_base"):
+                fees_year[k] += costs[k]
+            if costs["total_base"] or kind in ("exchange", "transfer", "remit"):
+                fees_year["sent_base"] += costs["sent_base"]
+    fees_year["pct"] = fees_year["total_base"] / fees_year["sent_base"] * 100 if fees_year["sent_base"] else None
     fees_year["by_kind"] = dict(fees_year["by_kind"])
 
     pools_out = []
     unrealized = ZERO
     for cur, p in sorted(fx["pools"].items()):
-        r = market.rate(cur, today)
+        r = conv.rate(cur, today)
         avg = p["cost"] / p["qty"] if p["qty"] > 0 else None
         u = p["qty"] * (r - avg) if (r is not None and avg is not None) else ZERO
         unrealized += u
@@ -851,28 +912,30 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
                                                 if x["currency"] == cur and x["date"].year == year), ZERO)})
     realized_year = sum((x["amount"] for x in fx["realized"] if x["date"].year == year), ZERO)
 
-    # 按币种
+    # 按币种：本位币排第一，别的按人民币、美元、港币、再按字母；汇率变 1% 只对本位币以外的算
     by_currency = []
-    all_cur = sorted(set(now_assets["by_currency"]) | set(debt_by_currency), key=lambda c: (c != "CNY", c))
+    all_cur = sorted(set(now_assets["by_currency"]) | set(debt_by_currency),
+                     key=lambda c: (c != base, CURRENCY_RANK.get(c, 9), c))
     for c in all_cur:
         a, l = now_assets["by_currency"].get(c, ZERO), debt_by_currency.get(c, ZERO)
-        a_cny, l_cny = conv(a, c, today), conv(l, c, today)
-        by_currency.append({"currency": c, "assets": a, "liabilities": l, "net": a - l, "assets_cny": a_cny,
-                            "liabilities_cny": l_cny, "net_cny": a_cny - l_cny,
-                            "pct_of_assets": a_cny / assets_cny * 100 if assets_cny else None,
-                            "per_1pct": (a_cny - l_cny) / 100 if c != "CNY" else None})
-    pegged = [x for x in by_currency if x["currency"] in ("USD", "HKD")]
+        a_b, l_b = conv(a, c, today), conv(l, c, today)
+        by_currency.append({"currency": c, "assets": a, "liabilities": l, "net": a - l, "assets_base": a_b,
+                            "liabilities_base": l_b, "net_base": a_b - l_b,
+                            "pct_of_assets": a_b / assets_base * 100 if assets_base else None,
+                            "per_1pct": (a_b - l_b) / 100 if c != base else None})
+    # 港币和美元挂钩：本位币是人民币时两者合成一行看汇率风险；本位币是美元或港币时，另一种几乎不动，不用合
+    pegged = [x for x in by_currency if x["currency"] in ("USD", "HKD")] if base not in ("USD", "HKD") else []
     usd_hkd = None
     if pegged:
-        net = sum((x["net_cny"] for x in pegged), ZERO)
-        usd_hkd = {"assets_cny": sum((x["assets_cny"] for x in pegged), ZERO),
-                   "liabilities_cny": sum((x["liabilities_cny"] for x in pegged), ZERO),
-                   "net_cny": net, "per_1pct": net / 100, "per_5pct": net / 20}
+        net = sum((x["net_base"] for x in pegged), ZERO)
+        usd_hkd = {"assets_base": sum((x["assets_base"] for x in pegged), ZERO),
+                   "liabilities_base": sum((x["liabilities_base"] for x in pegged), ZERO),
+                   "net_base": net, "per_1pct": net / 100, "per_5pct": net / 20}
 
-    by_region = [{"region": k, "name": REGION_NAMES.get(k, "在途"), "assets_cny": v,
-                  "pct": v / assets_cny * 100 if assets_cny else None}
-                 for k, v in sorted(now_assets["by_region"].items(), key=lambda kv: ["cn", "hk", "us", "other", "transit"].index(kv[0]))]
-    schwab_cny = sum((conv(v, c, today) for aid in polaris_ids for c, v in now_assets["states"][aid]["values"].items()), ZERO)
+    by_region = [{"region": k, "name": REGION_NAMES.get(k, "在途"), "assets_base": v,
+                  "pct": v / assets_base * 100 if assets_base else None}
+                 for k, v in sorted(now_assets["by_region"].items(), key=lambda kv: [*REGION_NAMES, "transit"].index(kv[0]))]
+    schwab_base = sum((conv(v, c, today) for aid in polaris_ids for c, v in now_assets["states"][aid]["values"].items()), ZERO)
 
     # 这个月、每月固定出去多少
     ms, me = today.replace(day=1), month_end(today)
@@ -914,13 +977,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
                           "next_due": next((d for d in dca_dues(plan, today, today + timedelta(days=400))), None)})
     monthly_out = regular + dca_regular
 
-    # 现金：按余额记、类型是银行的，加按持仓记的账户里的现金
+    # 现金：按余额记、类型是银行的，加按持仓记的账户里的现金（都是最近填的数加之后的流水）
     cash = ZERO
     for a in data["accounts"]:
         if (a["method"] == "balance" and a["kind"] == "bank") or a["method"] == "holdings":
-            for cur, b in latest_by(ix["balances_by_account"].get(a["id"], []), "currency", today).items():
-                if not (a.get("closed_on") and day(a["closed_on"]) <= today):
-                    cash += conv(D(b["amount"]), cur, today)
+            for cur, v in now_assets["states"][a["id"]]["cash"].items():
+                cash += conv(v, cur, today)
 
     # 账户
     fx_avg = {c: (p["cost"] / p["qty"] if p["qty"] > 0 else None) for c, p in fx["pools"].items()}
@@ -931,42 +993,41 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
         rows_ = []
         for c in curs:
             v, inv = st["values"].get(c, ZERO), st["invested"].get(c, ZERO)
+            f = st["flows"].get(c)
             rows_.append({"currency": c, "value": v, "invested": inv, "gain": v - inv,
-                          "gain_pct": (v - inv) / inv * 100 if inv else None, "value_cny": conv(v, c, today)})
+                          "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, today),
+                          "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, today),
+                          "cash": st["cash"].get(c),
+                          "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
+                          "cash_negative": st["cash"].get(c, ZERO) < 0})
         stale = (a["method"] == "balance" and not st.get("closed") and st["updated_on"] is not None
                  and (today - st["updated_on"]).days > STALE_BALANCE_DAYS)
-        item = {**a, "rows": rows_, "updated_on": st["updated_on"], "stale": stale, "closed": st.get("closed", False),
-                "positions": st["positions"], "missing_prices": st["missing_prices"],
-                "value_cny": sum((r["value_cny"] for r in rows_), ZERO),
-                "balances": sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)}
-        if a["method"] == "polaris" and st["values"]:
-            r_now = market.rate("USD", today)
-            dep, eq = st["invested"]["USD"], st["values"]["USD"]
-            avg = fx_avg.get("USD")
-            if r_now is not None:
-                item["cny_view"] = {
-                    "avg_cost": avg, "rate": r_now,
-                    "invested_cny": dep * avg if avg else None, "value_cny": eq * r_now,
-                    "gain_cny": eq * r_now - dep * avg if avg else None,
-                    "investment_gain": (eq - dep) * r_now,
-                    "fx_gain": dep * (r_now - avg) if avg else None,
-                }
-        accounts_out.append(item)
+        # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看 Polaris，不跟流水
+        if a["method"] == "polaris":
+            events = [{**e, "status": "transit" if e["date"] is None else "polaris", "since": None}
+                      for e in account_flow_events(a["id"], ix)]
+        else:
+            events = st["events"]
+        events = sorted(events, key=lambda e: (e["on_date"], e["move_id"] or 0, e.get("payment_id") or 0), reverse=True)
+        checks = fill_checks(a["id"], ix)
+        balances = [{**b, "check": checks.get(b["id"])}
+                    for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
+        accounts_out.append({**a, "rows": rows_, "updated_on": st["updated_on"], "stale": stale,
+                             "closed": st.get("closed", False), "positions": st["positions"],
+                             "missing_prices": st["missing_prices"],
+                             "value_base": sum((r["value_base"] for r in rows_), ZERO),
+                             "balances": balances, "flow_events": events})
 
     # 嘉信入金对账
     check = polaris_check(data["polaris_reads"], data["moves"], polaris_ids)
     polaris_latest = polaris_as_of(data["polaris_reads"], date.max) if data["polaris_reads"] else None
 
-    # 境外收益
-    years = sorted({int(r["year"]) for r in data["foreign_income"]} | {today.year - 1, today.year}, reverse=True)
-    foreign = [foreign_income_year(y, ix, market) for y in years]
-
     # 走势和以后每个月
-    trend, future = build_trend(ix, loans, market, today, now_assets, debt_cny)
+    trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base)
 
     # 提醒
-    alerts = build_alerts(today, loans, month_loans, data, plans_out, moves_out, check, accounts_out, ix,
-                          foreign, monthly_out, cash, conv)
+    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
+                          monthly_out, cash, conv)
 
     # 汇率
     used = set(currencies_in_use(data))
@@ -974,39 +1035,48 @@ def build_summary(data: dict, today: date, now: datetime | None = None) -> dict:
     for c in sorted(used):
         info = market.rate_info(c, today)
         rates_now[c] = info
-    backup_at = data["settings"].get("last_backup_at")
     return {
-        "today": today, "now": now,
+        "today": today, "now": now, "base": base,
         "rates_now": rates_now,
         "market_refreshed_at": data["settings"].get("market_refreshed_at"),
         "market_error": data["settings"].get("market_error"),
         "polaris": polaris_latest, "polaris_error": data["settings"].get("polaris_error"),
         "polaris_check": check,
-        "top": {"net_worth": assets_cny - debt_cny, "assets": assets_cny, "debt": debt_cny, "in_transit": transit_cny,
+        "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
         "alerts": alerts,
         "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]), "dca": sorted(month_dca, key=lambda r: r["due"])},
         "by_currency": by_currency, "usd_hkd": usd_hkd, "by_region": by_region,
-        "schwab_share": schwab_cny / assets_cny * 100 if assets_cny and polaris_ids else None,
+        "schwab_share": schwab_base / assets_base * 100 if assets_base and polaris_ids else None,
         "monthly_out": {"loans": regular, "dca": dca_regular, "total": monthly_out},
-        "cash": {"cny": cash, "months": cash / monthly_out if monthly_out else None},
+        "cash": {"amount": cash, "months": cash / monthly_out if monthly_out else None},
         "fees_year": fees_year,
         "trend": trend, "future": future,
         "loans": [loan_view(x["loan"], x["s"], conv, today) for x in loans],
         "accounts": accounts_out,
         "moves": moves_out, "fx_pools": pools_out,
         "dca_plans": plans_out,
-        "foreign_income": foreign,
         "rate_history": {c: market.history(c) for c in sorted(used)},
-        "backup": {"dir": data["settings"].get("backup_dir"), "last_at": backup_at},
         "missing_rates": sorted(conv.missing),
     }
 
 
+def gain_in_base(value: Decimal, invested: Decimal, c: str, fx_avg: dict, conv: Converter, today: date) -> dict | None:
+    """一个账户一种外币的投入和收益折本位币（第 5 节）：投入按这种货币的平均成本（第 8 节）折，
+    赚的拆成投资赚的 =（现值 − 投入）× 现在的汇率、汇率赚的 = 投入 ×（现在的汇率 − 平均成本）。
+    本位币本身、没换过（没有平均成本）的不拆。"""
+    avg, r = fx_avg.get(c), conv.rate(c, today)
+    if c == conv.base or avg is None or r is None or not invested:
+        return None
+    return {"avg_cost": avg, "rate": r, "invested": invested * avg, "value": value * r,
+            "gain": value * r - invested * avg, "investment_gain": (value - invested) * r,
+            "fx_gain": invested * (r - avg)}
+
+
 def loan_view(loan: dict, s: dict, conv: Converter, today: date) -> dict:
     cur = loan["currency"]
-    return {**loan, "remaining": s["remaining"], "remaining_cny": conv(s["remaining"], cur, today),
+    return {**loan, "remaining": s["remaining"], "remaining_base": conv(s["remaining"], cur, today),
             "confirmed_count": s["confirmed_count"], "total_periods": s["total_periods"],
             "payoff_due": s["payoff_due"], "payoff_period": s["payoff_period"],
             "planned_remaining": s["planned_remaining"],
@@ -1016,9 +1086,9 @@ def loan_view(loan: dict, s: dict, conv: Converter, today: date) -> dict:
             "next": s["next"], "settled": s["settled"]}
 
 
-def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_now_cny: Decimal):
-    """每月一个点：过去按月底（汇率、价格也按月底），这个月按今天，以后资产不动、负债按计划往下还。"""
-    conv = Converter(market)
+def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_now: Decimal, base: str = "CNY"):
+    """每月一个点，折本位币：过去按月底（汇率、价格也按月底），这个月按今天，以后资产不动、负债按计划往下还。"""
+    conv = Converter(market, base)
     # 从第一次记资产的那个月画起（从现在开始记，不补历史）；贷款早就借了也不往前画，不然那几个月资产是 0
     starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
     starts += [day(p["on_date"]) for p in ix["positions"]] + [day(r["day"]) for r in ix["polaris_reads"]]
@@ -1028,13 +1098,13 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
         cur_month = today.replace(day=1)
         while d < cur_month:
             me = month_end(d)
-            a = assets_as_of(ix, market, me)
+            a = assets_as_of(ix, market, me, base)
             debt = sum((conv(remaining_as_of(x["loan"], x["s"], me), x["loan"]["currency"], me) for x in loans), ZERO)
-            trend.append({"month": month_key(d), "assets": a["total_cny"], "debt": debt,
-                          "net": a["total_cny"] - debt, "kind": "past"})
+            trend.append({"month": month_key(d), "assets": a["total"], "debt": debt,
+                          "net": a["total"] - debt, "kind": "past"})
             d = add_months(d, 1)
-    trend.append({"month": month_key(today), "assets": now_assets["total_cny"], "debt": debt_now_cny,
-                  "net": now_assets["total_cny"] - debt_now_cny, "kind": "now"})
+    trend.append({"month": month_key(today), "assets": now_assets["total"], "debt": debt_now,
+                  "net": now_assets["total"] - debt_now, "kind": "now"})
 
     last_due = max((x["s"]["payoff_due"] or (x["s"]["periods"][-1]["due"] if x["s"]["periods"] else today)
                     for x in loans if not x["s"]["settled"]), default=today)
@@ -1057,80 +1127,70 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
                          else remaining_as_of(x["loan"], x["s"], me), x["loan"]["currency"], today) for x in loans), ZERO)
         future.append({"month": month_key(d), "loan_payments": pay, "dca": dca, "debt_end": debt})
         if d > today:
-            trend.append({"month": month_key(d), "assets": now_assets["total_cny"], "debt": debt,
-                          "net": now_assets["total_cny"] - debt, "kind": "future"})
+            trend.append({"month": month_key(d), "assets": now_assets["total"], "debt": debt,
+                          "net": now_assets["total"] - debt, "kind": "future"})
         d = add_months(d, 1)
     return trend, future
 
 
-def build_alerts(today, loans, month_loans, data, plans_out, moves_out, check, accounts_out, ix, foreign,
+def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
                  monthly_out, cash, conv) -> list[dict]:
+    """总览最上面的提醒。「这个月」那张表里已经有的（这个月要还、要扣的，以前过了日期没确认的）不再写一遍，
+    在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
+    缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
+    tab、account_id：页面上点了去哪个页签、打开哪个账户。"""
     out = []
     soon = today + timedelta(days=3)
     for x in loans:
         loan, s = x["loan"], x["s"]
+        listed = {r["period"] for r in month_loans if r["loan_id"] == loan["id"]}
         late = [p for p in s["periods"] if not p["confirmed"] and p["due"] < today]
         if len(late) > 2:  # 刚开始用时一次确认，不一期一行
-            out.append({"level": "red", "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期共 {len(late)} 期"
-                                                f"过了还款日还没确认，按计划还了的话点「到上个月都按计划还了」"})
-        else:
-            for p in late:
-                out.append({"level": "red", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
-                                                    f"{money(p['payment'], loan['currency'])}，还没确认"})
+            out.append({"level": "red", "tab": "loans",
+                        "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期共 {len(late)} 期"
+                                f"过了还款日还没确认，按计划还了的话在「贷款」里点「到上个月都按计划还了」"})
         for p in s["periods"]:
-            if not p["confirmed"] and today <= p["due"] <= soon:
+            if not p["confirmed"] and today <= p["due"] <= soon and p["period"] not in listed:
                 out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 要还 "
                                                      f"{money(p['payment'], loan['currency'])}"})
         for p in s["periods"]:
-            if p["confirmed"] and p["short"] > 0 and p["due"] <= today:
-                out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期少还 {money(p['short'], loan['currency'])}"})
+            if p["confirmed"] and p["short"] > 0 and p["due"] <= today and p["period"] not in listed:
+                out.append({"level": "warn", "tab": "loans",
+                            "text": f"{loan['name']} 第 {p['period']} 期少还 {money(p['short'], loan['currency'])}"})
         if loan["method"] == "interest_only" and not s["settled"] and s["periods"]:
             last = s["periods"][-1]
             if not last["confirmed"] and last["due"] <= add_months(today, 6):
                 out.append({"level": "warn", "text": f"{last['due']:%Y-%m} {loan['name']}到期，要一次还 "
                                                      f"{money(last['principal'], loan['currency'])}"})
-    by_plan: dict[str, list[dict]] = defaultdict(list)
+    dca_rows = {(r["plan_id"], r["due"]) for r in month_dca}
     for r in _dca_rows(data, today):
-        by_plan[r["name"]].append(r)
-    for name, rs in by_plan.items():
-        late = [r for r in rs if r["due"] < today]
-        if len(late) > 2:
-            out.append({"level": "red", "text": f"定投 {name} 从 {late[0]['due']:%Y-%m-%d} 起有 {len(late)} 期还没确认"})
-        else:
-            for r in late:
-                out.append({"level": "red", "text": f"定投 {name} {r['due']:%m-%d} 还没确认 {money(D(r['amount']), r['currency'])}"})
-        for r in rs:
-            if r["due"] >= today:
-                out.append({"level": "warn", "text": f"定投 {name} {r['due']:%m-%d} 要扣 {money(D(r['amount']), r['currency'])}"})
+        if r["due"] >= today and (r["plan_id"], r["due"]) not in dca_rows:
+            out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 要扣 {money(D(r['amount']), r['currency'])}"})
     for m in moves_out:
         if m["transit_overdue"]:
-            out.append({"level": "warn", "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
-                                                 f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
+            out.append({"level": "warn", "tab": "moves",
+                        "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
+                                f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
     if check and not check["ok"]:
         out.append({"level": "warn", "text": f"嘉信入金对不上：Polaris 截至 {check['day']:%m-%d} 累计入金 "
                                              f"{money(check['actual'], 'USD')}，按流水应该是 {money(check['expected'], 'USD')}"
                                              f"（差 {money(check['diff'], 'USD')}）"})
+    # 账户的提醒带上 account_id，页面上点了直接打开那个账户
     for a in accounts_out:
         if a["stale"]:
-            out.append({"level": "warn", "text": f"{a['name']} 的余额 {(today - a['updated_on']).days} 天没更新了"})
+            out.append({"level": "warn", "account_id": a["id"],
+                        "text": f"{a['name']}的余额 {(today - a['updated_on']).days} 天没更新了"})
+        for r in a["rows"]:
+            if r["cash_negative"]:
+                what = "现金" if a["method"] == "holdings" else "余额"
+                out.append({"level": "warn", "account_id": a["id"],
+                            "text": f"{a['name']}的{currency_name(r['currency'])}{what}按填的数加之后的流水算成了负数，"
+                                    f"填一下现在的{what}"})
         if a["missing_prices"]:
-            out.append({"level": "warn", "text": f"{a['name']} 有代码取不到价格：{', '.join(a['missing_prices'])}"})
-    if date(today.year, 3, 1) <= today <= date(today.year, 6, 30):
-        last_year = next((f for f in foreign if f["year"] == today.year - 1), None)
-        if last_year and last_year["missing"]:
-            names = "、".join(m["account"] for m in last_year["missing"])
-            out.append({"level": "warn", "text": f"{today.year - 1} 年境外账户还没记年度收益：{names}（报个税到 6 月 30 日）"})
-    last_backup = data["settings"].get("last_backup_at")
-    has_data = bool(data["accounts"] or data["loans"])
-    if has_data:
-        if not last_backup:
-            out.append({"level": "info", "text": "还没备份过：右上角「备份」拷到移动硬盘"})
-        elif (today - day(last_backup)).days > BACKUP_ALERT_DAYS:
-            out.append({"level": "info", "text": f"{(today - day(last_backup)).days} 天没备份了"})
+            out.append({"level": "warn", "account_id": a["id"],
+                        "text": f"{a['name']}有代码取不到价格：{'、'.join(a['missing_prices'])}"})
     if monthly_out > 0 and cash < monthly_out * 3:
-        out.append({"level": "info", "text": f"现金 {money(cash, 'CNY')} 不够付 3 个月固定支出（每月 {money(monthly_out, 'CNY')}）"})
-    if conv.missing:
-        out.append({"level": "warn", "text": f"缺汇率：{', '.join(sorted(conv.missing))}，这几种货币先按 0 算"})
+        out.append({"level": "info", "text": f"现金 {money(cash, conv.base)} 不够付 3 个月固定支出（每月 {money(monthly_out, conv.base)}）"})
     return out
 
 
@@ -1139,10 +1199,16 @@ def _dca_rows(data, today):
     for plan in data["dca_plans"]:
         for d in dca_dues(plan, day(plan["start_on"]), today + timedelta(days=3)):
             if (plan["id"], d.isoformat()) not in confirmed:
-                yield {"name": plan["name"], "due": d, "amount": plan["amount"], "currency": plan["currency"]}
+                yield {"plan_id": plan["id"], "name": plan["name"], "due": d, "amount": plan["amount"],
+                       "currency": plan["currency"]}
 
 
-SYMBOLS = {"CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "GBP": "£", "JPY": "JP¥", "SGD": "S$", "AUD": "A$", "CAD": "C$"}
+SYMBOLS = {"CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "GBP": "£", "JPY": "JP¥", "SGD": "S$", "AUD": "A$", "CAD": "C$",
+           "MOP": "MOP$"}
+
+
+def currency_name(c: str) -> str:
+    return CURRENCY_NAMES.get(c, c)
 
 
 def money(x: Decimal, currency: str) -> str:

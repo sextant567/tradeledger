@@ -6,7 +6,7 @@
 
 - 分析、总结、对话都用简体中文
 - **和 Polaris 隔离**（`~/IdeaProjects/polaris`）：不读写那个文件夹，不 import 它的代码。唯一的联系是单向读 Polaris 的本机接口
-  `GET http://127.0.0.1:8000/api/journal/account` 里 `last` 的 `day`、`equity`、`deposits`（嘉信的净值和累计入金），什么都不往 Polaris 写
+  `GET http://127.0.0.1:8000/api/journal/account` 里 `last` 和 `series` 的 `day`、`equity`、`deposits`（嘉信最新一天和以前每天的净值、累计入金），什么都不往 Polaris 写
 - **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
 - 数据、原始文件不出这个文件夹：`data/`、`inbox/` 永远不进 git，备份只拷到移动硬盘。代码推到 GitHub 私有仓库，里面只有代码、
   方案和编的例子（10-24 定的）。临时文件用完就删
@@ -21,5 +21,5 @@
   开发时 `npm run dev`（5173，接口转给 8100）
 - 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
 - 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`，再用 `.claude/launch.json` 的 `ledger-demo`
-  （`LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off`），用完删掉 `data/demo.db`
+  （`LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off`，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m ledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`

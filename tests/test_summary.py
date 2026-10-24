@@ -28,8 +28,7 @@ def test_alerts(conn):
     assert any(t.startswith("车贷 第 1–10 期共 10 期过了还款日还没确认") for t in texts)
     # 先息后本 6 个月内到期要一次还的本金
     assert any(t == "2026-11 经营贷到期，要一次还 ¥100,000.00" for t in texts)
-    assert any("招行 的余额 53 天没更新了" in t for t in texts)
-    assert any("还没备份过" in t for t in texts)
+    assert any("招行的余额 53 天没更新了" in t for t in texts)
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
     assert any(t.startswith("现金 ¥20,000.00 不够付 3 个月") for t in texts)
@@ -37,6 +36,23 @@ def test_alerts(conn):
     rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
     assert [r["period"] for r in rows] == list(range(1, 11))
     assert rows[-1]["due"] == date(2026, 10, 15) and rows[-1]["overdue"]
+
+
+def test_alerts_leave_this_month_rows_to_the_table(conn):
+    """「这个月」表里有的（这个月的、以前过了日期没确认的）不再写进提醒；下个月头几天要还的表里没有，写进提醒。"""
+    late = add(conn, "loans", name="消费贷", first_due="2026-09-10", method="annuity", **LOAN)
+    car = add(conn, "loans", name="车贷", first_due="2026-08-01", method="annuity", **LOAN)
+    for k in (1, 2, 3):
+        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (?, ?, ?, '8496.73', 'scheduled')",
+                     (car["id"], k, f"2026-{7 + k:02d}-01"))
+    conn.commit()
+    s = summary(conn, date(2026, 10, 30))
+    texts = [a["text"] for a in s["alerts"]]
+    # 消费贷第 1、2 期过了没确认：在表里，不进提醒
+    assert [r["period"] for r in s["this_month"]["loans"] if r["loan_id"] == late["id"]] == [1, 2]
+    assert not any("消费贷" in t for t in texts)
+    # 车贷第 4 期 11-01 要还：这个月的表里没有，三天内到期写进提醒
+    assert "车贷 第 4 期 11-01 要还 ¥8,496.73" in texts
 
 
 def test_trend_and_future(conn):

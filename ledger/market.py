@@ -1,4 +1,4 @@
-"""Yahoo 取数（方案第 9 节）：今天的最新价，过去缺的从日线补，手填的不覆盖。
+"""Yahoo 取数（方案第 9 节）：今天的最新价，过去缺的从日线补。
 
 不 import Polaris 的代码，自己写一份。批量取时控制节奏：最多 3 个一起，每个之间隔 1 秒
 （4 个一起取大约 4000 次以后会被封，被封时返回空数据、不报错，所以空数据也当失败）。
@@ -108,19 +108,18 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
 
 
 def _start(conn, table: str, keycol: str, key: str, first: date, today: date) -> date:
-    """从库里最后一天（Yahoo 的）重取，没有就从最早一条记录那天起；往前多取几天，周末节假日也有个数。"""
-    r = conn.execute(f"SELECT max(on_date) FROM {table} WHERE {keycol} = ?" +
-                     (" AND source = 'yahoo'" if table == "rates" else ""), (key,)).fetchone()
-    last = calc.dayn(r[0]) if r and r[0] else None
-    start = (last if last else first) - timedelta(days=7)
+    """从库里最后一天重取；库里没有，或者最早的一天比 first 晚（first 往前挪了），从 first 起补；
+    往前多取几天，周末节假日也有个数。"""
+    r = conn.execute(f"SELECT min(on_date), max(on_date) FROM {table} WHERE {keycol} = ?", (key,)).fetchone()
+    covered = r and r[0] and calc.dayn(r[0]) <= first
+    start = (calc.dayn(r[1]) if covered else first) - timedelta(days=7)
     return min(start, today - timedelta(days=7))
 
 
 def upsert_rate(conn: sqlite3.Connection, d: date, currency: str, value) -> None:
-    """Yahoo 的写进去，手填过的那天不覆盖。"""
     conn.execute(
         "INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, 'yahoo') "
-        "ON CONFLICT (on_date, currency) DO UPDATE SET cny = excluded.cny WHERE rates.source = 'yahoo'",
+        "ON CONFLICT (on_date, currency) DO UPDATE SET cny = excluded.cny",
         (d.isoformat(), currency, _num(value)))
 
 

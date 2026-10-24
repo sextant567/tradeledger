@@ -3,8 +3,8 @@
 清单的样子（每一类都可以没有；ref 是清单里自己起的名字，别的条目用它指账户、贷款、定投计划）：
 
     {
-      "accounts":       [{"ref": "cmb", "name": "招行", "region": "cn", "kind": "bank", "method": "balance",
-                          "last4": "1234", "source": "招行对账单.pdf 第 1 页"}],
+      "accounts":       [{"ref": "cmb", "institution": "cmb", "last4": "1234", "source": "招行对账单.pdf 第 1 页"},
+                         {"ref": "x", "name": "某某理财", "region": "cn", "kind": "wealth", "method": "balance"}],
       "loans":          [{"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000",
                           "annual_rate_pct": "3.6", "months": 36, "first_due": "2026-01-15", "method": "annuity",
                           "account": "cmb", "confirmed_through": "2026-09-30", "source": "..."}],
@@ -15,13 +15,16 @@
       "dca_plans":      [{"ref": "hs300", "account": "ant", "name": "沪深300", "amount": "1000", "currency": "CNY",
                           "from_account": "cmb", "freq": "monthly", "day": 8, "start_on": "2026-11-01"}],
       "moves":          [{"on_date": "2026-10-10", "from_account": "cmb", "from_currency": "CNY", "from_amount": "66800",
-                          "to_account": "cmb", "to_currency": "USD", "to_amount": "10000", "fees": []}],
-      "foreign_income": [{"account": "futu", "year": 2025, "currency": "HKD", "realized": "-5000", "dividends": "1200"}],
-      "rates":          [{"on_date": "2025-12-31", "currency": "USD", "cny": "7.0288"}]
+                          "to_account": "cmb", "to_currency": "USD", "to_amount": "10000", "fees": []},
+                         {"on_date": "2026-10-15", "from_account": null, "from_currency": "CNY", "from_amount": "18000",
+                          "to_account": "cmb", "to_currency": "CNY", "to_amount": "18000", "income_name": "工资"}]
     }
 
-- 每条可以带 source（来源文件和页码）：写进备注（年度收益写进「来源」那一列），以后对得上
+- 账户写 institution（ledger/institutions.py 里的代号）的，没写的名称、地区、类型、记法按机构填；清单里没有的机构不写 institution，四项自己写
+- 自动同步的嘉信建库就有，不用加，别的条目直接用 "schwab" 指它；记法只有 holdings、balance
+- 每条可以带 source（来源文件和页码）：写进备注，以后对得上
 - 贷款的 confirmed_through：到那天为止的各期都按计划确认（「到上个月都按计划还了」）
+- 工资这类收入是从外面进来的流水，金额写税后到手的，income_name 写名目（工资、奖金……）
 - 不存完整账号、卡号、身份证号：一串 12 位以上的数字整条拒掉，账号只要后四位
 - 先用 --dry-run 看会写进去什么；不带 --dry-run 才写，全部成功或者一条都不写
 
@@ -40,7 +43,7 @@ from pathlib import Path
 from . import calc, db
 from .server import MODELS, to_row
 
-ORDER = ["accounts", "loans", "loan_payments", "balances", "positions", "dca_plans", "moves", "foreign_income", "rates"]
+ORDER = ["accounts", "loans", "loan_payments", "balances", "positions", "dca_plans", "moves"]
 REFS = {  # 清单里的字段 -> 指向哪一类
     "account": "accounts", "account_id": "accounts", "from_account": "accounts", "to_account": "accounts",
     "loan": "loans", "loan_id": "loans", "dca_plan": "dca_plans", "dca_plan_id": "dca_plans",
@@ -64,6 +67,7 @@ def run(conn: sqlite3.Connection, checklist: dict, dry_run: bool = False) -> dic
     """按顺序写进库，返回每一类写了几条。dry_run 时写完整个回滚，只用来检查。"""
     counts = {k: 0 for k in ORDER}
     refs: dict[str, dict[str, int]] = {k: {} for k in REFS.values()}
+    refs["accounts"]["schwab"] = db.polaris_account(conn)["id"]
     through: list[tuple[int, str]] = []  # 贷款的 confirmed_through，等提前还款都写进去以后再按计划确认
     conn.execute("BEGIN")
     try:
@@ -92,11 +96,10 @@ def run(conn: sqlite3.Connection, checklist: dict, dry_run: bool = False) -> dic
 
 def _one(conn, kind: str, item: dict, refs: dict, pending: list) -> None:
     ref = item.pop("ref", None)
+    if ref and ref in refs.get(kind, {}):
+        raise ImportError_(f"ref「{ref}」重复了" + ("（schwab 是自动同步的嘉信，建库就有，不用加）" if (kind, ref) == ("accounts", "schwab") else ""))
     source = item.pop("source", None)
     db.check_sensitive({k: v for k, v in item.items() if isinstance(v, str)} | ({"source": source} if source else {}))
-    if kind == "rates":
-        db.set_manual_rate_in_tx(conn, str(item["on_date"]), item["currency"], str(calc.D(item["cny"])))
-        return
     through = item.pop("confirmed_through", None) if kind == "loans" else None
     for field, target in REFS.items():
         if field in item and isinstance(item[field], str):
@@ -106,11 +109,8 @@ def _one(conn, kind: str, item: dict, refs: dict, pending: list) -> None:
     for old, new in RENAME.items():
         if old in item:
             item[new] = item.pop(old)
-    if source:
-        if kind == "foreign_income":
-            item.setdefault("source", source)
-        elif "note" in MODELS[kind].model_fields:
-            item["note"] = f"{item['note']}；来源：{source}" if item.get("note") else f"来源：{source}"
+    if source and "note" in MODELS[kind].model_fields:
+        item["note"] = f"{item['note']}；来源：{source}" if item.get("note") else f"来源：{source}"
     row = to_row(kind, item)
     new = db.insert_in_tx(conn, kind, row)
     if ref:

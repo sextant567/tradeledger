@@ -49,8 +49,8 @@ def test_confirm_records_move_and_adds_invested(tmp_path):
     s = summary(db.connect(db_file))
     a = next(a for a in s["accounts"] if a["id"] == ant["id"])
     assert a["rows"][0]["invested"] == 1000
-    # 10-08 那期过了还没确认：在这个月里列出来，提醒里也有
+    # 10-08 那期过了还没确认：在这个月里列出来，能直接点「已扣」；提醒里不再写一遍
     row = next(r for r in s["this_month"]["dca"] if r["due"] == date(2026, 10, 8))
     assert not row["confirmed"] and row["overdue"]
-    assert any("定投 沪深300 10-08 还没确认" in a["text"] for a in s["alerts"])
+    assert not any("沪深300" in a["text"] for a in s["alerts"])
     assert s["monthly_out"]["dca"] == 1000
