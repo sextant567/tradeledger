@@ -1,0 +1,61 @@
+"""总览：提醒、走势、这个月、现金够付几个月（方案第 10 节）。"""
+
+from datetime import date
+from decimal import Decimal
+
+from ledger import calc, db
+
+from .conftest import add, rate, summary
+
+LOAN = {"currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12}
+
+
+def test_empty_book():
+    data = {k: [] for k in db.COLUMNS} | {"rates": [], "prices": [], "polaris_reads": [], "settings": {}}
+    s = calc.build_summary(data, date(2026, 10, 24))
+    assert s["top"]["net_worth"] == 0 and s["alerts"] == []
+    assert calc.plain(s)  # 能转成 JSON
+
+
+def test_alerts(conn):
+    car = add(conn, "loans", name="车贷", first_due="2026-01-15", method="annuity", **LOAN)
+    add(conn, "loans", name="经营贷", first_due="2025-12-01", method="interest_only", **LOAN)
+    bank = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
+    add(conn, "balances", account_id=bank["id"], currency="CNY", on_date="2026-09-01", amount="20000")
+    s = summary(conn)
+    texts = [a["text"] for a in s["alerts"]]
+    # 车贷 1–10 期都过了日期没确认：合成一行
+    assert any(t.startswith("车贷 第 1–10 期共 10 期过了还款日还没确认") for t in texts)
+    # 先息后本 6 个月内到期要一次还的本金
+    assert any(t == "2026-11 经营贷到期，要一次还 ¥100,000.00" for t in texts)
+    assert any("招行 的余额 53 天没更新了" in t for t in texts)
+    assert any("还没备份过" in t for t in texts)
+    # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300
+    assert s["monthly_out"]["loans"] == Decimal("8796.73")
+    assert any(t.startswith("现金 ¥20,000.00 不够付 3 个月") for t in texts)
+    # 这个月：过了日期没确认的也列出来，能直接点「已还」
+    rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
+    assert [r["period"] for r in rows] == list(range(1, 11))
+    assert rows[-1]["due"] == date(2026, 10, 15) and rows[-1]["overdue"]
+
+
+def test_trend_and_future(conn):
+    rate(conn, "2026-01-01", "USD", "7.0")
+    rate(conn, "2026-10-01", "USD", "6.66")
+    loan = add(conn, "loans", name="消费贷", first_due="2026-08-15", method="annuity", **LOAN)
+    a = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")
+    add(conn, "balances", account_id=a["id"], currency="USD", on_date="2026-07-20", amount="10000", is_opening=True)
+    for k in (1, 2):
+        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (?, ?, ?, '8496.73', 'scheduled')",
+                     (loan["id"], k, f"2026-{7 + k:02d}-15"))
+    conn.commit()
+    s = summary(conn)
+    t = {p["month"]: p for p in s["trend"]}
+    assert t["2026-07"]["kind"] == "past" and t["2026-07"]["debt"] == 100000
+    assert t["2026-07"]["assets"] == 70000  # 过去按月底的汇率
+    assert t["2026-10"]["kind"] == "now" and t["2026-10"]["assets"] == Decimal("66600")
+    assert t["2027-07"]["kind"] == "future" and t["2027-07"]["debt"] == 0
+    assert t["2027-07"]["assets"] == Decimal("66600")  # 以后的资产不假设收益
+    f = {r["month"]: r for r in s["future"]}
+    assert f["2026-11"]["loan_payments"] == Decimal("8496.73")
+    assert f["2027-07"]["loan_payments"] == Decimal("8496.68") and f["2027-07"]["debt_end"] == 0

@@ -1,0 +1,25 @@
+# ledger
+
+个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在 `data/ledger.db`（SQLite）。方案见 [docs/design.md](docs/design.md)。
+
+## 规矩
+
+- 分析、总结、对话都用简体中文
+- **和 Polaris 隔离**（`~/IdeaProjects/polaris`）：不读写那个文件夹，不 import 它的代码。唯一的联系是单向读 Polaris 的本机接口
+  `GET http://127.0.0.1:8000/api/journal/account` 里 `last` 的 `day`、`equity`、`deposits`（嘉信的净值和累计入金），什么都不往 Polaris 写
+- **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
+- 数据、原始文件不出这个文件夹：`data/`、`inbox/` 永远不进 git，备份只拷到移动硬盘。代码推到 GitHub 私有仓库，里面只有代码、
+  方案和编的例子（10-24 定的）。临时文件用完就删
+- 第一次导入：读 `inbox/` 里的文件，先整理成「要导入的」清单（每条写来源文件和页码）给用户确认，确认了才写进库
+- 不存完整账号、卡号、身份证号，账户只存名称和可选的后四位
+- 电脑时钟是美东，用户按北京时间作息；贷款、汇款的日期按北京时间算
+
+## 怎么跑
+
+- 测试：`uv run pytest`（每个测试用临时库，不碰 `data/ledger.db`）
+- 页面：`cd frontend && npm run build`，打包到 `frontend/dist`，由 `ledger/server.py` 在 8100 端口一起给出去；
+  开发时 `npm run dev`（5173，接口转给 8100）
+- 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
+- 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`，再用 `.claude/launch.json` 的 `ledger-demo`
+  （`LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off`），用完删掉 `data/demo.db`
+- 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m ledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`

@@ -1,0 +1,41 @@
+"""测试里的数都是编的。每个测试一个临时库，不碰 data/ledger.db。"""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from ledger import calc, db
+from ledger.server import to_row
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = db.connect(tmp_path / "test.db")
+    yield c
+    c.close()
+
+
+def add(conn, table, **fields):
+    """和页面一样先过字段检查再写库。"""
+    return db.insert(conn, table, to_row(table, fields))
+
+
+def rate(conn, on_date, currency, cny, source="yahoo"):
+    conn.execute("INSERT OR REPLACE INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, ?)",
+                 (on_date, currency, str(cny), source))
+    conn.commit()
+
+
+def price(conn, on_date, symbol, currency, close):
+    conn.execute("INSERT OR REPLACE INTO prices (on_date, symbol, currency, close) VALUES (?, ?, ?, ?)",
+                 (on_date, symbol, currency, str(close)))
+    conn.commit()
+
+
+def summary(conn, today=date(2026, 10, 24)):
+    return calc.build_summary(db.load_all(conn), today)
+
+
+def d(x) -> Decimal:
+    return Decimal(str(x))

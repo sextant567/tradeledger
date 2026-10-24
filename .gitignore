@@ -1,0 +1,65 @@
+# 数据和原始文件只在本机，不进 git
+data/
+inbox/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.bak
+
+# 对账单、导出、截图放错地方也不进 git（例子要进 git 的话用 ! 单独放行）
+*.pdf
+*.xls
+*.xlsx
+*.csv
+截屏*
+Screenshot*
+
+# 密钥和本机配置
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 前端
+node_modules/
+frontend/dist/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 日志和临时文件
+*.log
+logs/
+tmp/
+*.tmp
+*.swp
+*~
+
+# macOS
+.DS_Store
+._*
+.AppleDouble
+.Spotlight-V100
+.Trashes
+
+# 编辑器和 Claude 的本机设置
+.idea/
+*.iml
+.vscode/
+.claude/settings.local.json

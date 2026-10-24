@@ -1,0 +1,468 @@
+"""建表和升级、修改记录（方案第 13 节）。
+
+金额、汇率、数量都按字符串存（Decimal 的写法），算的时候再转，不经过浮点数。
+能在页面上改的表都有 version 一列：改的时候带上读到的版本，对不上说明别的页面改过了，不覆盖。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BJ = ZoneInfo("Asia/Shanghai")
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PATH = ROOT / "data" / "ledger.db"
+
+# 按编号往后加，跑过的记在 schema_migrations 里，不改已经发出去的
+MIGRATIONS: list[tuple[int, str]] = [
+    (1, """
+CREATE TABLE accounts (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  region TEXT NOT NULL CHECK (region IN ('cn', 'hk', 'us', 'other')),
+  kind TEXT NOT NULL CHECK (kind IN ('bank', 'broker', 'fund', 'wealth', 'other')),
+  method TEXT NOT NULL CHECK (method IN ('polaris', 'holdings', 'balance')),
+  last4 TEXT CHECK (last4 IS NULL OR length(last4) <= 4),
+  note TEXT,
+  closed_on TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE loans (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  principal TEXT NOT NULL,
+  annual_rate_pct TEXT NOT NULL,
+  months INTEGER NOT NULL CHECK (months > 0),
+  first_due TEXT NOT NULL,
+  method TEXT NOT NULL CHECK (method IN ('annuity', 'linear', 'interest_only')),
+  contract_payment TEXT,
+  account_id INTEGER REFERENCES accounts(id),
+  note TEXT,
+  settled_on TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE loan_payments (
+  id INTEGER PRIMARY KEY,
+  loan_id INTEGER NOT NULL REFERENCES loans(id),
+  period INTEGER,
+  paid_on TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('scheduled', 'prepay')),
+  recalc TEXT CHECK (recalc IS NULL OR recalc IN ('shorten', 'reduce')),
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  CHECK ((kind = 'scheduled' AND period IS NOT NULL) OR (kind = 'prepay' AND period IS NULL))
+);
+CREATE UNIQUE INDEX loan_payments_one_per_period ON loan_payments(loan_id, period) WHERE period IS NOT NULL;
+
+CREATE TABLE balances (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  currency TEXT NOT NULL,
+  on_date TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  is_opening INTEGER NOT NULL DEFAULT 0,
+  opening_invested TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE positions (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  on_date TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  quantity TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE dca_plans (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  name TEXT NOT NULL,
+  symbol TEXT,
+  amount TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  from_account INTEGER REFERENCES accounts(id),
+  freq TEXT NOT NULL CHECK (freq IN ('monthly', 'weekly', 'biweekly')),
+  day INTEGER NOT NULL,
+  start_on TEXT NOT NULL,
+  end_on TEXT,
+  paused_on TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE moves (
+  id INTEGER PRIMARY KEY,
+  on_date TEXT NOT NULL,
+  from_account INTEGER REFERENCES accounts(id),
+  from_currency TEXT NOT NULL,
+  from_amount TEXT NOT NULL,
+  to_account INTEGER REFERENCES accounts(id),
+  to_currency TEXT NOT NULL,
+  to_amount TEXT NOT NULL,
+  arrived_on TEXT,
+  fees TEXT NOT NULL DEFAULT '[]',
+  is_opening INTEGER NOT NULL DEFAULT 0,
+  dca_plan_id INTEGER REFERENCES dca_plans(id),
+  dca_due TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX moves_one_per_dca_due ON moves(dca_plan_id, dca_due) WHERE dca_plan_id IS NOT NULL;
+
+CREATE TABLE rates (
+  on_date TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  cny TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('yahoo', 'manual')),
+  PRIMARY KEY (on_date, currency)
+);
+
+CREATE TABLE prices (
+  on_date TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  close TEXT NOT NULL,
+  PRIMARY KEY (on_date, symbol)
+);
+
+CREATE TABLE polaris_reads (
+  id INTEGER PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  day TEXT NOT NULL,
+  equity TEXT NOT NULL,
+  deposits TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'polaris' CHECK (source IN ('polaris', 'manual'))
+);
+
+CREATE TABLE foreign_income (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  year INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  realized TEXT,
+  dividends TEXT,
+  tax_withheld TEXT,
+  source TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (account_id, year, currency)
+);
+
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE changes (
+  id INTEGER PRIMARY KEY,
+  tbl TEXT NOT NULL,
+  pk TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
+  before TEXT,
+  after TEXT,
+  at TEXT NOT NULL
+);
+"""),
+]
+
+# 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
+COLUMNS: dict[str, list[str]] = {
+    "accounts": ["name", "region", "kind", "method", "last4", "note", "closed_on"],
+    "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
+              "contract_payment", "account_id", "note", "settled_on"],
+    "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note"],
+    "balances": ["account_id", "currency", "on_date", "amount", "is_opening", "opening_invested"],
+    "positions": ["account_id", "on_date", "symbol", "quantity"],
+    "dca_plans": ["account_id", "name", "symbol", "amount", "currency", "from_account", "freq", "day",
+                  "start_on", "end_on", "paused_on", "note"],
+    "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
+              "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "note"],
+    "foreign_income": ["account_id", "year", "currency", "realized", "dividends", "tax_withheld", "source", "note"],
+}
+
+# 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
+CHILDREN: dict[str, list[tuple[str, str]]] = {
+    "loans": [("loan_payments", "loan_id")],
+}
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    """版本对不上：这一条在别处改过了。"""
+
+
+class Refused(Exception):
+    """不让存：比如像完整卡号的数字、还有记录的账户要删。"""
+
+
+def now_bj() -> datetime:
+    return datetime.now(BJ)
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("LEDGER_DB", DEFAULT_PATH))
+
+
+def connect(path: str | Path | None = None) -> sqlite3.Connection:
+    path = Path(path) if path else db_path()
+    if str(path) != ":memory:":
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    if str(path) != ":memory:":
+        conn.execute("PRAGMA journal_mode = WAL")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+    for version, sql in MIGRATIONS:
+        if version in done:
+            continue
+        conn.execute("BEGIN")
+        try:
+            for stmt in _split(sql):
+                conn.execute(stmt)
+            conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                         (version, now_bj().isoformat(timespec="seconds")))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def _split(sql: str) -> list[str]:
+    return [s.strip() for s in sql.split(";") if s.strip()]
+
+
+# ---------- 读 ----------
+
+def rows(conn: sqlite3.Connection, sql: str, args: tuple | list = ()) -> list[dict]:
+    return [dict(r) for r in conn.execute(sql, args)]
+
+
+def get(conn: sqlite3.Connection, table: str, id: int) -> dict | None:
+    _check_table(table)
+    r = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (id,)).fetchone()
+    return dict(r) if r else None
+
+
+def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """算页面要的数时一次读全部（个人账本，几千行以内）。"""
+    out = {t: rows(conn, f"SELECT * FROM {t} ORDER BY id") for t in COLUMNS}
+    out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, on_date")
+    out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
+    out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
+    out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    return out
+
+
+def setting(conn: sqlite3.Connection, key: str) -> str | None:
+    r = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return r[0] if r else None
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    with conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+# ---------- 改，每改一行记一条 ----------
+
+# 连续 12 位以上的数字（中间的空格、横线不算）像完整卡号、账号；18 位带 X 结尾的像身份证号
+_LONG_DIGITS = re.compile(r"\d{12,}|\d{17}[Xx]")
+
+
+def check_sensitive(data: dict) -> None:
+    for k, v in data.items():
+        if isinstance(v, str) and _LONG_DIGITS.search(re.sub(r"[\s-]", "", v)):
+            raise Refused(f"「{k}」里有一串像完整卡号、账号或身份证号的数字，不存；账户只存名称和后四位")
+    last4 = data.get("last4")
+    if last4 is not None and len(str(last4)) > 4:
+        raise Refused("账号只存后四位")
+
+
+def log_change(conn: sqlite3.Connection, table: str, pk: str, op: str,
+               before: dict | None, after: dict | None) -> None:
+    conn.execute(
+        "INSERT INTO changes (tbl, pk, op, before, after, at) VALUES (?, ?, ?, ?, ?, ?)",
+        (table, pk, op,
+         json.dumps(before, ensure_ascii=False) if before is not None else None,
+         json.dumps(after, ensure_ascii=False) if after is not None else None,
+         now_bj().isoformat(timespec="seconds")),
+    )
+
+
+def insert(conn: sqlite3.Connection, table: str, data: dict) -> dict:
+    with conn:
+        return insert_in_tx(conn, table, data)
+
+
+def insert_in_tx(conn: sqlite3.Connection, table: str, data: dict) -> dict:
+    """不自己提交，给导入用（一份清单全部成功或者一条都不写）。"""
+    cols = _clean(table, data)
+    check_sensitive(cols)
+    names = ", ".join(cols)
+    marks = ", ".join("?" for _ in cols)
+    cur = conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", list(cols.values()))
+    row = get(conn, table, cur.lastrowid)
+    log_change(conn, table, str(row["id"]), "insert", None, row)
+    return row
+
+
+def update(conn: sqlite3.Connection, table: str, id: int, data: dict, version: int) -> dict:
+    cols = _clean(table, data)
+    check_sensitive(cols)
+    with conn:
+        before = get(conn, table, id)
+        if before is None:
+            raise NotFound(f"{table} 没有编号 {id}")
+        if before["version"] != version:
+            raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
+        sets = ", ".join(f"{c} = ?" for c in cols)
+        conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ?", [*cols.values(), id])
+        after = get(conn, table, id)
+        log_change(conn, table, str(id), "update", before, after)
+    return after
+
+
+def delete(conn: sqlite3.Connection, table: str, id: int, version: int | None = None) -> None:
+    _check_table(table)
+    with conn:
+        before = get(conn, table, id)
+        if before is None:
+            raise NotFound(f"{table} 没有编号 {id}")
+        if version is not None and before["version"] != version:
+            raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
+        for child, fk in CHILDREN.get(table, []):
+            for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = ?", (id,)):
+                conn.execute(f"DELETE FROM {child} WHERE id = ?", (c["id"],))
+                log_change(conn, child, str(c["id"]), "delete", c, None)
+        try:
+            conn.execute(f"DELETE FROM {table} WHERE id = ?", (id,))
+        except sqlite3.IntegrityError:
+            raise Refused("还有别的记录用着这一条（比如账户下面的余额、流水），删不了；账户可以填「关掉的日期」")
+        log_change(conn, table, str(id), "delete", before, None)
+
+
+def list_changes(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
+    out = rows(conn, "SELECT * FROM changes ORDER BY id DESC LIMIT ?", (limit,))
+    for c in out:
+        c["before"] = json.loads(c["before"]) if c["before"] else None
+        c["after"] = json.loads(c["after"]) if c["after"] else None
+    return out
+
+
+def revert(conn: sqlite3.Connection, change_id: int) -> None:
+    """把一条修改放回去：插入的删掉，改过的改回去，删掉的加回来（还用原来的编号）。放回去本身也记一条。"""
+    c = conn.execute("SELECT * FROM changes WHERE id = ?", (change_id,)).fetchone()
+    if c is None:
+        raise NotFound(f"没有第 {change_id} 条修改记录")
+    table, op = c["tbl"], c["op"]
+    before = json.loads(c["before"]) if c["before"] else None
+    after = json.loads(c["after"]) if c["after"] else None
+    if table == "rates":
+        _revert_rate(conn, before, after)
+        return
+    _check_table(table)
+    pk = int(c["pk"])
+    current = get(conn, table, pk)
+    if op == "insert":
+        if current is None:
+            raise Conflict("这一条已经不在了")
+        delete(conn, table, pk)
+    elif op == "update":
+        if current is None:
+            raise Conflict("这一条已经删掉了，先放回删除那一条")
+        update(conn, table, pk, {k: before[k] for k in COLUMNS[table]}, current["version"])
+    else:
+        if current is not None:
+            raise Conflict("这个编号已经有一条了")
+        with conn:
+            cols = {"id": pk, **{k: before[k] for k in COLUMNS[table]}, "version": before["version"] + 1}
+            names = ", ".join(cols)
+            conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' for _ in cols)})", list(cols.values()))
+            log_change(conn, table, str(pk), "insert", None, get(conn, table, pk))
+
+
+# ---------- 手填汇率（改的也记修改记录；Yahoo 取的不记） ----------
+
+def set_manual_rate(conn: sqlite3.Connection, on_date: str, currency: str, cny: str) -> None:
+    with conn:
+        set_manual_rate_in_tx(conn, on_date, currency, cny)
+
+
+def set_manual_rate_in_tx(conn: sqlite3.Connection, on_date: str, currency: str, cny: str) -> None:
+    before = _rate_row(conn, on_date, currency)
+    conn.execute("INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, 'manual') "
+                 "ON CONFLICT (on_date, currency) DO UPDATE SET cny = excluded.cny, source = 'manual'",
+                 (on_date, currency, cny))
+    log_change(conn, "rates", f"{on_date}|{currency}", "update" if before else "insert",
+               before, _rate_row(conn, on_date, currency))
+
+
+def clear_manual_rate(conn: sqlite3.Connection, on_date: str, currency: str) -> None:
+    """去掉手填，下次刷新时 Yahoo 补回来。"""
+    with conn:
+        before = _rate_row(conn, on_date, currency)
+        if before is None or before["source"] != "manual":
+            raise NotFound("那天没有手填的汇率")
+        conn.execute("DELETE FROM rates WHERE on_date = ? AND currency = ?", (on_date, currency))
+        log_change(conn, "rates", f"{on_date}|{currency}", "delete", before, None)
+
+
+def _rate_row(conn, on_date, currency) -> dict | None:
+    r = conn.execute("SELECT * FROM rates WHERE on_date = ? AND currency = ?", (on_date, currency)).fetchone()
+    return dict(r) if r else None
+
+
+def _revert_rate(conn, before: dict | None, after: dict | None) -> None:
+    key = before or after
+    with conn:
+        conn.execute("DELETE FROM rates WHERE on_date = ? AND currency = ?", (key["on_date"], key["currency"]))
+        if before:
+            conn.execute("INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, ?)",
+                         (before["on_date"], before["currency"], before["cny"], before["source"]))
+        log_change(conn, "rates", f"{key['on_date']}|{key['currency']}", "update", after, before)
+
+
+# ---------- 小工具 ----------
+
+def _check_table(table: str) -> None:
+    if table not in COLUMNS:
+        raise NotFound(f"没有 {table} 这张表")
+
+
+def _clean(table: str, data: dict) -> dict:
+    _check_table(table)
+    unknown = set(data) - set(COLUMNS[table])
+    if unknown:
+        raise Refused(f"{table} 没有这些列：{', '.join(sorted(unknown))}")
+    return {k: _store(v) for k, v in data.items()}
+
+
+def _store(v):
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, (list, dict)):
+        return json.dumps(v, ensure_ascii=False)
+    if v is None or isinstance(v, (int, str)):
+        return v
+    return str(v)
