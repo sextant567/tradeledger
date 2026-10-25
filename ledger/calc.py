@@ -719,7 +719,7 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
     """这个账户的每一笔进出（期初的流水不算）：转出去的和从这个账户另外付的费用记在流水那天，
     转进来的记在到账那天，跨境汇款还在路上的没有日期。on_date 是流水（或还款）那天，排先后用。
 
-    确认过的还款（按期的、提前还的）从贷款的扣款账户出去，记在还款那天（role 是 loan，第 6 节）。
+    贷款的扣款账户：借的钱在放款那天进来，确认过的还款（按期的、提前还的）在还款那天出去（role 是 loan，第 6 节）。
     """
     out = []
     for m in ix["moves_by_account"].get(aid, []):
@@ -738,6 +738,10 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
     for loan in ix["loans"]:
         if loan.get("account_id") != aid:
             continue
+        start = loan_start(loan)
+        out.append({"move_id": None, "role": "loan", "loan_id": loan["id"], "payment_id": None,
+                    "loan_kind": "disburse", "period": None, "currency": loan["currency"],
+                    "amount": D(loan["principal"]), "date": start, "on_date": start})
         for p in ix["payments_by_loan"].get(loan["id"], []):
             paid = day(p["paid_on"])
             out.append({"move_id": None, "role": "loan", "loan_id": loan["id"], "payment_id": p["id"],
@@ -897,10 +901,13 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 kind = move_kind(m, ix["accounts"])
                 if not in_transit(m, kind, as_of):
                     invested[m["to_currency"]] += D(m["to_amount"])
-        # 从这个账户扣的还款和转出去的一样，投入跟着少
+        # 借进这个账户的钱和转进来的一样，投入跟着多；从这个账户扣的还款和转出去的一样，投入跟着少
         for loan in ix["loans"]:
             if loan.get("account_id") != aid:
                 continue
+            start = loan_start(loan)
+            if start <= as_of and not before_opening(loan["currency"], start):
+                invested[loan["currency"]] += D(loan["principal"])
             for p in ix["payments_by_loan"].get(loan["id"], []):
                 paid = day(p["paid_on"])
                 if paid <= as_of and not before_opening(loan["currency"], paid):

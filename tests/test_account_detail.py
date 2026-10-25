@@ -150,7 +150,8 @@ def test_loan_payments_come_out_of_paying_account(conn):
     assert a["rows"][0]["cash"] == d("36503.27") == a["rows"][0]["value"]
     assert a["rows"][0]["flow"] == d("-13496.73")
     ev = {e["payment_id"]: e for e in a["flow_events"] if e["role"] == "loan"}
-    assert set(ev) == {p9, p10, pre}
+    assert set(ev) == {None, p9, p10, pre}
+    assert ev[None]["loan_kind"] == "disburse" and ev[None]["status"] == "in_fill"  # 去年放款，在填的数里
     assert ev[p9]["status"] == "in_fill" and ev[p10]["status"] == "counted" and ev[pre]["status"] == "counted"
     assert ev[pre]["loan_kind"] == "prepay" and ev[p10]["period"] == 10 and ev[p10]["loan_id"] == car
     assert a["flow_events"][0]["payment_id"] == pre  # 新的在前
@@ -169,3 +170,22 @@ def test_loan_paid_from_investment_account_reduces_invested(conn):
     add(conn, "loan_payments", loan_id=loan, period=10, paid_on="2026-10-10", amount="1000", kind="scheduled")
     (row,) = account(summary(conn), ant)["rows"]
     assert row["value"] == 9000 and row["invested"] == 9000 and row["gain"] == 0
+
+
+def test_loan_disbursed_into_paying_account(conn):
+    """借的钱放款那天进扣款账户：10-01 填了以后 10-10 放款的，余额跟着多；放进基金账户的，投入也跟着多，不算成赚的。"""
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    ant = acct(conn, "蚂蚁基金", "cn", "fund", "balance")
+    for a in (cmb, ant):
+        add(conn, "balances", account_id=a, currency="CNY", on_date="2026-10-01", amount="10000", is_opening=True)
+    loan = add(conn, "loans", name="装修贷", currency="CNY", principal="30000", annual_rate_pct="3.6", months=12,
+               disbursed_on="2026-10-10", first_due="2026-11-10", method="annuity", account_id=cmb)["id"]
+    add(conn, "loans", name="消费贷", currency="CNY", principal="5000", annual_rate_pct="4", months=12,
+        disbursed_on="2026-10-12", first_due="2026-11-12", method="linear", account_id=ant)
+    s = summary(conn)
+    c = account(s, cmb)
+    assert c["rows"][0]["cash"] == 40000
+    (e,) = [e for e in c["flow_events"] if e["role"] == "loan"]
+    assert (e["loan_kind"], e["loan_id"], e["amount"], e["status"]) == ("disburse", loan, 30000, "counted")
+    (row,) = account(s, ant)["rows"]
+    assert row["value"] == 15000 and row["invested"] == 15000 and row["gain"] == 0

@@ -171,7 +171,8 @@ def test_loan_payment_comes_out_of_the_account_and_only_interest_is_lost(conn):
 
 
 def test_loan_without_account_and_new_loan(conn):
-    """没填扣款账户的还款，钱从银行出去，算在银行没记的里，这里把它挪回来；新借的钱没进记着的账户，算花掉了。"""
+    """没填扣款账户的还款，钱从银行出去，算在银行没记的里，这里把它挪回来；没填扣款账户的新借的钱，到了没记的地方，
+    欠的这块算新记的，不算花掉了。"""
     cmb = bank(conn)
     add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
     loan = add(conn, "loans", name="车贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
@@ -182,12 +183,50 @@ def test_loan_without_account_and_new_loan(conn):
     assert oct_["components"]["spend"] == 0 and oct_["components"]["interest"] == -300
     adds_up(oct_)
 
-    # 11 月借了一笔、11-15 放款（第一期 12-15），钱没进记着的账户：负债多了，算花掉了
+    # 11 月借了一笔、11-15 放款（第一期 12-15），没填扣款账户：负债多了，是新记的
     add(conn, "loans", name="装修贷", currency="CNY", principal="30000", annual_rate_pct="3.6", months=12,
         first_due="2026-12-15", method="annuity")
     nov = month(report(conn, date(2026, 12, 1)), "2026-11")
-    assert nov["components"]["spend"] == -30000
+    assert nov["components"]["spend"] == 0 and nov["opening"] == -30000 and nov["change"] == 0
     adds_up(nov)
+
+
+def test_new_loan_goes_into_paying_account(conn):
+    """10-10 放款进招行（扣款账户）：钱多了、欠的也多了同样多，不算花销也不算新记的；月底填的比流水算的少的才是花销。"""
+    cmb = bank(conn)
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "loans", name="装修贷", currency="CNY", principal="30000", annual_rate_pct="3.6", months=12,
+        disbursed_on="2026-10-10", first_due="2026-11-10", method="annuity", account_id=cmb["id"])
+    oct_ = month(report(conn), "2026-10")
+    c = row(oct_, "招行")
+    assert (c["loans"], c["end"], c["residual"]) == (30000, 80000, 0)
+    assert oct_["components"]["spend"] == 0 and oct_["opening"] == 0 and oct_["change"] == 0
+    adds_up(oct_)
+
+    # 月底填了实际的：借来的花掉了一部分
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-31", amount="72000")
+    oct_ = month(report(conn), "2026-10")
+    assert row(oct_, "招行")["residual"] == -8000 and oct_["components"]["spend"] == -8000
+    adds_up(oct_)
+
+
+def test_new_loan_before_paying_account_starts_is_opening(conn):
+    """刚开始用：05-10 放款进中信、钱转走了，10-18 又放了一笔；中信 10-18 才第一次填余额。借的钱到了还没开始记的
+    账户（放款那天就是开始那天的也算），欠的这块和中信那天的数一样是新记的，不算花销。"""
+    cmb = bank(conn)
+    citic = bank(conn, "中信")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-04-30", amount="50000", is_opening=True)
+    for amt, on, due in (("80000", "2026-05-10", "2026-06-10"), ("30000", "2026-10-18", "2026-11-18")):
+        add(conn, "loans", name="装修贷", currency="CNY", principal=amt, annual_rate_pct="3.6", months=24,
+            disbursed_on=on, first_due=due, method="linear", account_id=citic["id"])
+    add(conn, "balances", account_id=citic["id"], currency="CNY", on_date="2026-10-18", amount="31500", is_opening=True)
+    r = report(conn)
+    may = month(r, "2026-05")
+    assert may["components"]["spend"] == 0 and may["opening"] == -80000 and may["change"] == 0
+    adds_up(may)
+    oct_ = month(r, "2026-10")
+    assert oct_["components"]["spend"] == 0 and oct_["opening"] == 1500 and oct_["new_accounts"] == ["中信"]
+    adds_up(oct_)
 
 
 def test_loan_paid_before_the_account_starts_is_opening(conn):

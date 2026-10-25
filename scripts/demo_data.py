@@ -28,6 +28,11 @@ CHECKLIST = {
         {"ref": "jyd", "name": "经营贷", "currency": "CNY", "principal": "120000", "annual_rate_pct": "3.9", "months": 12,
          "disbursed_on": "2026-04-08", "first_due": "2026-05-20", "matures_on": "2027-04-08", "method": "interest_only",
          "interest_basis": "daily", "account": "cmb", "confirmed_through": "2026-09-30"},
+        # 10-22 放款进招行：每月里和多欠的对消；9 月那笔没填扣款账户，多欠的算新记的
+        {"ref": "zxd", "name": "装修贷", "currency": "CNY", "principal": "50000", "annual_rate_pct": "3.5", "months": 24,
+         "disbursed_on": "2026-10-22", "first_due": "2026-11-22", "method": "linear", "account": "cmb"},
+        {"ref": "xyd", "name": "信用贷", "currency": "CNY", "principal": "20000", "annual_rate_pct": "4", "months": 12,
+         "disbursed_on": "2026-09-20", "first_due": "2026-10-20", "method": "annuity", "confirmed_through": "2026-10-20"},
     ],
     "loan_payments": [
         {"loan": "car", "kind": "prepay", "paid_on": "2026-06-20", "amount": "30000", "recalc": "shorten"},

@@ -107,8 +107,8 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <MonthBars months={labels} series={COMP} values={compValues} net={months.map((m) => m.change)}
               netLabel="净资产变化" currency={base} partialLast={partialLast} label="每月净资产变化拆成收入、投资涨跌、汇率、花销、利息和手续费" />
             <div className="hint">
-              {'花销 = 银行月底的余额比「月初 + 收入 + 转进转出 − 还贷」少的部分；还本金不算（钱少了、欠的也少了同样多）。'}
-              {'月中才开始记的账户，那天的数是新记的，不算增长'}
+              {'花销 = 银行月底的余额比「月初 + 收入 + 转进转出 + 贷款进出」少的部分；借进来、还掉的本金不算（钱多了少了，欠的也多了少了同样多）。'}
+              {'月中才开始记的账户，那天的数是新记的，不算增长；借的钱进了还没开始记的账户，也是新记的'}
             </div>
           </div>
         </>
@@ -155,12 +155,13 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
   const cols = [
     { label: '收入', v: (a: Row) => a.income },
     { label: '转进转出', v: (a: Row) => a.internal + a.opening },
-    { label: '还贷', v: (a: Row) => a.loans },
+    { label: '贷款进出', v: (a: Row) => a.loans },
     { label: '记了的花出去', v: (a: Row) => a.spent },
   ].filter((c) => has(c.v))
   return (
     <div className="card">
-      <h2>{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}
+      {/* 标题两头对齐：「（到今天）」和标题包在一起，不然会被挤到中间 */}
+      <h2><span>{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}</span>
         <span className="tools">
           <button className="btn small" onClick={() => incomeDialog(open, reload, s, null, m.partial ? todayBJ() : m.to)}>记 {m.month.slice(5)} 月的收入</button>
           {!m.partial && <button className="btn small primary" onClick={() => fillDialog(open, reload, m)}>填 {m.month.slice(5)} 月底的余额</button>}
@@ -196,7 +197,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
         </table>
       </div>
       <div className="hint" style={{ marginTop: 8 }}>
-        {'应剩 = 月初 + 收入 + 转进转出 + 还贷 + 记了的花出去；月底 − 应剩是没记的：银行是花销、利息这些，券商、基金、嘉信是投资涨跌。'}
+        {'应剩 = 月初 + 收入 + 转进转出 + 贷款进出 + 记了的花出去；月底 − 应剩是没记的：银行是花销、利息这些，券商、基金、嘉信是投资涨跌。'}
         没填月底余额的按流水算，没记的是 0，挪到下次填的那个月。折{curName(base)}按 {md(m.to)} 的汇率
       </div>
     </div>

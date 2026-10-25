@@ -2,11 +2,12 @@
 
 和 calc.py 一样是纯计算。账户某天的数用 calc.account_state（最近一次填的数 + 之后的流水），在这上面：
 
-- 每个账户每种货币一个月一行：月初 + 收入 + 转进转出 + 记了的花出去 + 还贷 = 应剩，月底 − 应剩 = 没记的。
+- 每个账户每种货币一个月一行：月初 + 收入 + 转进转出 + 记了的花出去 + 贷款进出（放款进、还款出扣款账户）= 应剩，
+  月底 − 应剩 = 没记的。
   银行（按余额记的）没记的是花销、利息这些，别的账户没记的是投资涨跌。
   嘉信（读 Polaris 的）的进出以 Polaris 的累计入金为准，流水里没记的那部分算「新记的」，没记的就只剩投资涨跌
 - 每月净资产的变化拆成收入、花销、投资涨跌、汇率、贷款利息、手续费和点差，几块加起来正好等于变化。
-  月中才开始记的账户，开始那天的数是「新记的」，不算增长
+  月中才开始记的账户，开始那天的数是「新记的」，不算增长；借的钱进了还没开始记的账户、或者没填扣款账户的，欠的也是新记的
 - 折本位币（和总览一样能切换）按月底的汇率；汇率那一块是月初就有的钱 ×（月底汇率 − 月初汇率）
 """
 
@@ -17,8 +18,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
-                   add_months, arrival_day, day, first_record_day, index, loan_schedule, month_end, month_key,
-                   move_kind, remaining_as_of)
+                   add_months, arrival_day, day, first_record_day, index, loan_schedule, loan_start, month_end,
+                   month_key, move_kind, remaining_as_of)
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月底的余额还没填
@@ -279,16 +280,22 @@ class _Book:
                 else:
                     opening += x
 
-        # 负债：还的本金让负债少，利息算「贷款利息」；还款从扣款账户出去的那一笔在上面的还贷里
+        # 负债：借的让负债多，还的本金让负债少，利息算「贷款利息」；放款进、还款出扣款账户的那一笔在上面的还贷里
         debt_prev = debt_end = ZERO
         for loan, s in self.loans:
             cur = loan["currency"]
             r0, r1 = self.rate(cur, pe), self.rate(cur, end)
             R0, R1 = remaining_as_of(loan, s, pe), remaining_as_of(loan, s, end)
             paid = sum((amt for when, amt in s["events"] if pe < when <= end), ZERO)
-            borrowed = R1 - R0 + paid  # 这个月新借的（放款以前剩余本金算 0）：钱进了哪个账户就在那边对消，没进就算花掉了
+            borrowed = R1 - R0 + paid  # 这个月新借的（放款以前剩余本金算 0）
             comps["fx"] -= R0 * (r1 - r0)
             comps["spend"] += (paid - borrowed) * r1
+            # 借的钱放款那天进扣款账户，在上面的还贷里对消；扣款账户那天还没开始记、或者没填扣款账户的，
+            # 钱到了没记的地方，欠的这一块算「新记的」，不算花掉了
+            aid = loan.get("account_id")
+            if borrowed and not (aid in self.accounts and self.counted(aid, loan_start(loan))):
+                comps["spend"] += borrowed * r1
+                opening -= borrowed * r1
             debt_prev += R0 * r0
             debt_end += R1 * r1
         for p in self.pays:

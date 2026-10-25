@@ -49,7 +49,8 @@ export function loanFields(s: Summary): Field[] {
       hint: '看银行的还款计划：31 天的月比 30 天的月利息多，就是按天' },
     { key: 'contract_payment', label: '合同月供', type: 'money', hint: '可以不填；填了按它算，和代码算的差几分钱时以合同为准',
       show: (v) => v.method === 'annuity' },
-    { key: 'account_id', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s) },
+    { key: 'account_id', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s),
+      hint: '借的钱放款那天进这里，还款从这里扣；不填的，借的钱当成进了没记的账户' },
     { key: 'settled_on', label: '结清日', type: 'date', hint: '银行那边已经结清的填上' },
     { key: 'note', label: '备注', type: 'note' },
   ]

@@ -199,6 +199,9 @@ const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
   polaris: () => <span className="muted">看 Polaris 的入金</span>,
 }
 
+// 贷款进出这个账户的：借的钱放款那天进来，确认过的还款出去
+const LOAN_FLOW: Record<string, string> = { disburse: '放款', scheduled: '还款', prepay: '提前还款' }
+
 const FIRST = 12
 
 function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; inst: Institution | null }) {
@@ -211,13 +214,13 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const moveById: Record<number, any> = Object.fromEntries(s.moves.map((m: any) => [m.id, m]))
   const loanById: Record<number, any> = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
 
-  // 一条流水一行，这个账户在这条里进出的几笔（转出、另外付的费用、转进）放一起；确认过的还款一笔一行；
+  // 一条流水一行，这个账户在这条里进出的几笔（转出、另外付的费用、转进）放一起；放款、确认过的还款一笔一行；
   // 期初的流水只用来算外币成本，也列出来
   type Row = { key: string; on_date: string; id: number; m?: any; ev: any[] }
   const groups = new Map<string, Row>()
   for (const e of a.flow_events) {
-    const key = e.role === 'loan' ? `p${e.payment_id}` : `m${e.move_id}`
-    const g = groups.get(key) ?? { key, on_date: e.on_date, id: e.move_id ?? e.payment_id, m: e.move_id ? moveById[e.move_id] : undefined, ev: [] }
+    const key = e.role !== 'loan' ? `m${e.move_id}` : e.payment_id ? `p${e.payment_id}` : `l${e.loan_id}`
+    const g = groups.get(key) ?? { key, on_date: e.on_date, id: e.move_id ?? e.payment_id ?? 0, m: e.move_id ? moveById[e.move_id] : undefined, ev: [] }
     groups.set(key, { ...g, ev: [...g.ev, e] })
   }
   for (const m of s.moves) {
@@ -342,7 +345,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
     return (
       <tr key={key} className={sub ? 'sub' : undefined}>
         <td>{on_date}</td>
-        <td>{m ? moveKind(m) : ev[0].loan_kind === 'prepay' ? '提前还款' : '还款'}</td>
+        <td>{m ? moveKind(m) : LOAN_FLOW[ev[0].loan_kind] ?? '还款'}</td>
         <td>{m ? other(m) : `${loanById[ev[0].loan_id]?.name ?? '贷款'}${ev[0].period ? ` 第 ${ev[0].period} 期` : ''}`}</td>
         <td className="num">{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => (
           <div key={i} className={cls(e.amount)}>{e.role === 'fee' && <span className="muted">{e.fee_kind}费用 </span>}{signed(e.amount, e.currency)}</div>
