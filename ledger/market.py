@@ -71,7 +71,7 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
     jobs = []  # (类型, 币种或代码, Yahoo 代码, 从哪天补)
     for cur, first in calc.currencies_in_use(data).items():
         jobs.append(("rate", cur, fx_symbol(cur), _start(conn, "rates", "currency", cur, first, today)))
-    for sym, first in calc.symbols_in_use(data).items():
+    for sym, first in calc.symbols_in_use(data, today).items():
         jobs.append(("price", sym, sym, _start(conn, "prices", "symbol", sym, first, today)))
 
     def run(job):

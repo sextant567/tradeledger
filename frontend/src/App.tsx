@@ -140,15 +140,15 @@ export default function App() {
   )
 }
 
-// 标题下面只在出了岔子时写一行：汇率、价格没取到，缺汇率，嘉信取不到。现在的汇率在「汇率」页签最上面，
-// 不在每个页签的标题下面都写一遍（10-25 定的）
+// 标题下面只在出了岔子时写一行：缺汇率，嘉信取不到。现在的汇率在「汇率」页签最上面，不在每个页签的标题下面都写一遍；
+// 汇率、价格这一次没取全不写（10-25 定的）：用的是上次的，差不了多少。汇率旧了几天的，汇率页签那张卡片上写是哪天的；
+// 持仓的价格是哪天的写在账户的持仓表里，一次都没取到的在提醒里写
 function Status({ s }: { s: Summary }) {
   const missing: string[] = s.missing_rates ?? []
-  if (!s.market_error && !s.polaris_error && !missing.length) return null
+  if (!s.polaris_error && !missing.length) return null
   return (
     <div className="status">
       {missing.length > 0 && <span className="tag red">缺{missing.map(curName).join('、')}的汇率，先按 0 算</span>}
-      {s.market_error && <span className="tag warn" title={s.market_error}>汇率、价格有的没取到，用的是上次的</span>}
       {s.polaris_error && <span className="tag warn" title={s.polaris_error}>Polaris 取不到，{syncName(s)}用的是{s.polaris ? ` ${md(s.polaris.day)} ` : '上次'}的数</span>}
     </div>
   )

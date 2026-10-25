@@ -1029,11 +1029,16 @@ def currencies_in_use(data: dict) -> dict[str, date]:
 
 
 
-def symbols_in_use(data: dict) -> dict[str, date]:
-    """持仓的代码；有每个交易日扣的定投时加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，
-    只用来看哪天开了盘。"""
+def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
+    """持仓的代码：只算按持仓记、没关掉的账户的（改成按余额记以后留下的持仓不看，不取）；有每个交易日扣的定投时
+    加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，只用来看哪天开了盘。"""
+    today = today or today_bj()
+    accounts = {a["id"]: a for a in data["accounts"]}
     first: dict[str, date] = {}
     for p in data["positions"]:
+        a = accounts.get(p["account_id"])
+        if not a or a["method"] != "holdings" or (a.get("closed_on") and day(a["closed_on"]) <= today):
+            continue
         d = day(p["on_date"])
         first[p["symbol"]] = min(first.get(p["symbol"], d), d)
     for p in data["dca_plans"]:
