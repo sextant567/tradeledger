@@ -38,7 +38,8 @@ export default function Monthly({ s, reload, open }: PageProps) {
   if (err) return <div className="error">{err}</div>
   if (!r) return <div className="muted">读数中…</div>
   const months: Row[] = r.months
-  const latest = [...months].reverse().find((m) => !m.partial) ?? months[months.length - 1]
+  // 上面的卡片和下面的明细都看表里点的那个月，没点就是这个月（到今天）
+  const shown = months.find((m) => m.month === openMonth) ?? months[months.length - 1]
   const labels = months.map((m) => m.month)
   const partialLast = months.length > 0 && months[months.length - 1].partial
 
@@ -62,26 +63,26 @@ export default function Monthly({ s, reload, open }: PageProps) {
   }
   const usedSeries = stackSeries.filter((se) => stackValues[se.key].some((v) => v))
   const compValues = Object.fromEntries(COMP.map((c) => [c.key, months.map((m) => comp(m, c.key))]))
-  const shown = months.find((m) => m.month === openMonth) ?? latest
+  const when = shown?.partial ? '这个月的' : `${shown?.month} `
 
   return (
     <div>
       {months.length === 0 && <div className="card muted">还没有账户的余额或流水；填了余额、记了流水以后按月算</div>}
-      {latest && (
+      {shown && (
         <div className="tiles">
           <div className="tile hero">
-            <div className="label">{latest.month} 月底净资产</div>
-            <div className="value">{b(latest.net_end)}</div>
-            <div className="note"><span className="nw">比上月 <span className={cls(latest.change)}>{signed(latest.change, base, 0)}</span></span>
-              {latest.opening ? <>，<span className="nw">另外新记的 {b(latest.opening)}</span></> : ''}</div>
+            <div className="label">{shown.partial ? '今天的净资产' : `${shown.month} 月底净资产`}</div>
+            <div className="value">{b(shown.net_end)}</div>
+            <div className="note"><span className="nw">比上月底 <span className={cls(shown.change)}>{signed(shown.change, base, 0)}</span></span>
+              {shown.opening ? <>，<span className="nw">另外新记的 {b(shown.opening)}</span></> : ''}</div>
           </div>
-          <div className="tile"><div className="label">{latest.month} 收入</div><div className="value">{b(latest.components.income)}</div>
-            <div className="note">{latest.income_items.length ? <Names items={latest.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
-          <div className="tile"><div className="label">{latest.month} 花销</div><div className="value">{b(-latest.components.spend)}</div>
-            <div className="note">从银行余额倒算，含没记的利息</div></div>
-          <div className="tile"><div className="label">{latest.month} 投资涨跌</div>
-            <div className={'value ' + cls(latest.components.invest)}>{signed(latest.components.invest, base, 0)}</div>
-            <div className="note">汇率 {signed(latest.components.fx, base, 0)}</div></div>
+          <div className="tile"><div className="label">{when}收入</div><div className="value">{b(shown.components.income)}</div>
+            <div className="note">{shown.income_items.length ? <Names items={shown.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
+          <div className="tile"><div className="label">{when}花销</div><div className="value">{b(-shown.components.spend)}</div>
+            <div className="note">{shown.partial ? '月底填了余额才算得全' : '从银行余额倒算，含没记的利息'}</div></div>
+          <div className="tile"><div className="label">{when}投资涨跌</div>
+            <div className={'value ' + cls(shown.components.invest)}>{signed(shown.components.invest, base, 0)}</div>
+            <div className="note">汇率 {signed(shown.components.fx, base, 0)}</div></div>
         </div>
       )}
       {r.missing_rates.length > 0 && <div className="error" style={{ marginBottom: 16 }}>缺{r.missing_rates.map(curName).join('、')}的汇率，先按 0 算</div>}
@@ -135,7 +136,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
               </tbody>
             </table>
           </div>
-          <div className="hint">点一个月，下面是那个月每个账户的账</div>
+          <div className="hint">点一个月，最上面的几个数和下面每个账户的账都换成那个月</div>
         </div>
       )}
 
