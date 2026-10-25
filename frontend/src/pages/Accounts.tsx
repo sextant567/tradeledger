@@ -31,6 +31,11 @@ export default function Accounts(props: PageProps) {
   const insts = useInstitutions()
   const instOf = (a: any) => insts.find((i) => i.id === a.institution) ?? null
   const [openId, setOpenId] = useState<number | null>(hashId)
+  // 加了、改了定投计划先让服务器取一下：每个交易日扣的要放假安排和上证指数（要取的没变就用上次的，不重取）
+  const reloadPlans = async () => {
+    await api('POST', '/api/refresh').catch(() => undefined)
+    await reload()
+  }
 
   function show(id: number | null) {
     setOpenId(id)
@@ -153,7 +158,7 @@ export default function Accounts(props: PageProps) {
 
       <div className="card">
         <h2>定投计划
-          <span className="tools"><button className="btn" disabled={!s.accounts.length} onClick={() => edit(open, reload, '加一个定投计划', 'dca_plans', dcaFields(s), null, undefined, { currency: 'CNY', freq: 'monthly', start_on: todayBJ() })}>加一个定投计划</button></span>
+          <span className="tools"><button className="btn" disabled={!s.accounts.length} onClick={() => edit(open, reloadPlans, '加一个定投计划', 'dca_plans', dcaFields(s), null, undefined, { currency: 'CNY', freq: 'monthly', start_on: todayBJ() })}>加一个定投计划</button></span>
         </h2>
         {s.dca_plans.length === 0 ? <div className="muted">还没有定投计划</div> : (
           <div className="scroll"><table>
@@ -167,12 +172,12 @@ export default function Accounts(props: PageProps) {
                     ? <>{FREQ.daily}{p.skip_us_holidays ? <span className="muted">，美股休市不扣</span> : null}</>
                     : `${FREQ[p.freq]} ${p.freq === 'monthly' ? `${p.day} 号` : WEEKDAY[p.day]}`}</td>
                   <td className="num">{money(Number(p.amount), p.currency)}</td>
-                  <td className="num">{money(p.monthly_amount, p.currency)}</td>
+                  <td className="num">{p.freq === 'monthly' ? money(p.monthly_amount, p.currency) : `约 ${money(p.monthly_amount, p.currency, 0)}`}</td>
                   <td>{p.next_due ? md(p.next_due) : '—'}</td>
                   <td>{p.freq === 'daily' ? `${p.done_count} 天` : p.done_count}</td>
                   <td className="num">
                     {p.freq === 'daily' && <><button className="btn small" onClick={() => dcaDaysDialog(open, reload, p)}>没扣的日子</button>{' '}</>}
-                    <button className="btn small" onClick={() => edit(open, reload, `改 ${p.name}`, 'dca_plans', dcaFields(s, p), p)}>改</button>
+                    <button className="btn small" onClick={() => edit(open, reloadPlans, `改 ${p.name}`, 'dca_plans', dcaFields(s, p), p)}>改</button>
                   </td>
                 </tr>
               ))}

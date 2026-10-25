@@ -176,6 +176,43 @@ def test_refresh_retries_sooner_after_failure(tmp_path, monkeypatch):
     assert len(down.calls) == 4
 
 
+def add_daily_plan(client):
+    j = lambda r: (r.raise_for_status(), r.json())[1]
+    cmb = j(client.get("/api/summary"))["accounts"][0]["id"]
+    fund = j(client.post("/api/accounts", json={"name": "华夏基金", "region": "cn", "kind": "fund", "method": "balance"}))
+    j(client.post("/api/dca_plans", json={"account_id": fund["id"], "name": "沪深300", "amount": "300", "currency": "CNY",
+                                          "from_account": cmb, "freq": "daily", "start_on": "2026-09-07"}))
+
+
+def test_refresh_right_away_when_needs_change(tmp_path):
+    """一小时内加了每个交易日扣的定投：要取的多了放假安排和上证指数，马上取，不等到一小时（10-25：刚取过就加了计划，
+    一小时里页面一直写放假安排没取到）。"""
+    fetch, years = counting_fetch(), []
+    client = make_client(tmp_path, fetch, fetch_holidays=lambda y: years.append(y) or [])
+    post = lambda: client.post("/api/refresh", json={}).json()
+    post()
+    assert post()["cached"] and len(fetch.calls) == 2 and years == []
+    add_daily_plan(client)
+    assert "cached" not in post() and calc.SSE_INDEX in fetch.calls and 2026 in years
+    assert post()["cached"]  # 取过了，要取的没再变
+
+
+def test_refresh_retries_sooner_when_holidays_fail(tmp_path, monkeypatch):
+    def down(year):
+        down.calls.append(year)
+        raise RuntimeError("断网")
+
+    down.calls = []
+    client = make_client(tmp_path, counting_fetch(), fetch_holidays=down)
+    add_daily_plan(client)
+    client.post("/api/refresh", json={})
+    n = len(down.calls)
+    assert n and client.post("/api/refresh", json={}).json()["cached"]
+    monkeypatch.setattr(server, "RETRY_SECONDS", 0)  # 放假安排没取到也 5 分钟以后再试，不等一小时
+    client.post("/api/refresh", json={})
+    assert len(down.calls) == 2 * n
+
+
 def test_background_refresh_runs_while_served(tmp_path):
     """常驻的服务起来就在后台取，页面没开也取；测试默认不开。"""
     fetch = counting_fetch()

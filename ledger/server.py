@@ -246,29 +246,37 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                auto_refresh: bool = False) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排（常驻的服务开着，测试不开）。"""
     refresh_lock = threading.Lock()
-    last_refresh = {"t": 0.0, "result": None}
+    last_refresh = {"t": 0.0, "result": None, "wanted": None}
     stop = threading.Event()
 
     def conn():
         return db.connect(db_path or db.db_path())
 
+    def wanted(c) -> str:
+        """要取哪些：用到的货币、代码各从哪天起，要哪几年的放假安排。"""
+        data, today = db.load_all(c), calc.today_bj()
+        return repr((calc.currencies_in_use(data), calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
+
     def do_refresh(force: bool = False) -> dict:
-        """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。"""
+        """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。
+        要取的变了（加了外币、持仓、每个交易日扣的定投）马上取，不等一小时。"""
         with refresh_lock:
             prev = last_refresh["result"]
-            if prev and not force:
-                failed = prev["market"]["errors"] or prev["polaris"].get("error")
-                if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
-                    return {**prev, "cached": True}
             c = conn()
             try:
+                if prev and not force and wanted(c) == last_refresh["wanted"]:
+                    failed = prev["market"]["errors"] or prev["polaris"].get("error") or prev["holidays"]["errors"]
+                    if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
+                        return {**prev, "cached": True}
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}))
                 p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
+                # 取完再记：取到的价格也算进「用到的货币从哪天起」，取完以前记的下次会对不上、白取一遍
+                now_wanted = wanted(c)
             finally:
                 c.close()
             result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}, "holidays": h})
-            last_refresh.update(t=time.time(), result=result)
+            last_refresh.update(t=time.time(), result=result, wanted=now_wanted)
             return result
 
     def loop():
