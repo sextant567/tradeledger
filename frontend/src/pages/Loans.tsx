@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
 import { del, edit, loanFields, payDialog, prepayDialog, quickPay } from '../forms'
-import { curName, inBase, LOAN_METHOD, md, money } from '../fmt'
+import { curName, inBase, INTEREST_BASIS, LOAN_METHOD, md, money } from '../fmt'
 import { ConfirmDialog, Tag } from '../ui'
 
 // 方案第 6 节：一笔一行，点开是还款计划和还款记录，在这里记提前还款。
@@ -18,7 +18,7 @@ export default function Loans({ s, reload, open }: PageProps) {
   return (
     <div className="card">
       <h2>贷款
-        <span className="tools"><button className="btn primary" onClick={() => edit(open, reload, '加一笔贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity' })}>加一笔贷款</button></span>
+        <span className="tools"><button className="btn primary" onClick={() => edit(open, reload, '加一笔贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>加一笔贷款</button></span>
       </h2>
       {err && <div className="error">{err}</div>}
       {s.loans.length === 0 && <div className="muted">还没有贷款</div>}
@@ -85,10 +85,15 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
               onOk={() => api('POST', `/api/loans/${l.id}/confirm-through`, { until: lastMonthEnd })} onDone={reload} onClose={() => open(null)} />,
           )}>到上个月都按计划还了</button>
         )}
-        <button className="btn" onClick={() => edit(open, reload, `改 ${l.name}`, 'loans', loanFields(s), l)}>改这笔贷款</button>
+        {/* 计息空着的是加这一项以前的贷款，按月 */}
+        <button className="btn" onClick={() => edit(open, reload, `改 ${l.name}`, 'loans', loanFields(s), { ...l, interest_basis: l.interest_basis || 'monthly' })}>改这笔贷款</button>
+        {/* 一项一项不折断，窄的时候在两项之间换行 */}
         <span className="muted">
-          借 {money(Number(l.principal), l.currency)} · {l.months} 期 · 第一期 {l.first_due}{l.account_id ? ` · 从${acc[l.account_id]}扣` : ''}
-          {l.contract_payment ? ` · 合同月供 ${money(Number(l.contract_payment), l.currency)}` : ''} · 利息合计 {money(l.interest_total, l.currency)}
+          {[`借 ${money(Number(l.principal), l.currency)}`, l.disbursed_on && `${l.disbursed_on} 放款`, `${l.months} 期`,
+            `第一期 ${l.first_due}`, l.matures_on && `${l.matures_on} 到期`, INTEREST_BASIS[l.interest_basis || 'monthly'],
+            l.account_id && `从${acc[l.account_id]}扣`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
+            `利息合计 ${money(l.interest_total, l.currency)}`]
+            .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
         </span>
       </div>
       {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
@@ -103,7 +108,10 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
             {l.prepays.map((p: any) => (
               <tr key={p.id}>
                 <td>{p.paid_on}（第 {p.after_period} 期之后）</td>
-                <td className="num">{money(p.amount, l.currency)}</td>
+                <td className="num">
+                  {money(p.amount, l.currency)}
+                  {p.interest > 0 && <span className="muted nw">（含利息 {money(p.interest, l.currency)}）</span>}
+                </td>
                 <td>{p.recalc === 'reduce' ? '减少月供' : '缩短期限'}</td>
                 <td className="num">{money(p.remaining, l.currency)}</td>
                 <td className="num"><button className="btn small" onClick={() => del(open, reload, 'loan_payments', p)}>删</button></td>
@@ -146,7 +154,12 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
           </tbody>
         </table>
       </div>
-      <div className="hint" style={{ marginTop: 8 }}>利息按月利率算到分，最后一期把尾差一起还掉。按天计息的消费贷每期会差几块钱，以「金额不一样」里填的实际金额为准。</div>
+      <div className="hint" style={{ marginTop: 8 }}>
+        {l.interest_basis === 'daily'
+          ? '利息按天算：剩余本金 × 年利率 ÷ 360 × 这一期的天数，算到分。'
+          : '利息按月利率算到分，最后一期把尾差一起还掉。' + (l.disbursed_on || l.matures_on ? '第一期从放款日起、最后一期到到期日不是正好一个月的，按实际天数算。' : '')}
+        {'和银行的计划对不上时，在「改这笔贷款」里看看放款日、到期日和计息填对了没有。'}
+      </div>
     </div>
   )
 }

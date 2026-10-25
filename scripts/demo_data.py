@@ -25,10 +25,15 @@ CHECKLIST = {
         {"ref": "xfd", "name": "消费贷", "currency": "CNY", "principal": "60000", "annual_rate_pct": "4.2", "months": 24,
          "first_due": "2026-03-08", "method": "linear", "account": "cmb", "confirmed_through": "2026-08-31"},
         {"ref": "jyd", "name": "经营贷", "currency": "CNY", "principal": "120000", "annual_rate_pct": "3.9", "months": 12,
-         "first_due": "2026-05-20", "method": "interest_only", "account": "cmb", "confirmed_through": "2026-09-30"},
+         "disbursed_on": "2026-04-08", "first_due": "2026-05-20", "matures_on": "2027-04-08", "method": "interest_only",
+         "interest_basis": "daily", "account": "cmb", "confirmed_through": "2026-09-30"},
     ],
     "loan_payments": [
         {"loan": "car", "kind": "prepay", "paid_on": "2026-06-20", "amount": "30000", "recalc": "shorten"},
+        # 应还日以前就把第 7 期还了，接着又连利息提前还了一笔
+        {"loan": "xfd", "kind": "scheduled", "period": 7, "paid_on": "2026-08-28", "amount": "2640.00", "principal": "2500.00"},
+        {"loan": "xfd", "kind": "prepay", "paid_on": "2026-09-03", "amount": "10030.00", "principal": "10000.00",
+         "recalc": "reduce"},
     ],
     "balances": [
         {"account": "cmb", "currency": "CNY", "on_date": "2026-09-01", "amount": "200000", "is_opening": True},

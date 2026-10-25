@@ -168,6 +168,27 @@ def due_date(first_due: date, k: int) -> date:
     return add_months(first_due, k - 1)
 
 
+def loan_dues(loan: dict) -> list[date]:
+    """各期的还款日：每月同一天；填了到期日的，最后一期是到期日。"""
+    first = day(loan["first_due"])
+    dues = [due_date(first, k) for k in range(1, int(loan["months"]) + 1)]
+    if loan.get("matures_on"):
+        dues[-1] = day(loan["matures_on"])
+    return dues
+
+
+def loan_start(loan: dict) -> date:
+    """放款日：没填的按第一期往前推一个月。"""
+    return day(loan["disbursed_on"]) if loan.get("disbursed_on") else add_months(day(loan["first_due"]), -1)
+
+
+def whole_month(loan: dict, k: int, prev: date, due: date) -> bool:
+    """第 k 期是不是正好一个月：第一期看放款日，最后一期看到期日，中间的都是。"""
+    if k == 1 and loan.get("disbursed_on"):
+        return add_months(prev, 1) == due
+    return due == due_date(day(loan["first_due"]), k)
+
+
 def annuity_payment(principal: Decimal, i: Decimal, n: int) -> Decimal:
     if n <= 0:
         return principal
@@ -181,21 +202,28 @@ def loan_schedule(loan: dict, payments: list[dict], today: date | None = None) -
     """按确认记录从头算一笔贷款：确认过的期按实际金额，没确认的按计划。
 
     每期利息 = 上一期的剩余本金 × 月利率，算到分；最后一期把尾差一起还掉。
-    比计划少还的先抵利息，剩下的算本金；多还的算提前还本。提前还款记在它日期之前最近的那一期之后。
+    按天计息的每期利息 = 剩余本金 × 年利率 ÷ 360 × 这一期的天数；按月计息的第一期（从放款日起）、最后一期（到到期日）
+    不是正好一个月的，也按天数算。等额本息的本金还是月供减按月算的利息（按天计息的减实际利息）。
+    比计划少还的先抵利息，剩下的算本金；多还的算提前还本。还款填了其中本金多少的（银行 App 里写着），按填的分，
+    利息是剩下的。提前还款记在它那天以前到期的、或者那天以前已经还了的最后一期之后。
+    上一期提前还了、或者后来又提前还了一笔的，利息只结到那天：下一期把到上一期还款日的那几天按天补上。
     """
     P = D(loan["principal"])
     n = int(loan["months"])
     i = D(loan["annual_rate_pct"]) / 100 / 12
-    first = day(loan["first_due"])
+    di = D(loan["annual_rate_pct"]) / 100 / 360
+    daily = loan.get("interest_basis") == "daily"
     method = loan["method"]
-    dues = [due_date(first, k) for k in range(1, n + 1)]
+    dues = loan_dues(loan)
+    start = loan_start(loan)
 
     scheduled = {p["period"]: p for p in payments if p["kind"] == "scheduled"}
     prepays = sorted((p for p in payments if p["kind"] == "prepay"), key=lambda p: (p["paid_on"], p.get("id") or 0))
     after: dict[int, list[dict]] = defaultdict(list)
     for p in prepays:
         d = day(p["paid_on"])
-        after[sum(1 for x in dues if x <= d)].append(p)
+        done = max((k for k, c in scheduled.items() if k <= n and day(c["paid_on"]) <= d), default=0)
+        after[max(sum(1 for x in dues if x <= d), done)].append(p)
 
     M = D(loan["contract_payment"]) if method == "annuity" and loan.get("contract_payment") else annuity_payment(P, i, n)
     lin = cents(P / n)
@@ -204,6 +232,7 @@ def loan_schedule(loan: dict, payments: list[dict], today: date | None = None) -
     prepay_rows: list[dict] = []
     events: list[tuple[date, Decimal]] = []  # 确认过的本金减少：(日期, 多少)
     applied: set[int] = set()
+    settled = start  # 利息结到哪天了
 
     def recalc(mode: str, done: int) -> None:
         nonlocal M, lin
@@ -215,26 +244,38 @@ def loan_schedule(loan: dict, payments: list[dict], today: date | None = None) -
                 lin = cents(R / left)
 
     def apply_prepays(j: int) -> None:
-        nonlocal R
+        nonlocal R, settled
         applied.add(j)
         for p in after.get(j, []):
-            amt = min(D(p["amount"]), R)
+            # 填了其中本金的，剩下的是一起付的利息；没填的全部算本金
+            given = p.get("principal") not in (None, "")
+            amt = min(D(p["principal"]) if given else D(p["amount"]), R)
             R -= amt
+            settled = max(settled, day(p["paid_on"]))
             events.append((day(p["paid_on"]), amt))
             mode = p.get("recalc") or "shorten"
             recalc(mode, j)
             prepay_rows.append({"id": p.get("id"), "version": p.get("version"), "paid_on": day(p["paid_on"]),
-                                "amount": D(p["amount"]), "principal": amt, "after_period": j,
+                                "amount": D(p["amount"]), "principal": amt,
+                                "interest": D(p["amount"]) - amt if given else ZERO, "after_period": j,
                                 "recalc": mode, "remaining": R, "note": p.get("note")})
 
     for k in range(1, n + 1):
         apply_prepays(k - 1)
         if R <= 0:
             break
-        interest = cents(R * i)
+        prev = start if k == 1 else dues[k - 2]
+        monthly = cents(R * i)
+        if daily or not whole_month(loan, k, prev, dues[k - 1]):
+            interest = cents(R * di * (dues[k - 1] - prev).days)
+        else:
+            interest = monthly
+        if settled < prev:
+            interest += cents(R * di * (prev - settled).days)
+        base = interest if daily else monthly
         last = k == n
         if method == "annuity":
-            principal = R if (last or R + interest <= M) else max(M - interest, ZERO)
+            principal = R if (last or R + base <= M) else max(M - base, ZERO)
         elif method == "linear":
             principal = R if (last or lin >= R) else lin
         else:
@@ -246,17 +287,24 @@ def loan_schedule(loan: dict, payments: list[dict], today: date | None = None) -
         c = scheduled.get(k)
         if c:
             A = D(c["amount"])
-            paid_interest = min(A, interest)
-            paid_principal = min(A - paid_interest, R)
+            if c.get("principal") not in (None, ""):
+                # 按银行写的本金分：这一期的月供、利息就是实际的（提前还的当期利息按天算到还款那天），只看本金少还、多还
+                paid_principal = min(D(c["principal"]), R)
+                short, extra = max(principal - paid_principal, ZERO), max(paid_principal - principal, ZERO)
+                row.update(payment=A, interest=A - paid_principal, principal=paid_principal)
+            else:
+                paid_principal = min(A - min(A, interest), R)
+                short, extra = max(planned - A, ZERO), max(A - planned, ZERO)
             R -= paid_principal
             events.append((day(c["paid_on"]), paid_principal))
             row.update(confirmed=True, paid=A, paid_on=day(c["paid_on"]), payment_id=c.get("id"),
-                       payment_version=c.get("version"), principal_paid=paid_principal,
-                       short=max(planned - A, ZERO), extra=max(A - planned, ZERO))
-            if A > planned:
+                       payment_version=c.get("version"), principal_paid=paid_principal, short=short, extra=extra)
+            if extra > 0:
                 recalc(c.get("recalc") or "shorten", k)
+            settled = max(settled, min(day(c["paid_on"]), dues[k - 1]))
         else:
             R -= principal
+            settled = max(settled, dues[k - 1])
         row["remaining"] = R
         periods.append(row)
     for j in sorted(after):
@@ -272,7 +320,8 @@ def loan_schedule(loan: dict, payments: list[dict], today: date | None = None) -
         "events": events, "remaining": remaining, "confirmed_count": len(confirmed),
         "total_periods": len(periods), "payoff_period": payoff["period"] if payoff else None,
         "payoff_due": payoff["due"] if payoff else None,
-        "interest_total": sum((p["interest"] for p in periods), ZERO),
+        # 提前还款时一起付的利息也算上
+        "interest_total": sum((p["interest"] for p in periods), ZERO) + sum((pp["interest"] for pp in prepay_rows), ZERO),
         "next": next((p for p in periods if not p["confirmed"]), None),
         "settled": remaining <= 0,
         "orphans": [p for k, p in scheduled.items() if k > len(periods)],
@@ -298,7 +347,7 @@ def loan_status(s: dict, today: date) -> dict:
 
 def remaining_as_of(loan: dict, sched: dict, d: date) -> Decimal:
     """某天的剩余本金（只算那天以前确认过的）；还没放款的算 0。"""
-    if d < add_months(day(loan["first_due"]), -1):
+    if d < loan_start(loan):
         return ZERO
     return sched["principal"] - sum((amt for when, amt in sched["events"] if when <= d), ZERO)
 
@@ -796,7 +845,7 @@ def currencies_in_use(data: dict) -> dict[str, date]:
     for b in data["balances"]:
         see(b["currency"], b["on_date"])
     for l in data["loans"]:
-        see(l["currency"], add_months(day(l["first_due"]), -1))
+        see(l["currency"], loan_start(l))
     for m in data["moves"]:
         see(m["from_currency"], m["on_date"])
         see(m["to_currency"], m["on_date"])

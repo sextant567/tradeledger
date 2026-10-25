@@ -73,6 +73,19 @@ class LoanIn(BaseModel):
     account_id: int | None = None
     note: str | None = None
     settled_on: date | None = None
+    disbursed_on: date | None = None
+    matures_on: date | None = None
+    interest_basis: Literal["monthly", "daily"] = "monthly"
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.disbursed_on and self.disbursed_on >= self.first_due:
+            raise ValueError("放款日要早于第一期还款日")
+        if self.matures_on:
+            prev = calc.due_date(self.first_due, self.months - 1) if self.months > 1 else self.disbursed_on
+            if prev and self.matures_on <= prev:
+                raise ValueError(f"到期日要晚于倒数第二期的还款日 {prev}" if self.months > 1 else "到期日要晚于放款日")
+        return self
 
 
 class LoanPaymentIn(BaseModel):
@@ -83,11 +96,14 @@ class LoanPaymentIn(BaseModel):
     kind: Literal["scheduled", "prepay"]
     recalc: Literal["shorten", "reduce"] | None = None
     note: str | None = None
+    principal: Decimal | None = Field(default=None, ge=0)  # 其中本金：银行写了的照填，剩下的是利息；空着照计划分
 
     @model_validator(mode="after")
     def _period(self):
         if (self.kind == "scheduled") != (self.period is not None):
             raise ValueError("按期还款要写第几期，提前还款不写")
+        if self.principal is not None and self.principal > self.amount:
+            raise ValueError("其中本金不能比金额多")
         return self
 
 
@@ -195,6 +211,7 @@ class ConfirmLoanIn(BaseModel):
     amount: Decimal | None = Field(default=None, ge=0)
     recalc: Literal["shorten", "reduce"] | None = None
     note: str | None = None
+    principal: Decimal | None = Field(default=None, ge=0)
 
 
 class ConfirmThroughIn(BaseModel):
@@ -333,9 +350,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 raise HTTPException(422, f"没有第 {body.period} 期")
             if p["confirmed"]:
                 raise db.Conflict(f"第 {body.period} 期已经确认过了")
-            row = {"loan_id": id, "period": body.period, "paid_on": (body.paid_on or p["due"]).isoformat(),
-                   "amount": str(body.amount if body.amount is not None else p["payment"]), "kind": "scheduled",
-                   "recalc": body.recalc, "note": body.note}
+            row = to_row("loan_payments", {
+                "loan_id": id, "period": body.period, "paid_on": body.paid_on or p["due"],
+                "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
+                "recalc": body.recalc, "note": body.note, "principal": body.principal})
             return calc.plain(db.insert(c, "loan_payments", row))
         finally:
             c.close()

@@ -270,14 +270,26 @@ INSERT INTO polaris_reads_new (id, fetched_at, day, equity, deposits, source)
 DROP TABLE polaris_reads;
 ALTER TABLE polaris_reads_new RENAME TO polaris_reads;
 """),
+    # 贷款加放款日、到期日、计息方式（10-25 定的）：银行按天计息的、首末两期不满一个月的，还款计划和银行一分不差。
+    # 计息空着算按月（以前记的修改放回去时新列是空的）
+    (8, """
+ALTER TABLE loans ADD COLUMN disbursed_on TEXT;
+ALTER TABLE loans ADD COLUMN matures_on TEXT;
+ALTER TABLE loans ADD COLUMN interest_basis TEXT CHECK (interest_basis IS NULL OR interest_basis IN ('monthly', 'daily'));
+"""),
+    # 还款加「其中本金」（10-25 定的）：银行写了本金多少的照填，剩下的都是利息；提前还了当期、扣了贴息的，利息差几块不算多还少还。
+    # 空着的照以前算（以前记的修改放回去时也是空的）
+    (9, """
+ALTER TABLE loan_payments ADD COLUMN principal TEXT;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
     "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
-              "contract_payment", "account_id", "note", "settled_on"],
-    "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note"],
+              "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
+    "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],
     "balances": ["account_id", "currency", "on_date", "amount", "is_opening", "opening_invested"],
     "positions": ["account_id", "on_date", "symbol", "quantity"],
     "dca_plans": ["account_id", "name", "symbol", "amount", "currency", "from_account", "freq", "day",

@@ -85,6 +85,7 @@ export const METHOD: Record<string, string> = { polaris: '自动同步', holding
 // 自动同步（读 Polaris）的那条账户叫什么：现在是嘉信，换了账户在「自动同步」里改了名称就跟着变
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
+export const INTEREST_BASIS: Record<string, string> = { monthly: '按月计息', daily: '按天计息' }
 export const FREQ: Record<string, string> = { monthly: '每月', weekly: '每周', biweekly: '每两周' }
 export const WEEKDAY = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
 

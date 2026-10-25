@@ -132,3 +132,31 @@ def test_importer_all_or_nothing_and_refuses_ids(tmp_path):
     assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []
     with pytest.raises(importer.ImportError_, match="在清单里没有"):
         importer.run(conn, {"balances": [{"account": "nope", "currency": "CNY", "on_date": "2026-10-24", "amount": "1"}]})
+
+
+def test_loan_dates_checked(client):
+    """放款日要早于第一期，到期日要晚于倒数第二期；按天计息的最后一期是到期日。"""
+    r = client.post("/api/loans", json={**LOAN, "disbursed_on": "2026-01-15"})
+    assert r.status_code == 422 and "放款日要早于第一期还款日" in r.text
+    r = client.post("/api/loans", json={**LOAN, "matures_on": "2026-11-15"})
+    assert r.status_code == 422 and "到期日要晚于倒数第二期的还款日 2026-11-15" in r.text
+    l = ok(client.post("/api/loans", json={**LOAN, "disbursed_on": "2025-12-20", "matures_on": "2026-12-20",
+                                           "interest_basis": "daily"}))
+    assert (l["interest_basis"], l["disbursed_on"], l["matures_on"]) == ("daily", "2025-12-20", "2026-12-20")
+    view = ok(client.get("/api/summary"))["loans"][0]
+    assert view["schedule"][0]["interest"] == 260.0  # 12-20 到 01-15 共 26 天，每天 10 元
+    assert view["schedule"][-1]["due"] == "2026-12-20"
+    assert ok(client.post("/api/loans", json=LOAN))["interest_basis"] == "monthly"
+
+
+def test_payment_principal(client):
+    """还款可以填其中本金，不能比金额多；确认时填的照存，这一期按填的分。"""
+    loan = ok(client.post("/api/loans", json=LOAN))
+    r = client.post("/api/loan_payments", json={"loan_id": loan["id"], "kind": "prepay", "paid_on": "2026-01-20",
+                                                "amount": "100", "principal": "101"})
+    assert r.status_code == 422 and "其中本金不能比金额多" in r.text
+    p = ok(client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 1, "amount": "8400", "principal": "8200",
+                                                                 "paid_on": "2026-01-10"}))
+    assert p["principal"] == "8200"
+    row = ok(client.get("/api/summary"))["loans"][0]["schedule"][0]
+    assert (row["payment"], row["interest"], row["principal"]) == (8400.0, 200.0, 8200.0)

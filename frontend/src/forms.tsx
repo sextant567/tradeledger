@@ -1,7 +1,7 @@
 // 各张表的对话框。加、改都用这里的字段，存的时候带版本，同一条在别处改过了不覆盖
 import { ReactNode } from 'react'
 import { api, Row, save, Summary, remove } from './api'
-import { ACCOUNT_KIND, FREQ, LOAN_METHOD, METHOD, money, REGION, todayBJ } from './fmt'
+import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, METHOD, money, REGION, todayBJ } from './fmt'
 import { ConfirmDialog, Field, FormDialog, institution, Vals } from './ui'
 
 type Open = (el: ReactNode | null) => void
@@ -40,8 +40,13 @@ export function loanFields(s: Summary): Field[] {
     { key: 'principal', label: '借款金额', type: 'money', required: true, unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
     { key: 'annual_rate_pct', label: '年利率（%）', type: 'money', required: true, placeholder: '3.6' },
     { key: 'months', label: '期数（月）', type: 'int', required: true },
-    { key: 'first_due', label: '第一期还款日', type: 'date', required: true, hint: '之后每月同一天，那个月没有这一天的按月底' },
     { key: 'method', label: '还款方式', type: 'select', options: opts(LOAN_METHOD), required: true },
+    { key: 'disbursed_on', label: '放款日', type: 'date', hint: '可以不填；离第一期不是正好一个月的，第一期利息按实际天数算' },
+    { key: 'first_due', label: '第一期还款日', type: 'date', required: true, hint: '之后每月同一天，那个月没有这一天的按月底' },
+    { key: 'matures_on', label: '到期日', type: 'date', hint: '可以不填；最后一期不在每月那一天的填合同上的到期日，最后一期按实际天数算利息' },
+    { key: 'interest_basis', label: '计息', type: 'cards', required: true, options: opts(INTEREST_BASIS),
+      notes: { monthly: '剩余本金 × 年利率 ÷ 12', daily: '剩余本金 × 年利率 ÷ 360 × 天数' },
+      hint: '看银行的还款计划：31 天的月比 30 天的月利息多，就是按天' },
     { key: 'contract_payment', label: '合同月供', type: 'money', hint: '可以不填；填了按它算，和代码算的差几分钱时以合同为准',
       show: (v) => v.method === 'annuity' },
     { key: 'account_id', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s) },
@@ -138,6 +143,8 @@ export function payDialog(open: Open, reload: () => Promise<void>, loan: Row, p:
         { key: 'paid_on', label: '实际还款日', type: 'date', required: true },
         { key: 'amount', label: '实际金额', type: 'money', required: true,
           hint: `计划 ${money(p.payment, loan.currency)}。少还的先抵利息；多还的算提前还本` },
+        { key: 'principal', label: '其中本金', type: 'money',
+          hint: '银行写了这一期还了多少本金就填上：本金照填的算，剩下的都是利息，利息差几块（提前还、贴息）不算少还多还' },
         { key: 'recalc', label: '多还的之后怎么算', type: 'select', options: [['shorten', '缩短期限（默认）'], ['reduce', '减少月供']] },
         { key: 'note', label: '备注', type: 'note' },
       ]}
@@ -151,7 +158,8 @@ export function prepayDialog(open: Open, reload: () => Promise<void>, loan: Row)
     <FormDialog title={`${loan.name}：提前还款`} submitLabel="记下" initial={{ paid_on: todayBJ(), recalc: 'shorten' }}
       fields={[
         { key: 'paid_on', label: '日期', type: 'date', required: true },
-        { key: 'amount', label: '金额', type: 'money', required: true, hint: '全部算本金，当期利息照计划另付' },
+        { key: 'amount', label: '金额', type: 'money', required: true, hint: '扣了多少；下面没填本金的，全部算本金' },
+        { key: 'principal', label: '其中本金', type: 'money', hint: '连利息一起付的，填其中本金多少，剩下的算利息' },
         { key: 'recalc', label: '之后怎么算', type: 'select', required: true,
           options: [['shorten', '缩短期限：月供不变，还清为止'], ['reduce', '减少月供：剩下的期数不变']] },
         { key: 'note', label: '备注', type: 'note' },
