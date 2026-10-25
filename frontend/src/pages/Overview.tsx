@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { PageProps } from '../App'
 import { TrendChart } from '../charts'
-import { payDialog, quickDca, quickPay } from '../forms'
+import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
 import { Tag } from '../ui'
 
@@ -19,6 +19,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const [err, setErr] = useState<string | null>(null)
   const act = (f: () => Promise<void>) => f().catch((e) => setErr(e.message))
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
+  const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
   // 确认了没有：过了日期的红，三天内的黄，再往后的灰
   const due = (r: any) => {
@@ -88,7 +89,16 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                     )}</td>
                   </tr>
                 ))}
-                {s.this_month.dca.map((r: any) => (
+                {/* 每个交易日扣的一个计划一行：自动记，不用点「已扣」；没扣成的那天在「没扣的日子」里标 */}
+                {s.this_month.dca.map((r: any) => r.daily ? (
+                  <tr key={`d${r.plan_id}`}>
+                    <td>定投 {r.name}</td>
+                    <td>每个交易日</td>
+                    <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">这个月 {r.month_days} 天</span></div></td>
+                    <td>自动记，<span className="nw">到今天扣了 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">{r.skipped_days} 天没扣</Tag>}</td>
+                    <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id])}>没扣的日子</button></td>
+                  </tr>
+                ) : (
                   <tr key={`d${r.plan_id}-${r.due}`}>
                     <td>定投 {r.name}</td>
                     <td>{r.due}</td>

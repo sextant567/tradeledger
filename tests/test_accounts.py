@@ -200,17 +200,20 @@ def test_balance_follows_moves_between_fills(conn):
 
 
 def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
-    """第一次填余额以前的流水不算；一种货币没填过的从第一次填那天以后算；算成负数的写进提醒。"""
-    rate(conn, "2026-10-01", "USD", "6.66")
+    """一种货币第一次填以前的流水不算；没填过的货币流水全算，别的货币填了不截断它；算成负数的写进提醒。"""
+    rate(conn, "2026-09-01", "USD", "6.66")
     cmb = acct(conn, "招行", "cn", "bank", "balance")
     add(conn, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="10000", is_opening=True)
     add(conn, "moves", on_date="2026-09-20", from_account=cmb, from_currency="CNY", from_amount="5000",
         to_account=None, to_currency="CNY", to_amount="5000")
+    add(conn, "moves", on_date="2026-09-25", from_account=None, from_currency="USD", from_amount="300",
+        to_account=cmb, to_currency="USD", to_amount="300")
     add(conn, "moves", on_date="2026-10-05", from_account=cmb, from_currency="CNY", from_amount="66800",
         to_account=cmb, to_currency="USD", to_amount="10000")
     s = summary(conn)
     rows = {r["currency"]: r for r in next(a for a in s["accounts"] if a["id"] == cmb)["rows"]}
     assert rows["CNY"]["value"] == -56800 and rows["CNY"]["cash_negative"]
-    assert rows["USD"]["value"] == 10000 and rows["USD"]["flow_since"] == date(2026, 10, 1)
+    # 09-25 进来的美元在人民币期初以前，也算
+    assert rows["USD"]["value"] == 10300 and rows["USD"]["flow_since"] is None
     assert not rows["USD"]["cash_negative"]
     assert any("招行的人民币余额" in a["text"] and "负数" in a["text"] for a in s["alerts"])

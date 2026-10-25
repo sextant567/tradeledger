@@ -18,6 +18,7 @@ CHECKLIST = {
         {"ref": "futu", "institution": "futu"},
         {"ref": "dbs", "institution": "dbs"},
         {"ref": "misc", "name": "某某理财", "region": "cn", "kind": "wealth", "method": "balance"},
+        {"ref": "nf", "institution": "southern"},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -48,6 +49,7 @@ CHECKLIST = {
         {"account": "futu", "currency": "HKD", "on_date": "2026-10-05", "amount": "25000"},
         {"account": "dbs", "currency": "SGD", "on_date": "2026-10-01", "amount": "8000", "is_opening": True},
         {"account": "misc", "currency": "CNY", "on_date": "2026-10-01", "amount": "30000", "is_opening": True},
+        {"account": "nf", "currency": "CNY", "on_date": "2026-10-09", "amount": "3200", "is_opening": True},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
@@ -55,6 +57,9 @@ CHECKLIST = {
     "dca_plans": [
         {"ref": "hs300", "account": "ant", "name": "沪深300", "symbol": "510300.SS", "amount": "1000", "currency": "CNY",
          "from_account": "cmb", "freq": "monthly", "day": 8, "start_on": "2026-09-01"},
+        # 每个交易日扣的：打开页面时自动记到今天（放假安排、上证指数的日线联网取）
+        {"ref": "ndq", "account": "nf", "name": "纳斯达克", "amount": "200", "currency": "CNY", "from_account": "cmb",
+         "freq": "daily", "skip_us_holidays": True, "start_on": "2026-10-12"},
     ],
     "moves": [
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",

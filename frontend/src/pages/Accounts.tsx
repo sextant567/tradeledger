@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
-import { accountFields, balanceFields, dcaFields, edit, editSync, moveFields } from '../forms'
-import { cls, curName, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, todayBJ, WEEKDAY } from '../fmt'
+import { accountFields, balanceFields, dcaDaysDialog, dcaFields, edit, editSync, moveFields } from '../forms'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, span, todayBJ, WEEKDAY } from '../fmt'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Tag, useInstitutions } from '../ui'
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
@@ -63,7 +63,13 @@ export default function Accounts(props: PageProps) {
     )
   }
 
-  const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed))
+  // 先后：按地区（美国、香港、内地、新加坡、其他）；地区里同类挨着，券商、基金、理财在前，银行在后；同类里折本位币大的在上，
+  // 整数一样的（多是 0）按加的先后；关掉的放最后
+  const regionRank = (a: any) => ['us', 'hk', 'cn', 'sg', 'other'].indexOf(a.region)
+  const kindRank = (a: any) => ['broker', 'fund', 'wealth', 'other', 'bank'].indexOf(a.kind)
+  const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed)
+    || regionRank(x) - regionRank(y) || kindRank(x) - kindRank(y)
+    || Math.round(y.value_base) - Math.round(x.value_base) || x.id - y.id)
   return (
     <div className="stack">
       <div className="card">
@@ -74,7 +80,7 @@ export default function Accounts(props: PageProps) {
         {s.accounts.length > 0 && (
           <div className="scroll">
             <table>
-              <thead><tr><th>名称</th><th>地区</th><th>记法</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次填</th></tr></thead>
+              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>记法</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次填</th></tr></thead>
               <tbody>
                 {list.map((a: any) => {
                   const rows = shownRows(a)
@@ -89,6 +95,7 @@ export default function Accounts(props: PageProps) {
                     <>
                       <td rowSpan={n}><span className="chev" />{a.name}{a.last4 && <span className="muted"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
                       <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
+                      <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
                       <td rowSpan={n}>{METHOD[a.method]}</td>
                     </>
                   )
@@ -128,16 +135,16 @@ export default function Accounts(props: PageProps) {
                           {i === 0 && updated}
                         </tr>
                       ))}
-                      {isOpen && <tr className="detail"><td colSpan={9}><AccountDetail a={a} inst={inst} {...props} /></td></tr>}
+                      {isOpen && <tr className="detail"><td colSpan={10}><AccountDetail a={a} inst={inst} {...props} /></td></tr>}
                     </Fragment>
                   )
                 })}
               </tbody>
               <tfoot>
                 {s.top.in_transit > 0 && (
-                  <tr><td colSpan={7}>在途<span className="muted">（汇出了还没到账的，按汇出的金额算）</span></td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
+                  <tr><td colSpan={8}>在途<span className="muted">（汇出了还没到账的，按汇出的金额算）</span></td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
                 )}
-                <tr className="total"><td colSpan={7}>合计</td><td className="num">{B(s.top.assets)}</td><td /></tr>
+                <tr className="total"><td colSpan={8}>合计</td><td className="num">{B(s.top.assets)}</td><td /></tr>
               </tfoot>
             </table>
           </div>
@@ -156,12 +163,17 @@ export default function Accounts(props: PageProps) {
                 <tr key={p.id} className={p.active ? '' : 'dim'}>
                   <td>{p.name}{!p.active && <Tag>{p.paused_on ? '暂停了' : '结束了'}</Tag>}</td>
                   <td>{s.accounts.find((a: any) => a.id === p.account_id)?.name}</td>
-                  <td>{FREQ[p.freq]} {p.freq === 'monthly' ? `${p.day} 号` : WEEKDAY[p.day]}</td>
+                  <td>{p.freq === 'daily'
+                    ? <>{FREQ.daily}{p.skip_us_holidays ? <span className="muted">，美股休市不扣</span> : null}</>
+                    : `${FREQ[p.freq]} ${p.freq === 'monthly' ? `${p.day} 号` : WEEKDAY[p.day]}`}</td>
                   <td className="num">{money(Number(p.amount), p.currency)}</td>
                   <td className="num">{money(p.monthly_amount, p.currency)}</td>
                   <td>{p.next_due ? md(p.next_due) : '—'}</td>
-                  <td>{p.done_count}</td>
-                  <td className="num"><button className="btn small" onClick={() => edit(open, reload, `改 ${p.name}`, 'dca_plans', dcaFields(s), p)}>改</button></td>
+                  <td>{p.freq === 'daily' ? `${p.done_count} 天` : p.done_count}</td>
+                  <td className="num">
+                    {p.freq === 'daily' && <><button className="btn small" onClick={() => dcaDaysDialog(open, reload, p)}>没扣的日子</button>{' '}</>}
+                    <button className="btn small" onClick={() => edit(open, reload, `改 ${p.name}`, 'dca_plans', dcaFields(s, p), p)}>改</button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -192,6 +204,7 @@ const FIRST = 12
 function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; inst: Institution | null }) {
   const [allMoves, setAllMoves] = useState(false)
   const [allBals, setAllBals] = useState(false)
+  const [unfold, setUnfold] = useState<Record<string, boolean>>({})
   const what = a.method === 'holdings' ? '现金' : '余额'
   const close = () => open(null)
   const acc: Record<number, string> = Object.fromEntries(s.accounts.map((x: any) => [x.id, x.name]))
@@ -218,7 +231,9 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const loans = s.loans.filter((l: any) => l.account_id === a.id && !l.settled && l.remaining > 0)
   const cur = currenciesFor(a, inst)[0]
   const bals = allBals ? a.balances : a.balances.slice(0, FIRST)
-  const shownMoves = allMoves ? moves : moves.slice(0, FIRST)
+  // 每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天
+  const folded = foldDaily(moves, (g) => g.m, (g) => g.key, s.dca_plans)
+  const shownMoves = allMoves ? folded : folded.slice(0, FIRST)
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
 
   return (
@@ -261,7 +276,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
                     <td>{p.price_date ? md(p.price_date) : '—'}</td><td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td></tr>
                 ))}
                 {cashRows.map((r: any) => (
-                  <tr key={'c' + r.currency}><td>{curName(r.currency)}现金</td><td colSpan={3} className="muted">{r.flow !== 0 ? `${md(r.flow_since)} 填的 + 之后的流水 ${signed(r.flow, r.currency)}` : ''}</td>
+                  <tr key={'c' + r.currency}><td>{curName(r.currency)}现金</td><td colSpan={3} className="muted">{r.flow === 0 ? '' : r.flow_since ? `${md(r.flow_since)} 填的 + 之后的流水 ${signed(r.flow, r.currency)}` : `流水 ${signed(r.flow, r.currency)}`}</td>
                     <td className="num">{money(r.cash, r.currency)}</td></tr>
                 ))}
                 {shownRows(a).map((r: any) => (
@@ -296,23 +311,10 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (
           <table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th>对方</th><th className="num">这个账户</th><th>算进现值了没有</th><th /></tr></thead>
-            <tbody>{shownMoves.map(({ key, on_date, m, ev }) => (
-              <tr key={key}>
-                <td>{on_date}</td>
-                <td>{m ? moveKind(m) : ev[0].loan_kind === 'prepay' ? '提前还款' : '还款'}</td>
-                <td>{m ? other(m) : `${loanById[ev[0].loan_id]?.name ?? '贷款'}${ev[0].period ? ` 第 ${ev[0].period} 期` : ''}`}</td>
-                <td className="num">{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => (
-                  <div key={i} className={cls(e.amount)}>{e.role === 'fee' && <span className="muted">{e.fee_kind}费用 </span>}{signed(e.amount, e.currency)}</div>
-                ))}</td>
-                <td>{ev.length === 0 ? <span className="muted">期初，只用来算外币成本</span> : ev.map((e: any, i: number) => <div key={i}>{FLOW_STATUS[e.status](e)}</div>)}</td>
-                <td className="num">{m
-                  ? <button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button>
-                  : <button className="btn small" onClick={() => go('loans')}>在贷款里改</button>}</td>
-              </tr>
-            ))}</tbody>
+            <tbody>{shownMoves.map((f) => (f.items.length === 1 ? moveRow(f.items[0]) : foldRow(f)))}</tbody>
           </table>
         )}
-        {moves.length > FIRST && <button className="btn link" onClick={() => setAllMoves(!allMoves)}>{allMoves ? '收起' : `全部 ${moves.length} 条`}</button>}
+        {folded.length > FIRST && <button className="btn link" onClick={() => setAllMoves(!allMoves)}>{allMoves ? '收起' : `全部 ${folded.length} 条`}</button>}
         <div className="hint">{a.method === 'polaris'
           ? '自动同步：现值和投入是 Polaris 的净值、累计入金；流水只用来对入金'
           : `现值 = 每种货币最近一次填的${what} + 之后的流水和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</div>
@@ -321,7 +323,10 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       {(plans.length > 0 || loans.length > 0) && (
         <section>
           <h4>跟这个账户有关的</h4>
-          {plans.map((p: any) => (
+          {plans.map((p: any) => p.freq === 'daily' ? (
+            <div key={p.id}>定投 {p.name}：每个交易日 {money(Number(p.amount), p.currency)}，{p.account_id === a.id ? '投到这里' : '从这里扣'}，自动记；这个月扣了 {p.month_done_days} 天 {money(p.month_done_amount, p.currency)}，开始以来 {p.done_count} 天 {money(p.done_amount, p.currency)}
+              <button className="btn link" onClick={() => dcaDaysDialog(open, reload, p)}>没扣的日子</button></div>
+          ) : (
             <div key={p.id}>定投 {p.name}：每期 {money(Number(p.amount), p.currency)}，{p.account_id === a.id ? '投到这里' : '从这里扣'}，下次 {p.next_due ? md(p.next_due) : '—'}</div>
           ))}
           {loans.length > 0 && (
@@ -332,6 +337,50 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       )}
     </div>
   )
+
+  function moveRow({ key, on_date, m, ev }: Row, sub = false) {
+    return (
+      <tr key={key} className={sub ? 'sub' : undefined}>
+        <td>{on_date}</td>
+        <td>{m ? moveKind(m) : ev[0].loan_kind === 'prepay' ? '提前还款' : '还款'}</td>
+        <td>{m ? other(m) : `${loanById[ev[0].loan_id]?.name ?? '贷款'}${ev[0].period ? ` 第 ${ev[0].period} 期` : ''}`}</td>
+        <td className="num">{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => (
+          <div key={i} className={cls(e.amount)}>{e.role === 'fee' && <span className="muted">{e.fee_kind}费用 </span>}{signed(e.amount, e.currency)}</div>
+        ))}</td>
+        <td>{ev.length === 0 ? <span className="muted">期初，只用来算外币成本</span> : ev.map((e: any, i: number) => <div key={i}>{FLOW_STATUS[e.status](e)}</div>)}</td>
+        <td className="num">{m
+          ? <button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button>
+          : <button className="btn small" onClick={() => go('loans')}>在贷款里改</button>}</td>
+      </tr>
+    )
+  }
+
+  // 折起来的一行：几天加起来进出多少；算进现值了没有，一样的放一起数天数
+  function foldRow(f: Fold<Row>) {
+    const isOpen = !!unfold[f.key]
+    const toggle = () => setUnfold({ ...unfold, [f.key]: !isOpen })
+    const ev = f.items.flatMap((g) => g.ev)
+    const sums = new Map<string, number>()
+    for (const e of ev) sums.set(e.currency, (sums.get(e.currency) ?? 0) + e.amount)
+    const st = new Map<string, { e: any; n: number }>()
+    for (const e of ev) {
+      const k = `${e.status}${e.since ?? ''}`
+      st.set(k, { e: st.get(k)?.e ?? e, n: (st.get(k)?.n ?? 0) + 1 })
+    }
+    return (
+      <Fragment key={f.key}>
+        <tr className={'click' + (isOpen ? ' open' : '')} onClick={toggle} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggle()}>
+          <td><span className="chev" />{span(f.items.map((g) => g.on_date))}</td>
+          <td>定投 <span className="muted">{f.items.length} 天</span></td>
+          <td>{other(f.items[0].m)}</td>
+          <td className="num">{[...sums].map(([c, v]) => <div key={c} className={cls(v)}>{signed(v, c)}</div>)}</td>
+          <td>{st.size === 1 ? FLOW_STATUS[ev[0].status](ev[0]) : [...st.values()].map(({ e, n }, i) => <div key={i}>{n} 天{FLOW_STATUS[e.status](e)}</div>)}</td>
+          <td />
+        </tr>
+        {isOpen && f.items.map((g) => moveRow(g, true))}
+      </Fragment>
+    )
+  }
 }
 
 // 填余额（按持仓记的是填现金）：一次填几种货币，空着的不填；旁边写现在按流水算的是多少，填了以后差多少
@@ -396,7 +445,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
               const diff = day === today && now !== undefined && clean(r.amount) !== '' && !Number.isNaN(n) ? n - now : null
               return (
                 <tr key={i}>
-                  <td>{r.fixed ? curName(r.currency) : (
+                  <td className="nw">{r.fixed ? curName(r.currency) : (
                     <CurrencySelect className="inline cur" v={r.currency} set={(c) => upd(i, 'currency', c)} />
                   )}</td>
                   <td className="num">{now === undefined ? <span className="muted">—</span> : (
@@ -416,7 +465,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
         </table></div>
         <button type="button" className="btn small" onClick={() => setRows([...rows, { currency: '', amount: '', invested: '', fixed: false, saved: false }])}>加一种货币</button>
         <div className="hint" style={{ marginTop: 8 }}>
-          填的是那天晚上的数，空着的货币不填。现在算的 = 上次填的{what} + 之后的流水；差的是利息、收益、工资、花销这些没记流水的，存了以后以填的为准{day !== today && '（日期不是今天，差先不算）'}。
+          填的是那天晚上的数；空着的货币这次不记，还是现在算的那个数。现在算的 = 上次填的{what} + 之后的流水（没填过的就是流水加起来）；差的是利息、收益、工资、花销这些没记流水的，存了以后以填的为准{day !== today && '（日期不是今天，差先不算）'}。
           {withInvested && (a.method === 'holdings'
             ? '期初投入：这个账户（含持仓）大概一共投进去多少；不填就当等于那天的现金加持仓市值，以前赚的不算。'
             : '期初投入：大概投进去多少；不填就当等于余额，以前赚的不算。')}

@@ -142,6 +142,9 @@ tr.click:hover td { background: var(--surface-2); }
 tr.open td { background: var(--surface-2); }
 tr.detail > td { background: var(--bg); padding: 12px; }
 tr.dim td { color: var(--text-3); }
+/* 折起来的那一行点开以后的每一条（每个交易日的定投一天一条）：往里缩一点 */
+tr.sub td { background: var(--bg); }
+tr.sub td:first-child { padding-left: 24px; }
 .scroll { overflow-x: auto; }
 .pos { color: var(--good); }
 .neg { color: var(--bad); }
@@ -167,6 +170,7 @@ table.mini th.num, table.mini td.num { padding-left: 16px; }
 table.mini tr:last-child td { border-bottom: none; }
 table.fill { width: 100%; margin: 12px 0 8px; }
 table.fill th, table.fill td { padding: 4px 8px 4px 0; vertical-align: middle; }
+table.fill th:last-child, table.fill td:last-child { padding-right: 0; }
 table.fill input.inline { width: 100%; min-width: 90px; }
 table.fill .inline.cur { width: 104px; min-width: 0; }
 

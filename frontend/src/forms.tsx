@@ -1,8 +1,8 @@
 // 各张表的对话框。加、改都用这里的字段，存的时候带版本，同一条在别处改过了不覆盖
-import { ReactNode } from 'react'
+import { ReactNode, useState } from 'react'
 import { api, Row, save, Summary, remove } from './api'
-import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, METHOD, money, REGION, todayBJ } from './fmt'
-import { ConfirmDialog, Field, FormDialog, institution, Vals } from './ui'
+import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, METHOD, money, REGION, todayBJ, weekdayOf } from './fmt'
+import { ConfirmDialog, Dialog, Field, FormDialog, institution, Tag, Vals } from './ui'
 
 type Open = (el: ReactNode | null) => void
 
@@ -89,15 +89,24 @@ export function balanceFields(method: string): Field[] {
   ]
 }
 
-export function dcaFields(s: Summary): Field[] {
+// 改的时候每个交易日扣的和按月、按周扣的不能互相改（接口也拦）：频率只给同一类的
+export function dcaFields(s: Summary, row?: Row | null): Field[] {
+  const daily = row?.freq === 'daily'
+  const later = daily ? '改了从下一个交易日起按新的记，已经记了的不变' : undefined
   return [
     { key: 'name', label: '买什么', required: true },
     { key: 'symbol', label: '代码', hint: '有代码的写代码' },
     { key: 'account_id', label: '定投账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
-    { key: 'from_account', label: '从哪扣', type: 'select', numeric: true, options: accountOptions(s, true) },
-    { key: 'amount', label: '每期多少', type: 'money', required: true, unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
-    { key: 'freq', label: '频率', type: 'select', options: opts(FREQ), required: true },
-    { key: 'day', label: '哪天', type: 'int', required: true, hint: '每月几号（1–31）；每周、每两周写星期几（1 是周一）' },
+    { key: 'from_account', label: '从哪扣', type: 'select', numeric: true, options: accountOptions(s, true), hint: later },
+    { key: 'amount', label: '每期多少', type: 'money', required: true, unit: { key: 'currency', label: '币种', type: 'currency', required: true },
+      hint: later && `${later}；某一天不一样在流水里改那一条` },
+    { key: 'freq', label: '频率', type: 'select', options: opts(FREQ).filter(([k]) => !row || (k === 'daily') === daily), required: true,
+      hint: row ? '每个交易日扣的和按月、按周扣的不能互相改，要换就结束这个再加一个'
+        : '每个交易日：内地交易所开盘的日子扣，周末、放假不扣；到了日子自动记流水，不用点「已扣」' },
+    { key: 'day', label: '哪天', type: 'int', required: true, hint: '每月几号（1–31）；每周、每两周写星期几（1 是周一）',
+      show: (v) => v.freq !== 'daily' },
+    { key: 'skip_us_holidays', label: '美股休市那天也不扣（投美股的基金，美国放假那天一般暂停申购）', type: 'check', full: true,
+      show: (v) => v.freq === 'daily' },
     { key: 'start_on', label: '开始', type: 'date', required: true },
     { key: 'end_on', label: '结束', type: 'date' },
     { key: 'paused_on', label: '暂停（从哪天起）', type: 'date', hint: '恢复时清掉' },
@@ -177,6 +186,63 @@ export async function quickPay(loanId: number, period: number, reload: () => Pro
 export async function quickDca(planId: number, due: string, reload: () => Promise<void>) {
   await api('POST', `/api/dca_plans/${planId}/confirm`, { due })
   await reload()
+}
+
+// 每个交易日扣的定投：上个月和这个月每天扣了没有，没扣成的那天点「没扣」（流水删掉、以后不再记），点错了点「扣了」
+export function dcaDaysDialog(open: Open, reload: () => Promise<void>, plan: Row) {
+  open(<DcaDays plan={plan} reload={reload} close={() => open(null)} />)
+}
+
+function DcaDays({ plan, reload, close }: { plan: Row; reload: () => Promise<void>; close: () => void }) {
+  const [days, setDays] = useState<Row[]>(plan.days)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const today = todayBJ()
+  const months = [...new Set(days.map((d) => d.date.slice(0, 7)))].sort().reverse()
+
+  async function toggle(d: Row) {
+    const skipped = d.status !== 'skipped'
+    setBusy(true)
+    setErr(null)
+    try {
+      await api('POST', `/api/dca_plans/${plan.id}/skip`, { due: d.date, skipped })
+      setDays((ds) => ds.map((x) => (x.date === d.date ? { ...x, status: skipped ? 'skipped' : x.date <= today ? 'done' : 'later' } : x)))
+      await reload()
+    } catch (x: any) {
+      setErr(x.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog title={`${plan.name}：哪天没扣`} onClose={close}>
+      <div className="hint">
+        {`每个交易日自动记一笔 ${money(Number(plan.amount), plan.currency)}。卡里钱不够、基金暂停申购或者限购没扣成的那天点「没扣」，那天的流水删掉、以后不再记；点错了再点「扣了」。`}
+        {'和基金 App 定投记录里的期数对一下，就知道有没有没扣成的。'}
+      </div>
+      {months.map((mo) => (
+        <section key={mo} style={{ marginTop: 12 }}>
+          <h4>{Number(mo.slice(5))} 月</h4>
+          <table className="mini">
+            <tbody>
+              {days.filter((d) => d.date.startsWith(mo)).reverse().map((d) => (
+                <tr key={d.date}>
+                  <td>{md(d.date)} {weekdayOf(d.date)}</td>
+                  <td>{d.status === 'done' ? `扣了 ${money(d.amount, plan.currency)}`
+                    : d.status === 'skipped' ? <Tag kind="warn" solo>没扣</Tag>
+                    : <span className="muted">{d.date > today ? '还没到' : '还没记上'}</span>}</td>
+                  <td className="num"><button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '扣了' : '没扣'}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+      {err && <div className="error">{err}</div>}
+      <div className="actions"><button type="button" className="btn primary" onClick={close}>好了</button></div>
+    </Dialog>
+  )
 }
 
 // 工资这类收入：到一次记一次税后到手的，存成一条从外面进来的流水，名目写工资、奖金……

@@ -374,10 +374,106 @@ def regular_payment(loan: dict, sched: dict) -> Decimal:
     return nxt["payment"]
 
 
+# ---------- 交易日（第 7 节） ----------
+
+SSE_INDEX = "000001.SS"  # 上证指数：日线里有哪天，内地交易所那天就开了盘
+US_INDEX = "^GSPC"  # 标普 500：美股哪天开了盘
+
+
+def easter(y: int) -> date:
+    """复活节（公历），美股的耶稣受难日是它前两天。"""
+    a = y % 19
+    b, c = divmod(y, 100)
+    d, e = divmod(b, 4)
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, rest = divmod(h + l - 7 * m + 114, 31)
+    return date(y, month, rest + 1)
+
+
+def us_market_holidays(y: int) -> set[date]:
+    """纽交所的假日（纳斯达克一样）：落在周六的提前到周五，周日的挪到周一；元旦是周六的不补。"""
+    def nth(month: int, weekday: int, n: int) -> date:
+        first = date(y, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+
+    def last(month: int, weekday: int) -> date:
+        end = month_end(date(y, month, 1))
+        return end - timedelta(days=(end.weekday() - weekday) % 7)
+
+    def observed(d: date) -> date:
+        return d + timedelta(days={5: -1, 6: 1}.get(d.weekday(), 0))
+
+    out = {nth(1, 0, 3), nth(2, 0, 3), easter(y) - timedelta(days=2), last(5, 0), observed(date(y, 7, 4)),
+           nth(9, 0, 1), nth(11, 3, 4), observed(date(y, 12, 25))}
+    if date(y, 1, 1).weekday() != 5:
+        out.add(observed(date(y, 1, 1)))
+    if y >= 2022:
+        out.add(observed(date(y, 6, 19)))
+    return out
+
+
+class TradingDays:
+    """内地交易所、美股哪天开盘。
+
+    指数的日线有的那几天（第一根到最后一根之间）看日线：那天有收盘价就是开了盘，交易所比国务院多休的
+    （2024 年的除夕）、临时休市的都对得上。日线以外的日子（今天还没收盘、以后）按规则：内地是周一到周五去掉
+    国务院放假的日子（调休上班的周末交易所也不开），还没取到那一年的放假安排就只去掉周末；美股是周一到周五
+    去掉纽交所的假日。
+    """
+
+    def __init__(self, cn_off: dict[int, set[date]] | None = None, sse: list[date] = (), us: list[date] = (),
+                 cn_years: set[int] | None = None):
+        self.cn_off = cn_off or {}
+        self.cn_years = set(self.cn_off) if cn_years is None else cn_years  # 取到了放假安排的年份
+        self.sse, self.us = set(sse), set(us)
+        self.sse_span = (min(sse), max(sse)) if sse else None
+        self.us_span = (min(us), max(us)) if us else None
+        self._us_holidays: dict[int, set[date]] = {}
+
+    def cn_known(self, year: int) -> bool:
+        return year in self.cn_years
+
+    def cn_open(self, d: date) -> bool:
+        if self.sse_span and self.sse_span[0] <= d <= self.sse_span[1]:
+            return d in self.sse
+        return d.weekday() < 5 and d not in self.cn_off.get(d.year, ())
+
+    def us_open(self, d: date) -> bool:
+        if self.us_span and self.us_span[0] <= d <= self.us_span[1]:
+            return d in self.us
+        if d.year not in self._us_holidays:
+            self._us_holidays[d.year] = us_market_holidays(d.year)
+        return d.weekday() < 5 and d not in self._us_holidays[d.year]
+
+
+def trading_days(data: dict) -> TradingDays:
+    """库里的放假安排（一年一行，days 是空的说明国务院还没发；放假的日子按日期归年，元旦的假可能从上一年放起）
+    和两个指数的日线。"""
+    off: dict[int, set[date]] = defaultdict(set)
+    years = set()
+    for r in data.get("cn_holidays", []):
+        days = json.loads(r["days"])
+        if days:
+            years.add(r["year"])
+            for x in days:
+                if x["off"]:
+                    off[day(x["date"]).year].add(day(x["date"]))
+    bars = defaultdict(list)
+    for p in data["prices"]:
+        if p["symbol"] in (SSE_INDEX, US_INDEX):
+            bars[p["symbol"]].append(day(p["on_date"]))
+    return TradingDays(dict(off), bars[SSE_INDEX], bars[US_INDEX], years)
+
+
 # ---------- 定投（第 7 节） ----------
 
-def dca_dues(plan: dict, start: date, end: date) -> list[date]:
-    """一个定投计划在 [start, end] 里的应扣日。暂停那天起不再扣。"""
+def dca_dues(plan: dict, start: date, end: date, cal: TradingDays | None = None) -> list[date]:
+    """一个定投计划在 [start, end] 里的应扣日。暂停那天起不再扣。
+    每个交易日扣的（daily）是内地交易所开盘的日子；勾了「美股休市也不扣」的再去掉美股休市的日子。"""
     s = max(day(plan["start_on"]), start)
     e = end
     if plan.get("end_on"):
@@ -387,7 +483,14 @@ def dca_dues(plan: dict, start: date, end: date) -> list[date]:
     if s > e:
         return []
     out = []
-    if plan["freq"] == "monthly":
+    if plan["freq"] == "daily":
+        cal = cal or TradingDays()
+        d = s
+        while d <= e:
+            if cal.cn_open(d) and not (plan.get("skip_us_holidays") and not cal.us_open(d)):
+                out.append(d)
+            d += timedelta(days=1)
+    elif plan["freq"] == "monthly":
         y, m = s.year, s.month
         while date(y, m, 1) <= e:
             d = date(y, m, min(int(plan["day"]), calendar.monthrange(y, m)[1]))
@@ -407,8 +510,13 @@ def dca_dues(plan: dict, start: date, end: date) -> list[date]:
     return out
 
 
-def dca_monthly_amount(plan: dict) -> Decimal:
+def dca_monthly_amount(plan: dict, cal: TradingDays | None = None, today: date | None = None) -> Decimal:
+    """折成每月多少。每个交易日扣的按（今天或开始那天起）以后 12 个月有几个扣款日算。"""
     amt = D(plan["amount"])
+    if plan["freq"] == "daily":
+        s = max(today or today_bj(), day(plan["start_on"]))
+        n = len(dca_dues({**plan, "end_on": None, "paused_on": None}, s, add_months(s, 12) - timedelta(days=1), cal))
+        return amt * n / 12
     return {"monthly": amt, "weekly": amt * 52 / 12, "biweekly": amt * 26 / 12}[plan["freq"]]
 
 
@@ -416,6 +524,37 @@ def dca_active(plan: dict, today: date) -> bool:
     if plan.get("paused_on") and day(plan["paused_on"]) <= today:
         return False
     return not (plan.get("end_on") and day(plan["end_on"]) < today)
+
+
+def daily_dca_view(plan: dict, cal: TradingDays, confirmed: dict, skipped: set, today: date) -> tuple[dict, dict]:
+    """每个交易日扣的计划：「这个月」里的一行，和计划上写的（这个月、开始以来扣了几天多少钱，上个月和这个月每天的情况）。
+
+    记了流水的算扣了（自动记到今天，金额以流水为准，单改过哪天的照改的算），标了没扣的不算，以后的按计划的金额。
+    days 的 status：done 扣了、skipped 标了没扣、later 还没到（或者还没记上）。"""
+    pid, amt = plan["id"], D(plan["amount"])
+    ms, me = today.replace(day=1), month_end(today)
+    mine = {d: m for (p, d), m in confirmed.items() if p == pid}
+    days = []
+    for d in dca_dues(plan, add_months(ms, -1), me, cal):
+        k, m = d.isoformat(), mine.get(d.isoformat())
+        status = "skipped" if (pid, k) in skipped else "done" if m else "later"
+        days.append({"date": d, "status": status, "amount": D(m["to_amount"]) if m else amt,
+                     "move_id": m["id"] if m else None})
+    month = [x for x in days if x["date"] >= ms]
+    counted = [x for x in month if x["status"] != "skipped"]
+    done = [x for x in month if x["status"] == "done"]
+    row = {"plan_id": pid, "name": plan["name"], "account_id": plan["account_id"], "daily": True, "due": None,
+           "amount": amt, "currency": plan["currency"],
+           "month_days": len(counted), "month_amount": sum((x["amount"] for x in counted), ZERO),
+           "done_days": len(done), "done_amount": sum((x["amount"] for x in done), ZERO),
+           "skipped_days": sum(1 for x in month if x["status"] == "skipped")}
+    nxt = (d for d in dca_dues(plan, today + timedelta(days=1), today + timedelta(days=400), cal)
+           if (pid, d.isoformat()) not in skipped)
+    extra = {"done_count": len(mine), "done_amount": sum((D(m["to_amount"]) for m in mine.values()), ZERO),
+             "skipped_count": sum(1 for p, _ in skipped if p == pid),
+             "month_done_days": row["done_days"], "month_done_amount": row["done_amount"],
+             "days": days, "next_due": next(nxt, None)}
+    return row, extra
 
 
 # ---------- 流水（第 7 节） ----------
@@ -613,14 +752,21 @@ def first_record_day(aid: int, ix: dict) -> date | None:
     return min(first) if first else None
 
 
+def first_positions_day(aid: int, ix: dict) -> date | None:
+    """没填过的货币从哪天以后的流水算起：按持仓记的是第一次记持仓那天（买卖股票不记流水，那以前转进来的钱
+    算不清还剩多少现金）；按余额记的没有这一天，流水全算。别的货币填了不影响它。"""
+    first = [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
+    return min(first) if first else None
+
+
 def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> tuple[dict[str, dict], list[dict]]:
     """按余额记的余额、按持仓记的现金：最近一次填的数之后的流水，按币种加减，不然换汇、汇款的钱会算两遍。
 
-    填余额那天的流水当作已经在填的数里；一种货币没填过的，从这个账户第一次记余额或持仓那天之后算起。
+    填余额那天的流水当作已经在填的数里；一种货币没填过的，流水全算（按持仓记的从第一次记持仓那天以后算）。
     返回按币种加起来的数，和每一笔算没算进去（status：counted 算进了、in_fill 在填的数里、
     transit 还在路上、later 在那天以后）。
     """
-    floor = first_record_day(aid, ix)
+    floor = first_positions_day(aid, ix)
     out: dict[str, dict] = {}
     events = []
     for e in account_flow_events(aid, ix):
@@ -642,21 +788,24 @@ def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> t
 def fill_checks(aid: int, ix: dict) -> dict[int, dict]:
     """每次填余额（期初的除外）和「上次填的 + 之间的流水」比：差的是利息、收益、工资、花销这些没记流水的。
 
-    一种货币第一次填的，和这个账户第一次记余额或持仓那天以后的流水比。
+    一种货币第一次填的，和那天以前的流水比（按持仓记的从第一次记持仓那天以后算）；以前没流水、账户也是那天才开始记的不比。
     """
     bals = sorted(ix["balances_by_account"].get(aid, []), key=lambda b: (b["on_date"], b["id"]))
     floor = first_record_day(aid, ix)
+    start = first_positions_day(aid, ix)
     events = account_flow_events(aid, ix)
     out = {}
     for i, b in enumerate(bals):
         d = day(b["on_date"])
         prev = next((p for p in reversed(bals[:i]) if p["currency"] == b["currency"]), None)
-        if b["is_opening"] or (prev is None and (floor is None or floor >= d)):
+        if b["is_opening"]:
             continue
-        since = day(prev["on_date"]) if prev else floor
-        expected = (D(prev["amount"]) if prev else ZERO) + sum(
-            (e["amount"] for e in events if e["currency"] == b["currency"] and e["date"] is not None and since < e["date"] <= d),
-            ZERO)
+        since = day(prev["on_date"]) if prev else start
+        flows = [e["amount"] for e in events if e["currency"] == b["currency"] and e["date"] is not None
+                 and (since is None or since < e["date"]) and e["date"] <= d]
+        if prev is None and not flows and (floor is None or floor >= d):
+            continue
+        expected = (D(prev["amount"]) if prev else ZERO) + sum(flows, ZERO)
         out[b["id"]] = {"expected": expected, "diff": D(b["amount"]) - expected, "since": since}
     return out
 
@@ -730,14 +879,21 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 invested[b["currency"]] += D(b["amount"])
                 if acct["method"] == "holdings":
                     invested[b["currency"]] += holdings_value(aid, ix, market, day(b["on_date"])).get(b["currency"], ZERO)
-        # 期初那天和以前的流水已经在期初投入里，不再加
-        opened = max((day(b["on_date"]) for b in openings), default=None)
+        # 期初那天和以前的流水已经在那种货币的期初投入里，不再加；没记期初的货币流水全算
+        opened: dict[str, date] = {}
+        for b in openings:
+            opened[b["currency"]] = max(opened.get(b["currency"], date.min), day(b["on_date"]))
+
+        def before_opening(cur: str, d: date) -> bool:
+            return cur in opened and d <= opened[cur]
+
         for m in ix["moves_by_account"].get(aid, []):
-            if m.get("is_opening") or day(m["on_date"]) > as_of or (opened and day(m["on_date"]) <= opened):
+            on = day(m["on_date"])
+            if m.get("is_opening") or on > as_of:
                 continue
-            if m.get("from_account") == aid:
+            if m.get("from_account") == aid and not before_opening(m["from_currency"], on):
                 invested[m["from_currency"]] -= D(m["from_amount"])
-            if m.get("to_account") == aid:
+            if m.get("to_account") == aid and not before_opening(m["to_currency"], on):
                 kind = move_kind(m, ix["accounts"])
                 if not in_transit(m, kind, as_of):
                     invested[m["to_currency"]] += D(m["to_amount"])
@@ -747,7 +903,7 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 continue
             for p in ix["payments_by_loan"].get(loan["id"], []):
                 paid = day(p["paid_on"])
-                if paid <= as_of and not (opened and paid <= opened):
+                if paid <= as_of and not before_opening(loan["currency"], paid):
                     invested[loan["currency"]] -= D(p["amount"])
     return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "flows": flows, "events": events,
             "updated_on": updated, "missing_prices": missing_prices, "positions": positions_out, "closed": False}
@@ -867,10 +1023,17 @@ def currencies_in_use(data: dict) -> dict[str, date]:
 
 
 def symbols_in_use(data: dict) -> dict[str, date]:
+    """持仓的代码；有每个交易日扣的定投时加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，
+    只用来看哪天开了盘。"""
     first: dict[str, date] = {}
     for p in data["positions"]:
         d = day(p["on_date"])
         first[p["symbol"]] = min(first.get(p["symbol"], d), d)
+    for p in data["dca_plans"]:
+        if p["freq"] == "daily":
+            d = day(p["start_on"])
+            for sym in (SSE_INDEX, US_INDEX) if p.get("skip_us_holidays") else (SSE_INDEX,):
+                first[sym] = min(first.get(sym, d), d)
     return first
 
 
@@ -1004,14 +1167,23 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                 month_due += conv(p["payment"], cur, today)
                 if p["confirmed"]:
                     month_paid += conv(p["paid"], cur, today)
+    cal = trading_days(data)
     confirmed_dca = {(m["dca_plan_id"], m["dca_due"]): m for m in data["moves"] if m.get("dca_plan_id")}
+    skipped_dca = {(s["plan_id"], s["due"]) for s in data["dca_skips"]}
     month_dca = []
     dca_regular = ZERO
     plans_out = []
     for plan in data["dca_plans"]:
         active = dca_active(plan, today)
+        monthly_amount = dca_monthly_amount(plan, cal, today)
         if active:
-            dca_regular += conv(dca_monthly_amount(plan), plan["currency"], today)
+            dca_regular += conv(monthly_amount, plan["currency"], today)
+        if plan["freq"] == "daily":
+            row, extra = daily_dca_view(plan, cal, confirmed_dca, skipped_dca, today)
+            if row["month_days"] or row["done_days"]:
+                month_dca.append(row)
+            plans_out.append({**plan, "active": active, "monthly_amount": monthly_amount, **extra})
+            continue
         dues = dca_dues(plan, day(plan["start_on"]), me)
         done = [d for d in dues if (plan["id"], d.isoformat()) in confirmed_dca]
         for d in dues:
@@ -1021,7 +1193,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                                   "due": d, "amount": D(plan["amount"]), "currency": plan["currency"],
                                   "confirmed": mv is not None, "move_id": mv["id"] if mv else None,
                                   "overdue": d < today and mv is None})
-        plans_out.append({**plan, "active": active, "monthly_amount": dca_monthly_amount(plan),
+        plans_out.append({**plan, "active": active, "monthly_amount": monthly_amount,
                           "done_count": len(done),
                           "next_due": next((d for d in dca_dues(plan, today, today + timedelta(days=400))), None)})
     monthly_out = regular + dca_regular
@@ -1076,7 +1248,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
 
     # 提醒
     alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
-                          monthly_out, cash, conv)
+                          monthly_out, cash, conv, cal)
 
     # 汇率
     used = set(currencies_in_use(data))
@@ -1095,7 +1267,9 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
         "alerts": alerts,
-        "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]), "dca": sorted(month_dca, key=lambda r: r["due"])},
+        # 每个交易日扣的一个计划一行（due 是空的），排在前面
+        "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]),
+                       "dca": sorted(month_dca, key=lambda r: r["due"] or date.min)},
         "by_currency": by_currency, "usd_hkd": usd_hkd, "by_region": by_region,
         "schwab_share": schwab_base / assets_base * 100 if assets_base and polaris_ids else None,
         "monthly_out": {"loans": regular, "dca": dca_regular, "total": monthly_out},
@@ -1160,6 +1334,8 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
     horizon = max(month_end(last_due), month_end(add_months(today, 12)))
     future = []
     plans = ix["dca_plans"]
+    cal = trading_days(ix)
+    skipped = {(s["plan_id"], s["due"]) for s in ix["dca_skips"]}
     d = today.replace(day=1)
     while d <= horizon and len(future) < 480:
         me = month_end(d)
@@ -1170,8 +1346,9 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
                     pay += conv(p["payment"], x["loan"]["currency"], today)
         dca = ZERO
         for plan in plans:
-            for _ in dca_dues(plan, d, me):
-                dca += conv(D(plan["amount"]), plan["currency"], today)
+            for due in dca_dues(plan, d, me, cal):
+                if (plan["id"], due.isoformat()) not in skipped:
+                    dca += conv(D(plan["amount"]), plan["currency"], today)
         debt = sum((conv(projected_remaining(x["loan"], x["s"], me) if me > today
                          else remaining_as_of(x["loan"], x["s"], me), x["loan"]["currency"], today) for x in loans), ZERO)
         future.append({"month": month_key(d), "loan_payments": pay, "dca": dca, "debt_end": debt})
@@ -1183,9 +1360,10 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
 
 
 def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
-                 monthly_out, cash, conv) -> list[dict]:
+                 monthly_out, cash, conv, cal: TradingDays | None = None) -> list[dict]:
     """总览最上面的提醒。「这个月」那张表里已经有的（这个月要还、要扣的，以前过了日期没确认的）不再写一遍，
     在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
+    每个交易日扣的定投自动记，不提醒哪天要扣；放假安排没取到的写一句（今年的没取到；12 月起明年的还没发）。
     缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
     tab、account_id：页面上点了去哪个页签、打开哪个账户。"""
     out = []
@@ -1215,6 +1393,13 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
     for r in _dca_rows(data, today):
         if r["due"] >= today and (r["plan_id"], r["due"]) not in dca_rows:
             out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 要扣 {money(D(r['amount']), r['currency'])}"})
+    if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
+        if not cal.cn_known(today.year):
+            out.append({"level": "warn", "text": f"{today.year} 年的放假安排还没取到（要联网），每个交易日扣的定投"
+                                                 f"先按周一到周五算，取到以后自动改"})
+        elif today.month == 12 and not cal.cn_known(today.year + 1):
+            out.append({"level": "info", "text": f"{today.year + 1} 年的放假安排国务院还没发，发了自动取；"
+                                                 f"之前每个交易日扣的定投，明年的日子先按周一到周五算"})
     for m in moves_out:
         if m["transit_overdue"]:
             out.append({"level": "warn", "tab": "moves",
@@ -1246,6 +1431,8 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
 def _dca_rows(data, today):
     confirmed = {(m["dca_plan_id"], m["dca_due"]) for m in data["moves"] if m.get("dca_plan_id")}
     for plan in data["dca_plans"]:
+        if plan["freq"] == "daily":  # 自动记
+            continue
         for d in dca_dues(plan, day(plan["start_on"]), today + timedelta(days=3)):
             if (plan["id"], d.isoformat()) not in confirmed:
                 yield {"plan_id": plan["id"], "name": plan["name"], "due": d, "amount": plan["amount"],

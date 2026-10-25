@@ -60,6 +60,44 @@ def test_fill_checks(conn):
     assert checks[usd]["expected"] == 1000 and checks[usd]["diff"] == 1.5
 
 
+def test_filling_one_currency_keeps_the_other(conn):
+    """汇丰 09-01 进来 $3,000；10-20 只填港币期初，美元照旧按流水算 $3,000；同一天再填美元 $3,010，和流水比多 $10。"""
+    rate(conn, "2026-09-01", "HKD", "0.849")
+    rate(conn, "2026-09-01", "USD", "6.66")
+    hsbc = acct(conn, "汇丰", "hk", "bank", "balance")
+    add(conn, "moves", on_date="2026-09-01", from_account=None, from_currency="USD", from_amount="3000",
+        to_account=hsbc, to_currency="USD", to_amount="3000")
+    hkd = add(conn, "balances", account_id=hsbc, currency="HKD", on_date="2026-10-20", amount="12000", is_opening=True)["id"]
+    rows = {r["currency"]: r["value"] for r in account(summary(conn), hsbc)["rows"]}
+    assert rows == {"HKD": 12000, "USD": 3000}
+    usd = add(conn, "balances", account_id=hsbc, currency="USD", on_date="2026-10-20", amount="3010")["id"]
+    s = summary(conn)
+    checks = {b["id"]: b["check"] for b in account(s, hsbc)["balances"]}
+    assert checks[hkd] is None
+    assert checks[usd]["expected"] == 3000 and checks[usd]["diff"] == 10
+    assert {r["currency"]: r["value"] for r in account(s, hsbc)["rows"]} == {"HKD": 12000, "USD": 3010}
+
+
+def test_first_fill_without_flows_not_checked(conn):
+    """新开的账户第一次填（没勾期初）、以前没有流水：没什么可比。"""
+    za = acct(conn, "众安", "hk", "bank", "balance")
+    b = add(conn, "balances", account_id=za, currency="HKD", on_date="2026-10-20", amount="500")["id"]
+    assert {x["id"]: x["check"] for x in account(summary(conn), za)["balances"]}[b] is None
+
+
+def test_opening_invested_per_currency(conn):
+    """基金 09-05 转进 $1,000，10-01 只记人民币期初：美元的投入照算 $1,000，不当成赚的。"""
+    rate(conn, "2026-09-01", "USD", "6.66")
+    fund = acct(conn, "南方基金", "cn", "fund", "balance")
+    add(conn, "moves", on_date="2026-09-05", from_account=None, from_currency="USD", from_amount="1000",
+        to_account=fund, to_currency="USD", to_amount="1000")
+    add(conn, "balances", account_id=fund, currency="CNY", on_date="2026-10-01", amount="52000", is_opening=True,
+        opening_invested="50000")
+    rows = {r["currency"]: r for r in account(summary(conn), fund)["rows"]}
+    assert rows["CNY"]["invested"] == 50000 and rows["CNY"]["gain"] == 2000
+    assert rows["USD"]["invested"] == 1000 and rows["USD"]["value"] == 1000 and rows["USD"]["gain"] == 0
+
+
 def test_holdings_opening_invested_includes_positions(conn):
     """富途第一次记：0700.HK 200 股（那天 380）、现金 HK$25,000，期初投入没填：投入按那天的现值 HK$101,000，不把持仓算成收益。"""
     rate(conn, "2026-10-01", "HKD", "0.849")

@@ -282,6 +282,48 @@ ALTER TABLE loans ADD COLUMN interest_basis TEXT CHECK (interest_basis IS NULL O
     (9, """
 ALTER TABLE loan_payments ADD COLUMN principal TEXT;
 """),
+    # 定投加「每个交易日」（10-25 定的）：不用填哪天，到了扣款日自动记流水；没扣成的那天标出来（dca_skips）；
+    # 勾了「美股休市也不扣」的美股放假那天也不扣（空着算不勾，以前记的修改放回去时是空的）。
+    # 哪天放假按国务院每年的放假安排，联网取了存在 cn_holidays（一年一行，days 是空的说明还没发）。
+    # SQLite 改不了 CHECK，重建定投计划这张表
+    (10, """
+CREATE TABLE dca_plans_new (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  name TEXT NOT NULL,
+  symbol TEXT,
+  amount TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  from_account INTEGER REFERENCES accounts(id),
+  freq TEXT NOT NULL CHECK (freq IN ('monthly', 'weekly', 'biweekly', 'daily')),
+  day INTEGER CHECK (day IS NOT NULL OR freq = 'daily'),
+  skip_us_holidays INTEGER,
+  start_on TEXT NOT NULL,
+  end_on TEXT,
+  paused_on TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO dca_plans_new (id, account_id, name, symbol, amount, currency, from_account, freq, day, start_on, end_on,
+                           paused_on, note, version)
+  SELECT id, account_id, name, symbol, amount, currency, from_account, freq, day, start_on, end_on, paused_on, note, version
+  FROM dca_plans;
+DROP TABLE dca_plans;
+ALTER TABLE dca_plans_new RENAME TO dca_plans;
+CREATE TABLE dca_skips (
+  id INTEGER PRIMARY KEY,
+  plan_id INTEGER NOT NULL REFERENCES dca_plans(id),
+  due TEXT NOT NULL,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (plan_id, due)
+);
+CREATE TABLE cn_holidays (
+  year INTEGER PRIMARY KEY,
+  days TEXT NOT NULL,
+  fetched_at TEXT NOT NULL
+);
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -293,7 +335,8 @@ COLUMNS: dict[str, list[str]] = {
     "balances": ["account_id", "currency", "on_date", "amount", "is_opening", "opening_invested"],
     "positions": ["account_id", "on_date", "symbol", "quantity"],
     "dca_plans": ["account_id", "name", "symbol", "amount", "currency", "from_account", "freq", "day",
-                  "start_on", "end_on", "paused_on", "note"],
+                  "skip_us_holidays", "start_on", "end_on", "paused_on", "note"],
+    "dca_skips": ["plan_id", "due", "note"],
     "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
               "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
 }
@@ -301,6 +344,7 @@ COLUMNS: dict[str, list[str]] = {
 # 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
 CHILDREN: dict[str, list[tuple[str, str]]] = {
     "loans": [("loan_payments", "loan_id")],
+    "dca_plans": [("dca_skips", "plan_id")],
 }
 
 
@@ -392,6 +436,7 @@ def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, on_date")
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
     out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
+    out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
     out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
     return out
 

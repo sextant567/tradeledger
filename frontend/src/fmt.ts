@@ -86,8 +86,41 @@ export const METHOD: Record<string, string> = { polaris: '自动同步', holding
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
 export const INTEREST_BASIS: Record<string, string> = { monthly: '按月计息', daily: '按天计息' }
-export const FREQ: Record<string, string> = { monthly: '每月', weekly: '每周', biweekly: '每两周' }
+export const FREQ: Record<string, string> = { monthly: '每月', weekly: '每周', biweekly: '每两周', daily: '每个交易日' }
 export const WEEKDAY = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
+export const weekdayOf = (d: string) => WEEKDAY[new Date(d.slice(0, 10) + 'T00:00:00Z').getUTCDay() || 7]
+
+// 每个交易日扣的定投一天一条流水：列表里同一个计划、同一个月、同样从哪到哪的折成一行，点开看每天。
+// rows 已经按日期排好；moveOf 取出那一行的流水（还款那种没有流水的给 undefined），keyOf 是不折的那一行的 key
+export type Fold<T> = { key: string; items: T[]; plan: any | null }
+export function foldDaily<T>(rows: T[], moveOf: (r: T) => any, keyOf: (r: T) => string, plans: any[]): Fold<T>[] {
+  const daily = new Map(plans.filter((p) => p.freq === 'daily').map((p) => [p.id, p]))
+  const out: Fold<T>[] = []
+  const at = new Map<string, Fold<T>>()
+  for (const r of rows) {
+    const m = moveOf(r)
+    const plan = m ? daily.get(m.dca_plan_id) : undefined
+    if (!plan) {
+      out.push({ key: keyOf(r), items: [r], plan: null })
+      continue
+    }
+    const key = `d${plan.id}-${m.on_date.slice(0, 7)}-${m.from_account}-${m.to_account}`
+    const f = at.get(key)
+    if (f) f.items.push(r)
+    else {
+      const g = { key, items: [r], plan }
+      at.set(key, g)
+      out.push(g)
+    }
+  }
+  return out
+}
+
+// 几天的日期写成「2026-10-26 至 10-30」；只有一天就是那天
+export function span(dates: string[]): string {
+  const s = [...dates].sort()
+  return s[0] === s[s.length - 1] ? s[0] : `${s[0]} 至 ${md(s[s.length - 1])}`
+}
 
 export function moveKind(m: { kind: string; with_fx: boolean }): string {
   const base: Record<string, string> = {

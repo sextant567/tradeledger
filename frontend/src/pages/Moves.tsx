@@ -1,17 +1,19 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { PageProps } from '../App'
 import { save } from '../api'
 import { edit, moveFields } from '../forms'
-import { cls, curName, inBase, md, money, moveKind, pct, rate, signed, todayBJ } from '../fmt'
+import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed, span, todayBJ } from '../fmt'
 import { Tag } from '../ui'
 
-// 方案第 7、8 节：在途的在最上面；外币成本和今年的费用并排；下面是全部流水，占满整行（九列，窄了要横着拖）
+// 方案第 7、8 节：在途的在最上面；外币成本和今年的费用并排；下面是全部流水，占满整行（九列，窄了要横着拖）。
+// 每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天
 export default function Moves({ s, reload, open }: PageProps) {
   const [err, setErr] = useState<string | null>(null)
+  const [unfold, setUnfold] = useState<Record<string, boolean>>({})
   const B = inBase(s)
   const name = curName(s.base)
   const acc = Object.fromEntries(s.accounts.map((a: any) => [a.id, a.name]))
-  const side = (id: number | null, cur: string, amt: string) => <>{id ? acc[id] : <span className="muted">外面</span>} {money(Number(amt), cur)}</>
+  const side = (id: number | null, cur: string, amt: string | number) => <>{id ? acc[id] : <span className="muted">外面</span>} {money(Number(amt), cur)}</>
   const transit = s.moves.filter((m: any) => m.in_transit)
   const add = () => edit(open, reload, '记一笔', 'moves', moveFields(s), null, undefined, { on_date: todayBJ(), from_currency: 'CNY', to_currency: 'CNY', fees: [] })
   async function arrived(m: any) {
@@ -87,32 +89,55 @@ export default function Moves({ s, reload, open }: PageProps) {
             <table>
               <thead><tr><th>日期</th><th>是什么</th><th>从</th><th>到</th><th className="num">成交汇率</th><th className="num">点差</th><th className="num">费用</th><th>到账</th><th /></tr></thead>
               <tbody>
-                {s.moves.map((m: any) => (
-                  <tr key={m.id}>
-                    <td>{m.on_date}</td>
-                    <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
-                    <td>{side(m.from_account, m.from_currency, m.from_amount)}</td>
-                    <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">之后成本 {rate(m.avg_cost_after)}</div> : null}</td>
-                    <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : '—'}{m.costs.mid_rate && <div className="muted">中间价 {rate(m.costs.mid_rate)}</div>}</td>
-                    <td className="num">{m.costs.spread_base ? B(m.costs.spread_base) : '—'}</td>
-                    <td className="num">
-                      {m.costs.fees_base || m.costs.deducted_base ? B(m.costs.fees_base + m.costs.deducted_base) : '—'}
-                      {m.costs.deducted > 0 && <div className="muted">中途扣 {money(m.costs.deducted, m.from_currency)}</div>}
-                      {m.costs.pct ? <div className="muted">一共 {pct(m.costs.pct, 2)}</div> : null}
-                    </td>
-                    <td>{m.kind === 'remit' ? (m.arrived_on ? md(m.arrived_on) : <Tag kind="warn" solo>在途</Tag>) : ''}</td>
-                    <td className="num"><button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button></td>
-                  </tr>
-                ))}
+                {foldDaily(s.moves, (m: any) => m, (m: any) => `m${m.id}`, s.dca_plans).map((f) => {
+                  if (f.items.length === 1) return row(f.items[0])
+                  const ms: any[] = f.items
+                  const isOpen = !!unfold[f.key]
+                  const toggle = () => setUnfold({ ...unfold, [f.key]: !isOpen })
+                  const sum = (k: string) => ms.reduce((t, m) => t + Number(m[k]), 0)
+                  return (
+                    <Fragment key={f.key}>
+                      <tr className={'click' + (isOpen ? ' open' : '')} onClick={toggle} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggle()}>
+                        <td><span className="chev" />{span(ms.map((m) => m.on_date))}</td>
+                        <td>定投 <span className="muted">{f.plan.name}，{ms.length} 天</span></td>
+                        <td>{side(ms[0].from_account, ms[0].from_currency, sum('from_amount'))}</td>
+                        <td>{side(ms[0].to_account, ms[0].to_currency, sum('to_amount'))}</td>
+                        <td className="num">—</td><td className="num">—</td><td className="num">—</td><td /><td />
+                      </tr>
+                      {isOpen && ms.map((m) => row(m, true))}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         )}
         <div className="hint" style={{ marginTop: 8 }}>
           {'换汇、汇款、转账都在「记一笔」里，是什么看从哪到哪：同一个账户不同币种是换汇；不同账户是转账，跨了地区是跨境汇款；外面进来是存入，到外面是取出。'}
-          {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天中间价（Yahoo）的差 × 金额，就是换汇时银行多收的钱'}
+          {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天中间价（Yahoo）的差 × 金额，就是换汇时银行多收的钱。'}
+          {'每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天。'}
         </div>
       </div>
     </div>
   )
+
+  function row(m: any, sub = false) {
+    return (
+      <tr key={m.id} className={sub ? 'sub' : undefined}>
+        <td>{m.on_date}</td>
+        <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
+        <td>{side(m.from_account, m.from_currency, m.from_amount)}</td>
+        <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">之后成本 {rate(m.avg_cost_after)}</div> : null}</td>
+        <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : '—'}{m.costs.mid_rate && <div className="muted">中间价 {rate(m.costs.mid_rate)}</div>}</td>
+        <td className="num">{m.costs.spread_base ? B(m.costs.spread_base) : '—'}</td>
+        <td className="num">
+          {m.costs.fees_base || m.costs.deducted_base ? B(m.costs.fees_base + m.costs.deducted_base) : '—'}
+          {m.costs.deducted > 0 && <div className="muted">中途扣 {money(m.costs.deducted, m.from_currency)}</div>}
+          {m.costs.pct ? <div className="muted">一共 {pct(m.costs.pct, 2)}</div> : null}
+        </td>
+        <td>{m.kind === 'remit' ? (m.arrived_on ? md(m.arrived_on) : <Tag kind="warn" solo>在途</Tag>) : ''}</td>
+        <td className="num"><button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button></td>
+      </tr>
+    )
+  }
 }

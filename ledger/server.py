@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import calc, clock, db, institutions, market, monthly, polaris
+from . import calc, clock, db, dca, holidays, institutions, market, monthly, polaris
 
 PORT = int(os.environ.get("LEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
@@ -135,8 +135,10 @@ class DcaPlanIn(BaseModel):
     amount: Decimal = Field(gt=0)
     currency: str = Currency
     from_account: int | None = None
-    freq: Literal["monthly", "weekly", "biweekly"]
-    day: int = Field(ge=1, le=31)
+    # daily 是每个交易日（内地交易所开盘的日子）扣，不用写哪天，到了日子自动记流水
+    freq: Literal["monthly", "weekly", "biweekly", "daily"]
+    day: int | None = Field(default=None, ge=1, le=31)
+    skip_us_holidays: bool = False  # 每个交易日扣的：美股休市那天也不扣（投美股的基金那天一般暂停申购）
     start_on: date
     end_on: date | None = None
     paused_on: date | None = None
@@ -144,8 +146,16 @@ class DcaPlanIn(BaseModel):
 
     @model_validator(mode="after")
     def _day(self):
-        if self.freq != "monthly" and self.day > 7:
+        if self.freq == "daily":
+            self.day = None
+        elif self.day is None:
+            raise ValueError("写哪天扣：每月几号，或者每周、每两周的星期几")
+        elif self.freq != "monthly" and self.day > 7:
             raise ValueError("每周、每两周的定投写星期几（1 是周一，7 是周日）")
+        if self.freq != "daily":
+            self.skip_us_holidays = False
+        if self.from_account is not None and self.from_account == self.account_id:
+            raise ValueError("从哪扣和定投账户是同一个；从这个账户自己的余额里扣的不用记流水")
         return self
 
 
@@ -224,11 +234,17 @@ class ConfirmDcaIn(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0)
 
 
+class SkipDcaIn(BaseModel):
+    due: date
+    skipped: bool = True  # False 是改回扣了
+
+
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
-               fetch_chart=None, fetch_polaris=None, ask_clock=None, auto_refresh: bool = False) -> FastAPI:
-    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信（常驻的服务开着，测试不开）。"""
+               fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
+               auto_refresh: bool = False) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排（常驻的服务开着，测试不开）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None}
     stop = threading.Event()
@@ -248,9 +264,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             try:
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}))
                 p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
+                h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
             finally:
                 c.close()
-            result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}})
+            result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}, "holidays": h})
             last_refresh.update(t=time.time(), result=result)
             return result
 
@@ -304,7 +321,9 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         c = conn()
         try:
-            data, today = db.load_all(c), calc.today_bj()
+            today = calc.today_bj()
+            dca.sync(c, today)  # 每个交易日扣的定投记到今天
+            data = db.load_all(c)
             s = calc.build_summary(data, today, db.now_bj(), base=base)
             return calc.plain(monthly.add_to_summary(s, data, today))
         finally:
@@ -317,6 +336,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         c = conn()
         try:
+            dca.sync(c, calc.today_bj())
             return calc.plain(monthly.build_monthly(db.load_all(c), calc.today_bj(), base))
         finally:
             c.close()
@@ -383,6 +403,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             plan = db.get(c, "dca_plans", id)
             if plan is None:
                 raise db.NotFound(f"没有编号 {id} 的定投计划")
+            if plan["freq"] == "daily":
+                raise HTTPException(422, "每个交易日扣的定投自动记，不用点「已扣」；没扣的那天在账户里标出来")
             if body.due not in calc.dca_dues(plan, body.due, body.due):
                 raise HTTPException(422, f"{body.due} 不是这个计划的扣款日")
             amount = str(body.amount if body.amount is not None else plan["amount"])
@@ -396,6 +418,30 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 if "UNIQUE" in str(e):
                     raise db.Conflict("这一期已经确认过了")
                 raise
+        finally:
+            c.close()
+
+    # 每个交易日扣的定投：哪天没扣成（卡里钱不够、基金暂停申购、限购）标出来，那天的流水删掉、以后不再记；改回扣了再记上
+    @app.post("/api/dca_plans/{id}/skip")
+    def skip_dca(id: int, body: SkipDcaIn):
+        c = conn()
+        try:
+            plan = db.get(c, "dca_plans", id)
+            if plan is None:
+                raise db.NotFound(f"没有编号 {id} 的定投计划")
+            if plan["freq"] != "daily":
+                raise HTTPException(422, "只有每个交易日扣的定投标没扣；别的没扣就别点「已扣」")
+            due = body.due.isoformat()
+            row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = ? AND due = ?", (id, due))), None)
+            if body.skipped and row is None:
+                cal = calc.trading_days(db.load_all(c))
+                if body.due not in calc.dca_dues(plan, body.due, body.due, cal):
+                    raise HTTPException(422, f"{body.due} 不是这个计划扣款的日子")
+                db.insert(c, "dca_skips", {"plan_id": id, "due": due, "note": None})
+            elif not body.skipped and row is not None:
+                db.delete(c, "dca_skips", row["id"])
+            dca.sync(c, calc.today_bj())
+            return {"ok": True}
         finally:
             c.close()
 
@@ -437,7 +483,22 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         row = to_row(table, body)
         c = conn()
         try:
-            return calc.plain(db.update(c, table, id, row, version))
+            if table == "moves" and "dca_plan_id" not in body:
+                # 页面上「改流水」只发表单里那几项：定投的哪一期照原来的，不然改了金额就不算那一期了（每个交易日扣的会再记一条）
+                before = db.get(c, "moves", id)
+                if before:
+                    row.update(dca_plan_id=before["dca_plan_id"], dca_due=before["dca_due"])
+            if table != "dca_plans":
+                return calc.plain(db.update(c, table, id, row, version))
+            # 每个交易日扣的：先按改以前的记到今天，改的金额、扣款账户从下一个交易日起算，已经记了的不变
+            before = db.get(c, "dca_plans", id)
+            if before and (before["freq"] == "daily") != (row["freq"] == "daily"):
+                raise db.Refused("每个交易日扣的和按月、按周扣的不能互相改；结束这个计划（填结束日期）再加一个")
+            today = calc.today_bj()
+            dca.sync(c, today)
+            out = db.update(c, table, id, row, version)
+            dca.sync(c, today)
+            return calc.plain(out)
         finally:
             c.close()
 
@@ -446,6 +507,20 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         _known(table)
         c = conn()
         try:
+            if table == "moves":
+                m = db.get(c, "moves", id)
+                plan = db.get(c, "dca_plans", m["dca_plan_id"]) if m and m["dca_plan_id"] else None
+                if plan and plan["freq"] == "daily":
+                    raise db.Refused("这是每个交易日的定投自动记的；那天没扣的话，在账户里点「没扣的日子」标出来")
+            if table == "dca_plans":
+                plan = db.get(c, "dca_plans", id)
+                if plan and plan["freq"] == "daily" and (version is None or plan["version"] == version):
+                    if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = ? AND version != 1", (id,)):
+                        raise db.Refused("这个计划有单改过金额的流水，删不了；不用了填「结束」的日期")
+                    # 自动记的流水（没改过的）跟着删，不进修改记录；把计划放回去时会再记上
+                    with c:
+                        for m in dca.auto_moves(c, id):
+                            c.execute("DELETE FROM moves WHERE id = ?", (m["id"],))
             db.delete(c, table, id, version)
             return {"ok": True}
         finally:
