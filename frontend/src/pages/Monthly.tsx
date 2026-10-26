@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, Row, save } from '../api'
 import { incomeDialog } from '../forms'
-import { cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
+import { KIND_COLOR, KIND_ORDER, REGION_COLOR } from '../charts'
+import { ACCOUNT_KIND, cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
 import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
 import { FormDialog, Names, Tag } from '../ui'
 
@@ -20,11 +21,15 @@ const COMP_LEGEND: LegendRow[] = [
   { label: '涨', items: [{ color: 'var(--up-1)', label: '投资' }, { color: 'var(--up-2)', label: '汇率' }, { color: 'var(--up-3)', label: '工资等收入' }] },
   { label: '跌', items: [{ color: 'var(--down-1)', label: '投资' }, { color: 'var(--down-2)', label: '汇率' }, { color: 'var(--down-3)', label: '花销、利息和手续费' }] },
 ]
+const TRANSIT: BarSeries = { key: 'transit', label: '在途', color: 'var(--text-3)' }
 const REGIONS: BarSeries[] = [
-  ...['cn', 'hk', 'us', 'sg'].map((k) => ({ key: k, label: REGION[k], color: `var(--region-${k})` })),
-  { key: 'other', label: REGION.other, color: 'var(--text-2)' },
-  { key: 'transit', label: '在途', color: 'var(--text-3)' },
+  ...['cn', 'hk', 'us', 'sg', 'other'].map((k) => ({ key: k, label: REGION[k], color: REGION_COLOR[k] })),
+  TRANSIT,
 ]
+// 按账户的类型：银行、券商、基金、理财和保险、其他（券商账户里的现金算券商）
+const KINDS: BarSeries[] = [...KIND_ORDER.map((k) => ({ key: k, label: ACCOUNT_KIND[k], color: KIND_COLOR[k] })), TRANSIT]
+type By = 'region' | 'kind' | 'account'
+const BY: [By, string][] = [['region', '按地区'], ['kind', '按类型'], ['account', '按账户']]
 const TOP_ACCOUNTS = 7
 
 const comp = (m: Row, k: string) => (k === 'cost' ? m.components.interest + m.components.costs : m.components[k])
@@ -33,7 +38,7 @@ const comp = (m: Row, k: string) => (k === 'cost' ? m.components.interest + m.co
 export default function Monthly({ s, reload, open }: PageProps) {
   const [r, setR] = useState<Row | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [by, setBy] = useState<'region' | 'account'>('region')
+  const [by, setBy] = useState<By>('region')
   const [openMonth, setOpenMonth] = useState<string | null>(null)
   const base = s.base ?? 'CNY'
   const b = (x: number | null | undefined) => money(x, base, 0)
@@ -54,15 +59,20 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const lastByAccount: Record<string, number> = months.length ? months[months.length - 1].by_account_end : {}
   const top = Object.entries(lastByAccount).sort((x, y) => y[1] - x[1]).slice(0, TOP_ACCOUNTS).map(([id]) => id)
   const names = Object.fromEntries(r.accounts.map((a: Row) => [String(a.id), a.name]))
+  const kindOf = Object.fromEntries(r.accounts.map((a: Row) => [String(a.id), a.kind]))
   const accountSeries: BarSeries[] = [
     ...top.map((id, i) => ({ key: id, label: names[id], color: `var(--series-${i + 1})` })),
     { key: 'rest', label: '其他', color: 'var(--text-3)' },
   ]
-  const stackSeries = by === 'region' ? REGIONS : accountSeries
+  const stackSeries = by === 'region' ? REGIONS : by === 'kind' ? KINDS : accountSeries
   const stackValues: Record<string, number[]> = {}
   for (const se of stackSeries) {
     stackValues[se.key] = months.map((m) => {
       if (by === 'region') return m.by_region_end[se.key] ?? 0
+      if (by === 'kind') {
+        if (se.key === 'transit') return m.by_region_end.transit ?? 0
+        return Object.entries(m.by_account_end as Record<string, number>).filter(([id]) => kindOf[id] === se.key).reduce((a, [, v]) => a + v, 0)
+      }
       if (se.key !== 'rest') return m.by_account_end[se.key] ?? 0
       const rest = Object.entries(m.by_account_end as Record<string, number>).filter(([id]) => !top.includes(id))
       return rest.reduce((a, [, v]) => a + v, 0) + (m.by_region_end.transit ?? 0)
@@ -99,14 +109,13 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <h2>每月底手里有多少
               <span className="tools">
                 <span className="seg" role="group" aria-label="怎么分">
-                  <button className={by === 'region' ? 'on' : ''} aria-pressed={by === 'region'} onClick={() => setBy('region')}>按地区</button>
-                  <button className={by === 'account' ? 'on' : ''} aria-pressed={by === 'account'} onClick={() => setBy('account')}>按账户</button>
+                  {BY.map(([k, label]) => <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>)}
                 </span>
               </span>
             </h2>
             <MonthBars months={labels} series={usedSeries} values={stackValues} currency={base} partialLast={partialLast}
-              totalLabel="资产合计" label="每月底各地区或各账户的资产，叠在一起" />
-            <div className="hint">按月底的汇率和收盘价折{curName(base)}，这个月是到今天；只算资产，不扣贷款</div>
+              totalLabel="资产合计" label="每月底各地区、各类型或各账户的资产，叠在一起" />
+            <div className="hint">按月底的汇率和收盘价折{curName(base)}，这个月是到今天；只算资产，不扣贷款{by === 'kind' ? '；按账户的类型分，券商账户里的现金算在券商' : ''}</div>
           </div>
 
           <div className="card">

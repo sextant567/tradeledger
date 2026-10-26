@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
+import { AccountBars } from '../assetCharts'
+import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, span, todayBJ, WEEKDAY } from '../fmt'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Tag, useInstitutions } from '../ui'
@@ -75,8 +77,23 @@ export default function Accounts(props: PageProps) {
   const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed)
     || regionRank(x) - regionRank(y) || kindRank(x) - kindRank(y)
     || Math.round(y.value_base) - Math.round(x.value_base) || x.id - y.id)
+  const kinds = KIND_ORDER.filter((k) => s.accounts.some((a: any) => !a.closed && a.kind === k && a.value_base > 0))
   return (
     <div className="stack">
+      {s.accounts.length > 0 && (
+        <div className="card">
+          <h2>各账户值多少、赚了多少</h2>
+          <div className="legend">
+            {kinds.map((k) => <span className="key" key={k}><span className="sq" style={{ background: KIND_COLOR[k], marginRight: 0 }} />{ACCOUNT_KIND[k]}</span>)}
+            <span className="key"><span className="sq" style={{ background: 'var(--up-2)', marginRight: 0 }} />赚的</span>
+            <span className="key"><span className="sq lost" style={{ marginRight: 0 }} />亏掉的</span>
+          </div>
+          <AccountBars accounts={s.accounts} base={s.base} />
+          <div className="hint" style={{ marginTop: 8 }}>
+            折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率
+          </div>
+        </div>
+      )}
       <div className="card">
         <h2>账户
           <span className="tools"><button className="btn primary" onClick={addAccount}>加一个账户</button></span>

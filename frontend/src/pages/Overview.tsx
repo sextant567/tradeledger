@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PageProps } from '../App'
-import { TrendChart } from '../charts'
+import { api } from '../api'
+import { CURRENCY_COLOR, KIND_COLOR, KIND_ORDER, REGION_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
-import { cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
+import { ACCOUNT_KIND, cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
 import { Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
@@ -16,11 +17,25 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const B = inBase(s)
   const name = curName(s.base)
   const [showFuture, setShowFuture] = useState(false)
+  const [by, setBy] = useState<'kind' | 'currency' | 'region'>('kind')
   const [err, setErr] = useState<string | null>(null)
   const act = (f: () => Promise<void>) => f().catch((e) => setErr(e.message))
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
   const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
+  // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）
+  const [month, setMonth] = useState<any>(null)
+  useEffect(() => {
+    api('GET', `/api/monthly?base=${s.base}`).then((r) => setMonth(r.months.find((m: any) => m.partial) ?? null), () => setMonth(null))
+  }, [s])
+  // 资产构成：按账户类型、币种、地区三种分法，合计都是资产合计（含在途）
+  const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--text-3)' }] : []
+  const kindSum = (k: string) => s.accounts.filter((a: any) => a.kind === k).reduce((x: number, a: any) => x + a.value_base, 0)
+  const shares: Record<typeof by, Share[]> = {
+    kind: [...KIND_ORDER.map((k) => ({ key: k, label: ACCOUNT_KIND[k], value: kindSum(k), color: KIND_COLOR[k] })), ...transit],
+    currency: s.by_currency.map((c: any) => ({ key: c.currency, label: curName(c.currency), value: c.assets_base, color: CURRENCY_COLOR[c.currency] ?? 'var(--text-2)' })),
+    region: s.by_region.map((r: any) => ({ key: r.region, label: r.name, value: r.assets_base, color: REGION_COLOR[r.region] ?? 'var(--text-3)' })),
+  }
   // 确认了没有：过了日期的红，三天内的黄，再往后的灰
   const due = (r: any) => {
     if (r.overdue) return <Tag kind="red" solo>过了还没确认</Tag>
@@ -44,9 +59,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <div className="tile hero">
           <div className="label">净资产</div>
           <div className="value">{B(t.net_worth)}</div>
-          <div className="note"><span className="nw">资产 − 负债，</span><span className="nw">全部折{name}</span></div>
+          <div className="note">
+            {month && <><span className="nw">比上月底 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>，</>}
+            {month?.opening ? <><span className="nw">另外新记的 {B(month.opening)}</span>，</> : null}
+            <span className="nw">资产 − 负债，</span><span className="nw">全部折{name}</span>
+          </div>
         </div>
-        <div className="tile"><div className="label">负债合计</div><div className="value">{B(t.debt)}</div></div>
+        {/* 负债占资产的百分之几（负债率）：越低越稳 */}
+        <div className="tile"><div className="label">负债合计</div><div className="value">{B(t.debt)}</div>
+          {t.debt > 0 && t.assets > 0 && <div className="note">占资产 {pct((t.debt / t.assets) * 100)}</div>}</div>
         <div className="tile">
           <div className="label">资产合计</div><div className="value">{B(t.assets)}</div>
           {t.in_transit > 0 && <div className="note">含在途 {B(t.in_transit)}</div>}
@@ -152,15 +173,21 @@ export default function Overview({ s, reload, open, go }: PageProps) {
 
       <div className="grid2">
         <div className="card">
-          <h2>按地区</h2>
-          <table>
-            <tbody>
-              {s.by_region.map((r: any) => (
-                <tr key={r.region}><td>{r.name}</td><td className="num">{B(r.assets_base)}</td><td className="num">{pct(r.pct)}</td></tr>
-              ))}
-            </tbody>
-          </table>
-          {s.schwab_share !== null && <div className="hint" style={{ marginTop: 8 }}>{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
+          <h2>资产构成
+            <span className="tools">
+              <span className="seg" role="group" aria-label="怎么分">
+                {([['kind', '按类型'], ['currency', '按币种'], ['region', '按地区']] as const).map(([k, label]) => (
+                  <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>
+                ))}
+              </span>
+            </span>
+          </h2>
+          <ShareBar items={shares[by]} currency={s.base} />
+          <div className="hint" style={{ marginTop: 8 }}>
+            {by === 'kind' && '按账户的类型分，券商账户里的现金算在券商。'}
+            {by === 'currency' && '每种货币的资产，不扣贷款；汇率风险看下面的「按币种」。'}
+            {s.schwab_share !== null && `${syncName(s)}占资产合计 ${pct(s.schwab_share)}`}
+          </div>
         </div>
         <div className="card">
           <h2>每月固定出去多少</h2>

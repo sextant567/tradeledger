@@ -19,13 +19,19 @@
   --series-6: #008300;
   --series-7: #6250d6;
   --series-8: #e34948;
-  /* 图按财务含义配色：余额用蓝色一家、深浅分地区（内地最深，「其他」和「在途」用灰）；
+  /* 图按财务含义配色：资产用蓝色一家，深浅分地区、类型、币种（对应关系在 charts.tsx，「其他」和「在途」用灰）；
+     负债用红色一家，深浅分各笔贷款；
      涨跌用绿涨红跌（和表里的数一样），颜色先说涨还是跌，深浅再说从哪来：1 投资（最深）、2 汇率、3 工资和花销这些自己的收支（最浅）。
-     同一档的绿和红一样亮，涨跌看着对等；「净」的都用墨色；负债用跌的红 */
-  --region-cn: #104281;
-  --region-hk: #256abf;
-  --region-us: #5598e7;
-  --region-sg: #86b6ef;
+     同一档的绿和红一样亮，涨跌看着对等；「净」的都用墨色；总览走势里的负债用跌的红 */
+  --asset-1: #104281;
+  --asset-2: #256abf;
+  --asset-3: #5598e7;
+  --asset-4: #86b6ef;
+  --debt-1: #9b1014;
+  --debt-2: #b6322d;
+  --debt-3: #d24d45;
+  --debt-4: #ef675c;
+  --debt-5: #fe8c80;
   --up-1: #05773b;
   --up-2: #089f51;
   --up-3: #46c473;
@@ -67,11 +73,16 @@
     --series-6: #008300;
     --series-7: #9085e9;
     --series-8: #e66767;
-    /* 深色底上反过来：越要紧的越亮（内地、投资最亮） */
-    --region-cn: #b7d3f6;
-    --region-hk: #6da7ec;
-    --region-us: #2a78d6;
-    --region-sg: #1c5cab;
+    /* 深色底上反过来：越要紧的越亮（内地、投资、第一笔贷款最亮） */
+    --asset-1: #b7d3f6;
+    --asset-2: #6da7ec;
+    --asset-3: #2a78d6;
+    --asset-4: #1c5cab;
+    --debt-1: #feaba1;
+    --debt-2: #fb8276;
+    --debt-3: #df695e;
+    --debt-4: #c35047;
+    --debt-5: #a83630;
     --up-1: #4ac777;
     --up-2: #12a254;
     --up-3: #0d7a3e;
@@ -283,6 +294,26 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); margin-bottom: 8px; align-items: center; }
 .legend .key { display: inline-flex; align-items: center; gap: 6px; }
 .legend .swatch { width: 16px; height: 2px; border-radius: 1px; display: inline-block; }
+.sq { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 6px; vertical-align: -1px; flex: none; }
+/* 亏掉的那段：斜线，看得出是「没了的」 */
+.lost { background: repeating-linear-gradient(135deg, var(--down-3) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--down-3); }
+.sharebar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; margin: 4px 0 12px; }
+.sharebar > span { min-width: 2px; }
+.share-rows td { padding-top: 5px; padding-bottom: 5px; }
+.share-rows td:first-child { white-space: nowrap; }
+/* 一个账户一根横条：名称、条、金额三格，每行的条一样长才比得了；窄的时候名称和金额一行，条在下面占满 */
+.hbars { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.hbar { display: grid; grid-template-columns: 8em minmax(80px, 1fr) 15em; grid-template-areas: "name track val"; gap: 12px; align-items: center; }
+.hbars .name { grid-area: name; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hbars .track { grid-area: track; display: flex; height: 14px; }
+.hbars .track > span { border-radius: 0; }
+.hbars .track > span:first-child { border-radius: 3px 0 0 3px; }
+.hbars .track > span:last-child { border-radius: 0 3px 3px 0; }
+.hbars .track > span:only-child { border-radius: 3px; }
+.hbars .val { grid-area: val; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 560px) {
+  .hbar { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "name val" "track track"; row-gap: 4px; }
+}
 
 .seg { display: inline-flex; height: 32px; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; vertical-align: middle; }
 .seg button { border: none; background: var(--surface); padding: 0 12px; cursor: pointer; }

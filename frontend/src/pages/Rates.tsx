@@ -20,6 +20,9 @@ export default function Rates({ s }: PageProps) {
   const shown = all ? rows : rows.slice(0, 60)
   const name = curName(cur)
   const old = (d: string | null) => d !== null && (Date.parse(s.today) - Date.parse(d)) / 86400000 > STALE_DAYS
+  // 手里这种外币换汇的平均成本（「流水」的外币成本）；本位币是人民币时才和图上「合多少人民币」对得上
+  const pool = s.base === 'CNY' ? s.fx_pools.find((p: any) => p.currency === cur && p.qty > 0 && p.avg_cost) : null
+  const mark = pool ? { value: pool.avg_cost, label: `你的平均成本 ${rate(pool.avg_cost)}` } : undefined
   if (!currencies.length) return <div className="card muted">还没用到外币。记了外币的账户、贷款或流水以后，从那天起每天自动取</div>
   return (
     <>
@@ -37,8 +40,8 @@ export default function Rates({ s }: PageProps) {
           <span className="seg">{currencies.map((c) => <button key={c} className={c === cur ? 'on' : ''} aria-pressed={c === cur} onClick={() => setCur(c)}>{curName(c)}</button>)}</span>
           <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
         </h2>
-        <div className="legend">1 {name}合多少人民币，每天的收盘价，从 Yahoo 取</div>
-        <RateChart key={`${cur}-${span}`} points={hist} label={`1 ${name}`} span={span} />
+        <div className="legend">1 {name}合多少人民币，每天的收盘价，从 Yahoo 取{mark && `；虚线是你换汇的平均成本，汇率在虚线上面，手里的${name}按现在的汇率算是赚的`}</div>
+        <RateChart key={`${cur}-${span}`} points={hist} label={`1 ${name}`} span={span} mark={mark} />
         <table style={{ marginTop: 12 }}>
           <thead><tr><th>日期</th><th className="num">1 {name}合人民币</th></tr></thead>
           <tbody>

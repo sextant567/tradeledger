@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { compact, money, rate } from './fmt'
 
+// 资产按什么分都用蓝色一家（styles.css 的 --asset-1..4），同一个东西在哪张图上都是同一个颜色：
+// 地区按离家远近、类型按钱好不好拿出来（银行最深），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰
+export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 'var(--asset-2)', us: 'var(--asset-3)', sg: 'var(--asset-4)', other: 'var(--text-2)' }
+export const KIND_COLOR: Record<string, string> = { bank: 'var(--asset-1)', broker: 'var(--asset-2)', fund: 'var(--asset-3)', wealth: 'var(--asset-4)', other: 'var(--text-2)' }
+export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--asset-1)', HKD: 'var(--asset-2)', USD: 'var(--asset-3)', SGD: 'var(--asset-4)' }
+export const KIND_ORDER = ['bank', 'broker', 'fund', 'wealth', 'other']
+// 贷款用红色一家，按贷款页的先后一笔一个深浅，第 6 笔起用灰
+export const debtColor = (i: number) => (i < 5 ? `var(--debt-${i + 1})` : 'var(--text-3)')
+
 // 图按外面那个框的宽画。框换了（数还没到时是「还不够画图」，到了换成图）就改量新的，不然宽度卡在 800，窄窗口横着撑出去
 export function useWidth(): [React.RefCallback<HTMLDivElement>, number] {
   const [w, setW] = useState(800)
@@ -26,6 +35,34 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
   for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.001; v += step) out.push(Number(v.toFixed(10)))
   if (out[out.length - 1] < hi) out.push(out[out.length - 1] + step)
   return out
+}
+
+export type Share = { key: string; label: string; value: number; color: string }
+
+// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 和负数的不画
+export function ShareBar({ items, currency }: { items: Share[]; currency: string }) {
+  const shown = items.filter((x) => x.value > 0.5)
+  const total = shown.reduce((a, x) => a + x.value, 0)
+  if (!total) return <div className="muted">还没有资产</div>
+  const pctOf = (v: number) => (v / total) * 100
+  return (
+    <div>
+      <div className="sharebar" role="img" aria-label={shown.map((x) => `${x.label} ${pctOf(x.value).toFixed(0)}%`).join('，')}>
+        {shown.map((x) => <span key={x.key} style={{ flexGrow: x.value, background: x.color }} title={`${x.label} ${pctOf(x.value).toFixed(1)}%`} />)}
+      </div>
+      <table className="share-rows">
+        <tbody>
+          {shown.map((x) => (
+            <tr key={x.key}>
+              <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
+              <td className="num">{money(x.value, currency, 0)}</td>
+              <td className="num muted">{pctOf(x.value) < 0.1 ? '<0.1' : pctOf(x.value).toFixed(1)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 const SERIES = [
@@ -122,8 +159,9 @@ type RatePoint = { date: string; cny: number }
 
 const DAY = 86400e3
 
-// 一种货币每天的汇率：只画最近 span 天（空的是全部），按住左右拖、或者触控板左右滑看别的时候，纵轴跟着看得见的那段
-export function RateChart({ points, label, span }: { points: RatePoint[]; label: string; span: number | null }) {
+// 一种货币每天的汇率：只画最近 span 天（空的是全部），按住左右拖、或者触控板左右滑看别的时候，纵轴跟着看得见的那段。
+// mark：再画一道横的虚线（换汇的平均成本），纵轴放得下它
+export function RateChart({ points, label, span, mark }: { points: RatePoint[]; label: string; span: number | null; mark?: { value: number; label: string } }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
   const [end, setEnd] = useState<number | null>(null) // 最右边是哪天，空的是最近一天
@@ -161,8 +199,8 @@ export function RateChart({ points, label, span }: { points: RatePoint[]; label:
   const shown = points.slice(a, b + 1)
   const ts = all.slice(a, b + 1)
   const pannable = len < last - first
-  const lo = Math.min(...shown.map((p) => p.cny))
-  const hi = Math.max(...shown.map((p) => p.cny))
+  const lo = Math.min(...shown.map((p) => p.cny), mark?.value ?? Infinity)
+  const hi = Math.max(...shown.map((p) => p.cny), mark?.value ?? -Infinity)
   const pad = (hi - lo) * 0.1 || hi * 0.01
   const ticks = niceTicks(lo - pad, hi + pad, 4)
   const y0 = ticks[0]
@@ -205,6 +243,12 @@ export function RateChart({ points, label, span }: { points: RatePoint[]; label:
         {labels.map((t) => (
           <text key={t} x={x(t)} y={H - 6} textAnchor="middle" fontSize={11} fill="var(--text-3)">{ymd(t).slice(0, 7)}</text>
         ))}
+        {mark && (
+          <g>
+            <line x1={m.l} x2={width - m.r} y1={y(mark.value)} y2={y(mark.value)} stroke="var(--text-2)" strokeWidth={1.5} strokeDasharray="5 4" />
+            <text x={width - m.r} y={y(mark.value) - 6} textAnchor="end" fontSize={11} fill="var(--text-2)" stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">{mark.label}</text>
+          </g>
+        )}
         <path d={d} fill="none" stroke="var(--series-1)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         {hp && hover !== null && (
           <g>
