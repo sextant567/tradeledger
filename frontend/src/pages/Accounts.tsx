@@ -136,8 +136,7 @@ export default function Accounts(props: PageProps) {
                           {i === 0 && head}
                           <td>{curName(r.currency)}</td>
                           <td className="num">{money(r.value, r.currency)}
-                            {/* 两次填余额之间跟着流水变（方案第 5 节） */}
-                            {r.flow !== 0 && <div className="hint"><span className="nw">含{r.flow_since ? ` ${md(r.flow_since)} 以后的` : ''}流水</span> <span className="nw">{signed(r.flow, r.currency)}</span></div>}
+                            {/* 两次填余额之间跟着流水变（方案第 5 节）；其中多少是流水算的不在列表里写，点开账户写成算式（10-26 定的） */}
                             {r.cash_negative && <Tag kind="warn">算成负数，填一下{a.method === 'holdings' ? '现金' : '余额'}</Tag>}
                           </td>
                           {/* 银行账户是钱进进出出的地方，投入、收益没有意义 */}
@@ -260,6 +259,18 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const folded = foldDaily(moves, (g) => g.m, (g) => g.key, s.dca_plans)
   const shownMoves = allMoves ? folded : folded.slice(0, FIRST)
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
+  // 按余额记的现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
+  const valueRows = shownRows(a)
+  const lastFill = (c: string) => a.balances.filter((b: any) => b.currency === c).map((b: any) => b.on_date as string).sort().pop()
+  const valueSum = (r: any) => {
+    const head = <span className="nw">{valueRows.length > 1 ? `${curName(r.currency)}：` : ''}现值 {money(r.value, r.currency)}</span>
+    if (r.flow === 0) {
+      const d = lastFill(r.currency)
+      return <>{head}{d && <>，<span className="nw">就是 {md(d)} 填的</span></>}</>
+    }
+    if (!r.flow_since) return <>{head}，<span className="nw">都是按流水算的</span>（还没填过{curName(r.currency)}{what}）</>
+    return <>{head} = <span className="nw">{md(r.flow_since)} 填的 {money(r.value - r.flow, r.currency)}</span> + <span className="nw">之后的流水 {signed(r.flow, r.currency)}</span></>
+  }
 
   return (
     <div className="detail-body">
@@ -286,6 +297,13 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
           Polaris 记的换了账户，点「改账户」换名称和机构，以前的数还算在这一条上
           {s.polaris_check && !s.polaris_check.ok && <Tag kind="warn">和流水对不上，差 {money(s.polaris_check.diff, 'USD')}</Tag>}
         </div>
+      )}
+
+      {a.method === 'balance' && valueRows.length > 0 && (
+        <section>
+          <h4>现值怎么来的</h4>
+          {valueRows.map((r: any) => <div key={r.currency}>{valueSum(r)}</div>)}
+        </section>
       )}
 
       {a.method === 'holdings' && (
