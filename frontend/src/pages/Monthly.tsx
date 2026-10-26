@@ -30,7 +30,8 @@ const REGIONS: BarSeries[] = [
 const KINDS: BarSeries[] = [...KIND_ORDER.map((k) => ({ key: k, label: ACCOUNT_KIND[k], color: KIND_COLOR[k] })), TRANSIT]
 type By = 'region' | 'kind' | 'account'
 const BY: [By, string][] = [['region', '按地区'], ['kind', '按类型'], ['account', '按账户']]
-const TOP_ACCOUNTS = 7
+// 按账户只单列余额最多的 5 个（再多一摞太碎），颜色是 --acct-1..5
+const TOP_ACCOUNTS = 5
 
 const comp = (m: Row, k: string) => (k === 'cost' ? m.components.interest + m.components.costs : m.components[k])
 
@@ -61,7 +62,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const names = Object.fromEntries(r.accounts.map((a: Row) => [String(a.id), a.name]))
   const kindOf = Object.fromEntries(r.accounts.map((a: Row) => [String(a.id), a.kind]))
   const accountSeries: BarSeries[] = [
-    ...top.map((id, i) => ({ key: id, label: names[id], color: `var(--series-${i + 1})` })),
+    ...top.map((id, i) => ({ key: id, label: names[id], color: `var(--acct-${i + 1})` })),
     { key: 'rest', label: '其他', color: 'var(--text-3)' },
   ]
   const stackSeries = by === 'region' ? REGIONS : by === 'kind' ? KINDS : accountSeries
@@ -114,7 +115,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
               </span>
             </h2>
             <MonthBars months={labels} series={usedSeries} values={stackValues} currency={base} partialLast={partialLast}
-              totalLabel="资产合计" label="每月底各地区、各类型或各账户的资产，叠在一起" />
+              totalLabel="资产合计" showTotals label="每月底各地区、各类型或各账户的资产，叠在一起" />
             <div className="hint">按月底的汇率和收盘价折{curName(base)}，这个月是到今天；只算资产，不扣贷款{by === 'kind' ? '；按账户的类型分，券商账户里的现金算在券商' : ''}</div>
           </div>
 

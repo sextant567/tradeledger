@@ -16,6 +16,8 @@ export function MonthBars(props: {
   net?: number[]
   netLabel?: string
   totalLabel?: string
+  // 没有净变化的图，柱子头上写合计
+  showTotals?: boolean
   currency: string
   partialLast?: boolean
   label: string
@@ -23,10 +25,11 @@ export function MonthBars(props: {
   const { months, series, values, net, currency } = props
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
-  const H = net ? 280 : 260
+  const H = net ? 280 : props.showTotals ? 270 : 260
   const m = { l: 56, r: 12, t: 12, b: 28 }
-  // 有净变化的，柱子头上写数：最上、最下的刻度外面各留一点地方放数字
-  const pad = net ? 18 : 0
+  // 柱子头上写数（净变化或合计）：最上、最下的刻度外面留一点地方放数字；合计都在上面，只留上面
+  const padTop = net || props.showTotals ? 18 : 0
+  const padBottom = net ? 18 : 0
   const iw = width - m.l - m.r
   const ih = H - m.t - m.b
   if (!months.length) return <div ref={ref} className="muted">还没有数</div>
@@ -36,27 +39,33 @@ export function MonthBars(props: {
   const ticks = niceTicks(Math.min(0, ...downs, ...(net ?? [])), Math.max(1, ...ups, ...(net ?? [])), 5)
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
-  const y = (val: number) => m.t + ih - pad - ((val - y0) / (y1 - y0)) * (ih - 2 * pad)
+  const y = (val: number) => m.t + ih - padBottom - ((val - y0) / (y1 - y0)) * (ih - padTop - padBottom)
   const slot = iw / months.length
   const bw = Math.max(4, Math.min(24, slot * 0.6))
   const cx = (i: number) => m.l + slot * (i + 0.5)
   const every = Math.max(1, Math.ceil(months.length / Math.max(2, Math.floor(iw / 56))))
   const last = months.length - 1
   const name = (i: number) => (props.partialLast && i === last ? '本月' : months[i].slice(2))
+  // 放不下每个月都写月份时隔着写，最近一个月总写
+  const axisLabeled = (i: number) => (i % every === 0 || i === last) && (Math.abs(cx(i) - cx(last)) > 30 || i === last)
   const fill = (s: BarSeries, x: number) => (x < 0 && s.down ? s.down : s.color)
 
-  // 净变化的数写在柱子头上（涨的在往上那摞的上面，跌的在往下那摞的下面），写得下才写：
+  // 柱子头上写数：有净变化的写净变化（涨的在往上那摞的上面，跌的在往下那摞的下面，红绿和表里一样），
+  // 要写合计的（showTotals）在往上那摞的上面写合计（灰字，合计不是涨跌）。写得下才写：
   // 不压左右两个月的柱子和横线、不压已经写了的数、不出图；从最近一个月往前排，最近一个月总先占位
   type Box = [number, number, number, number] // 左、右、上、下
   const hits = (a: Box, b: Box) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3]
-  const column = (j: number): Box => [cx(j) - bw / 2 - 5, cx(j) + bw / 2 + 5, Math.min(y(ups[j]), y(net![j])) - 2, Math.max(y(downs[j]), y(net![j])) + 2]
+  const shown = net ?? (props.showTotals ? months.map((_, i) => ups[i] + downs[i]) : null)
+  const tick = (j: number) => (net ? net[j] : ups[j])
+  const column = (j: number): Box => [cx(j) - bw / 2 - 5, cx(j) + bw / 2 + 5, Math.min(y(ups[j]), y(tick(j))) - 2, Math.max(y(downs[j]), y(tick(j))) + 2]
   const netLabels: { i: number; text: string; y: number }[] = []
-  if (net) {
+  if (shown) {
     const taken: Box[] = []
     for (let i = last; i >= 0; i--) {
-      const n = net[i]
-      if (!n) continue
-      const text = (n > 0 ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
+      const n = shown[i]
+      // 合计只写在有月份的那几个月上，和横轴对齐（净变化大的月份哪个月都要写）
+      if (!n || (!net && !axisLabeled(i))) continue
+      const text = (net && n > 0 ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
       const w = [...text].reduce((a, c) => a + (c > '\u2000' ? 11 : 6.5), 0)
       const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
       const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
@@ -108,7 +117,7 @@ export function MonthBars(props: {
             <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
           </g>
         ))}
-        {months.map((mo, i) => (i % every === 0 || i === last) && (Math.abs(cx(i) - cx(last)) > 30 || i === last) && (
+        {months.map((mo, i) => axisLabeled(i) && (
           <text key={mo} x={cx(i)} y={H - 8} textAnchor="middle" fontSize={11} fill={i === last ? 'var(--text-2)' : 'var(--text-3)'}>{name(i)}</text>
         ))}
         {hp !== null && <rect x={cx(hp) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
@@ -122,8 +131,8 @@ export function MonthBars(props: {
           </g>
         ))}
         {netLabels.map((l) => (
-          <text key={l.i} x={cx(l.i)} y={l.y} textAnchor="middle" fontSize={11} fontWeight={600}
-            fill={net![l.i] > 0 ? 'var(--good)' : 'var(--bad)'}>{l.text}</text>
+          <text key={l.i} x={cx(l.i)} y={l.y} textAnchor="middle" fontSize={11} fontWeight={net ? 600 : 400}
+            fill={!net ? 'var(--text-2)' : net[l.i] > 0 ? 'var(--good)' : 'var(--bad)'}>{l.text}</text>
         ))}
         {months.map((mo, i) => (
           <rect key={mo} x={cx(i) - slot / 2} y={m.t} width={slot} height={ih} fill="transparent"
