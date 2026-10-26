@@ -3,16 +3,22 @@ import type { PageProps } from '../App'
 import { api, Row, save } from '../api'
 import { incomeDialog } from '../forms'
 import { cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
-import { BarSeries, MonthBars } from '../monthCharts'
+import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
 import { FormDialog, Names, Tag } from '../ui'
 
-// 净资产的变化拆成这几块（利息和手续费合成一块画）；自己的收支贴着 0 线，市场带来的叠在外面
+// 净资产的变化拆成这几块（利息和手续费合成一块画）；自己的收支贴着 0 线，市场带来的叠在外面。
+// 往上的是绿、往下的是红，深浅分来源：投资最深、汇率中间、自己的收支最浅
+const flow = (n: number) => ({ color: `var(--up-${n})`, down: `var(--down-${n})` })
 const COMP: BarSeries[] = [
-  { key: 'income', label: '工资等收入', color: 'var(--flow-income)' },
-  { key: 'spend', label: '花销（倒算）', color: 'var(--flow-spend)' },
-  { key: 'cost', label: '利息和手续费', color: 'var(--flow-cost)' },
-  { key: 'invest', label: '投资涨跌', color: 'var(--flow-invest)' },
-  { key: 'fx', label: '汇率', color: 'var(--flow-fx)' },
+  { key: 'income', label: '工资等收入', ...flow(3) },
+  { key: 'spend', label: '花销（倒算）', ...flow(3) },
+  { key: 'cost', label: '利息和手续费', ...flow(3) },
+  { key: 'invest', label: '投资涨跌', ...flow(1) },
+  { key: 'fx', label: '汇率', ...flow(2) },
+]
+const COMP_LEGEND: LegendRow[] = [
+  { label: '涨', items: [{ color: 'var(--up-1)', label: '投资' }, { color: 'var(--up-2)', label: '汇率' }, { color: 'var(--up-3)', label: '工资等收入' }] },
+  { label: '跌', items: [{ color: 'var(--down-1)', label: '投资' }, { color: 'var(--down-2)', label: '汇率' }, { color: 'var(--down-3)', label: '花销、利息和手续费' }] },
 ]
 const REGIONS: BarSeries[] = [
   ...['cn', 'hk', 'us', 'sg'].map((k) => ({ key: k, label: REGION[k], color: `var(--region-${k})` })),
@@ -105,7 +111,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
 
           <div className="card">
             <h2>每月净资产涨跌从哪来</h2>
-            <MonthBars months={labels} series={COMP} values={compValues} net={months.map((m) => m.change)}
+            <MonthBars months={labels} series={COMP} values={compValues} legendRows={COMP_LEGEND} net={months.map((m) => m.change)}
               netLabel="净资产变化" currency={base} partialLast={partialLast} label="每月净资产变化拆成收入、投资涨跌、汇率、花销、利息和手续费" />
             <div className="hint">
               {'花销 = 银行月底的余额比「月初 + 收入 + 转进转出 + 贷款进出」少的部分；借进来、还掉的本金不算（钱多了少了，欠的也多了少了同样多）。'}

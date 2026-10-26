@@ -30,7 +30,7 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
 
 const SERIES = [
   { key: 'assets', label: '资产', color: 'var(--series-1)' },
-  { key: 'debt', label: '负债', color: 'var(--flow-cost)' },
+  { key: 'debt', label: '负债', color: 'var(--down-2)' },
   { key: 'net', label: '净资产', color: 'var(--text)' },
 ] as const
 

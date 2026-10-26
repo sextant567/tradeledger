@@ -1,14 +1,18 @@
-// 「每月」页签的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的再画一条线
+// 「每月」页签的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的每个月再画一道短横线
 import { useState } from 'react'
 import { niceTicks, useWidth } from './charts'
-import { compact, money } from './fmt'
+import { compact, money, num } from './fmt'
 
-export type BarSeries = { key: string; label: string; color: string }
+// down：这一块是负数（往下）时用的颜色，不填和往上一样
+export type BarSeries = { key: string; label: string; color: string; down?: string }
+// 图例分几行写（比如「涨」一行、「跌」一行），不填就一块一个
+export type LegendRow = { label: string; items: { color: string; label: string }[] }
 
 export function MonthBars(props: {
   months: string[]
   series: BarSeries[]
   values: Record<string, number[]>
+  legendRows?: LegendRow[]
   net?: number[]
   netLabel?: string
   totalLabel?: string
@@ -19,8 +23,10 @@ export function MonthBars(props: {
   const { months, series, values, net, currency } = props
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
-  const H = 260
+  const H = net ? 280 : 260
   const m = { l: 56, r: 12, t: 12, b: 28 }
+  // 有净变化的，柱子头上写数：最上、最下的刻度外面各留一点地方放数字
+  const pad = net ? 18 : 0
   const iw = width - m.l - m.r
   const ih = H - m.t - m.b
   if (!months.length) return <div ref={ref} className="muted">还没有数</div>
@@ -30,13 +36,39 @@ export function MonthBars(props: {
   const ticks = niceTicks(Math.min(0, ...downs, ...(net ?? [])), Math.max(1, ...ups, ...(net ?? [])), 5)
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
-  const y = (val: number) => m.t + ih - ((val - y0) / (y1 - y0)) * ih
+  const y = (val: number) => m.t + ih - pad - ((val - y0) / (y1 - y0)) * (ih - 2 * pad)
   const slot = iw / months.length
   const bw = Math.max(4, Math.min(24, slot * 0.6))
   const cx = (i: number) => m.l + slot * (i + 0.5)
   const every = Math.max(1, Math.ceil(months.length / Math.max(2, Math.floor(iw / 56))))
   const last = months.length - 1
   const name = (i: number) => (props.partialLast && i === last ? '本月' : months[i].slice(2))
+  const fill = (s: BarSeries, x: number) => (x < 0 && s.down ? s.down : s.color)
+
+  // 净变化的数写在柱子头上（涨的在往上那摞的上面，跌的在往下那摞的下面），写得下才写：
+  // 不压左右两个月的柱子和横线、不压已经写了的数、不出图；从最近一个月往前排，最近一个月总先占位
+  type Box = [number, number, number, number] // 左、右、上、下
+  const hits = (a: Box, b: Box) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3]
+  const column = (j: number): Box => [cx(j) - bw / 2 - 5, cx(j) + bw / 2 + 5, Math.min(y(ups[j]), y(net![j])) - 2, Math.max(y(downs[j]), y(net![j])) + 2]
+  const netLabels: { i: number; text: string; y: number }[] = []
+  if (net) {
+    const taken: Box[] = []
+    for (let i = last; i >= 0; i--) {
+      const n = net[i]
+      if (!n) continue
+      const text = (n > 0 ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
+      const w = [...text].reduce((a, c) => a + (c > '\u2000' ? 11 : 6.5), 0)
+      const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
+      const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
+      const near = [i - 1, i + 1].filter((j) => j >= 0 && j <= last).map(column)
+      if (box[0] < m.l - 4 || box[1] > width - 2 || near.some((b) => hits(box, b)) || taken.some((b) => hits(box, b))) continue
+      taken.push(box)
+      netLabels.push({ i, text, y: ly })
+    }
+  }
+  const sq = (color: string, size = 10) => <span style={{ width: size, height: size, borderRadius: 2, background: color, display: 'inline-block' }} />
+  const netKey = net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变化'}</span>
+  const rows = props.legendRows
 
   const bars = months.map((_, i) => {
     let up = 0
@@ -51,18 +83,24 @@ export function MonthBars(props: {
       const top = y(Math.max(from, to))
       // 叠在一起的几块之间留 1px 底色的缝
       return <rect key={s.key} x={cx(i) - bw / 2} y={top} width={bw} height={Math.max(1, Math.abs(y(from) - y(to)))}
-        fill={s.color} stroke="var(--surface)" strokeWidth={1} />
+        fill={fill(s, x)} stroke="var(--surface)" strokeWidth={1} />
     })
   })
   const hp = hover
   return (
     <div className="chart" ref={ref}>
-      <div className="legend">
-        {series.map((s) => (
-          <span className="key" key={s.key}><span style={{ width: 10, height: 10, borderRadius: 2, background: s.color, display: 'inline-block' }} />{s.label}</span>
-        ))}
-        {net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变化'}</span>}
-      </div>
+      {rows ? rows.map((r, j) => (
+        <div className="legend" key={r.label} style={j < rows.length - 1 ? { marginBottom: 4 } : undefined}>
+          <span className="key" style={{ color: 'var(--text)' }}>{r.label}</span>
+          {r.items.map((it) => <span className="key" key={it.label}>{sq(it.color)}{it.label}</span>)}
+          {j === rows.length - 1 && netKey}
+        </div>
+      )) : (
+        <div className="legend">
+          {series.map((s) => <span className="key" key={s.key}>{sq(s.color)}{s.label}</span>)}
+          {netKey}
+        </div>
+      )}
       <svg width={width} height={H} role="img" aria-label={props.label}>
         {ticks.map((t) => (
           <g key={t}>
@@ -75,13 +113,18 @@ export function MonthBars(props: {
         ))}
         {hp !== null && <rect x={cx(hp) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
         {bars}
-        {net && (
-          <g>
-            <path d={net.map((n, i) => `${i ? 'L' : 'M'}${cx(i).toFixed(1)},${y(n).toFixed(1)}`).join('')}
-              fill="none" stroke="var(--text)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {net.map((n, i) => <circle key={i} cx={cx(i)} cy={y(n)} r={4} fill="var(--text)" stroke="var(--surface)" strokeWidth={2} />)}
+        {/* 净变化是每个月各算各的，不连成线（连起来像是月和月之间也在变）；横线比柱子宽一点，底下垫一圈底色，压在柱子上也看得清。
+            数的红绿和表里的数一样 */}
+        {net && net.map((n, i) => (
+          <g key={i}>
+            <line x1={cx(i) - bw / 2 - 5} x2={cx(i) + bw / 2 + 5} y1={y(n)} y2={y(n)} stroke="var(--surface)" strokeWidth={6} strokeLinecap="round" />
+            <line x1={cx(i) - bw / 2 - 5} x2={cx(i) + bw / 2 + 5} y1={y(n)} y2={y(n)} stroke="var(--text)" strokeWidth={2.5} strokeLinecap="round" />
           </g>
-        )}
+        ))}
+        {netLabels.map((l) => (
+          <text key={l.i} x={cx(l.i)} y={l.y} textAnchor="middle" fontSize={11} fontWeight={600}
+            fill={net![l.i] > 0 ? 'var(--good)' : 'var(--bad)'}>{l.text}</text>
+        ))}
         {months.map((mo, i) => (
           <rect key={mo} x={cx(i) - slot / 2} y={m.t} width={slot} height={ih} fill="transparent"
             onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
@@ -92,7 +135,7 @@ export function MonthBars(props: {
           <div style={{ marginBottom: 4, fontWeight: 600 }}>{months[hp]}{props.partialLast && hp === last ? '（到今天）' : ''}</div>
           {series.filter((s) => v(s.key, hp)).map((s) => (
             <div className="row" key={s.key}>
-              <span><span style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'inline-block', marginRight: 6 }} />{s.label}</span>
+              <span><span style={{ width: 8, height: 8, borderRadius: 2, background: fill(s, v(s.key, hp)), display: 'inline-block', marginRight: 6 }} />{s.label}</span>
               <span>{money(v(s.key, hp), currency, 0)}</span>
             </div>
           ))}
