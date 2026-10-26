@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from typing import Callable
 
 import httpx
@@ -60,6 +60,8 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
     today = today or calc.today_bj()
     data = db.load_all(conn)
     have = {r["year"]: r for r in data["cn_holidays"]}
+    # 「今天取过没有」看 fetched_at 的日子，所以记的日子也用传进来的 today（线上传的就是北京时间的今天）
+    stamp = datetime.combine(today, db.now_bj().timetz()).isoformat(timespec="seconds")
     ok, errors = [], []
     for year in years_needed(data, today):
         old = have.get(year)
@@ -75,6 +77,6 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
         with conn:
             conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (?, ?, ?) "
                          "ON CONFLICT (year) DO UPDATE SET days = excluded.days, fetched_at = excluded.fetched_at",
-                         (year, json.dumps(days), db.now_bj().isoformat(timespec="seconds")))
+                         (year, json.dumps(days), stamp))
         ok.append(year)
     return {"ok": ok, "errors": errors}

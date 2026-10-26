@@ -23,7 +23,9 @@ from fastapi import HTTPException
 from . import calc, db, institutions
 
 URL = os.environ.get("LEDGER_GLM_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions")
-MODEL = os.environ.get("LEDGER_GLM_MODEL", "glm-5.3-flash")
+# 10-26 拿编的库、23 句编的话试过：5.3-flashx 和 5.3-flash 都全对，flashx 一句中位 4.7 秒（flash 6 秒、慢的时候 15 秒），
+# 贵一倍多也就一个月几毛钱；免费的 4.7-flash 快（1 秒多）但只对一半多，还常 429
+MODEL = os.environ.get("LEDGER_GLM_MODEL", "glm-5.3-flashx")
 KEY_FILE = db.ROOT / "data" / "glm.key"
 TIMEOUT = 90
 HISTORY = 40  # 最近多少条话发给模型
@@ -471,6 +473,15 @@ def _parse_day(s: str, today: date) -> date | None:
 
 
 def _move(x: _Fill, a: dict):
+    # 只说了一边（「取了 2000 现金」「存了 5000」）：另一边同币种、同金额，不用为这个再问模型一轮
+    a = dict(a)
+    for one, other in (("to", "from"), ("from", "to")):
+        if a.get(f"{one}_currency") in (None, "") and a.get(f"{other}_currency") not in (None, ""):
+            a[f"{one}_currency"] = a[f"{other}_currency"]
+            if a.get(f"{one}_amount") in (None, ""):
+                a[f"{one}_amount"] = a.get(f"{other}_amount")
+        elif a.get(f"{one}_amount") in (None, "") and a.get(f"{one}_currency") == a.get(f"{other}_currency"):
+            a[f"{one}_amount"] = a.get(f"{other}_amount")
     body = {"on_date": x.day(a.get("on_date"), "日期", x.today),
             "from_account": x.account(a.get("from_account"), "付出的账户", required=False),
             "from_currency": x.currency(a.get("from_currency"), "付出的币种"),

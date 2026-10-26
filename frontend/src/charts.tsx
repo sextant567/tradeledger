@@ -66,14 +66,14 @@ export function ShareBar({ items, currency }: { items: Share[]; currency: string
 }
 
 const SERIES = [
-  { key: 'assets', label: '资产', color: 'var(--series-1)' },
+  { key: 'assets', label: '资产', color: 'var(--asset-2)' },
   { key: 'debt', label: '负债', color: 'var(--down-2)' },
   { key: 'net', label: '净资产', color: 'var(--text)' },
 ] as const
 
 type TrendPoint = { month: string; assets: number; debt: number; net: number; kind: 'past' | 'now' | 'future' }
 
-// 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）
+// 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）；没给以后的点就画到现在为止
 export function TrendChart({ points, currency }: { points: TrendPoint[]; currency: string }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
@@ -107,7 +107,9 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         {SERIES.map((s) => (
           <span className="key" key={s.key}><span className="swatch" style={{ background: s.color }} />{s.label}</span>
         ))}
-        <span className="muted">实线是过去，虚线是以后（资产按现在的数不动，不假设收益）</span>
+        <span className="muted">{points.some((p) => p.kind === 'future')
+          ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）'
+          : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天'}</span>
       </div>
       <svg width={width} height={H} role="img" aria-label="负债、资产、净资产的走势">
         {ticks.map((t) => (

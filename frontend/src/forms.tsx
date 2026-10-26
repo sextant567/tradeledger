@@ -190,17 +190,33 @@ export async function quickDca(planId: number, due: string, reload: () => Promis
   await reload()
 }
 
-// 每个交易日扣的定投：上个月和这个月每天扣了没有，没扣成的那天点「没扣」（流水删掉、以后不再记），点错了点「扣了」
-export function dcaDaysDialog(open: Open, reload: () => Promise<void>, plan: Row) {
-  open(<DcaDays plan={plan} reload={reload} close={() => open(null)} />)
+// 每个交易日扣的定投：上个月和这个月每天扣了没有，没扣成的那天点「没扣」（流水删掉、以后不再记），点错了点「扣了」。
+// 总览「这个月」里点开的只看这个月；还没到的日子折成一行，知道哪天要暂停的点开先标
+export function dcaDaysDialog(open: Open, reload: () => Promise<void>, plan: Row, thisMonth = false) {
+  open(<DcaDays plan={plan} reload={reload} thisMonth={thisMonth} close={() => open(null)} />)
 }
 
-function DcaDays({ plan, reload, close }: { plan: Row; reload: () => Promise<void>; close: () => void }) {
+function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => Promise<void>; thisMonth: boolean; close: () => void }) {
   const [days, setDays] = useState<Row[]>(plan.days)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [showLater, setShowLater] = useState(false)
   const today = todayBJ()
-  const months = [...new Set(days.map((d) => d.date.slice(0, 7)))].sort().reverse()
+  const shown = thisMonth ? days.filter((d) => d.date.startsWith(today.slice(0, 7))) : days
+  const months = [...new Set(shown.map((d) => d.date.slice(0, 7)))].sort().reverse()
+  // 标了没扣的照常列出来，只折还没到、也没标的
+  const later = (d: Row) => d.date > today && d.status !== 'skipped'
+  const toggleLater = () => setShowLater(!showLater)
+
+  const line = (d: Row, sub = false) => (
+    <tr key={d.date} className={sub ? 'sub' : undefined}>
+      <td>{md(d.date)} {weekdayOf(d.date)}</td>
+      <td>{d.status === 'done' ? `扣了 ${money(d.amount, plan.currency)}`
+        : d.status === 'skipped' ? <Tag kind="warn" solo>没扣</Tag>
+        : <span className="muted">{d.date > today ? '还没到' : '还没记上'}</span>}</td>
+      <td className="num"><button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '扣了' : '没扣'}</button></td>
+    </tr>
+  )
 
   async function toggle(d: Row) {
     const skipped = d.status !== 'skipped'
@@ -223,24 +239,27 @@ function DcaDays({ plan, reload, close }: { plan: Row; reload: () => Promise<voi
         {`每个交易日自动记一笔 ${money(Number(plan.amount), plan.currency)}。卡里钱不够、基金暂停申购或者限购没扣成的那天点「没扣」，那天的流水删掉、以后不再记；点错了再点「扣了」。`}
         {'和基金 App 定投记录里的期数对一下，就知道有没有没扣成的。'}
       </div>
-      {months.map((mo) => (
-        <section key={mo} style={{ marginTop: 12 }}>
-          <h4>{Number(mo.slice(5))} 月</h4>
-          <table className="mini">
-            <tbody>
-              {days.filter((d) => d.date.startsWith(mo)).reverse().map((d) => (
-                <tr key={d.date}>
-                  <td>{md(d.date)} {weekdayOf(d.date)}</td>
-                  <td>{d.status === 'done' ? `扣了 ${money(d.amount, plan.currency)}`
-                    : d.status === 'skipped' ? <Tag kind="warn" solo>没扣</Tag>
-                    : <span className="muted">{d.date > today ? '还没到' : '还没记上'}</span>}</td>
-                  <td className="num"><button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '扣了' : '没扣'}</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      ))}
+      {months.map((mo) => {
+        const ds = shown.filter((d) => d.date.startsWith(mo)).reverse()
+        const folded = ds.filter(later)
+        return (
+          <section key={mo} style={{ marginTop: 12 }}>
+            <h4>{Number(mo.slice(5))} 月</h4>
+            <table className="mini">
+              <tbody>
+                {folded.length > 0 && (
+                  <tr className={'click' + (showLater ? ' open' : '')} onClick={toggleLater} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggleLater()}>
+                    <td colSpan={3}><span className="chev" />还没到的 {folded.length} 天 <span className="muted nw">{md(folded[folded.length - 1].date)}{folded.length > 1 && ` 至 ${md(folded[0].date)}`}</span></td>
+                  </tr>
+                )}
+                {showLater && folded.map((d) => line(d, true))}
+                {ds.filter((d) => !later(d)).map((d) => line(d))}
+              </tbody>
+            </table>
+          </section>
+        )
+      })}
+      {months.length === 0 && <div className="muted" style={{ marginTop: 12 }}>这个月没有要扣的日子</div>}
       {err && <div className="error">{err}</div>}
       <div className="actions"><button type="button" className="btn primary" onClick={close}>好了</button></div>
     </Dialog>

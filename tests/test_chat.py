@@ -271,6 +271,20 @@ def test_dca_confirm_and_skip(tmp_path):
     assert "本来就不扣" in draft(conn, today, "skip_dca", plan=ids["daily"], day="2026-10-24")["problems"][0]  # 周六
 
 
+def test_move_with_one_side_fills_the_other(tmp_path):
+    conn, ids = make_data(tmp_path)
+    today = date(2026, 10, 26)
+    cash = draft(conn, today, "record_move", on_date="2026-10-26", from_account=ids["bank"], from_currency="CNY", from_amount=2000)
+    assert cash["problems"] == [] and (cash["payload"]["row"]["to_currency"], cash["payload"]["row"]["to_amount"]) == ("CNY", "2000")
+    same = draft(conn, today, "record_move", from_account=ids["bank"], from_currency="CNY", from_amount=500,
+                 to_account=ids["fund"], to_currency="CNY")
+    assert same["problems"] == [] and same["payload"]["row"]["to_amount"] == "500"
+    # 换汇两种货币不一样：到账多少还是要说
+    fx = draft(conn, today, "record_move", from_account=ids["bank"], from_currency="CNY", from_amount=7000,
+               to_account=ids["bank"], to_currency="USD")
+    assert fx["problems"] == ["没说到账多少"]
+
+
 def test_positions_change_adds_to_what_is_held(tmp_path):
     conn, ids = make_data(tmp_path)
     today = date(2026, 10, 26)
@@ -366,7 +380,7 @@ def test_glm_request_and_errors():
     assert m["tool_calls"][0]["function"]["name"] == "record_income"
     assert seen["url"] == chat.URL and seen["auth"] == "Bearer k.1"
     body = seen["body"]
-    assert body["model"] == "glm-5.3-flash" and body["tool_choice"] == "auto" and len(body["tools"]) == len(chat.TOOLS)
+    assert body["model"] == "glm-5.3-flashx" and body["tool_choice"] == "auto" and len(body["tools"]) == len(chat.TOOLS)
     assert body["thinking"] == {"type": "enabled"} and body["reasoning_effort"] == "low"
     other = {}
     chat.ask_glm([], [], "k", model="glm-4.7-flash",
@@ -386,7 +400,7 @@ def test_glm_request_and_errors():
     assert "key 不对" in fails(401, "1000")
     assert "欠费" in fails(429, "1113")
     assert "忙不过来" in fails(429, "1302")
-    assert "没有 glm-5.3-flash 这个模型" in fails(400, "1211")
+    assert "没有 glm-5.3-flashx 这个模型" in fails(400, "1211")
     assert "没说完" in fails(200, finish="length")
 
     def down(req):

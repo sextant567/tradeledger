@@ -10,7 +10,7 @@ const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
 
-// 方案第 10 节：提醒、最上面一排、这个月、按币种和地区、每月固定出去多少、走势。
+// 方案第 10 节：提醒、最上面一排、走势、这个月、按币种和地区、每月固定出去多少。
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）
 export default function Overview({ s, reload, open, go }: PageProps) {
   const t = s.top
@@ -86,6 +86,29 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
       </div>
 
+      {/* 走势默认只画到现在；点「以后每个月」才把以后那段虚线和下面的表一起展开（10-26 定的） */}
+      <div className="card">
+        <h2>走势
+          <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
+        </h2>
+        <TrendChart points={showFuture ? s.trend : s.trend.filter((p: any) => p.kind !== 'future')} currency={s.base} />
+        {showFuture && (
+          <div className="scroll" style={{ marginTop: 12 }}>
+            <table>
+              <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月底的负债</th></tr></thead>
+              <tbody>
+                {s.future.map((r: any) => (
+                  <tr key={r.month}>
+                    <td>{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
+                    <td className="num">{B(r.loan_payments + r.dca)}</td><td className="num">{B(r.debt_end)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {err && <div className="error" style={{ marginBottom: 16 }}>{err}</div>}
 
       <div className="card">
@@ -117,7 +140,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                     <td>每个交易日</td>
                     <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">这个月 {r.month_days} 天</span></div></td>
                     <td>自动记，<span className="nw">到今天扣了 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">{r.skipped_days} 天没扣</Tag>}</td>
-                    <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id])}>没扣的日子</button></td>
+                    <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>没扣的日子</button></td>
                   </tr>
                 ) : (
                   <tr key={`d${r.plan_id}-${r.due}`}>
@@ -204,27 +227,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 16 }}>
-        <h2>走势
-          <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
-        </h2>
-        <TrendChart points={s.trend} currency={s.base} />
-        {showFuture && (
-          <div className="scroll" style={{ marginTop: 12 }}>
-            <table>
-              <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月底的负债</th></tr></thead>
-              <tbody>
-                {s.future.map((r: any) => (
-                  <tr key={r.month}>
-                    <td>{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
-                    <td className="num">{B(r.loan_payments + r.dca)}</td><td className="num">{B(r.debt_end)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
     </div>
   )
 }
