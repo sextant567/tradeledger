@@ -30,8 +30,8 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
 
 const SERIES = [
   { key: 'assets', label: '资产', color: 'var(--series-1)' },
-  { key: 'debt', label: '负债', color: 'var(--series-2)' },
-  { key: 'net', label: '净资产', color: 'var(--series-3)' },
+  { key: 'debt', label: '负债', color: 'var(--flow-cost)' },
+  { key: 'net', label: '净资产', color: 'var(--text)' },
 ] as const
 
 type TrendPoint = { month: string; assets: number; debt: number; net: number; kind: 'past' | 'now' | 'future' }

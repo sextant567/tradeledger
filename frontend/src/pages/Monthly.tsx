@@ -6,16 +6,17 @@ import { cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
 import { BarSeries, MonthBars } from '../monthCharts'
 import { FormDialog, Names, Tag } from '../ui'
 
-// 净资产的变化拆成这几块（利息和手续费合成一块画）
+// 净资产的变化拆成这几块（利息和手续费合成一块画）；自己的收支贴着 0 线，市场带来的叠在外面
 const COMP: BarSeries[] = [
-  { key: 'income', label: '工资等收入', color: 'var(--series-1)' },
-  { key: 'invest', label: '投资涨跌', color: 'var(--series-3)' },
-  { key: 'fx', label: '汇率', color: 'var(--series-4)' },
-  { key: 'spend', label: '花销（倒算）', color: 'var(--series-2)' },
-  { key: 'cost', label: '利息和手续费', color: 'var(--series-8)' },
+  { key: 'income', label: '工资等收入', color: 'var(--flow-income)' },
+  { key: 'spend', label: '花销（倒算）', color: 'var(--flow-spend)' },
+  { key: 'cost', label: '利息和手续费', color: 'var(--flow-cost)' },
+  { key: 'invest', label: '投资涨跌', color: 'var(--flow-invest)' },
+  { key: 'fx', label: '汇率', color: 'var(--flow-fx)' },
 ]
 const REGIONS: BarSeries[] = [
-  ...['cn', 'hk', 'us', 'sg', 'other'].map((k, i) => ({ key: k, label: REGION[k], color: `var(--series-${[1, 2, 3, 4, 7][i]})` })),
+  ...['cn', 'hk', 'us', 'sg'].map((k) => ({ key: k, label: REGION[k], color: `var(--region-${k})` })),
+  { key: 'other', label: REGION.other, color: 'var(--text-2)' },
   { key: 'transit', label: '在途', color: 'var(--text-3)' },
 ]
 const TOP_ACCOUNTS = 7
@@ -85,7 +86,6 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <div className="note">汇率 {signed(shown.components.fx, base, 0)}</div></div>
         </div>
       )}
-      {r.missing_rates.length > 0 && <div className="error" style={{ marginBottom: 16 }}>缺{r.missing_rates.map(curName).join('、')}的汇率，先按 0 算</div>}
 
       {months.length > 0 && (
         <>

@@ -19,6 +19,17 @@
   --series-6: #008300;
   --series-7: #6250d6;
   --series-8: #e34948;
+  /* 图按财务含义配色：余额用蓝色一家、深浅分地区（内地最深，「其他」和「在途」用灰）；涨跌里正负固定的用好坏色（收入青绿、利息手续费红），
+     可正可负的用不带好坏的紫（投资深紫、汇率浅紫，都是市场给的），花销琥珀；「净」的都用墨色；负债和利息同一个红 */
+  --region-cn: #104281;
+  --region-hk: #256abf;
+  --region-us: #5598e7;
+  --region-sg: #86b6ef;
+  --flow-income: #1baf7a;
+  --flow-spend: #eda100;
+  --flow-cost: #d03b3b;
+  --flow-invest: #6250d6;
+  --flow-fx: #9085e9;
   --good: #1a7f37;
   --bad: #c62828;
   --warn: #9a6700;
@@ -54,6 +65,15 @@
     --series-6: #008300;
     --series-7: #9085e9;
     --series-8: #e66767;
+    /* 深色底上反过来：内地最浅最亮，投资、汇率两个紫对调 */
+    --region-cn: #b7d3f6;
+    --region-hk: #6da7ec;
+    --region-us: #2a78d6;
+    --region-sg: #1c5cab;
+    --flow-income: #199e70;
+    --flow-spend: #c98500;
+    --flow-invest: #9085e9;
+    --flow-fx: #6250d6;
     --good: #4cc26a;
     --bad: #ef6b6b;
     --warn: #e0b341;

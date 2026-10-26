@@ -117,7 +117,7 @@ export default function App() {
       <header className="top">
         <div>
           <h1>ledger</h1>
-          {s && <Status s={s} />}
+          {s && <Status s={s} refreshing={refreshing} />}
         </div>
         <div className="tools">
           <Clock />
@@ -152,9 +152,10 @@ export default function App() {
 
 // 标题下面只在出了岔子时写一行：缺汇率，嘉信取不到。现在的汇率在「汇率」页签最上面，不在每个页签的标题下面都写一遍；
 // 汇率、价格这一次没取全不写（10-25 定的）：用的是上次的，差不了多少。汇率旧了几天的，汇率页签那张卡片上写是哪天的；
-// 持仓的价格是哪天的写在账户的持仓表里，一次都没取到的在提醒里写
-function Status({ s }: { s: Summary }) {
-  const missing: string[] = s.missing_rates ?? []
+// 持仓的价格是哪天的写在账户的持仓表里，一次都没取到的在提醒里写。
+// 缺汇率在「取数中」的时候不写：多半是新加的货币，取完就有了；取完还缺才写（10-26 定的）
+function Status({ s, refreshing }: { s: Summary; refreshing: boolean }) {
+  const missing: string[] = refreshing ? [] : s.missing_rates ?? []
   if (!s.polaris_error && !missing.length) return null
   return (
     <div className="status">
