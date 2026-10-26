@@ -5,12 +5,17 @@ import { edit, moveFields } from '../forms'
 import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed, span, todayBJ } from '../fmt'
 import { Tag } from '../ui'
 
-// 方案第 7、8 节：在途的在最上面；外币成本和今年的费用并排；下面是全部流水，占满整行（九列，窄了要横着拖）。
+// 费用栏里每项的先后：按钱走的顺序，换汇的点差、汇出行收的、路上扣的、到了收款行扣的
+const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣', '到账多', '收款行', '其他']
+
+// 方案第 7、8 节：在途的在最上面；外币成本和今年的费用并排；下面是全部流水，占满整行（七列，窄了要横着拖）。
 // 每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天
 export default function Moves({ s, reload, open }: PageProps) {
   const [err, setErr] = useState<string | null>(null)
   const [unfold, setUnfold] = useState<Record<string, boolean>>({})
   const B = inBase(s)
+  // 费用折本位币到个位；不到一块的（到账多几分）写到分，不写成 ¥0
+  const Bc = (x: number) => money(x, s.base, x !== 0 && Math.round(Math.abs(x)) === 0 ? 2 : 0)
   const name = curName(s.base)
   const acc = Object.fromEntries(s.accounts.map((a: any) => [a.id, a.name]))
   const side = (id: number | null, cur: string, amt: string | number) => <>{id ? acc[id] : <span className="muted">外面</span>} {money(Number(amt), cur)}</>
@@ -73,7 +78,7 @@ export default function Moves({ s, reload, open }: PageProps) {
           <table>
             <tbody>
               {Object.entries(s.fees_year.by_kind).map(([k, v]: any) => <tr key={k}><td>{k}</td><td className="num">{B(v)}</td></tr>)}
-              <tr><td>中途扣掉的</td><td className="num">{B(s.fees_year.deducted_base)}</td></tr>
+              <tr><td>中途扣掉的</td><td className="num">{Bc(s.fees_year.deducted_base)}</td></tr>
               <tr><td>点差</td><td className="num">{B(s.fees_year.spread_base)}</td></tr>
               <tr className="total"><td>一共</td><td className="num">{B(s.fees_year.total_base)}</td></tr>
               <tr><td>占汇出金额</td><td className="num">{pct(s.fees_year.pct, 2)}</td></tr>
@@ -87,7 +92,7 @@ export default function Moves({ s, reload, open }: PageProps) {
         {s.moves.length === 0 ? <div className="muted">还没有流水</div> : (
           <div className="scroll">
             <table>
-              <thead><tr><th>日期</th><th>是什么</th><th>从</th><th>到</th><th className="num">成交汇率</th><th className="num">点差</th><th className="num">费用</th><th>到账</th><th /></tr></thead>
+              <thead><tr><th>日期</th><th>是什么</th><th>从</th><th>到</th><th className="num">成交汇率</th><th className="num">费用</th><th /></tr></thead>
               <tbody>
                 {foldDaily(s.moves, (m: any) => m, (m: any) => `m${m.id}`, s.dca_plans).map((f) => {
                   if (f.items.length === 1) return row(f.items[0])
@@ -102,7 +107,7 @@ export default function Moves({ s, reload, open }: PageProps) {
                         <td>定投 <span className="muted">{f.plan.name}，{ms.length} 天</span></td>
                         <td>{side(ms[0].from_account, ms[0].from_currency, sum('from_amount'))}</td>
                         <td>{side(ms[0].to_account, ms[0].to_currency, sum('to_amount'))}</td>
-                        <td className="num">—</td><td className="num">—</td><td className="num">—</td><td /><td />
+                        <td /><td /><td />
                       </tr>
                       {isOpen && ms.map((m) => row(m, true))}
                     </Fragment>
@@ -115,6 +120,7 @@ export default function Moves({ s, reload, open }: PageProps) {
         <div className="hint" style={{ marginTop: 8 }}>
           {'换汇、汇款、转账都在「记一笔」里，是什么看从哪到哪：同一个账户不同币种是换汇；不同账户是转账，跨了地区是跨境汇款；外面进来是存入，到外面是取出。'}
           {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天中间价（Yahoo）的差 × 金额，就是换汇时银行多收的钱。'}
+          {`费用最上面是折${name}的合计（点差、另外付的、中途扣的），下面每项按原币，最后一共占付出金额的百分之几。`}
           {'每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天。'}
         </div>
       </div>
@@ -124,20 +130,37 @@ export default function Moves({ s, reload, open }: PageProps) {
   function row(m: any, sub = false) {
     return (
       <tr key={m.id} className={sub ? 'sub' : undefined}>
-        <td>{m.on_date}</td>
+        <td>{m.on_date}{m.kind === 'remit' && (m.arrived_on
+          ? <div className="muted">{m.arrived_on === m.on_date ? '当天到账' : `${md(m.arrived_on)} 到账`}</div>
+          : <div><Tag kind="warn" solo>在途</Tag></div>)}</td>
         <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
         <td>{side(m.from_account, m.from_currency, m.from_amount)}</td>
         <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">之后成本 {rate(m.avg_cost_after)}</div> : null}</td>
-        <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : '—'}{m.costs.mid_rate && <div className="muted">中间价 {rate(m.costs.mid_rate)}</div>}</td>
-        <td className="num">{m.costs.spread_base ? B(m.costs.spread_base) : '—'}</td>
-        <td className="num">
-          {m.costs.fees_base || m.costs.deducted_base ? B(m.costs.fees_base + m.costs.deducted_base) : '—'}
-          {m.costs.deducted > 0 && <div className="muted">中途扣 {money(m.costs.deducted, m.from_currency)}</div>}
-          {m.costs.pct ? <div className="muted">一共 {pct(m.costs.pct, 2)}</div> : null}
-        </td>
-        <td>{m.kind === 'remit' ? (m.arrived_on ? md(m.arrived_on) : <Tag kind="warn" solo>在途</Tag>) : ''}</td>
+        <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : null}{m.costs.mid_rate && <div className="muted">中间价 {rate(m.costs.mid_rate)}</div>}</td>
+        <td className="num costs">{costCell(m.costs, m.from_currency)}</td>
         <td className="num"><button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button></td>
       </tr>
+    )
+  }
+
+  // 最上面是折本位币的合计，下面每项一行（名目在左、原币金额在右），最后一共占付出金额的百分之几；什么都没花的空着。
+  // 只有一项、本来就是本位币的（只有点差），名目直接写在合计那行，不重复写一遍
+  function costCell(c: any, fromCur: string) {
+    const items: [string, string, string][] = c.fees.map((f: any) => [f.kind, money(f.amount, f.currency), f.currency])
+    if (c.spread_base) items.push(['点差', Bc(c.spread_base), s.base])
+    if (c.deducted) items.push([c.deducted > 0 ? '中途扣' : '到账多', money(Math.abs(c.deducted), fromCur), fromCur])
+    if (items.length === 0) return null
+    items.sort((a, b) => COST_ORDER.indexOf(a[0]) - COST_ORDER.indexOf(b[0]))
+    const line = (key: string | number, k: string, v: string, main = false) => (
+      <div key={key} className="cost-line"><span className="muted">{k}</span><span className={main ? undefined : 'muted'}>{v}</span></div>
+    )
+    const single = items.length === 1 && items[0][2] === s.base
+    return (
+      <>
+        {single ? line('total', items[0][0], Bc(c.total_base), true) : Bc(c.total_base)}
+        {!single && items.map(([k, v], i) => line(i, k, v))}
+        {c.pct && Math.abs(c.pct) >= 0.005 ? line('pct', '一共', pct(c.pct, 2)) : null}
+      </>
     )
   }
 }

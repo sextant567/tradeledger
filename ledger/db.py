@@ -324,6 +324,36 @@ CREATE TABLE cn_holidays (
   fetched_at TEXT NOT NULL
 );
 """),
+    # 对话（10-26 加的，方案第 19 节）：「对话」页签的历史会话、说过的话、模型填的草稿。不是账，不记修改记录；
+    # 删一个会话连它的话和草稿一起删（草稿存进账本的那几条不受影响）。tool_calls 是模型调的工具，原样存着，下一轮发回给它
+    (11, """
+CREATE TABLE chats (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE chat_messages (
+  id INTEGER PRIMARY KEY,
+  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+  content TEXT NOT NULL,
+  tool_calls TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX chat_messages_chat ON chat_messages (chat_id, id);
+CREATE TABLE chat_drafts (
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+  call_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'dropped')),
+  saved TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX chat_drafts_message ON chat_drafts (message_id);
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串

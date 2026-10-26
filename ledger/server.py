@@ -7,6 +7,7 @@ Origin（有的话）是本站，别的网页借你的浏览器来读、来改�
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -20,11 +21,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import calc, clock, db, dca, holidays, institutions, market, monthly, polaris
+from . import calc, chat, clock, db, dca, holidays, institutions, market, monthly, polaris
 
 PORT = int(os.environ.get("LEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "chat"]
 # 汇率、价格、嘉信一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -239,12 +240,26 @@ class SkipDcaIn(BaseModel):
     skipped: bool = True  # False 是改回扣了
 
 
+class ChatSendIn(BaseModel):
+    chat_id: int | None = None  # 空着是开一个新对话
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class ChatRenameIn(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+
+
+class DraftSaveIn(BaseModel):
+    payload: dict | None = None  # 页面上「改一下」改过的；空着按草稿存
+
+
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
-               auto_refresh: bool = False) -> FastAPI:
-    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排（常驻的服务开着，测试不开）。"""
+               auto_refresh: bool = False, ask_llm=None, key_file: Path = chat.KEY_FILE) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排（常驻的服务开着，测试不开）。
+    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用 key_file 里的 key 调智谱。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None, "wanted": None}
     stop = threading.Event()
@@ -372,17 +387,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def confirm_loan(id: int, body: ConfirmLoanIn):
         c = conn()
         try:
-            loan, s = _schedule(c, id)
-            p = next((p for p in s["periods"] if p["period"] == body.period), None)
-            if p is None:
-                raise HTTPException(422, f"没有第 {body.period} 期")
-            if p["confirmed"]:
-                raise db.Conflict(f"第 {body.period} 期已经确认过了")
-            row = to_row("loan_payments", {
-                "loan_id": id, "period": body.period, "paid_on": body.paid_on or p["due"],
-                "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
-                "recalc": body.recalc, "note": body.note, "principal": body.principal})
-            return calc.plain(db.insert(c, "loan_payments", row))
+            return calc.plain(confirm_loan_payment(c, id, body))
         finally:
             c.close()
 
@@ -408,24 +413,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def confirm_dca(id: int, body: ConfirmDcaIn):
         c = conn()
         try:
-            plan = db.get(c, "dca_plans", id)
-            if plan is None:
-                raise db.NotFound(f"没有编号 {id} 的定投计划")
-            if plan["freq"] == "daily":
-                raise HTTPException(422, "每个交易日扣的定投自动记，不用点「已扣」；没扣的那天在账户里标出来")
-            if body.due not in calc.dca_dues(plan, body.due, body.due):
-                raise HTTPException(422, f"{body.due} 不是这个计划的扣款日")
-            amount = str(body.amount if body.amount is not None else plan["amount"])
-            row = {"on_date": (body.on_date or body.due).isoformat(), "from_account": plan["from_account"],
-                   "from_currency": plan["currency"], "from_amount": amount, "to_account": plan["account_id"],
-                   "to_currency": plan["currency"], "to_amount": amount, "arrived_on": None, "fees": [],
-                   "is_opening": False, "dca_plan_id": id, "dca_due": body.due.isoformat(), "note": None}
-            try:
-                return calc.plain(db.insert(c, "moves", row))
-            except Exception as e:
-                if "UNIQUE" in str(e):
-                    raise db.Conflict("这一期已经确认过了")
-                raise
+            return calc.plain(confirm_dca_due(c, id, body))
         finally:
             c.close()
 
@@ -434,22 +422,88 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def skip_dca(id: int, body: SkipDcaIn):
         c = conn()
         try:
-            plan = db.get(c, "dca_plans", id)
-            if plan is None:
-                raise db.NotFound(f"没有编号 {id} 的定投计划")
-            if plan["freq"] != "daily":
-                raise HTTPException(422, "只有每个交易日扣的定投标没扣；别的没扣就别点「已扣」")
-            due = body.due.isoformat()
-            row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = ? AND due = ?", (id, due))), None)
-            if body.skipped and row is None:
-                cal = calc.trading_days(db.load_all(c))
-                if body.due not in calc.dca_dues(plan, body.due, body.due, cal):
-                    raise HTTPException(422, f"{body.due} 不是这个计划扣款的日子")
-                db.insert(c, "dca_skips", {"plan_id": id, "due": due, "note": None})
-            elif not body.skipped and row is not None:
-                db.delete(c, "dca_skips", row["id"])
-            dca.sync(c, calc.today_bj())
+            skip_dca_day(c, id, body)
             return {"ok": True}
+        finally:
+            c.close()
+
+    # ---------- 对话（方案第 19 节）：说一句话，模型填成草稿；点「存」才写进库 ----------
+
+    def ask(msgs, tools):
+        if ask_llm is not None:
+            return ask_llm(msgs, tools)
+        # key 配在后台（data/glm.key 一行，每次都重新读，改了不用重启）；页面上没有填 key 的地方
+        k = chat.key(key_file)
+        if k is None:
+            raise HTTPException(422, "还没配智谱的 key：在后台的 data/glm.key 里放一行 key（不用重启）")
+        return chat.ask_glm(msgs, tools, k)
+
+    # 历史会话（最近说过话的在上面）
+    @app.get("/api/chat")
+    def chat_home():
+        c = conn()
+        try:
+            return {"chats": chat.list_chats(c)}
+        finally:
+            c.close()
+
+    # 说一句；智谱那边没回成的什么都不存（502，页面上写原因）
+    @app.post("/api/chat/send")
+    def chat_send(body: ChatSendIn):
+        c = conn()
+        try:
+            return calc.plain(chat.reply(c, body.chat_id, body.text, ask, to_row))
+        except chat.LLMError as e:
+            raise HTTPException(502, str(e))
+        finally:
+            c.close()
+
+    @app.get("/api/chat/{id}")
+    def chat_get(id: int):
+        c = conn()
+        try:
+            return calc.plain(chat.get_chat(c, id))
+        finally:
+            c.close()
+
+    @app.put("/api/chat/{id}")
+    def chat_rename(id: int, body: ChatRenameIn):
+        c = conn()
+        try:
+            return chat.rename_chat(c, id, body.title)
+        finally:
+            c.close()
+
+    @app.delete("/api/chat/{id}")
+    def chat_delete(id: int):
+        c = conn()
+        try:
+            chat.delete_chat(c, id)
+            return {"ok": True}
+        finally:
+            c.close()
+
+    # 草稿点「存」：和页面上对应的对话框存的一样（字段检查、确认还款和定投的规矩都一样）；payload 是「改一下」改过的
+    @app.post("/api/chat/drafts/{id}/save")
+    def draft_save(id: int, body: DraftSaveIn):
+        c = conn()
+        try:
+            d = chat.get_draft(c, id)
+            if d["status"] != "pending":
+                raise db.Conflict("这张已经存过了" if d["status"] == "saved" else "这张说了不要，要记就再说一次")
+            payload = body.payload if body.payload is not None else d["payload"]
+            saved = _save_draft(c, d["kind"], payload)
+            return calc.plain(chat.mark_draft(c, id, "saved", final=body.payload, saved=saved))
+        finally:
+            c.close()
+
+    @app.post("/api/chat/drafts/{id}/drop")
+    def draft_drop(id: int):
+        c = conn()
+        try:
+            if chat.get_draft(c, id)["status"] != "pending":
+                raise db.Conflict("这张已经存过了")
+            return calc.plain(chat.mark_draft(c, id, "dropped"))
         finally:
             c.close()
 
@@ -560,6 +614,102 @@ def _schedule(c, loan_id: int):
         raise db.NotFound(f"没有编号 {loan_id} 的贷款")
     pays = db.rows(c, "SELECT * FROM loan_payments WHERE loan_id = ?", (loan_id,))
     return loan, calc.loan_schedule(loan, pays, calc.today_bj())
+
+
+def confirm_loan_payment(c, id: int, body: ConfirmLoanIn) -> dict:
+    """「已还」：按计划的金额和日期记一条；填了就按填的。"""
+    loan, s = _schedule(c, id)
+    p = next((p for p in s["periods"] if p["period"] == body.period), None)
+    if p is None:
+        raise HTTPException(422, f"没有第 {body.period} 期")
+    if p["confirmed"]:
+        raise db.Conflict(f"第 {body.period} 期已经确认过了")
+    row = to_row("loan_payments", {
+        "loan_id": id, "period": body.period, "paid_on": body.paid_on or p["due"],
+        "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
+        "recalc": body.recalc, "note": body.note, "principal": body.principal})
+    return db.insert(c, "loan_payments", row)
+
+
+def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
+    """按月、按周的定投点「已扣」：记一条从扣款账户到定投账户的流水。"""
+    plan = db.get(c, "dca_plans", id)
+    if plan is None:
+        raise db.NotFound(f"没有编号 {id} 的定投计划")
+    if plan["freq"] == "daily":
+        raise HTTPException(422, "每个交易日扣的定投自动记，不用点「已扣」；没扣的那天在账户里标出来")
+    if body.due not in calc.dca_dues(plan, body.due, body.due):
+        raise HTTPException(422, f"{body.due} 不是这个计划的扣款日")
+    amount = str(body.amount if body.amount is not None else plan["amount"])
+    row = {"on_date": (body.on_date or body.due).isoformat(), "from_account": plan["from_account"],
+           "from_currency": plan["currency"], "from_amount": amount, "to_account": plan["account_id"],
+           "to_currency": plan["currency"], "to_amount": amount, "arrived_on": None, "fees": [],
+           "is_opening": False, "dca_plan_id": id, "dca_due": body.due.isoformat(), "note": None}
+    try:
+        return db.insert(c, "moves", row)
+    except Exception as e:
+        if "UNIQUE" in str(e):
+            raise db.Conflict("这一期已经确认过了")
+        raise
+
+
+def skip_dca_day(c, id: int, body: SkipDcaIn) -> None:
+    """每个交易日扣的定投标那天没扣（或者改回扣了），再按计划把扣款记到今天。"""
+    plan = db.get(c, "dca_plans", id)
+    if plan is None:
+        raise db.NotFound(f"没有编号 {id} 的定投计划")
+    if plan["freq"] != "daily":
+        raise HTTPException(422, "只有每个交易日扣的定投标没扣；别的没扣就别点「已扣」")
+    due = body.due.isoformat()
+    row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = ? AND due = ?", (id, due))), None)
+    if body.skipped and row is None:
+        cal = calc.trading_days(db.load_all(c))
+        if body.due not in calc.dca_dues(plan, body.due, body.due, cal):
+            raise HTTPException(422, f"{body.due} 不是这个计划扣款的日子")
+        db.insert(c, "dca_skips", {"plan_id": id, "due": due, "note": None})
+    elif not body.skipped and row is not None:
+        db.delete(c, "dca_skips", row["id"])
+    dca.sync(c, calc.today_bj())
+
+
+def _save_draft(c, kind: str, p: dict) -> list[dict]:
+    """对话里的草稿点了「存」：写进对应的表，返回记进了哪张表的哪几条。几条的（填余额、改持仓）一起存，有一条不行就都不存。"""
+    def ref(table: str, row: dict) -> dict:
+        return {"table": table, "id": row["id"]}
+
+    try:
+        if kind in ("move", "income"):
+            return [ref("moves", db.insert(c, "moves", to_row("moves", p["row"])))]
+        if kind == "prepay":
+            row = to_row("loan_payments", {**p["row"], "kind": "prepay", "period": None})
+            return [ref("loan_payments", db.insert(c, "loan_payments", row))]
+        if kind in ("balances", "positions"):
+            rows = [to_row(kind, r) for r in p.get("rows") or []]
+            if not rows:
+                raise HTTPException(422, "一条都没有")
+            with c:
+                return [ref(kind, db.insert_in_tx(c, kind, r)) for r in rows]
+        if kind == "pay_loan":
+            body = _parse(ConfirmLoanIn, {k: p.get(k) for k in ("period", "paid_on", "amount", "principal", "note")})
+            return [ref("loan_payments", confirm_loan_payment(c, p["loan_id"], body))]
+        if kind == "dca":
+            body = _parse(ConfirmDcaIn, {"due": p.get("due"), "amount": p.get("amount")})
+            return [ref("moves", confirm_dca_due(c, p["plan_id"], body))]
+        if kind == "dca_skip":
+            skip_dca_day(c, p["plan_id"], _parse(SkipDcaIn, {"due": p.get("due")}))
+            return [{"table": "dca_skips", "plan_id": p["plan_id"], "due": p["due"]}]
+    except KeyError:
+        raise HTTPException(422, "这张草稿缺了东西，再说一次让它重新填")
+    except sqlite3.IntegrityError:
+        raise db.Refused("账户、贷款或者定投计划对不上（可能刚删掉了），改一下再存")
+    raise HTTPException(422, f"不认识的草稿：{kind}")
+
+
+def _parse(model: type[BaseModel], body: dict) -> BaseModel:
+    try:
+        return model.model_validate(body)
+    except ValidationError as e:
+        raise HTTPException(422, "；".join(_err(x) for x in e.errors()))
 
 
 app = create_app(auto_refresh=True)

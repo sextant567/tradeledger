@@ -585,6 +585,11 @@ def parse_fees(m: dict) -> list[dict]:
     return [{"kind": f.get("kind") or "其他", "currency": f["currency"], "amount": D(f["amount"])} for f in fees]
 
 
+def fee_on_arrival(m: dict, f: dict) -> bool:
+    """收款行的费用是钱到了以后从收款账户扣的（到账那天）；别的从付出的账户扣，记在流水那天。"""
+    return f["kind"] == "收款行" and m.get("to_account") is not None
+
+
 def in_transit(m: dict, kind: str, as_of: date) -> bool:
     if kind != "remit" or day(m["on_date"]) > as_of:
         return False
@@ -665,29 +670,35 @@ def fx_pools(moves: list[dict], conv: Converter) -> dict:
         fc, tc = m["from_currency"], m["to_currency"]
         fa, ta = m.get("from_account"), m.get("to_account")
         f_amt, t_amt = D(m["from_amount"]), D(m["to_amount"])
-        fees = sum((conv(f["amount"], f["currency"], d) for f in parse_fees(m)), ZERO)
         outside_in = fa is None and not m.get("is_opening")
         if m.get("is_opening") and tc == home:
             continue  # 本位币的期初没有成本可记（比如按美元看时，嘉信美元的期初）
+        gain = None  # 换回本位币、花到外面的实现汇兑盈亏（还没减费用）
         if fc == home:
             if tc != home:  # 本位币换外币：数量加到账金额，成本加付出的本位币和费用（期初也走这里）
                 pools[tc]["qty"] += t_amt
-                pools[tc]["cost"] += f_amt + fees
+                pools[tc]["cost"] += f_amt
         elif outside_in or (m.get("is_opening") and fc == tc):
             if tc != home:  # 外面进来的外币，成本按当天估值汇率
                 pools[tc]["qty"] += t_amt
-                pools[tc]["cost"] += t_amt * rate(tc, d) + fees
+                pools[tc]["cost"] += t_amt * rate(tc, d)
         elif fc == tc and ta is not None:  # 同币种转账：中途扣掉的减数量、成本不变，另外付的费用加进成本
             pools[fc]["qty"] -= f_amt - t_amt
-            pools[fc]["cost"] += fees
         else:
             out = take(fc, f_amt, d)
             if ta is None or tc == home:  # 换回本位币、花到外面：实现汇兑盈亏
-                realized.append({"date": d, "currency": fc, "move_id": m.get("id"),
-                                 "amount": t_amt * rate(tc, d) - out - fees})
+                gain = t_amt * rate(tc, d) - out
             else:  # 外币换外币：成本跟着转过去
                 pools[tc]["qty"] += t_amt
-                pools[tc]["cost"] += out + fees
+                pools[tc]["cost"] += out
+        # 另外付的费用：本位币的按金额；外币的从那种货币里按比例转出成本，数量跟着少（汇出行收的港币、收款行扣的美元），
+        # 到账的钱先进池子再扣，扣到账币种的就是数量少、成本不变
+        fees = sum((f["amount"] if f["currency"] == home else take(f["currency"], f["amount"], d)
+                    for f in parse_fees(m)), ZERO)
+        if gain is not None:
+            realized.append({"date": d, "currency": fc, "move_id": m.get("id"), "amount": gain - fees})
+        elif tc != home:
+            pools[tc]["cost"] += fees
         if tc != home and pools[tc]["qty"] > 0:
             after[m.get("id")] = pools[tc]["cost"] / pools[tc]["qty"]
     return {"pools": dict(pools), "realized": realized, "after": after}
@@ -726,15 +737,18 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
         if m.get("is_opening"):
             continue
         on = day(m["on_date"])
+        arrived = arrival_day(m, move_kind(m, ix["accounts"]))
         if m.get("from_account") == aid:
             out.append({"move_id": m["id"], "role": "out", "currency": m["from_currency"],
                         "amount": -D(m["from_amount"]), "date": on, "on_date": on})
-            for f in parse_fees(m):
-                out.append({"move_id": m["id"], "role": "fee", "fee_kind": f["kind"], "currency": f["currency"],
-                            "amount": -f["amount"], "date": on, "on_date": on})
         if m.get("to_account") == aid:
             out.append({"move_id": m["id"], "role": "in", "currency": m["to_currency"], "amount": D(m["to_amount"]),
-                        "date": arrival_day(m, move_kind(m, ix["accounts"])), "on_date": on})
+                        "date": arrived, "on_date": on})
+        for f in parse_fees(m):
+            payer, d = ("to_account", arrived) if fee_on_arrival(m, f) else ("from_account", on)
+            if m.get(payer) == aid:
+                out.append({"move_id": m["id"], "role": "fee", "fee_kind": f["kind"], "currency": f["currency"],
+                            "amount": -f["amount"], "date": d, "on_date": on})
     for loan in ix["loans"]:
         if loan.get("account_id") != aid:
             continue

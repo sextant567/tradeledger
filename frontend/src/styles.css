@@ -133,6 +133,9 @@ th { color: var(--text-2); font-weight: 500; font-size: 13px; white-space: nowra
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 数字下面的小字说明挤的时候可以折行，不把整张表撑出横向滚动 */
 td .hint { white-space: normal; }
+/* 流水的费用一项一行：名目靠左、金额靠右，几行的金额对齐；左边空出来，名目不贴着前一栏的中间价 */
+td.costs { padding-left: 32px; }
+.cost-line { display: flex; justify-content: space-between; gap: 16px; }
 .nw, td.nw { white-space: nowrap; }
 /* 一行两三项小字（投入、收益）：放得下就一行，放不下右对齐叠起来，不在行尾挂个「·」 */
 .pairs { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 10px; }
@@ -267,4 +270,84 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .app { padding: 12px 16px 48px; }
   .form { grid-template-columns: 1fr; }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- 对话（方案第 19 节）：左边历史会话，中间说过的话，底下圆角的输入框贴着窗口底（照 Gemini、ChatGPT 的样子） ---------- */
+/* 输入框贴底：这一页底下不留 .app 的空，整块至少占满页签下面剩的高度（--chat-h 在 Chat.tsx 里量） */
+.app:has(> .chat) { padding-bottom: 0; }
+.chat { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 24px; align-items: start; }
+.chat-side { position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 4px 16px 0; }
+.chat-new { justify-content: flex-start; gap: 6px; margin-bottom: 6px; }
+.chat-side h4 { margin: 12px 8px 4px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.chat-item { display: flex; align-items: center; border-radius: 8px; }
+.chat-item:hover, .chat-item.on { background: var(--surface-2); }
+.chat-item .title { flex: 1; min-width: 0; padding: 6px 8px; border: none; background: none; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 8px; }
+.chat-item.on .title { font-weight: 600; }
+.chat-item .title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+/* 改名、删掉：指到那一条（或者是开着的那条）才出来 */
+.chat-item .ops { display: flex; flex: none; padding-right: 2px; opacity: 0; }
+.chat-item:hover .ops, .chat-item.on .ops, .chat-item .ops:focus-within { opacity: 1; }
+.icon-btn { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.icon-btn:hover { color: var(--text); background: var(--line); }
+.icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.chat-none { padding: 4px 8px; }
+.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: var(--chat-h, 70vh); }
+.chat-bar { display: none; }
+
+.msgs { flex: 1; display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 760px; margin: 0 auto; padding: 4px 0 16px; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.msg.user { align-items: flex-end; }
+.msg .bubble { max-width: min(85%, 560px); padding: 8px 14px; border-radius: 18px 18px 4px 18px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.bot .text { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.typing { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: 13px; padding: 4px 0; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: typing 1.2s infinite ease-in-out; }
+.typing i:nth-child(2) { animation-delay: 0.15s; }
+.typing i:nth-child(3) { animation-delay: 0.3s; margin-right: 4px; }
+@keyframes typing { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .typing i { animation: none; } }
+
+/* 草稿：一张卡片，左边一列名目、右边一列数；存了的边框淡绿，不要了的淡掉 */
+.draft { width: min(100%, 520px); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.draft.saved { border-color: color-mix(in srgb, var(--good) 40%, var(--line)); }
+.draft.dropped { opacity: 0.55; }
+.draft-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 8px; }
+.draft-head .tag { margin-left: 0; }
+.draft-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
+.draft-lines dt { color: var(--text-3); white-space: nowrap; }
+.draft-lines dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.draft table.mini { min-width: 0; margin-top: 6px; font-size: 13px; }
+.draft-problem { margin-top: 8px; color: var(--bad); font-size: 13px; }
+.draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.draft-actions .hint { flex-basis: 100%; }
+
+.composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 0 14px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 18px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.composer textarea { flex: 1; min-width: 0; max-height: 200px; padding: 5px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
+.composer textarea:focus { border: none; box-shadow: none; }
+.send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+.send:disabled { background: var(--surface-2); color: var(--text-3); cursor: default; }
+.send:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.chat-foot { margin-top: 8px; text-align: center; font-size: 12px; color: var(--text-3); }
+.chat-err { margin: 0 0 8px; }
+
+/* 还没说话：大字一句、几句例子（点了放进输入框） */
+.welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; padding: 32px 0; text-align: center; }
+.welcome h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: 0.02em; }
+.welcome p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.chip { padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface); color: var(--text-2); text-align: left; cursor: pointer; }
+.chip:hover { background: var(--surface-2); color: var(--text); }
+.chip:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+
+/* 窄屏：历史会话收进左边滑出来的一栏，上面一行「历史」、这个会话的名字、「新对话」 */
+@media (max-width: 768px) {
+  .chat { grid-template-columns: minmax(0, 1fr); }
+  .chat-side { position: fixed; z-index: 15; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); max-height: none; padding: 16px 12px; background: var(--surface); box-shadow: var(--shadow); transform: translateX(-105%); transition: transform 0.18s; }
+  .chat-side.open { transform: none; }
+  .chat-scrim { position: fixed; inset: 0; z-index: 14; background: rgba(0, 0, 0, 0.3); }
+  .chat-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .chat-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-weight: 600; }
+  .chat-item .ops { opacity: 1; }
+  .welcome h2 { font-size: 22px; }
 }

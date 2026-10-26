@@ -1,5 +1,6 @@
-"""外币成本（方案第 8 节）：换汇链的成本、中途扣款、换回人民币的实现盈亏、换出的比持有的多；期初；点差和费用（第 7 节）。"""
+"""外币成本（方案第 8 节）：换汇链的成本、中途扣款、收款行扣的费用、换回人民币的实现盈亏、换出的比持有的多；期初；点差和费用（第 7 节）。"""
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -83,6 +84,35 @@ def test_remit_example_cost_spread_fees(setup):
     # 这 $9,985 的成本：(¥66,800 + ¥150) ÷ 9,985
     assert round(w["avg_cost_after"], 4) == Decimal("6.7051")
     assert s["fees_year"]["spread_base"] == 200
+
+
+def test_receiving_bank_fee_in_one_move(setup):
+    """招行汇 ¥17,000 到汇丰成 HK$20,000，换 HK$19,500 成 $2,500，10-05 电汇到美国的银行，汇出行收 HK$60，
+    10-07 到了以后收款行扣 $12：一笔流水，到账写全额、$12 写进费用。不算中途扣的；美元少 $12、成本不变，
+    港币少 HK$60、它的成本转给美元；$12 到账那天从美国的银行扣，在路上时不扣。"""
+    conn, cmb, hsbc, _ = setup
+    us = add(conn, "accounts", name="美国银行", region="us", kind="bank", method="balance")["id"]
+    mv(conn, "2026-10-02", cmb, "CNY", "17000", hsbc, "HKD", "20000", arrived_on="2026-10-02")
+    mv(conn, "2026-10-03", hsbc, "HKD", "19500", hsbc, "USD", "2500")
+    wire = mv(conn, "2026-10-05", hsbc, "USD", "2500", us, "USD", "2500", arrived_on="2026-10-07",
+              fees=[{"kind": "汇出行", "currency": "HKD", "amount": "60"}, {"kind": "收款行", "currency": "USD", "amount": "12"}])
+    p = pools(conn)["pools"]
+    assert (p["HKD"]["qty"], p["HKD"]["cost"]) == (440, 374)  # 每港币 0.85
+    assert (p["USD"]["qty"], p["USD"]["cost"]) == (2488, 16626)  # 19,500 × 0.85 + 60 × 0.85
+    s = summary(conn, today=date(2026, 10, 8))
+    w = next(m for m in s["moves"] if m["id"] == wire["id"])
+    assert w["costs"]["deducted"] == 0
+    assert w["costs"]["fees_base"] == Decimal("60") * Decimal("0.849") + Decimal("12") * Decimal("6.66")
+    assert s["fees_year"]["by_kind"]["收款行"] == Decimal("79.92") and s["fees_year"]["deducted_base"] == 0
+
+    def value(today, aid, cur):
+        accounts = summary(conn, today=today)["accounts"]
+        return next(r for r in next(a for a in accounts if a["id"] == aid)["rows"] if r["currency"] == cur)["value"]
+
+    assert value(date(2026, 10, 6), hsbc, "HKD") == 440 and value(date(2026, 10, 6), hsbc, "USD") == 0
+    assert all(r["value"] == 0 for r in next(a for a in summary(conn, today=date(2026, 10, 6))["accounts"]
+                                             if a["id"] == us)["rows"])
+    assert value(date(2026, 10, 8), us, "USD") == 2488
 
 
 def test_sell_back_realizes_and_overdraw_uses_day_rate(setup):

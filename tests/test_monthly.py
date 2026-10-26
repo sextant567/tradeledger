@@ -268,6 +268,25 @@ def test_new_account_transit_and_fx(conn):
     adds_up(oct_)
 
 
+def test_receiving_bank_fee_comes_out_of_the_receiving_account(conn):
+    """汇丰电汇 $2,500 到美国的银行，10-22 到了以后收款行扣 $12：美国的银行那边转进 $2,500、费用 −$12，算路上的花销。"""
+    hsbc = bank(conn, "汇丰", "hk")
+    boa = bank(conn, "美国银行", "us")
+    for day_ in ("2026-09-30", "2026-10-31"):
+        rate(conn, day_, "USD", "7.0")
+    add(conn, "balances", account_id=hsbc["id"], currency="USD", on_date="2026-09-30", amount="3000", is_opening=True)
+    add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-09-30", amount="100", is_opening=True)
+    add(conn, "moves", on_date="2026-10-20", from_account=hsbc["id"], from_currency="USD", from_amount="2500",
+        to_account=boa["id"], to_currency="USD", to_amount="2500", arrived_on="2026-10-22",
+        fees=[{"kind": "收款行", "currency": "USD", "amount": "12"}])
+
+    oct_ = month(report(conn), "2026-10")
+    assert (row(oct_, "汇丰", "USD")["internal"], row(oct_, "汇丰", "USD")["end"]) == (-2500, 500)
+    assert (row(oct_, "美国银行", "USD")["internal"], row(oct_, "美国银行", "USD")["end"]) == (2488, 2588)
+    assert oct_["components"]["costs"] == d("-84.00")  # $12 × 7.0
+    adds_up(oct_)
+
+
 def test_transfer_before_the_other_account_starts_is_opening(conn):
     """转到一个还没开始记的账户：钱到了那边第一次填的余额里，这笔不算花掉，也不算增长。"""
     cmb = bank(conn)

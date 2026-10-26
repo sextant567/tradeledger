@@ -46,7 +46,7 @@ export function rate(x: number | null | undefined): string {
 
 // 写汇率时哪种在前，照习惯的写法：1 美元 = 7.84 港币、1 港币 = 0.849 人民币
 const QUOTE_ORDER = ['EUR', 'GBP', 'AUD', 'USD', 'CAD', 'SGD', 'HKD', 'MOP', 'CNY', 'JPY']
-const quoteRank = (c: string) => (QUOTE_ORDER.includes(c) ? QUOTE_ORDER.indexOf(c) : 5.5)
+export const quoteRank = (c: string) => (QUOTE_ORDER.includes(c) ? QUOTE_ORDER.indexOf(c) : 5.5)
 
 // 本位币和别的每种货币之间现在的汇率：库里存的是对人民币的，别的两两相除；date 是两种里旧的那个
 export type RatePair = { from: string; to: string; rate: number; date: string | null }

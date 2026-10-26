@@ -8,6 +8,7 @@ import Accounts from './pages/Accounts'
 import Moves from './pages/Moves'
 import Rates from './pages/Rates'
 import Monthly from './pages/Monthly'
+import Chat from './pages/Chat'
 
 const TABS = [
   { path: 'overview', label: '总览' },
@@ -16,6 +17,7 @@ const TABS = [
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
+  { path: 'chat', label: '对话' },
 ]
 // 汇率、价格服务器在后台一小时取一次；开着页面每 10 分钟重读一次库里的数
 const RELOAD_MS = 10 * 60 * 1000
@@ -91,6 +93,13 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开页面时问一次
 
+  // 窄屏页签一行放不下、横着拖：换了页签把它拖到中间看得见的地方（只横着拖页签那一行，不动整页）
+  useEffect(() => {
+    const bar = document.querySelector('nav.tabs')
+    const on = bar?.querySelector<HTMLElement>('a.on')
+    if (bar && on) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2
+  }, [tab])
+
   const nav = useCallback((path: string) => {
     window.history.pushState(null, '', '/' + path)
     setTab(path.split('#')[0])
@@ -133,6 +142,7 @@ export default function App() {
           {tab === 'accounts' && <Accounts {...props} />}
           {tab === 'moves' && <Moves {...props} />}
           {tab === 'rates' && <Rates {...props} />}
+          {tab === 'chat' && <Chat {...props} />}
         </>
       )}
       {dlg}
