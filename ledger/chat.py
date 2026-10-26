@@ -150,6 +150,10 @@ def context(data: dict, today: date) -> str:
     lines += [_account_line(a, data, today) for a in accounts] or ["（还没有账户）"]
     loans = [x for x in (_loan_line(loan, data, today) for loan in data["loans"]) if x]
     lines += ["", "没还完的贷款（编号：名称｜币种｜没确认的几期）："] + (loans or ["（没有）"])
+    # 还清了的只给名字：说到它时能答「已经还清了」，而不是「没有这笔贷款」
+    done = [loan["name"] for loan in data["loans"] if not _loan_line(loan, data, today)]
+    if done:
+        lines.append("已经还清、每一期都确认过的贷款（不用再记还款）：" + "、".join(done))
     plans = [x for x in (_plan_line(p, data, today) for p in data["dca_plans"]) if x]
     lines += ["", "定投计划（编号：买什么｜定投账户｜从哪扣｜每期｜什么时候扣）："] + (plans or ["（没有）"])
     names = sorted({m["income_name"] for m in data["moves"] if m["income_name"]})

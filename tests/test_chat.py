@@ -294,6 +294,15 @@ def test_context_has_what_the_model_needs_and_no_amounts(tmp_path):
     assert f"{ids['futu']}：富途" in text and "0700.HK" in text
     assert "旧卡" not in text  # 关掉的不给
     assert "第 4 期 2026-06-10 应还" in text and "第 5 期 2026-07-10 应还" in text
+    assert "已经还清" not in text
+    # 每一期都确认过的只给名字，问到时能说已经还清了
+    for k in (4, 5, 6):
+        p = calc.loan_schedule(db.get(conn, "loans", ids["loan"]), db.rows(conn, "SELECT * FROM loan_payments"),
+                               date(2026, 12, 1))["periods"][k - 1]
+        add(conn, "loan_payments", loan_id=ids["loan"], period=k, paid_on=p["due"].isoformat(), amount=str(p["payment"]),
+            kind="scheduled")
+    later = chat.context(db.load_all(conn), date(2026, 12, 1))
+    assert "已经还清、每一期都确认过的贷款（不用再记还款）：装修贷" in later and "第 7 期" not in later
     assert "某指数基金" in text and "每月 8 号" in text and "某债券基金" in text
     assert "98765" not in text and "98,765" not in text
 
