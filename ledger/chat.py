@@ -1,10 +1,13 @@
-"""对话（方案第 19 节）：在「对话」页签说一句话，交给智谱的模型（GLM）听懂，填成一张或几张草稿；
+"""对话（方案第 19 节）：在「对话」页签说一句话，交给模型听懂，填成一张或几张草稿；
 页面上看了点「存」才写进库，存的时候和对应的对话框一样过字段检查。模型只管听懂这句话，金额、成本、利息还是代码算。
 
-每一轮发给智谱的：这个会话里最近说过的话、今天的日期和前后几周的日历、账户（名称、后四位、机构、地区、类型、记法、
+每一轮发给模型的：这个会话里最近说过的话、今天的日期和前后几周的日历、账户（名称、后四位、机构、地区、类型、记法、
 用过的币种、持仓的代码）、没还完的贷款（名称、币种、下两期哪天还多少）、定投计划、以前记过的收入名目。
-余额、市值、以前的流水不发。key 配在后台：data/glm.key 里一行（不进 git，每次发都重新读，改了不用重启）；
-有 LEDGER_GLM_KEY 的用它。页面上没有填 key 的地方（10-26 定的）。
+余额、市值、以前的流水不发。
+
+接哪家、用哪个模型（10-28 定的）：key 都放后台一个文件 data/llm.json，{"glm": "智谱的 key", "qianwen": "千问云的 key"}，
+有哪家写哪家（不进 git，每次发都重新读，改了不用重启；以前单放的 data/glm.key 还认）。有 key 的那几家，模型在对话页的输入框里挑，
+挑的记在库里；每家有哪些模型一天取一次。页面上没有填 key 的地方（10-26 定的）。
 """
 
 from __future__ import annotations
@@ -12,7 +15,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable
@@ -22,12 +26,22 @@ from fastapi import HTTPException
 
 from . import calc, db, institutions
 
-URL = os.environ.get("LEDGER_GLM_URL", "https://open.bigmodel.cn/api/paas/v4/chat/completions")
-# 10-26 拿编的库、23 句编的话试过：5.3-flashx 和 5.3-flash 都全对，flashx 一句中位 4.7 秒（flash 6 秒、慢的时候 15 秒），
+# 都是 OpenAI 那样的接口：{base}/chat/completions 说话，{base}/models 有哪些模型。千问云是阿里的，一个 key 能用千问、
+# DeepSeek、GLM、Kimi 这些。model 是还没挑过时用的那个
+# 10-26 拿编的库、23 句编的话试过智谱的：5.3-flashx 和 5.3-flash 都全对，flashx 一句中位 4.7 秒（flash 6 秒、慢的时候 15 秒），
 # 贵一倍多也就一个月几毛钱；免费的 4.7-flash 快（1 秒多）但只对一半多，还常 429
-MODEL = os.environ.get("LEDGER_GLM_MODEL", "glm-5.3-flashx")
-KEY_FILE = db.ROOT / "data" / "glm.key"
+PLATFORMS = {
+    "glm": {"name": "智谱", "base": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-5.3-flashx",
+            "env": "LEDGER_GLM_KEY"},
+    "qianwen": {"name": "千问云", "base": "https://maas.qianwenaiapi.com/compatible-mode/v1", "model": "qwen3.7-plus",
+                "env": "LEDGER_QIANWEN_KEY"},
+}
+SETTINGS_DIR = db.ROOT / "data"  # llm.json（还有以前单放的 glm.key）在这
+EXAMPLE_KEYS = '{"glm": "智谱的 key", "qianwen": "千问云的 key"}'
+NO_KEY = f"还没配模型的 key：在后台的 data/llm.json 里写 {EXAMPLE_KEYS}（有哪家写哪家，不用重启）"
 TIMEOUT = 90
+LIST_TIMEOUT = 15
+LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
 HISTORY = 40  # 最近多少条话发给模型
 RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问题告诉模型，让它改或者问你，最多几次
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
@@ -50,74 +64,238 @@ _CARD = re.compile(r"(?<!\d)\d{4}(?:[ -]\d{4}){2,}(?!\d)|\d{12,}|\d{17}[Xx]")
 
 
 class LLMError(Exception):
-    """智谱那边没回成：key 不对、欠费、没联网……页面上照这句话写。"""
+    """模型那边没回成：key 不对、欠费、没联网……页面上照这句话写。"""
 
 
-# ---------- key 和调智谱 ----------
+# ---------- 接哪家、key、挑哪个模型、调模型 ----------
 
-def key(path: Path = KEY_FILE) -> str | None:
-    k = os.environ.get("LEDGER_GLM_KEY", "").strip()
-    if k:
-        return k
+@dataclass(frozen=True)
+class LLM:
+    platform: str  # PLATFORMS 里的 glm、qianwen
+    model: str
+    key: str | None
+
+    @property
+    def name(self) -> str:
+        return PLATFORMS[self.platform]["name"]
+
+    @property
+    def url(self) -> str:
+        return PLATFORMS[self.platform]["base"] + "/chat/completions"
+
+
+def keys(folder: Path = SETTINGS_DIR) -> dict[str, str]:
+    """有 key 的那几家：环境变量、data/llm.json、以前单放的 data/glm.key，按这个先后。llm.json 写得不对的报 LLMError（页面上写原因）。"""
     try:
-        return path.read_text(encoding="utf-8").strip() or None
+        conf = json.loads((folder / "llm.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
+        conf = {}
+    except ValueError:
+        conf = None
+    if not isinstance(conf, dict) or not all(isinstance(v, str) for v in conf.values()):
+        raise LLMError(f"后台的 data/llm.json 写得不对，照 {EXAMPLE_KEYS} 这样写")
+    unknown = sorted(set(conf) - set(PLATFORMS))
+    if unknown:
+        raise LLMError(f"后台的 data/llm.json 里只认 {'、'.join(PLATFORMS)}，不认 {'、'.join(unknown)}")
+    out = {}
+    for p, info in PLATFORMS.items():
+        k = os.environ.get(info["env"], "").strip() or conf.get(p, "").strip() or _old_key(folder, p)
+        if k:
+            out[p] = k
+    return out
+
+
+def _old_key(folder: Path, platform: str) -> str:
+    # 10-28 以前智谱的 key 单放 data/glm.key，还认；挪进 llm.json 以后可以删掉
+    if platform != "glm":
+        return ""
+    try:
+        return (folder / "glm.key").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def chosen(c, folder: Path = SETTINGS_DIR) -> LLM:
+    """现在用哪个模型：对话页上挑的（库里 settings 的 chat_model）；没挑过、挑的那家没 key 了，用第一家有 key 的默认那个。
+    哪家都没 key 的，key 是 None（发的时候说一句配在哪）。"""
+    ks = keys(folder)
+    pick = _json_setting(c, "chat_model") or {}
+    if pick.get("platform") in ks:
+        p = pick["platform"]
+        return LLM(p, str(pick.get("model") or PLATFORMS[p]["model"]), ks[p])
+    p = next(iter(ks), "glm")
+    return LLM(p, PLATFORMS[p]["model"], ks.get(p))
+
+
+def model_list(c, folder: Path = SETTINGS_DIR) -> dict:
+    """对话页的下拉：有 key 的那几家、各家的模型（取到的列表；还没取到的只有默认那个）、现在用的哪个。"""
+    now = chosen(c, folder)
+    cache = _json_setting(c, "chat_models") or {}
+    out = []
+    for p in keys(folder):
+        got = cache.get(p) or {}
+        ids = list(got.get("ids") or [PLATFORMS[p]["model"]])
+        if p == now.platform and now.model not in ids:
+            ids.insert(0, now.model)
+        out.append({"id": p, "name": PLATFORMS[p]["name"], "models": ids, "fetched_at": got.get("at"),
+                    "error": got.get("error")})
+    return {"current": {"platform": now.platform, "model": now.model} if now.key else None, "platforms": out}
+
+
+def choose(c, platform: str, model: str, folder: Path = SETTINGS_DIR) -> dict:
+    """对话页上挑了一个模型：那家要有 key、模型要在它的列表里，记进库里（以后每句都用它）。返回和 model_list 一样的。"""
+    listed = {p["id"]: p["models"] for p in model_list(c, folder)["platforms"]}
+    if platform not in listed:
+        raise db.Refused(f"还没配{PLATFORMS.get(platform, {}).get('name', platform)}的 key")
+    if model not in listed[platform]:
+        raise db.Refused(f"{PLATFORMS[platform]['name']}没有 {model} 这个模型")
+    db.set_setting(c, "chat_model", json.dumps({"platform": platform, "model": model}))
+    return model_list(c, folder)
+
+
+def refresh_models(c, folder: Path = SETTINGS_DIR, fetch=None, now: datetime | None = None) -> None:
+    """有 key 的每家，一天没取过模型列表的去取一次（没取到的一小时以后再试），存进库里；没取到的留着上次的。
+    常驻的服务在后台每 5 分钟看一次，打开对话页时也看一次。fetch 是测试换成编好的。"""
+    now = now or db.now_bj()
+    stamp = now.isoformat(timespec="seconds")
+    cache = _json_setting(c, "chat_models") or {}
+    changed = False
+    for p, k in keys(folder).items():
+        old = cache.get(p) or {}
+        if old.get("tried") and now - datetime.fromisoformat(old["tried"]) < (LIST_RETRY if old.get("error") else LIST_EVERY):
+            continue
+        try:
+            cache[p] = {"ids": clean_models((fetch or fetch_models)(p, k)), "at": stamp, "tried": stamp, "error": None}
+        except LLMError as e:
+            cache[p] = {**old, "tried": stamp, "error": str(e)}
+        changed = True
+    if changed:
+        db.set_setting(c, "chat_models", json.dumps(cache, ensure_ascii=False))
+
+
+def fetch_models(platform: str, key: str, transport: httpx.BaseTransport | None = None) -> list:
+    """问一家有哪些模型：GET {base}/models，回的是 OpenAI 那样的 {"data": [{"id", "created"}, …]}。"""
+    who = PLATFORMS[platform]["name"]
+    try:
+        with httpx.Client(timeout=LIST_TIMEOUT, transport=transport) as h:
+            r = h.get(PLATFORMS[platform]["base"] + "/models", headers={"Authorization": f"Bearer {key}"})
+    except httpx.HTTPError:
+        raise LLMError(f"连不上{who}，模型列表没取到")
+    if r.status_code == 401:
+        raise LLMError(f"{who}的 key 不对或者过期了")
+    if r.status_code != 200:
+        raise LLMError(f"{who}的模型列表没取到（{r.status_code}）")
+    try:
+        items = r.json()["data"]
+    except (ValueError, KeyError, TypeError):
+        raise LLMError(f"{who}回的模型列表看不懂")
+    return items if isinstance(items, list) else []
+
+
+# 不是拿来说话的（向量、排序、语音、图片、视频、看图、翻译、写代码、角色扮演……）不放进下拉
+_NOT_CHAT = re.compile(r"embed|rerank|tts|asr|paraformer|sensevoice|cosyvoice|sambert|speech|audio|realtime|omni|image|"
+                       r"video|flux|diffusion|^wan|t2[iv]|i2v|(?:^|[-.])vl(?:[-.]|$)|\b4v|qvq|ocr|(?:^|-)mt(?:-|$)|"
+                       r"translat|character|doc|research|gui|coder|math|cog|^tongyi|farui", re.I)
+# 带日期的快照（qwen-plus-2025-07-28、deepseek-v4.1-flash-1017、qwen-plus-latest），有不带日期的那个就不另列
+_SNAPSHOT = re.compile(r"^(.+?)-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}|latest)$")
+
+
+def clean_models(items: list) -> list[str]:
+    """模型列表整理成下拉里的：只留说话的，快照不另列；同一家的放一起（按字母），每一家里新出的在前。"""
+    got: dict[str, int] = {}
+    for it in items:
+        mid = it.get("id") if isinstance(it, dict) else None
+        if isinstance(mid, str) and mid.strip() and not _NOT_CHAT.search(mid):
+            got[mid.strip()] = it["created"] if isinstance(it.get("created"), int) else 0
+    keep = [m for m in got if not ((s := _SNAPSHOT.match(m)) and s.group(1) in got)]
+    keep.sort(reverse=True)  # 同一天出的，名字长的在前：glm-5.3-flashx、glm-5.3-flash、glm-5.3
+    keep.sort(key=lambda m: (re.match(r"[a-z]*", m.lower()).group(0), -got[m]))
+    return keep
+
+
+def _json_setting(c, key: str):
+    try:
+        return json.loads(db.setting(c, key) or "null")
+    except ValueError:
         return None
 
 
-def ask_glm(messages: list[dict], tools: list[dict], key: str, model: str = MODEL, url: str = URL,
-            transport: httpx.BaseTransport | None = None) -> dict:
-    """调一次智谱的对话补全，返回模型那条消息（content、tool_calls）。"""
-    body = {"model": model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": 8192,
-            **_thinking(model)}
-    try:
-        with httpx.Client(timeout=TIMEOUT, transport=transport) as h:
-            r = h.post(url, json=body, headers={"Authorization": f"Bearer {key}"})
-    except httpx.TimeoutException:
-        raise LLMError(f"智谱 {TIMEOUT} 秒都没回，再发一次试试")
-    except httpx.HTTPError:
-        raise LLMError("连不上智谱，看看有没有联网")
+# 挑的模型不认思考的开关（有的关不了、有的没有这个开关）：去掉这几项再发一次，按模型自己的来
+_THINKING = ("thinking", "reasoning_effort", "enable_thinking")
+
+
+def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None) -> dict:
+    """调一次对话补全，返回模型那条消息（content、tool_calls）。"""
+    who = llm.name
+    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", **_extra(llm)}
+    r = _post(llm, body, transport)
+    if r.status_code == 400 and re.search(r"thinking|reasoning|思考", r.text, re.I):
+        r = _post(llm, {k: v for k, v in body.items() if k not in _THINKING}, transport)
     if r.status_code != 200:
-        raise LLMError(_explain(r, model))
+        raise LLMError(_explain(r, llm))
     try:
         choice = r.json()["choices"][0]
         message = choice["message"]
     except (ValueError, KeyError, IndexError, TypeError):
-        raise LLMError("智谱回的东西看不懂，再发一次试试")
+        raise LLMError(f"{who}回的东西看不懂，再发一次试试")
     reason = choice.get("finish_reason")
-    if reason == "sensitive":
-        raise LLMError("智谱说这句话里有它不处理的内容，换个说法再发")
+    if reason in ("sensitive", "content_filter"):
+        raise LLMError(f"{who}说这句话里有它不处理的内容，换个说法再发")
     if reason == "length":
         raise LLMError("模型没说完就停了，再发一次试试")
     if reason in ("network_error", "model_context_window_exceeded"):
-        raise LLMError("智谱那边出了点问题，再发一次试试；还不行就开个新对话")
+        raise LLMError(f"{who}那边出了点问题，再发一次试试；还不行就开个新对话")
     return message
 
 
-def _thinking(model: str) -> dict:
-    # glm-5.3 系列关不了思考（传 disabled 会报错），让它想得少一点、快一点；别的型号关掉
-    if model.startswith("glm-5.3"):
-        return {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}
-    return {"thinking": {"type": "disabled"}}
+def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None) -> httpx.Response:
+    try:
+        with httpx.Client(timeout=TIMEOUT, transport=transport) as h:
+            return h.post(llm.url, json=body, headers={"Authorization": f"Bearer {llm.key}"})
+    except httpx.TimeoutException:
+        raise LLMError(f"{llm.name} {TIMEOUT} 秒都没回，再发一次试试")
+    except httpx.HTTPError:
+        raise LLMError(f"连不上{llm.name}，看看有没有联网")
 
 
-def _explain(r: httpx.Response, model: str) -> str:
+def _extra(llm: LLM) -> dict:
+    if llm.platform == "qianwen":
+        # 千问云关掉思考，快一些；max_tokens 它说旧了，新接的用 max_completion_tokens
+        return {"max_completion_tokens": 8192, "enable_thinking": False}
+    # 智谱：glm-5.3 系列关不了思考（传 disabled 会报错），让它想得少一点、快一点；别的型号关掉
+    if llm.model.startswith("glm-5.3"):
+        return {"max_tokens": 8192, "thinking": {"type": "enabled"}, "reasoning_effort": "low"}
+    return {"max_tokens": 8192, "thinking": {"type": "disabled"}}
+
+
+# 出错的说法：智谱的 code 是数字，千问云的是英文，不会撞上
+_BAD_KEY = {"InvalidApiKey", "invalid_api_key"}
+_ARREARS = {"1113", *(str(n) for n in range(1316, 1322)), "Arrearage", "isv.OUT_OF_SERVICE"}
+_QUOTA = {"insufficient_quota", "Throttling.AllocationQuota", "AllocationQuota.FreeTierOnly"}
+_NO_MODEL = {"1211", "model_not_found", "ModelNotFound", "AccessDenied.Unpurchased"}
+_REFUSED = {"1301", "data_inspection_failed", "DataInspectionFailed"}
+
+
+def _explain(r: httpx.Response, llm: LLM) -> str:
     try:
         err = r.json().get("error") or {}
     except (ValueError, AttributeError):
         err = {}
+    who = llm.name
     code, msg = str(err.get("code") or ""), str(err.get("message") or r.text[:200])
-    if r.status_code == 401:
-        return "智谱的 key 不对或者过期了，重新填一个"
-    if code == "1113" or code in {str(n) for n in range(1316, 1322)}:
-        return "智谱的账户欠费了（或者到了用量上限），充值以后再发"
-    if code == "1211":
-        return f"智谱没有 {model} 这个模型"
-    if code == "1301":
-        return "智谱说这句话里有它不处理的内容，换个说法再发"
+    if r.status_code == 401 or code in _BAD_KEY:
+        return f"{who}的 key 不对或者过期了，重新填一个"
+    if code in _ARREARS:
+        return f"{who}的账户欠费了（或者到了用量上限），充值以后再发"
+    if code in _QUOTA:
+        return f"{who}的额度用完了（免费的用完了要在控制台开通按量付费）"
+    if code in _NO_MODEL or r.status_code == 404:
+        return f"{who}没有 {llm.model} 这个模型（或者还没开通）"
+    if code in _REFUSED:
+        return f"{who}说这句话里有它不处理的内容，换个说法再发"
     if r.status_code == 429:
-        return "智谱那边忙不过来，等一会儿再发"
-    return f"智谱出错了（{r.status_code}{'，' + code if code else ''}）：{msg}"
+        return f"{who}那边忙不过来，等一会儿再发"
+    return f"{who}出错了（{r.status_code}{'，' + code if code else ''}）：{msg}"
 
 
 # ---------- 发给模型的规矩、账本的情况、工具 ----------
@@ -129,13 +307,16 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 日期按北京时间，没说就是今天。「昨天」「上周五」「月底」「15 号」照下面的日历查，不要自己推算；月初说「月底的余额」是上个月的最后一天
 - 一句话说了几件事就调几次工具，一件事一次
 - 缺了非知道不可的（金额、哪个账户）就问一句；能空着的空着
-- 调完工具不用把内容再复述一遍；有要用户留意的说一句就行（比如到账日期没说，先算在路上）
+- 调完工具不用把内容再复述一遍；有要用户留意的说一句就行（比如跨境汇款没说到没到，先算在路上）
 - 问账本里的数（还欠多少、这个月花了多少），说这里只管记账，数在「总览」「每月」页签
 - 用中文，简短，不用 Markdown
 
 流水（record_move）：
 - 同一个账户换币种是换汇：从、到写同一个账户，付出、到账写两种货币各多少
-- 不同账户之间是转账；跨了地区（内地、香港、美国、新加坡……）是跨境汇款，说了到账日期的写上，没说的不写（算在路上）
+- 不同账户之间是转账；跨了地区（内地、香港、美国、新加坡……）是跨境汇款，要写到账日期：
+  - 说了哪天到的（「周一到的」「15 号到账」）写那天
+  - 说了到账多少（「到账 8650 港币」），或者「到了」「已经到账」，没说哪天的：就是到了，到账日期写和汇出同一天
+  - 只有说了「在路上」「还没到」「预计……到」，或者只说汇了多少、到账一个字没提的，才不写（算在路上）
 - 中途被扣掉的（比如中转行扣了 15 美元）直接少写到账的金额，不写进费用；另外付的（汇出行手续费、电报费）写进费用；到了以后收款行才扣的，到账写全额，扣的写一项「收款行」费用
 - 存现金：从不写；取现金、花到外面：到不写。工资、奖金这类收入用 record_income
 - 汇到自动同步的那个账户照常记流水"""
@@ -280,7 +461,8 @@ TOOLS = [
         "to_account": _id("钱到哪个账户（账户编号）；取现金、花到外面的不写"),
         "to_currency": _cur("到账的币种"),
         "to_amount": _num("到账多少；中途被扣掉的直接少写"),
-        "arrived_on": _date("跨境汇款到账那天；没说到没到的不写，算在路上"),
+        "arrived_on": _date("跨境汇款到账那天：说了到账多少或者「到了」、没说哪天的，写和汇出同一天；"
+                            "说了在路上、还没到，或者到账一个字没提的才不写（算在路上）"),
         "fees": {"type": "array", "description": "另外付的费用（汇出行手续费、电报费、到了以后收款行扣的）；从金额里直接扣掉的不写",
                  "items": {"type": "object", "properties": {
                      "kind": {"type": "string", "enum": FEE_KINDS, "description": "名目"},
@@ -345,8 +527,8 @@ TOOLS = [
 class _Fill:
     """把模型填的一次工具整理成草稿：编号对上账本、金额写成数字、日期按北京时间；对不上的记进 problems。"""
 
-    def __init__(self, data: dict, today: date, check: Check):
-        self.data, self.today, self.check = data, today, check
+    def __init__(self, data: dict, today: date, check: Check, said: str = ""):
+        self.data, self.today, self.check, self.said = data, today, check, said
         self.accounts = {a["id"]: a for a in data["accounts"]}
         self.problems: list[str] = []
 
@@ -423,13 +605,21 @@ class _Fill:
         loan = next((x for x in self.data["loans"] if str(x["id"]) == str(v)), None)
         if loan is None:
             self.bad(f"没有编号 {v} 的贷款" if v not in (None, "") else "没说哪笔贷款")
+        self.named(loan, self.data["loans"])
         return loan
 
     def plan(self, v) -> dict | None:
         plan = next((x for x in self.data["dca_plans"] if str(x["id"]) == str(v)), None)
         if plan is None:
             self.bad(f"没有编号 {v} 的定投计划" if v not in (None, "") else "没说哪个定投计划")
+        self.named(plan, self.data["dca_plans"])
         return plan
+
+    def named(self, picked: dict | None, items: list[dict]) -> None:
+        # 话里点了名的贷款、定投计划，模型填成了另一个（「车贷还了」车贷早还清了，它填成消费贷）：退回去让它改或者问
+        said = [x for x in items if x["name"] and x["name"] in self.said]
+        if picked is not None and said and picked not in said:
+            self.bad(f"用户说的是{'、'.join(x['name'] for x in said)}，填成了{picked['name']}")
 
 
 def _number(v) -> Decimal | None:
@@ -653,7 +843,7 @@ BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _ba
             "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions}
 
 
-def build(data: dict, today: date, call: dict, check: Check) -> dict:
+def build(data: dict, today: date, call: dict, check: Check, said: str = "") -> dict:
     """模型调的一次工具 → 一张草稿：kind、payload（点「存」时存的）、info（页面上写的名称、计划的数）、problems（存不了的原因）。"""
     name = (call.get("function") or {}).get("name")
     fn = BUILDERS.get(name)
@@ -664,7 +854,7 @@ def build(data: dict, today: date, call: dict, check: Check) -> dict:
         args = raw if isinstance(raw, dict) else json.loads(raw, parse_float=Decimal)
     except ValueError:
         return {"kind": "unknown", "payload": {}, "info": {}, "problems": ["填的内容看不懂"]}
-    x = _Fill(data, today, check)
+    x = _Fill(data, today, check, said)
     kind, payload, info = fn(x, args if isinstance(args, dict) else {})
     return {"kind": kind, "payload": payload, "info": info, "problems": x.problems}
 
@@ -687,7 +877,7 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     if chat_id is not None:
         msgs += history(c, chat_id)
     msgs.append({"role": "user", "content": text})
-    content, calls, drafts = _ask_until_filled(msgs, ask, data, today, check)
+    content, calls, drafts = _ask_until_filled(msgs, ask, data, today, check, text)
 
     now = db.now_bj().isoformat(timespec="seconds")
     with c:
@@ -708,7 +898,7 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     return {"chat": get_chat_row(c, chat_id), "messages": [msgs_out[i] for i in ids]}
 
 
-def _ask_until_filled(msgs: list[dict], ask: Ask, data: dict, today: date, check: Check):
+def _ask_until_filled(msgs: list[dict], ask: Ask, data: dict, today: date, check: Check, said: str = ""):
     """问模型；填的对不上（没有这个账户、缺了金额）就把问题告诉它，让它改或者问用户，最多 RETRIES 次。
     填对了的那几张先留着，后面只让它改填错的。返回（要写的话、工具调用、草稿）。"""
     kept: list[tuple[dict, dict]] = []
@@ -724,7 +914,7 @@ def _ask_until_filled(msgs: list[dict], ask: Ask, data: dict, today: date, check
             raise LLMError("模型什么都没回，再发一次试试")
         seen = {_same(call) for call, _ in kept}
         # 和前面填好的一模一样的（模型又填了一遍）不再算一张
-        built = [(call, None if _same(call) in seen else build(data, today, call, check)) for call in calls]
+        built = [(call, None if _same(call) in seen else build(data, today, call, check, said)) for call in calls]
         fresh = [(call, d) for call, d in built if d is not None]
         if not any(d["problems"] for _, d in fresh) or attempt == RETRIES:
             got = kept + fresh

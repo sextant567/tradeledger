@@ -240,6 +240,11 @@ class SkipDcaIn(BaseModel):
     skipped: bool = True  # False 是改回扣了
 
 
+class ChatModelIn(BaseModel):
+    platform: str = Field(min_length=1, max_length=20)
+    model: str = Field(min_length=1, max_length=100)
+
+
 class ChatSendIn(BaseModel):
     chat_id: int | None = None  # 空着是开一个新对话
     text: str = Field(min_length=1, max_length=2000)
@@ -257,9 +262,11 @@ class DraftSaveIn(BaseModel):
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, key_file: Path = chat.KEY_FILE) -> FastAPI:
-    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排（常驻的服务开着，测试不开）。
-    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用 key_file 里的 key 调智谱。"""
+               auto_refresh: bool = False, ask_llm=None, llm_dir: Path = chat.SETTINGS_DIR,
+               fetch_models=None) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次各家的模型列表（常驻的服务开着，测试不开）。
+    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用对话页上挑的模型，key 在 llm_dir 的 llm.json。
+    fetch_models：取模型列表的（测试换成编好的）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None, "wanted": None}
     stop = threading.Event()
@@ -294,12 +301,20 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             last_refresh.update(t=time.time(), result=result, wanted=now_wanted)
             return result
 
+    def refresh_models():
+        c = conn()
+        try:
+            chat.refresh_models(c, llm_dir, fetch_models)  # 一天内取过的不再取
+        finally:
+            c.close()
+
     def loop():
         while not stop.is_set():
-            try:
-                do_refresh()
-            except Exception:  # 库一时打不开之类的，下一轮再试，线程不停
-                pass
+            for job in (do_refresh, refresh_models):
+                try:
+                    job()
+                except Exception:  # 库一时打不开、llm.json 写错了之类的，下一轮再试，线程不停
+                    pass
             stop.wait(TICK_SECONDS)
 
     @asynccontextmanager
@@ -432,11 +447,37 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def ask(msgs, tools):
         if ask_llm is not None:
             return ask_llm(msgs, tools)
-        # key 配在后台（data/glm.key 一行，每次都重新读，改了不用重启）；页面上没有填 key 的地方
-        k = chat.key(key_file)
-        if k is None:
-            raise HTTPException(422, "还没配智谱的 key：在后台的 data/glm.key 里放一行 key（不用重启）")
-        return chat.ask_glm(msgs, tools, k)
+        # 用对话页上挑的模型；key 都在后台的 data/llm.json（每次都重新读，改了不用重启），页面上没有填 key 的地方
+        c = conn()
+        try:
+            llm = chat.chosen(c, llm_dir)
+        finally:
+            c.close()
+        if llm.key is None:
+            raise HTTPException(422, chat.NO_KEY)
+        return chat.ask_model(msgs, tools, llm)
+
+    # 对话页输入框里挑模型：有 key 的那几家、各家的模型（一天取一次，打开时过了一天的先取）、现在用的哪个
+    @app.get("/api/chat/models")
+    def chat_models():
+        c = conn()
+        try:
+            chat.refresh_models(c, llm_dir, fetch_models)
+            return chat.model_list(c, llm_dir)
+        except chat.LLMError as e:
+            raise HTTPException(502, str(e))
+        finally:
+            c.close()
+
+    @app.put("/api/chat/model")
+    def chat_pick_model(body: ChatModelIn):
+        c = conn()
+        try:
+            return chat.choose(c, body.platform, body.model, llm_dir)
+        except chat.LLMError as e:
+            raise HTTPException(502, str(e))
+        finally:
+            c.close()
 
     # 历史会话（最近说过话的在上面）
     @app.get("/api/chat")
@@ -447,7 +488,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 说一句；智谱那边没回成的什么都不存（502，页面上写原因）
+    # 说一句；模型那边没回成的什么都不存（502，页面上写原因）
     @app.post("/api/chat/send")
     def chat_send(body: ChatSendIn):
         c = conn()

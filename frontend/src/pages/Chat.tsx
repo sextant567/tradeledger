@@ -5,7 +5,7 @@ import { accountOptions, incomeNames, moveFields } from '../forms'
 import { curName, md, money, moveKind, quoteRank, rate, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 
-// 方案第 19 节：说一句话，智谱的模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
+// 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
 // 中间说过的话，底下一个圆角的输入框（照 Gemini、ChatGPT 的样子）；地址 /chat#c12 是第 12 个会话
 type Draft = { id: number; kind: string; status: 'pending' | 'saved' | 'dropped'; payload: Row; info: Row; problems: string[]; edited: boolean; saved: Row[] | null }
 type Msg = { id: number; role: 'user' | 'assistant'; content: string; at: string; drafts: Draft[] }
@@ -49,6 +49,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   const loadHome = useCallback(() => api<Home>('GET', '/api/chat').then(setHome, (e) => setErr(e.message)), [])
   useEffect(() => { loadHome() }, [loadHome])
+  const [models, pickModel] = useModels(setErr)
 
   useEffect(() => {
     const onHash = () => setCur(chatInHash())
@@ -207,8 +208,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
             )}
             <div className="composer-wrap">
               {err && <div className="error chat-err">{err}</div>}
-              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input} />
-              <div className="chat-foot">{'填好的先给你看，点「存」才记进账本；你说的话和账户、贷款的名称会发给智谱'}</div>
+              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input} models={models} pickModel={pickModel} />
             </div>
           </>
         )}
@@ -232,8 +232,52 @@ function groups(chats: ChatRow[]): [string, ChatRow[]][] {
   return out
 }
 
-function Composer({ value, set, send, busy, inputRef: ta }: {
+// 输入框里挑模型：有 key 的那几家、各家的模型（服务一天取一次列表）、现在用的哪个；挑了以后每句都用它（记在库里）
+type Models = {
+  current: { platform: string; model: string } | null
+  platforms: { id: string; name: string; models: string[]; error: string | null }[]
+}
+
+function useModels(onError: (message: string) => void): [Models | null, (platform: string, model: string) => void] {
+  const [models, setModels] = useState<Models | null>(null)
+  // 没读到（后台的 llm.json 写错了之类）就不放下拉，发的时候会说哪里不对
+  useEffect(() => { api<Models>('GET', '/api/chat/models').then(setModels, () => setModels(null)) }, [])
+  const pick = useCallback((platform: string, model: string) => {
+    api<Models>('PUT', '/api/chat/model', { platform, model }).then(setModels, (e) => onError(e.message))
+  }, [onError])
+  return [models, pick]
+}
+
+function ModelPick({ models, pick }: { models: Models; pick: (platform: string, model: string) => void }) {
+  const cur = models.current
+  // 两家都有的同名模型，后面写上是哪家的
+  const count = new Map<string, number>()
+  for (const p of models.platforms) for (const m of p.models) count.set(m, (count.get(m) ?? 0) + 1)
+  const text = (p: { name: string }, m: string) => ((count.get(m) ?? 0) > 1 ? `${m}（${p.name}）` : m)
+  const curPlatform = models.platforms.find((p) => p.id === cur?.platform)
+  // 看得见的是现在用的那个（框跟着字宽），点开是盖在上面的、看不见的下拉（各家浏览器自己的列表）
+  return (
+    <label className="model-pick" title="用哪个模型">
+      <span>{cur && curPlatform ? text(curPlatform, cur.model) : '挑一个模型'}</span>
+      <select aria-label="用哪个模型" value={cur ? `${cur.platform}:${cur.model}` : ''}
+        onChange={(e) => {
+          const v = e.target.value
+          const i = v.indexOf(':')
+          pick(v.slice(0, i), v.slice(i + 1))
+        }}>
+        {models.platforms.map((p) => (
+          <optgroup key={p.id} label={p.error ? `${p.name}（今天的列表没取到）` : p.name}>
+            {p.models.map((m) => <option key={m} value={`${p.id}:${m}`}>{text(p, m)}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function Composer({ value, set, send, busy, inputRef: ta, models, pickModel }: {
   value: string; set: (v: string) => void; send: () => void; busy: boolean; inputRef: React.RefObject<HTMLTextAreaElement>
+  models: Models | null; pickModel: (platform: string, model: string) => void
 }) {
   // 跟着字数长高，最多 8 行左右，再多在框里滚；框变宽变窄（窗口拉伸、页面在后台时没量准）再量一次
   const fit = useCallback(() => {
@@ -268,11 +312,14 @@ function Composer({ value, set, send, busy, inputRef: ta }: {
           e.preventDefault()
           if (can) send()
         }} />
-      <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-        </svg>
-      </button>
+      <div className="composer-bar">
+        {models && models.platforms.length > 0 && <ModelPick models={models} pick={pickModel} />}
+        <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+          </svg>
+        </button>
+      </div>
     </form>
   )
 }
@@ -293,7 +340,7 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
   return (
     <div className="welcome">
       <h2>说一句，帮你填好</h2>
-      <p className="muted">{'换汇、汇款、工资、还款、定投、月底的余额、买卖股票都行。填好的先给你看，点「存」才记进账本'}</p>
+      <p className="muted"><Names items={['换汇', '汇款', '工资', '还款', '定投', '月底的余额', '买卖股票都行']} /></p>
       <div className="chips">
         {examples.map((t) => <button key={t} className="chip" onClick={() => pick(t)}>{t}</button>)}
       </div>
