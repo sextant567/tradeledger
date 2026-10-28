@@ -292,8 +292,9 @@ class DraftSaveIn(BaseModel):
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
                auto_refresh: bool = False, ask_llm=None, llm_dir: Path = chat.SETTINGS_DIR,
-               fetch_models=None) -> FastAPI:
+               fetch_models=None, fetch_rates=None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次各家的模型列表（常驻的服务开着，测试不开）。
+    fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用对话页上挑的模型，key 在 llm_dir 的 llm.json。
     fetch_models：取模型列表的（测试换成编好的）。"""
     refresh_lock = threading.Lock()
@@ -304,13 +305,13 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         return db.connect(db_path or db.db_path())
 
     def wanted(c) -> str:
-        """要取哪些：汇率、代码各从哪天起，要哪几年的放假安排。"""
+        """要取哪些：代码各从哪天起，要哪几年的放假安排（汇率总是那两个）。"""
         data, today = db.load_all(c), calc.today_bj()
-        return repr((calc.rate_pairs_in_use(data), calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
+        return repr((calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
 
     def do_refresh(force: bool = False) -> dict:
         """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。
-        要取的变了（加了外币、持仓、每个交易日扣的定投）马上取，不等一小时。"""
+        要取的变了（加了持仓、每个交易日扣的定投）马上取，不等一小时。"""
         with refresh_lock:
             prev = last_refresh["result"]
             c = conn()
@@ -319,10 +320,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                     failed = prev["market"]["errors"] or prev["polaris"].get("error") or prev["holidays"]["errors"]
                     if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
                         return {**prev, "cached": True}
-                m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}))
+                m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}),
+                                   **({"fetch_rates": fetch_rates} if fetch_rates else {}))
                 p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
-                # 取完再记：取到的价格也算进「用到的货币从哪天起」，取完以前记的下次会对不上、白取一遍
                 now_wanted = wanted(c)
             finally:
                 c.close()

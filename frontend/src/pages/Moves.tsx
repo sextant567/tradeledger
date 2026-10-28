@@ -119,7 +119,7 @@ export default function Moves({ s, reload, open }: PageProps) {
         )}
         <div className="hint" style={{ marginTop: 8 }}>
           {'换汇、汇款、转账都在「记一笔」里，是什么看从哪到哪：同一个账户不同币种是换汇；不同账户是转账，跨了地区是跨境汇款；外面进来是存入，到外面是取出。'}
-          {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天中间价（Yahoo）的差 × 金额，就是换汇时银行多收的钱。'}
+          {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天的市场价（汇率页签上那天的）的差 × 金额，就是换汇时银行多收的钱。'}
           {`费用最上面是折${name}的合计（点差、另外付的、中途扣的），下面每项按原币，最后一共占付出金额的百分之几。`}
           {'每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天。'}
         </div>
@@ -136,7 +136,7 @@ export default function Moves({ s, reload, open }: PageProps) {
         <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
         <td>{side(m.from_account, m.from_currency, m.from_amount)}</td>
         <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">之后成本 {rate(m.avg_cost_after)}</div> : null}</td>
-        <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : null}{m.costs.mid_rate && <div className="muted">中间价 {rate(m.costs.mid_rate)}</div>}</td>
+        <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : null}{m.costs.mid_rate && <div className="muted">市场价 {rate(m.costs.mid_rate)}</div>}</td>
         <td className="num costs">{costCell(m.costs, m.from_currency)}</td>
         <td className="num"><button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button></td>
       </tr>

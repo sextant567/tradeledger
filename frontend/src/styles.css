@@ -172,6 +172,10 @@ nav.tabs a.on { color: var(--text); border-bottom-color: var(--accent); font-wei
 .tile.hero .value { font-size: 30px; }
 .tile .value small { font-size: 13px; font-weight: normal; color: var(--text-2); }
 .tile .note { color: var(--text-3); font-size: 12px; margin-top: 2px; }
+/* 汇率页签上外汇交易中心报的全部：宽的时候几列并排（和它的网页一样），窄的一列；货币对和数都不折行 */
+.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); column-gap: 32px; }
+.rate-grid > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.rate-grid .num { font-variant-numeric: tabular-nums; }
 
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; white-space: nowrap; }
@@ -180,7 +184,7 @@ th { color: var(--text-2); font-weight: 500; font-size: 13px; white-space: nowra
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 数字下面的小字说明挤的时候可以折行，不把整张表撑出横向滚动 */
 td .hint { white-space: normal; }
-/* 流水的费用一项一行：名目靠左、金额靠右，几行的金额对齐；左边空出来，名目不贴着前一栏的中间价 */
+/* 流水的费用一项一行：名目靠左、金额靠右，几行的金额对齐；左边空出来，名目不贴着前一栏的市场价 */
 td.costs { padding-left: 32px; }
 .cost-line { display: flex; justify-content: space-between; gap: 16px; }
 .nw, td.nw { white-space: nowrap; }

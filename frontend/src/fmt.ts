@@ -15,8 +15,12 @@ export function money(x: number | null | undefined, cur = 'CNY', digits = 2): st
 
 // 本位币：汇总、折算用哪种货币，页面右上角切换，接口按它算好（s.base）
 export const BASES = ['CNY', 'USD', 'HKD']
+// 后面一行是外汇交易中心报的别的货币（照它的叫法），汇率页签的全表上用
 const NAMES: Record<string, string> = {
   CNY: '人民币', USD: '美元', HKD: '港币', EUR: '欧元', GBP: '英镑', JPY: '日元', SGD: '新加坡元', AUD: '澳元', CAD: '加元', MOP: '澳门元',
+  NZD: '新西兰元', CHF: '瑞士法郎', MYR: '马来西亚林吉特', RUB: '俄罗斯卢布', ZAR: '南非兰特', KRW: '韩元', AED: '阿联酋迪拉姆',
+  SAR: '沙特里亚尔', HUF: '匈牙利福林', PLN: '波兰兹罗提', DKK: '丹麦克朗', SEK: '瑞典克朗', NOK: '挪威克朗', TRY: '土耳其里拉',
+  MXN: '墨西哥比索', THB: '泰铢',
 }
 export const curName = (c: string) => NAMES[c] ?? c
 // 折成本位币的数，不带小数
@@ -44,8 +48,7 @@ export function rate(x: number | null | undefined): string {
   return x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
 }
 
-// 写汇率时哪种在前，照习惯的写法：1 美元 = 7.84 港币、1 港币 = 0.849 人民币（和 calc.QUOTE_ORDER 一样；
-// 汇率页签上的现在由接口按这个排好，这里给对话页签的成交汇率用）
+// 写汇率时哪种在前，照习惯的写法：1 美元 = 7.84 港币、1 港币 = 0.849 人民币（对话页签的成交汇率用）
 const QUOTE_ORDER = ['EUR', 'GBP', 'AUD', 'USD', 'CAD', 'SGD', 'HKD', 'MOP', 'CNY', 'JPY']
 export const quoteRank = (c: string) => (QUOTE_ORDER.includes(c) ? QUOTE_ORDER.indexOf(c) : 5.5)
 

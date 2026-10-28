@@ -1,7 +1,7 @@
-"""汇率缺天补、常用的几个直接取（方案第 9 节）；Polaris 没开时用上次的数（第 2 节）。"""
+"""汇率只从外汇交易中心取、价格缺天补（方案第 9 节）；Polaris 没开时用上次的数（第 2 节）。"""
 
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -9,7 +9,7 @@ import pytest
 
 from ledger import calc, db, market, polaris
 
-from .conftest import add, rate, summary
+from .conftest import add, fake_rates, rate, summary
 
 
 def fake_fetch(series: dict):
@@ -26,46 +26,95 @@ def fake_fetch(series: dict):
     return fetch
 
 
-def test_backfills_missing_days(conn):
-    add(conn, "balances", account_id=add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")["id"],
-        currency="HKD", on_date="2026-10-01", amount="1000")
-    days = [date(2024, 12, 20) + timedelta(days=k) for k in range(674)]
-    fetch = fake_fetch({"HKDCNY=X": [(x, 0.85 + k / 100000) for k, x in enumerate(days)], "USDCNY=X": [(x, 6.66) for x in days],
-                        "USDHKD=X": [(x, 7.83) for x in days]})
-    r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0)
-    assert sorted(r["ok"]) == ["HKDCNY=X", "USDCNY=X", "USDHKD=X"] and not r["errors"]  # 美元能当本位币，没用到也取
-    # 记录是 10-01 的，汇率也从 2025-01-01 往前几天开始补
-    assert all(start <= date(2025, 1, 1) for _, start, _ in fetch.calls)
-    got = {x["on_date"]: x for x in db.rows(conn, "SELECT * FROM rates WHERE currency = 'HKD' AND quote = 'CNY'")}
-    assert "2025-01-01" in got and "2026-10-01" in got and "2026-10-24" in got
-    # 美元兑港币直接取，存成美元对港币的那一对
-    assert db.rows(conn, "SELECT rate FROM rates WHERE currency = 'USD' AND quote = 'HKD' AND on_date = '2026-10-24'") == [
-        {"rate": "7.83"}]
-    # 第二次只从库里最后一天往前几天重取，重取到的盖掉原来的
-    fetch2 = fake_fetch({"HKDCNY=X": [(x, 0.86) for x in days], "USDCNY=X": [(x, 6.66) for x in days],
-                         "USDHKD=X": [(x, 7.83) for x in days]})
-    market.refresh(conn, date(2026, 10, 24), fetch=fetch2, pause=0)
-    assert all(start >= date(2026, 10, 10) for _, start, _ in fetch2.calls)
-    hkd = {x["on_date"]: x["rate"] for x in db.rows(conn, "SELECT * FROM rates WHERE currency = 'HKD' AND quote = 'CNY'")}
-    assert hkd["2026-10-24"] == "0.86" and hkd["2026-10-01"] != "0.86"
+def test_rates_all_from_cfets(conn):
+    """汇率只从外汇交易中心取（10-28 定的）：报的每一种都存，照它的写法，存成报价那天的；Yahoo 一个汇率都不取。
+    记了欧元、澳门元的账户就按它折，它没报的货币写缺汇率。"""
+    a = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")["id"]
+    for cur, amt in (("HKD", "1000"), ("EUR", "10"), ("MOP", "100"), ("TWD", "500")):
+        add(conn, "balances", account_id=a, currency=cur, on_date="2026-10-01", amount=amt)
+    fetch = fake_fetch({})
+    rates = fake_rates("6.6650", "0.84985", more={("EUR", "CNY"): "7.4190", ("CNY", "MOP"): "1.2120"})
+    r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0, fetch_rates=rates)
+    assert r["ok"] == ["USD/CNY", "HKD/CNY", "EUR/CNY", "CNY/MOP"] and not r["errors"] and fetch.calls == []
+    assert db.rows(conn, "SELECT currency, quote, rate, source FROM rates ORDER BY currency, quote") == [
+        {"currency": "CNY", "quote": "MOP", "rate": "1.212", "source": "cfets"},
+        {"currency": "EUR", "quote": "CNY", "rate": "7.419", "source": "cfets"},
+        {"currency": "HKD", "quote": "CNY", "rate": "0.84985", "source": "cfets"},
+        {"currency": "USD", "quote": "CNY", "rate": "6.665", "source": "cfets"}]
+    s = summary(conn)
+    assert s["missing_rates"] == ["TWD"]
+    assert round(s["top"]["assets"], 2) == round(1000 * Decimal("0.84985") + 10 * Decimal("7.419") + 100 / Decimal("1.212"), 2)
 
 
-def test_backfills_to_jan1_when_stored_starts_later(conn):
-    """库里的汇率是从 10 月才开始存的（以前只从最早那条记录起取）：往前补到 2025-01-01，之后只取最近几天。"""
-    for d in ("2026-10-20", "2026-10-23"):
-        rate(conn, d, "USD", "6.66")
-        rate(conn, d, "HKD", "0.85")
-        rate(conn, d, "USD", "7.83", quote="HKD")
-    days = [date(2024, 12, 20) + timedelta(days=k) for k in range(674)]
-    series = {"HKDCNY=X": [(x, 0.85) for x in days], "USDCNY=X": [(x, 6.66) for x in days], "USDHKD=X": [(x, 7.83) for x in days]}
-    fetch = fake_fetch(series)
-    market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0)
-    assert len(fetch.calls) == 3 and all(start <= date(2025, 1, 1) for _, start, _ in fetch.calls)
-    for cur, quote in (("USD", "CNY"), ("USD", "HKD")):
-        assert db.rows(conn, "SELECT min(on_date) AS d FROM rates WHERE currency = ? AND quote = ?", (cur, quote))[0]["d"] <= "2025-01-01"
-    fetch2 = fake_fetch(series)
-    market.refresh(conn, date(2026, 10, 24), fetch=fetch2, pause=0)
-    assert all(start >= date(2026, 10, 10) for _, start, _ in fetch2.calls)
+def test_rates_one_a_day_and_no_backfill(conn):
+    """一天存一个：同一天后来取到的盖掉先存的，那天原来是 Yahoo 的也盖掉；以前的日子不动；服务没开的日子不补，
+    用之前最近的一个。"""
+    rate(conn, "2026-10-20", "USD", "6.70")
+    rate(conn, "2026-10-24", "USD", "6.6553")
+    usd = lambda: [(x["on_date"], x["rate"], x["source"]) for x in
+                   db.rows(conn, "SELECT * FROM rates WHERE currency = 'USD' ORDER BY on_date")]
+    for v in ("6.6670", "6.6680"):
+        market.refresh(conn, date(2026, 10, 24), fetch=fake_fetch({}), pause=0, fetch_rates=fake_rates(v))
+    assert usd() == [("2026-10-20", "6.70", "yahoo"), ("2026-10-24", "6.668", "cfets")]
+    market.refresh(conn, date(2026, 10, 27), fetch=fake_fetch({}), pause=0,
+                   fetch_rates=fake_rates("6.66", at=datetime(2026, 10, 27, 9, 45)))
+    assert usd()[1:] == [("2026-10-24", "6.668", "cfets"), ("2026-10-27", "6.66", "cfets")]
+    m = calc.Market(db.load_all(conn)["rates"], [])
+    assert m.rate_info("USD", date(2026, 10, 26)) == {"rate": Decimal("6.668"), "date": date(2026, 10, 24), "source": "cfets"}
+
+
+def test_rates_dated_by_quote_time(conn):
+    """存成报价那天（北京时间）的：周六取到的是周五夜里的报价，存成周五的；报价的日子比今天晚（电脑的钟慢了）、
+    报价没写时间的，都算今天的。"""
+    dates = lambda: [x["on_date"] for x in db.rows(conn, "SELECT on_date FROM rates WHERE currency = 'USD' ORDER BY on_date")]
+    market.refresh(conn, date(2026, 10, 24), fetch=fake_fetch({}), pause=0,
+                   fetch_rates=fake_rates(at=datetime(2026, 10, 23, 23, 50)))
+    assert dates() == ["2026-10-23"]
+    market.refresh(conn, date(2026, 10, 26), fetch=fake_fetch({}), pause=0,
+                   fetch_rates=fake_rates(at=datetime(2026, 10, 27, 0, 5)))
+    market.refresh(conn, date(2026, 10, 28), fetch=fake_fetch({}), pause=0, fetch_rates=fake_rates(at=None))
+    assert dates() == ["2026-10-23", "2026-10-26", "2026-10-28"]
+
+
+def test_rates_down_keeps_old_and_no_yahoo(conn):
+    """外汇交易中心取不到：不拿 Yahoo 补，用之前最近的一个，写明是哪天的；记下没取到（5 分钟以后再试）。
+    只报了一个的，另一个也记下没取到。"""
+    rate(conn, "2026-10-20", "USD", "6.70")
+    fetch = fake_fetch({"USDCNY=X": [(date(2026, 10, 24), 6.66)]})
+
+    def down():
+        raise RuntimeError("连不上")
+
+    r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0, fetch_rates=down)
+    assert r["ok"] == [] and r["errors"] == ["外汇交易中心：连不上"] and fetch.calls == []
+    assert db.setting(conn, "market_error") == "外汇交易中心：连不上"
+    assert summary(conn)["rates_now"] == [
+        {"currency": "USD", "quote": "CNY", "rate": Decimal("6.70"), "date": date(2026, 10, 20), "source": "yahoo"}]
+
+    def usd_only():
+        return {"at": datetime(2026, 10, 24, 10, 0), "rates": {("USD", "CNY"): Decimal("6.66")}}
+
+    r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0, fetch_rates=usd_only)
+    assert r["ok"] == ["USD/CNY"] and r["errors"] == ["外汇交易中心：没报港币"]
+
+
+def test_parse_rates_takes_middle_of_bid_and_ask():
+    """报的每一对都要，照它的写法：人民币在前面的是 1 人民币合多少外币；日元报的是 100 日元的，折成 1 日元的。"""
+    payload = {"data": {"showDateCN": "2026-10-23 16:30:00"}, "records": [
+        {"bidPrc": "6.6650", "askPrc": "6.6655", "midprice": "---", "ccyPair": "USD/CNY"},
+        {"bidPrc": "7.1000", "askPrc": "7.1010", "midprice": "---", "ccyPair": "EUR/CNY"},
+        {"bidPrc": "4.3011", "askPrc": "4.3014", "midprice": "---", "ccyPair": "100JPY/CNY"},
+        {"bidPrc": "0.84980", "askPrc": "0.84990", "midprice": "---", "ccyPair": "HKD/CNY"},
+        {"bidPrc": "1.2150", "askPrc": "1.2156", "midprice": "---", "ccyPair": "CNY/MOP"},
+        {"bidPrc": "---", "askPrc": "---", "midprice": "---", "ccyPair": "CNY/THB"},
+        {"bidPrc": "7.84", "askPrc": "7.85", "midprice": "---", "ccyPair": "USD/HKD"}]}
+    assert market.parse_rates(payload) == {"at": datetime(2026, 10, 23, 16, 30), "rates": {
+        ("USD", "CNY"): Decimal("6.66525"), ("EUR", "CNY"): Decimal("7.1005"), ("JPY", "CNY"): Decimal("0.0430125"),
+        ("HKD", "CNY"): Decimal("0.84985"), ("CNY", "MOP"): Decimal("1.2153")}}
+    assert market.parse_rates({"records": payload["records"][:1]})["at"] is None
+    # 没报的写 ---；要的两个都没报算没取到
+    with pytest.raises(market.Empty):
+        market.parse_rates({"data": {}, "records": [{"bidPrc": "---", "askPrc": "---", "ccyPair": "USD/CNY"}]})
 
 
 def test_empty_response_counts_as_failure_and_keeps_old(conn):
@@ -73,8 +122,8 @@ def test_empty_response_counts_as_failure_and_keeps_old(conn):
     add(conn, "positions", account_id=a["id"], on_date="2026-10-01", symbol="0700.HK", quantity="100")
     conn.execute("INSERT INTO prices VALUES ('2026-10-20', '0700.HK', 'HKD', '380')")
     conn.commit()
-    r = market.refresh(conn, date(2026, 10, 24), fetch=fake_fetch({}), pause=0)
-    assert r["ok"] == [] and any("0700.HK" in e for e in r["errors"])
+    r = market.refresh(conn, date(2026, 10, 24), fetch=fake_fetch({}), pause=0, fetch_rates=fake_rates())
+    assert "0700.HK" not in r["ok"] and any("0700.HK" in e for e in r["errors"])
     assert db.setting(conn, "market_error")
     # 取不到时用最近的一个，写明是哪天的
     info = calc.Market(db.load_all(conn)["rates"], db.load_all(conn)["prices"]).price_info("0700.HK", date(2026, 10, 24))
@@ -96,9 +145,8 @@ def test_only_fetches_prices_of_open_accounts(conn):
     today = date(2026, 10, 24)
     assert calc.symbols_in_use(db.load_all(conn), today) == {"0700.HK": date(2026, 9, 1), "2800.HK": date(2026, 9, 1),
                                                              "AAPL": date(2026, 10, 8)}
-    fetch = fake_fetch({"HKDCNY=X": [(today, 0.85)], "USDCNY=X": [(today, 6.66)], "USDHKD=X": [(today, 7.83)], "0700.HK": [(today, 380)],
-                        "2800.HK": [(today, 25)], "AAPL": [(today, 200)]})
-    r = market.refresh(conn, today, fetch=fetch, pause=0)
+    fetch = fake_fetch({"0700.HK": [(today, 380)], "2800.HK": [(today, 25)], "AAPL": [(today, 200)]})
+    r = market.refresh(conn, today, fetch=fetch, pause=0, fetch_rates=fake_rates())
     assert {"0700.HK", "2800.HK", "AAPL"} <= set(r["ok"]) and not r["errors"] and db.setting(conn, "market_error") is None
     assert "0005.HK" not in {s for s, _, _ in fetch.calls}
     # 关掉以前的日子照样算这个账户：关掉的日子还没到，照样取
@@ -137,25 +185,26 @@ def test_rate_lookup_uses_nearest_earlier(conn):
     assert m.rate_info("USD", date(2026, 10, 1))["date"] == date(2026, 10, 20)  # 再没有用之后最近的
 
 
-def test_direct_pair_before_cross(conn):
-    """两种货币之间存了直接取的就用它，反过来查用倒数；没存的（欧元合多少美元）用两种对人民币的相除，日期写两种里旧的那个。"""
-    rate(conn, "2026-10-20", "USD", "6.66")
-    rate(conn, "2026-10-23", "HKD", "0.849")
-    rate(conn, "2026-10-20", "EUR", "7.70")
-    m = lambda: calc.Market(db.load_all(conn)["rates"], [])
+def test_usd_hkd_divides(conn):
+    """美元和港币之间用两种对人民币的相除（10-28 起不另外存），日期写两种里旧的那个；反过来查用倒数。
+    只存了美元、港币，别的货币查不到。"""
+    rate(conn, "2026-10-20", "USD", "6.66", source="cfets")
+    rate(conn, "2026-10-23", "HKD", "0.849", source="cfets")
+    m = calc.Market(db.load_all(conn)["rates"], [])
     d = date(2026, 10, 24)
-    assert m().rate_info("USD", d, "HKD") == {"rate": Decimal("6.66") / Decimal("0.849"), "date": date(2026, 10, 20),
-                                              "source": "cross"}
-    rate(conn, "2026-10-22", "USD", "7.85", quote="HKD")
-    assert m().rate_info("USD", d, "HKD") == {"rate": Decimal("7.85"), "date": date(2026, 10, 22), "source": "yahoo"}
-    assert m().rate("HKD", d, "USD") == 1 / Decimal("7.85")
-    assert m().rate("CNY", d, "USD") == 1 / Decimal("6.66")
-    assert m().rate("EUR", d, "USD") == Decimal("7.70") / Decimal("6.66")
-    assert m().rate("EUR", d, "JPY") is None  # 日元没存，相除也除不了
+    assert m.rate_info("USD", d, "HKD") == {"rate": Decimal("6.66") / Decimal("0.849"), "date": date(2026, 10, 20),
+                                            "source": "cross"}
+    assert m.rate("HKD", d, "USD") == Decimal("0.849") / Decimal("6.66")
+    assert m.rate("CNY", d, "USD") == 1 / Decimal("6.66")
+    assert m.rate("EUR", d, "USD") is None
+    # 照外汇交易中心的写法存的「1 人民币合多少澳门元」，查澳门元的用倒数
+    rate(conn, "2026-10-23", "CNY", "1.2153", source="cfets", quote="MOP")
+    m = calc.Market(db.load_all(conn)["rates"], [])
+    assert m.rate("MOP", d) == 1 / Decimal("1.2153") and m.rate("MOP", d, "USD") == 1 / Decimal("1.2153") / Decimal("6.66")
 
 
 def test_rates_upgrade_keeps_stored(tmp_path):
-    """第 12 版的库升级：以前存的汇率都是对人民币的，一条不少地变成对人民币的那一对；同一天还能再存美元对港币的。"""
+    """第 12 版的库升级：以前存的汇率都是对人民币的，一条不少地变成对人民币的那一对。"""
     path = tmp_path / "v12.db"
     old = sqlite3.connect(path)
     old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
@@ -172,9 +221,32 @@ def test_rates_upgrade_keeps_stored(tmp_path):
         assert db.rows(conn, "SELECT * FROM rates ORDER BY currency") == [
             {"on_date": "2026-10-20", "currency": "HKD", "quote": "CNY", "rate": "0.849", "source": "manual"},
             {"on_date": "2026-10-20", "currency": "USD", "quote": "CNY", "rate": "6.66", "source": "yahoo"}]
-        rate(conn, "2026-10-20", "USD", "7.84", quote="HKD")
-        m = calc.Market(db.load_all(conn)["rates"], [])
-        assert m.rate("USD", date(2026, 10, 20)) == Decimal("6.66") and m.rate("USD", date(2026, 10, 20), "HKD") == Decimal("7.84")
+        assert calc.Market(db.load_all(conn)["rates"], []).rate("USD", date(2026, 10, 20)) == Decimal("6.66")
+    finally:
+        conn.close()
+
+
+def test_rates_upgrade_drops_other_pairs(tmp_path):
+    """第 13 版的库升级：只留和人民币之间的（以前从 Yahoo 取的留着），美元兑港币删掉；来源能存 cfets。"""
+    path = tmp_path / "v13.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    for v, sql in db.MIGRATIONS[:13]:
+        old.executescript(sql)
+        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
+    for cur, quote, v in (("USD", "CNY", "6.66"), ("HKD", "CNY", "0.849"), ("USD", "HKD", "7.84"), ("EUR", "CNY", "7.7"),
+                          ("CNY", "MOP", "1.21")):
+        old.execute("INSERT INTO rates VALUES ('2026-10-20', ?, ?, ?, 'yahoo')", (cur, quote, v))
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    try:
+        assert [(r["currency"], r["quote"]) for r in db.rows(conn, "SELECT * FROM rates ORDER BY currency, quote")] == [
+            ("CNY", "MOP"), ("EUR", "CNY"), ("HKD", "CNY"), ("USD", "CNY")]
+        with conn:
+            market.upsert_rate(conn, date(2026, 10, 20), "USD", "CNY", Decimal("6.6670"))
+        assert db.rows(conn, "SELECT rate, source FROM rates WHERE currency = 'USD'") == [{"rate": "6.667", "source": "cfets"}]
     finally:
         conn.close()
 

@@ -393,6 +393,22 @@ INSERT INTO rates_new (on_date, currency, quote, rate, source) SELECT on_date, c
 DROP TABLE rates;
 ALTER TABLE rates_new RENAME TO rates;
 """),
+    # 汇率只从中国外汇交易中心取（10-28 晚上定的，方案第 9 节）：只存和人民币之间的，美元兑港币删掉，美元和港币之间用
+    # 两个对人民币的相除。来源多一种 cfets，以前从 Yahoo 取的留着；CHECK 改了，SQLite 只能重建这张表
+    (14, """
+CREATE TABLE rates_new (
+  on_date TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  rate TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('cfets', 'yahoo', 'manual')),
+  PRIMARY KEY (on_date, currency, quote)
+);
+INSERT INTO rates_new (on_date, currency, quote, rate, source)
+  SELECT on_date, currency, quote, rate, source FROM rates WHERE 'CNY' IN (currency, quote);
+DROP TABLE rates;
+ALTER TABLE rates_new RENAME TO rates;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串

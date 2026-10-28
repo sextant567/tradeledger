@@ -1,4 +1,4 @@
-"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用直接取的美元兑港币，没取到的用两种对人民币的相除；
+"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用两种对人民币的汇率相除；
 外币成本跟着本位币算；汇率、价格一小时取一次。"""
 
 import time
@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from ledger import calc, db, server
 from ledger.server import create_app
 
-from .conftest import add, rate, summary
+from .conftest import add, fake_rates, rate, summary
 
 
 def polaris_read(conn, day, equity, deposits):
@@ -98,35 +98,30 @@ def test_fx_pools_in_usd(book):
     assert cny["moves"][0]["costs"]["spread_base"] == 200
 
 
-def test_usd_hkd_uses_direct_rate(book):
-    """存了直接取的美元兑港币就用它（10-28 起），不用两种对人民币的相除（6.66 ÷ 0.849 ≈ 7.8445）：
-    按港币看，嘉信的美元按 7.85 折；人民币、贷款还是按 1 港币合 0.849 人民币折。"""
-    conn, schwab = book
-    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
-    hkd = in_base("HKD")(conn)
-    assert next(a for a in hkd["accounts"] if a["id"] == schwab)["rows"][0]["in_base"]["rate"] == Decimal("7.85")
-    assert round(hkd["top"]["net_worth"], 2) == round(
-        50000 * Decimal("7.85") + 10000 + Decimal("-33400") / Decimal("0.849"), 2)
-    usd = in_base("USD")(conn)
-    assert round(usd["top"]["assets"], 2) == round(50000 + 10000 / Decimal("7.85") + Decimal("66600") / Decimal("6.66"), 2)
-
-
 def test_rate_tiles_and_history(book):
-    """汇率页签：最上面是常用的三个（人民币、美元、港币两两之间，不跟着本位币变），再是本位币和别的外币之间，
-    照习惯的写法哪种在前；下面的图是存着的每一对，美元兑港币也有每天的。"""
+    """汇率页签：只有美元、港币对人民币两个（10-28 起），不跟着本位币变；用到别的货币也不取、不写，缺它的汇率写出来。"""
     conn, _ = book
     cmb = next(a for a in db.load_all(conn)["accounts"] if a["name"] == "招行")["id"]
-    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
-    rate(conn, "2026-10-01", "JPY", "0.048")
     add(conn, "balances", account_id=cmb, currency="JPY", on_date="2026-10-01", amount="100000")
     tiles = lambda s: [(x["currency"], x["quote"], x["rate"]) for x in s["rates_now"]]
-    common = [("USD", "CNY", Decimal("6.66")), ("HKD", "CNY", Decimal("0.849")), ("USD", "HKD", Decimal("7.85"))]
-    assert tiles(summary(conn)) == [*common, ("CNY", "JPY", 1 / Decimal("0.048"))]
-    # 美元和日元之间没直接取，用两种对人民币的相除
-    assert tiles(in_base("USD")(conn)) == [*common, ("USD", "JPY", Decimal("6.66") / Decimal("0.048"))]
+    two = [("USD", "CNY", Decimal("6.66")), ("HKD", "CNY", Decimal("0.849"))]
+    assert tiles(summary(conn)) == tiles(in_base("USD")(conn)) == tiles(in_base("HKD")(conn)) == two
     hist = {(h["currency"], h["quote"]): h["points"] for h in summary(conn)["rate_history"]}
-    assert list(hist) == [("USD", "CNY"), ("HKD", "CNY"), ("USD", "HKD"), ("JPY", "CNY")]
-    assert [p["rate"] for p in hist[("USD", "HKD")]] == [Decimal("7.85")]
+    assert list(hist) == [("USD", "CNY"), ("HKD", "CNY")]
+    assert summary(conn)["missing_rates"] == ["JPY"]
+
+
+def test_rates_market_table(book):
+    """汇率页签下面是外汇交易中心报的全部：照它的先后和写法，日元按 100 日元；只写从它那取到过的。"""
+    conn, _ = book
+    for cur, quote, v in (("HKD", "CNY", "0.8498"), ("CNY", "MOP", "1.2153"), ("JPY", "CNY", "0.0430125"),
+                          ("EUR", "CNY", "7.4190"), ("USD", "CNY", "6.6670")):
+        rate(conn, "2026-10-24", cur, v, source="cfets", quote=quote)
+    rate(conn, "2026-10-01", "GBP", "8.86")  # Yahoo 的，不写
+    got = [(x["currency"], x["quote"], x["unit"], x["rate"]) for x in summary(conn)["rates_market"]]
+    assert got == [("USD", "CNY", 1, Decimal("6.6670")), ("EUR", "CNY", 1, Decimal("7.4190")),
+                   ("JPY", "CNY", 100, Decimal("0.0430125")), ("HKD", "CNY", 1, Decimal("0.8498")),
+                   ("CNY", "MOP", 1, Decimal("1.2153"))]
 
 
 def test_missing_base_rate(conn):
@@ -139,39 +134,28 @@ def test_missing_base_rate(conn):
         in_base("EUR")(conn)
 
 
-def test_usd_hkd_always_fetched(conn):
-    """汇率至少从 2025-01-01 起取；美元、港币能当本位币，什么都没记也取；比 01-01 早的记录从那天起。"""
-    jan1 = {"USD": date(2025, 1, 1), "HKD": date(2025, 1, 1)}
-    assert calc.currencies_in_use(db.load_all(conn)) == jan1
-    a = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")["id"]
-    add(conn, "balances", account_id=a, currency="CNY", on_date="2026-09-01", amount="1000")
-    add(conn, "balances", account_id=a, currency="EUR", on_date="2026-09-01", amount="10")
-    assert calc.currencies_in_use(db.load_all(conn)) == {**jan1, "EUR": date(2025, 1, 1)}
-    add(conn, "balances", account_id=a, currency="CNY", on_date="2024-06-01", amount="1000")
-    assert calc.currencies_in_use(db.load_all(conn)) == {"USD": date(2024, 6, 1), "HKD": date(2024, 6, 1), "EUR": date(2025, 1, 1)}
-
-
 # ---------- 一小时取一次 ----------
 
 def counting_fetch():
+    """编的 Yahoo，calls 是取了哪些代码。汇率不从这里取。"""
     calls = []
-    quotes = {"USDCNY=X": 6.66, "HKDCNY=X": 0.849, "USDHKD=X": 7.84}
 
     def fetch(symbol, start, end):
         calls.append(symbol)
-        return {"currency": "CNY", "bars": [(end, quotes.get(symbol, 1))], "price": None, "price_date": None}
+        return {"currency": "CNY", "bars": [(end, 1)], "price": None, "price_date": None}
 
     fetch.calls = calls
     return fetch
 
 
-def make_client(tmp_path, fetch, **kw):
+def make_client(tmp_path, fetch, rates=None, **kw):
     path = tmp_path / "t.db"
     c = db.connect(path)
     cmb = add(c, "accounts", name="招行", region="cn", kind="bank", method="balance")["id"]
     add(c, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="1000")
     c.close()
-    app = create_app(path, static_dir=None, fetch_chart=fetch, fetch_polaris=lambda: {"day": "2026-10-23", "equity": "1000", "deposits": "1000"}, **kw)
+    app = create_app(path, static_dir=None, fetch_chart=fetch, fetch_rates=rates or fake_rates(),
+                     fetch_polaris=lambda: {"day": "2026-10-23", "equity": "1000", "deposits": "1000"}, **kw)
     return TestClient(app, base_url="http://127.0.0.1:8100")
 
 
@@ -183,29 +167,29 @@ def test_summary_endpoint_takes_base(tmp_path):
 
 
 def test_refresh_at_most_hourly(tmp_path, monkeypatch):
-    fetch = counting_fetch()
-    client = make_client(tmp_path, fetch)
+    rates = fake_rates()
+    client = make_client(tmp_path, counting_fetch(), rates)
     post = lambda q="": client.post("/api/refresh" + q, json={}).json()
     first = post()
-    assert sorted(first["market"]["ok"]) == ["HKDCNY=X", "USDCNY=X", "USDHKD=X"] and len(fetch.calls) == 3
-    assert post()["cached"] and len(fetch.calls) == 3  # 一小时内再问，用上次的
-    assert "cached" not in post("?force=true") and len(fetch.calls) == 6  # 点了「刷新汇率」
+    assert first["market"]["ok"] == ["USD/CNY", "HKD/CNY"] and rates.calls == 1
+    assert post()["cached"] and rates.calls == 1  # 一小时内再问，用上次的
+    assert "cached" not in post("?force=true") and rates.calls == 2  # 点了「刷新汇率」
     monkeypatch.setattr(server, "REFRESH_SECONDS", 0)
     post()
-    assert len(fetch.calls) == 9
+    assert rates.calls == 3
 
 
 def test_refresh_retries_sooner_after_failure(tmp_path, monkeypatch):
-    def down(symbol, start, end):
-        down.calls.append(symbol)
+    def down():
+        down.calls += 1
         raise RuntimeError("断网")
 
-    down.calls = []
-    client = make_client(tmp_path, down)
+    down.calls = 0
+    client = make_client(tmp_path, counting_fetch(), down)
     client.post("/api/refresh", json={})
     monkeypatch.setattr(server, "RETRY_SECONDS", 0)  # 没取到的不用等一小时
     client.post("/api/refresh", json={})
-    assert len(down.calls) == 6
+    assert down.calls == 2
 
 
 def add_daily_plan(client):
@@ -223,7 +207,7 @@ def test_refresh_right_away_when_needs_change(tmp_path):
     client = make_client(tmp_path, fetch, fetch_holidays=lambda y: years.append(y) or [])
     post = lambda: client.post("/api/refresh", json={}).json()
     post()
-    assert post()["cached"] and len(fetch.calls) == 3 and years == []
+    assert post()["cached"] and fetch.calls == [] and years == []
     add_daily_plan(client)
     assert "cached" not in post() and calc.SSE_INDEX in fetch.calls and 2026 in years
     assert post()["cached"]  # 取过了，要取的没再变
@@ -247,12 +231,12 @@ def test_refresh_retries_sooner_when_holidays_fail(tmp_path, monkeypatch):
 
 def test_background_refresh_runs_while_served(tmp_path):
     """常驻的服务起来就在后台取，页面没开也取；测试默认不开。"""
-    fetch = counting_fetch()
-    make_client(tmp_path, fetch)
-    assert fetch.calls == []
+    rates = fake_rates()
+    make_client(tmp_path, counting_fetch(), rates)
+    assert rates.calls == 0
     (tmp_path / "bg").mkdir()
-    with make_client(tmp_path / "bg", fetch, auto_refresh=True):
+    with make_client(tmp_path / "bg", counting_fetch(), rates, auto_refresh=True):
         deadline = time.time() + 10
-        while len(fetch.calls) < 3 and time.time() < deadline:
+        while rates.calls < 1 and time.time() < deadline:
             time.sleep(0.05)
-    assert sorted(fetch.calls[:3]) == ["HKDCNY=X", "USDCNY=X", "USDHKD=X"]
+    assert rates.calls >= 1

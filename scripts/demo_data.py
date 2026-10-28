@@ -5,7 +5,9 @@
 用完删掉 data/demo.db。
 """
 
+import math
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from ledger import db, importer
@@ -111,6 +113,13 @@ def main(path: str) -> None:
                                                ("2026-10-23", "2026-10-24T05:12:00+08:00", "50600", "49985")]:
             conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
                          (fetched, day, equity, deposits))
+        # 以前每天的汇率（编的，当作 10-28 以前从 Yahoo 取的收盘价）；外汇交易中心只给现在的，服务起来再取今天的
+        first = date(2025, 1, 1)
+        for k in range((date(2026, 10, 27) - first).days + 1):
+            usd = 7.3 - 0.6 * k / 665 + 0.02 * math.sin(k / 9)
+            for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
+                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, 'CNY', ?, 'yahoo')",
+                             ((first + timedelta(days=k)).isoformat(), cur, str(v)))
 
 
 if __name__ == "__main__":

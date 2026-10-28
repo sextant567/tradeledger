@@ -86,15 +86,14 @@ def test_remit_example_cost_spread_fees(setup):
     assert s["fees_year"]["spread_base"] == 200
 
 
-def test_usd_to_hkd_spread_uses_direct_rate(setup):
-    """美元换港币的中间价用直接取的美元兑港币（10-28 起），不用两种对人民币的相除：当天 1 美元合 7.85 港币，
-    $1,000 换到 HK$7,800，点差约 $6.37，折 ¥42.42（相除的中间价 7.8445 会算成 ¥37.80）。"""
+def test_usd_to_hkd_spread_divides(setup):
+    """美元换港币的市场价用两种对人民币的相除（10-28 起只存对人民币的）：当天 1 美元合 6.66 ÷ 0.849 ≈ 7.8445 港币，
+    $1,000 换到 HK$7,800，点差约 $5.68，折 ¥37.80。"""
     conn, _, hsbc, _ = setup
-    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
     x = mv(conn, "2026-10-05", hsbc, "USD", "1000", hsbc, "HKD", "7800")
     c = next(m for m in summary(conn)["moves"] if m["id"] == x["id"])["costs"]
-    assert c["mid_rate"] == 1 / Decimal("7.85")
-    assert round(c["spread_base"], 2) == round((1000 - 7800 / Decimal("7.85")) * Decimal("6.66"), 2) == Decimal("42.42")
+    assert c["mid_rate"] == Decimal("0.849") / Decimal("6.66")
+    assert round(c["spread_base"], 2) == Decimal("37.80")
 
 
 def test_receiving_bank_fee_in_one_move(setup):
