@@ -398,18 +398,38 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .draft.answer .draft-lines + table.mini { margin-top: 10px; }
 
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 0 14px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
-.composer { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px 8px 18px; border: 1px solid var(--line-strong); border-radius: 22px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }
+/* 照 Gemini 一行：左边说的话，右边挑模型、发出去；一行的时候两头是圆的。字多了框往上长，右边那组贴着底；
+   窄的时候（说的话不到 280 宽）右边那组挪到下一行靠右 */
+.composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; padding: 8px 8px 8px 20px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.composer textarea { flex: none; width: 100%; max-height: 200px; padding: 4px 10px 4px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
+.composer textarea { flex: 1 1 280px; min-width: 0; max-height: 200px; padding: 6px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
 .composer textarea:focus { border: none; box-shadow: none; }
-/* 输入框底下一行：左边挑模型，右边发出去 */
-.composer-bar { display: flex; align-items: center; gap: 8px; }
-.composer-bar .send { margin-left: auto; }
-.model-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 70%; height: 30px; margin-left: -10px; padding: 0 28px 0 10px; border-radius: 15px; background: transparent var(--chevron) no-repeat right 10px center; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.composer-bar { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+/* 挑模型：框里是现在用的那个（跟着字宽，太长的省略），点开往上弹一张圆角卡片、靠右对齐，一行一个、指着的那行底色深一点、现在用的打勾 */
+.model { position: relative; display: flex; min-width: 0; max-width: 200px; }
+.model-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 34px; padding: 0 12px; border: none; border-radius: 17px; background: none; color: var(--text-2); font-size: 14px; cursor: pointer; }
 .model-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
-.model-pick:hover, .model-pick:focus-within { background-color: var(--surface-2); }
-.model-pick:has(select:focus-visible) { box-shadow: 0 0 0 3px var(--focus); }
+.model-pick svg { flex: none; color: var(--text-3); transition: transform 0.15s; }
+.model-pick[aria-expanded="true"] svg { transform: rotate(180deg); }
+.model-pick:hover, .model-pick[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.model-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.model-menu { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 5; display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 48px); max-height: min(440px, calc(100dvh - 140px)); padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); transform-origin: right bottom; animation: pop-up 0.14s ease-out; }
+@keyframes pop-up { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+.model-search { flex: none; display: flex; align-items: center; gap: 8px; height: 42px; margin: -6px -6px 6px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--text-3); }
+.model-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; background: none; color: var(--text); font-size: 14px; }
+.model-search input:focus { border: none; box-shadow: none; }
+.model-list { position: relative; overflow-y: auto; outline: none; }
+.model-item { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; color: var(--text); font-size: 14px; cursor: pointer; }
+.model-item.hi { background: var(--surface-2); }
+.model-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-item .from { flex: none; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.model-item .tick { flex: none; color: var(--accent); }
+.model-none { padding: 8px 10px; color: var(--text-3); font-size: 13px; }
+.model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--warn); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .model-menu { animation: none; }
+  .model-pick svg { transition: none; }
+}
 .send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 .send:disabled { background: var(--surface-2); color: var(--text-3); cursor: default; }
 .send:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
