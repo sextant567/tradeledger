@@ -386,16 +386,29 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .draft-problem { margin-top: 8px; color: var(--bad); font-size: 13px; }
 .draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .draft-actions .hint { flex-basis: 100%; }
+.draft.gone { opacity: 0.55; }
+.draft-warn { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+/* 问数：账本算好的数，只给你看；表格占满卡片，名目下面一行小字写下一期、哪天填的 */
+.draft.answer table.mini { width: 100%; }
+.draft.answer td .muted { font-size: 12px; }
+.draft.answer .draft-lines + table.mini { margin-top: 10px; }
 
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 0 14px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 7px 7px 7px 18px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }
+.composer { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px 8px 18px; border: 1px solid var(--line-strong); border-radius: 22px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.composer textarea { flex: 1; min-width: 0; max-height: 200px; padding: 5px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
+.composer textarea { flex: none; width: 100%; max-height: 200px; padding: 4px 10px 4px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
 .composer textarea:focus { border: none; box-shadow: none; }
+/* 输入框底下一行：左边挑模型，右边发出去 */
+.composer-bar { display: flex; align-items: center; gap: 8px; }
+.composer-bar .send { margin-left: auto; }
+.model-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 70%; height: 30px; margin-left: -10px; padding: 0 28px 0 10px; border-radius: 15px; background: transparent var(--chevron) no-repeat right 10px center; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.model-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.model-pick:hover, .model-pick:focus-within { background-color: var(--surface-2); }
+.model-pick:has(select:focus-visible) { box-shadow: 0 0 0 3px var(--focus); }
 .send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 .send:disabled { background: var(--surface-2); color: var(--text-3); cursor: default; }
 .send:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
-.chat-foot { margin-top: 8px; text-align: center; font-size: 12px; color: var(--text-3); }
 .chat-err { margin: 0 0 8px; }
 
 /* 还没说话：大字一句、几句例子（点了放进输入框） */
