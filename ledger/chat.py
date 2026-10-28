@@ -65,6 +65,9 @@ Check = Callable[[str, dict], dict]
 # 话里说了到了（到账多少、已经到账），或者说了还在路上
 _ARRIVED = re.compile(r"到账\s*(?:了|[$¥￥]|\d|[一二两三四五六七八九十])|已经?到账")
 _NOT_YET = re.compile(r"在路上|还没到|没到账|未到|预计")
+# 汇款到了：话里说了哪天到的（「昨天到了」「前天到账」），模型没写到账日期、或者写成了别的（没写会当成今天）：照说的那天
+_ARRIVED_DAY = re.compile(r"(大前天|前天|昨天|今天)(?:就|已经|刚|才)?到(?:了|的|账|帐)")
+_DAYS_AGO = {"今天": 0, "昨天": 1, "前天": 2, "大前天": 3}
 _CARD = re.compile(r"(?<!\d)\d{4}(?:[ -]\d{4}){2,}(?!\d)|\d{12,}|\d{17}[Xx]")
 
 
@@ -336,7 +339,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 
 汇款到了（mark_arrived）：以前记的跨境汇款在路上，现在到了。用户说的汇出账户、收款账户、哪天汇的、汇了多少照写，
 账本用它找是哪一笔（你看不到在路上的有哪几笔，对不上、有几笔都像的账本会告诉你，再问用户）；实际到账多少、
-到了以后收款行另外扣的分开写
+到了以后收款行另外扣的分开写；到账日期照说的写（「昨天到了」「周一到的」照日历查），只说「到了」的写今天
 
 定投、账户、贷款的变化：
 - 定投暂停、恢复、停掉、改每期的金额用 change_dca；「先停了」是暂停，说了不定投了、取消了才是停掉；没说从哪天起的不写（按明天）
@@ -556,12 +559,12 @@ TOOLS = [
         "to_account": _id("汇到哪个账户"),
         "sent_on": _date("哪天汇出的"),
         "amount": _num("汇出了多少（用户说「汇了多少」才写）；「到账多少」写 to_amount"),
-        "arrived_on": _date("到账那天；没说就是今天"),
+        "arrived_on": _date("哪天到的：「昨天到了」「周一到的」「15 号到账」照日历查了写那天；只说「到了」、没说哪天的写今天"),
         "to_amount": _num("实际到账多少（用户说「到账多少」就写）"),
         "fee": _num("到了以后收款行另外扣了多少"),
         "fee_currency": _cur("收款行扣的币种；没说就是到账的币种"),
         "replaces": _REPLACES,
-    }, []),
+    }, ["arrived_on"]),
     _fn("change_dca", "定投计划暂停、恢复、停掉不再扣、改每期的金额。", {
         "plan": _id("定投计划编号"),
         "action": {"type": "string", "enum": list(DCA_ACTIONS),
@@ -979,6 +982,9 @@ def _arrive(x: _Fill, a: dict):
         return "arrive", {}, {}
     m = found[0]
     arrived = x.day(a.get("arrived_on"), "到账日期", x.today)
+    days = set(_ARRIVED_DAY.findall(x.said))
+    if len(days) == 1:  # 说了两个日子的（「前天到了一半，昨天到了剩下的」）不管，照模型填的
+        arrived = (x.today - timedelta(days=_DAYS_AGO[days.pop()])).isoformat()
     if arrived and arrived < m["on_date"]:
         x.bad("到账日期早于汇出那天")
     fees = []

@@ -837,3 +837,19 @@ def test_arrived_said_but_left_empty_by_model_is_filled(setup):
     model.replies.append(tools(call("record_move", on_date="2026-10-27", from_account=ids["hsbc"], from_currency="HKD",
                                     from_amount=1000, to_account=ids["futu"], to_currency="HKD", to_amount=1000)))
     assert first_draft(send(c, "汇丰转了 1000 到富途，到账 1000"))["payload"]["row"]["arrived_on"] is None
+
+
+def test_arrival_day_said_overrides_what_the_model_left(setup):
+    """汇款到了：话里说了「昨天到了」「前天到账」，模型没写到账日期（会当成今天）、或者写成了别的，照说的那天；
+    说了两个日子的照模型填的；只说「到了」的是今天。"""
+    c, model, ids = setup
+    today = calc.today_bj()
+    day = lambda n: (today - timedelta(days=n)).isoformat()
+    ok(c.post("/api/moves", json={"on_date": day(5), "from_account": ids["cmb"], "from_currency": "CNY", "from_amount": "20000",
+                                  "to_account": ids["hsbc"], "to_currency": "HKD", "to_amount": "21600"}))
+    for text, args, want in (("招行汇汇丰的钱昨天到了", {}, day(1)), ("前天到账的，招行汇汇丰那笔", {"arrived_on": day(0)}, day(2)),
+                             ("招行汇汇丰那笔今天到账了", {"arrived_on": day(1)}, day(0)), ("招行汇汇丰的到了", {}, day(0)),
+                             ("大前天到了一半，昨天到了剩下的", {"arrived_on": day(3)}, day(3)),
+                             ("昨天去银行问了，招行汇汇丰那笔还是到了", {"arrived_on": day(0)}, day(0))):
+        model.replies.append(tools(call("mark_arrived", from_account=ids["cmb"], **args)))
+        assert first_draft(send(c, text))["payload"]["arrived_on"] == want, text
