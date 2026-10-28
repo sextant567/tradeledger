@@ -386,6 +386,12 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .draft-problem { margin-top: 8px; color: var(--bad); font-size: 13px; }
 .draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .draft-actions .hint { flex-basis: 100%; }
+.draft.gone { opacity: 0.55; }
+.draft-warn { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+/* 问数：账本算好的数，只给你看；表格占满卡片，名目下面一行小字写下一期、哪天填的 */
+.draft.answer table.mini { width: 100%; }
+.draft.answer td .muted { font-size: 12px; }
+.draft.answer .draft-lines + table.mini { margin-top: 10px; }
 
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 0 14px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
 .composer { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px 8px 18px; border: 1px solid var(--line-strong); border-radius: 22px; background: var(--surface); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06); }

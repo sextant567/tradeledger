@@ -6,6 +6,7 @@ Origin（有的话）是本站，别的网页借你的浏览器来读、来改�
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
@@ -248,6 +249,7 @@ class ChatModelIn(BaseModel):
 class ChatSendIn(BaseModel):
     chat_id: int | None = None  # 空着是开一个新对话
     text: str = Field(min_length=1, max_length=2000)
+    base: Literal["CNY", "USD", "HKD"] = "CNY"  # 页面上的本位币：问数时折算用
 
 
 class ChatRenameIn(BaseModel):
@@ -493,7 +495,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def chat_send(body: ChatSendIn):
         c = conn()
         try:
-            return calc.plain(chat.reply(c, body.chat_id, body.text, ask, to_row))
+            return calc.plain(chat.reply(c, body.chat_id, body.text, ask, to_row, base=body.base))
         except chat.LLMError as e:
             raise HTTPException(502, str(e))
         finally:
@@ -529,12 +531,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def draft_save(id: int, body: DraftSaveIn):
         c = conn()
         try:
-            d = chat.get_draft(c, id)
-            if d["status"] != "pending":
-                raise db.Conflict("这张已经存过了" if d["status"] == "saved" else "这张说了不要，要记就再说一次")
-            payload = body.payload if body.payload is not None else d["payload"]
-            saved = _save_draft(c, d["kind"], payload)
-            return calc.plain(chat.mark_draft(c, id, "saved", final=body.payload, saved=saved))
+            return calc.plain(save_draft(c, id, body.payload))
         finally:
             c.close()
 
@@ -542,7 +539,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def draft_drop(id: int):
         c = conn()
         try:
-            if chat.get_draft(c, id)["status"] != "pending":
+            d = chat.get_draft(c, id)
+            if d["kind"] == "answer":
+                raise db.Conflict("这张是账本算给你看的数，不用存也不用丢")
+            if d["status"] != "pending":
                 raise db.Conflict("这张已经存过了")
             return calc.plain(chat.mark_draft(c, id, "dropped"))
         finally:
@@ -659,21 +659,33 @@ def _schedule(c, loan_id: int):
 
 def confirm_loan_payment(c, id: int, body: ConfirmLoanIn) -> dict:
     """「已还」：按计划的金额和日期记一条；填了就按填的。"""
+    return db.insert(c, "loan_payments", loan_payment_row(c, id, body))
+
+
+def loan_payment_row(c, id: int, body: ConfirmLoanIn) -> dict:
     loan, s = _schedule(c, id)
     p = next((p for p in s["periods"] if p["period"] == body.period), None)
     if p is None:
         raise HTTPException(422, f"没有第 {body.period} 期")
     if p["confirmed"]:
         raise db.Conflict(f"第 {body.period} 期已经确认过了")
-    row = to_row("loan_payments", {
+    return to_row("loan_payments", {
         "loan_id": id, "period": body.period, "paid_on": body.paid_on or p["due"],
         "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
         "recalc": body.recalc, "note": body.note, "principal": body.principal})
-    return db.insert(c, "loan_payments", row)
 
 
 def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
     """按月、按周的定投点「已扣」：记一条从扣款账户到定投账户的流水。"""
+    try:
+        return db.insert(c, "moves", dca_move_row(c, id, body))
+    except sqlite3.IntegrityError as e:
+        if "UNIQUE" in str(e):
+            raise db.Conflict("这一期已经确认过了")
+        raise
+
+
+def dca_move_row(c, id: int, body: ConfirmDcaIn) -> dict:
     plan = db.get(c, "dca_plans", id)
     if plan is None:
         raise db.NotFound(f"没有编号 {id} 的定投计划")
@@ -682,16 +694,10 @@ def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
     if body.due not in calc.dca_dues(plan, body.due, body.due):
         raise HTTPException(422, f"{body.due} 不是这个计划的扣款日")
     amount = str(body.amount if body.amount is not None else plan["amount"])
-    row = {"on_date": (body.on_date or body.due).isoformat(), "from_account": plan["from_account"],
-           "from_currency": plan["currency"], "from_amount": amount, "to_account": plan["account_id"],
-           "to_currency": plan["currency"], "to_amount": amount, "arrived_on": None, "fees": [],
-           "is_opening": False, "dca_plan_id": id, "dca_due": body.due.isoformat(), "note": None}
-    try:
-        return db.insert(c, "moves", row)
-    except Exception as e:
-        if "UNIQUE" in str(e):
-            raise db.Conflict("这一期已经确认过了")
-        raise
+    return {"on_date": (body.on_date or body.due).isoformat(), "from_account": plan["from_account"],
+            "from_currency": plan["currency"], "from_amount": amount, "to_account": plan["account_id"],
+            "to_currency": plan["currency"], "to_amount": amount, "arrived_on": None, "fees": [],
+            "is_opening": False, "dca_plan_id": id, "dca_due": body.due.isoformat(), "note": None}
 
 
 def skip_dca_day(c, id: int, body: SkipDcaIn) -> None:
@@ -713,37 +719,197 @@ def skip_dca_day(c, id: int, body: SkipDcaIn) -> None:
     dca.sync(c, calc.today_bj())
 
 
-def _save_draft(c, kind: str, p: dict) -> list[dict]:
-    """对话里的草稿点了「存」：写进对应的表，返回记进了哪张表的哪几条。几条的（填余额、改持仓）一起存，有一条不行就都不存。"""
-    def ref(table: str, row: dict) -> dict:
-        return {"table": table, "id": row["id"]}
+# ---------- 对话里的草稿点「存」 ----------
 
+def save_draft(c, draft_id: int, edited: dict | None = None) -> dict:
+    """草稿点「存」（edited 是「改一下」改过的）：先查好，再在一个事务里写，有一处不行就都不写。
+    改刚才那张的（replaces）：那张存过的，先把它记进账本的撤掉再写这张；还没存的，那张算不要了。撤销（undo）只撤。
+    记进了哪几条按修改记录存在草稿上（saved），以后撤销、改的时候照着倒回去。"""
+    d = chat.get_draft(c, draft_id)
+    kind = d["kind"]
+    if kind == "answer":
+        raise db.Conflict("这张是账本算给你看的数，不用存")
+    if d["status"] != "pending":
+        raise db.Conflict("这张已经存过了" if d["status"] == "saved" else "这张说了不要，要记就再说一次")
+    p = edited if edited is not None else d["payload"]
+    target = chat.target_of(c, draft_id, p.get("draft_id") if kind == "undo" else p.get("replaces"))
+    if target is not None and target["kind"] not in chat.REPLACEABLE and not (kind == "undo" and target["kind"] == "dca_skip"):
+        raise db.Refused(f"草稿 {target['id']} 不是记进账本的那种，改、撤销不了")
+    if kind == "undo":
+        if not chat.counts(target):
+            raise db.Conflict(_why_not_undo(target))
+        effect = "undone"
+    elif target is None:
+        effect = None
+    else:
+        effect = "replaced" if chat.counts(target) else "dropped" if target["status"] == "pending" else None
+    if kind == "dca_skip" or (target is not None and target["kind"] == "dca_skip"):
+        return _save_skip(c, d, p, target, edited, effect)
+    today = calc.today_bj()
+    plans = "dca_change" in (kind, target and target["kind"])
+    if plans:
+        dca.sync(c, today)  # 每个交易日扣的：先按改以前的记到今天
     try:
-        if kind in ("move", "income"):
-            return [ref("moves", db.insert(c, "moves", to_row("moves", p["row"])))]
-        if kind == "prepay":
-            row = to_row("loan_payments", {**p["row"], "kind": "prepay", "period": None})
-            return [ref("loan_payments", db.insert(c, "loan_payments", row))]
-        if kind in ("balances", "positions"):
-            rows = [to_row(kind, r) for r in p.get("rows") or []]
-            if not rows:
-                raise HTTPException(422, "一条都没有")
-            with c:
-                return [ref(kind, db.insert_in_tx(c, kind, r)) for r in rows]
-        if kind == "pay_loan":
-            body = _parse(ConfirmLoanIn, {k: p.get(k) for k in ("period", "paid_on", "amount", "principal", "note")})
-            return [ref("loan_payments", confirm_loan_payment(c, p["loan_id"], body))]
-        if kind == "dca":
-            body = _parse(ConfirmDcaIn, {"due": p.get("due"), "amount": p.get("amount")})
-            return [ref("moves", confirm_dca_due(c, p["plan_id"], body))]
-        if kind == "dca_skip":
-            skip_dca_day(c, p["plan_id"], _parse(SkipDcaIn, {"due": p.get("due")}))
-            return [{"table": "dca_skips", "plan_id": p["plan_id"], "due": p["due"]}]
+        with c:
+            start = _last_change(c)
+            if effect in ("replaced", "undone"):
+                _undo_in_tx(c, target)
+            mid = _last_change(c)
+            if kind != "undo":
+                _write(c, kind, p, replacing=effect == "replaced")
+            # 这张记进账本的：撤销的是撤掉的那几条，别的是这张自己写的（不含撤掉刚才那张的）
+            lo, hi = (start, mid) if kind == "undo" else (mid, _last_change(c))
+            refs = [{"table": r["tbl"], "id": int(r["pk"]), "op": r["op"], "change": r["id"]}
+                    for r in db.rows(c, "SELECT id, tbl, pk, op FROM changes WHERE id > ? AND id <= ? ORDER BY id", (lo, hi))]
+            chat.mark_saved_in_tx(c, draft_id, edited, refs, target, effect)
     except KeyError:
         raise HTTPException(422, "这张草稿缺了东西，再说一次让它重新填")
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as e:
+        if "UNIQUE" in str(e):
+            raise db.Conflict("这一期已经确认过了")
         raise db.Refused("账户、贷款或者定投计划对不上（可能刚删掉了），改一下再存")
-    raise HTTPException(422, f"不认识的草稿：{kind}")
+    if plans:
+        dca.sync(c, today)  # 改的金额、恢复以后的从下一个交易日起记，停掉、暂停以后自动记的删掉
+    return chat.get_draft(c, draft_id)
+
+
+def _save_draft(c, kind: str, p: dict) -> list[dict]:
+    """不经过对话、直接把一张草稿的内容记进账本（测试里用），返回记进了哪张表的哪几条。"""
+    with c:
+        start = _last_change(c)
+        _write(c, kind, p, replacing=False)
+        return [{"table": r["tbl"], "id": int(r["pk"])}
+                for r in db.rows(c, "SELECT tbl, pk FROM changes WHERE id > ? ORDER BY id", (start,))]
+
+
+def _why_not_undo(t: dict) -> str:
+    if t["status"] == "pending":
+        return "那张还没存，点「不要了」就行"
+    if t["status"] == "dropped":
+        return "那张没存，不用撤销"
+    if t.get("undone_by"):
+        return "那张已经撤销了"
+    return f"那张已经改成了草稿 {t['replaced_by']}，要撤销就撤销那一张"
+
+
+def _last_change(c) -> int:
+    return c.execute("SELECT COALESCE(MAX(id), 0) FROM changes").fetchone()[0]
+
+
+def _write(c, kind: str, p: dict, replacing: bool) -> None:
+    """一张草稿记进账本（在 save_draft 的事务里）。replacing：同时撤掉了刚才那张，版本对不上不算别处改过。"""
+    if kind in ("move", "income"):
+        db.insert_in_tx(c, "moves", to_row("moves", p["row"]))
+    elif kind == "prepay":
+        db.insert_in_tx(c, "loan_payments", to_row("loan_payments", {**p["row"], "kind": "prepay", "period": None}))
+    elif kind in ("balances", "positions"):
+        rows = [to_row(kind, r) for r in p.get("rows") or []]
+        if not rows:
+            raise HTTPException(422, "一条都没有")
+        for r in rows:
+            db.insert_in_tx(c, kind, r)
+    elif kind == "pay_loan":
+        body = _parse(ConfirmLoanIn, {k: p.get(k) for k in ("period", "paid_on", "amount", "principal", "note")})
+        db.insert_in_tx(c, "loan_payments", loan_payment_row(c, p["loan_id"], body))
+    elif kind == "dca":
+        body = _parse(ConfirmDcaIn, {"due": p.get("due"), "amount": p.get("amount")})
+        db.insert_in_tx(c, "moves", dca_move_row(c, p["plan_id"], body))
+    elif kind == "arrive":
+        m = _current(c, "moves", p["move_id"], p.get("version"), replacing, "那笔汇款")
+        fees = [*json.loads(m["fees"] or "[]"), *(p.get("fees") or [])]
+        row = {**_cols(m, "moves"), "arrived_on": p.get("arrived_on"), "fees": fees,
+               "to_amount": p["to_amount"] if p.get("to_amount") not in (None, "") else m["to_amount"]}
+        db.update_in_tx(c, "moves", m["id"], to_row("moves", row), m["version"])
+    elif kind == "dca_change":
+        _change_plan(c, p, replacing)
+    elif kind == "close_account":
+        a = _current(c, "accounts", p["account_id"], p.get("version"), replacing, "这个账户")
+        db.update_in_tx(c, "accounts", a["id"], to_row("accounts", {**_cols(a, "accounts"), "closed_on": p["closed_on"]}),
+                        a["version"])
+    else:
+        raise HTTPException(422, f"不认识的草稿：{kind}")
+
+
+def _current(c, table: str, id: int, version, replacing: bool, what: str) -> dict:
+    row = db.get(c, table, id)
+    if row is None:
+        raise db.NotFound(f"{what}已经删掉了")
+    if not replacing and version is not None and row["version"] != version:
+        raise db.Conflict(f"{what}在页面上改过了，再说一次")
+    return row
+
+
+def _cols(row: dict, table: str) -> dict:
+    return {k: row[k] for k in db.COLUMNS[table]}
+
+
+def _change_plan(c, p: dict, replacing: bool) -> None:
+    """定投暂停（从那天起不扣）、停掉（那天以前扣的是最后一次）、改金额（下一次扣起）、恢复。
+    恢复：暂停的那段不能算成没确认、也不能补记，所以原来的计划到暂停前一天结束，从恢复那天起记成一个新的计划。"""
+    plan = _current(c, "dca_plans", p["plan_id"], p.get("version"), replacing, "这个定投计划")
+    row, act = _cols(plan, "dca_plans"), p["action"]
+    on = calc.dayn(p.get("from_date"))
+    paused = calc.dayn(plan["paused_on"])
+    if act == "pause":
+        row["paused_on"] = on
+    elif act == "stop":
+        last = on - timedelta(days=1)
+        if paused and paused <= on:
+            last = paused - timedelta(days=1)
+        row.update(end_on=last, paused_on=None)
+    elif act == "resume":
+        if paused is None:
+            raise db.Refused(f"{plan['name']}没暂停，不用恢复")
+        row["paused_on"] = None
+        if on > paused:
+            row["end_on"] = paused - timedelta(days=1)
+            again = {**_cols(plan, "dca_plans"), "start_on": on, "paused_on": None}
+            db.insert_in_tx(c, "dca_plans", to_row("dca_plans", again))
+    elif act == "amount":
+        row["amount"] = p["amount"]
+    else:
+        raise HTTPException(422, f"不认识的改法：{act}")
+    db.update_in_tx(c, "dca_plans", plan["id"], to_row("dca_plans", row), plan["version"])
+
+
+def _undo_in_tx(c, target: dict) -> None:
+    """把一张存过的草稿记进账本的那几条按修改记录倒着放回去；存了以后在页面上又改过的放不回去。"""
+    for ref in reversed(target["saved"] or []):
+        cid = ref.get("change") or _insert_change(c, ref)
+        if ref["table"] == "dca_plans" and ref.get("op", "insert") == "insert":
+            # 恢复时新加的计划：每个交易日自动记的、没改过的流水跟着删（和删计划一样，不进修改记录）；
+            # 按月、按周的点过「已扣」的，或者单改过金额的，撤销不了
+            plan = db.get(c, "dca_plans", ref["id"])
+            auto = plan is not None and plan["freq"] == "daily"
+            if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = ?" + (" AND version != 1" if auto else ""), (ref["id"],)):
+                raise db.Refused("恢复以后已经记过扣款（或者单改过金额），在这里撤销不了，去账户里改")
+            c.execute("DELETE FROM moves WHERE dca_plan_id = ?", (ref["id"],))
+        db.revert_in_tx(c, cid, strict=True)
+
+
+def _insert_change(c, ref: dict) -> int:
+    """以前存的草稿只记了是哪张表的哪一条（都是新加的）：在修改记录里找加它的那一条。"""
+    r = c.execute("SELECT id FROM changes WHERE tbl = ? AND pk = ? AND op = 'insert' ORDER BY id DESC LIMIT 1",
+                  (ref["table"], str(ref["id"]))).fetchone()
+    if r is None:
+        raise db.Conflict("找不到那一条存的时候的记录，去页面上改")
+    return r[0]
+
+
+def _save_skip(c, d: dict, p: dict, target: dict | None, edited: dict | None, effect: str | None) -> dict:
+    """每个交易日扣的定投标没扣、撤销标的没扣：标完要按计划把扣款重新记到今天，不在事务里（和页面上一样）。"""
+    if d["kind"] == "dca_skip":
+        if target is not None:
+            raise db.Refused("没扣的日子改不了，撤销那一张再说一次")
+        skip_dca_day(c, p["plan_id"], _parse(SkipDcaIn, {"due": p.get("due")}))
+        refs = [{"table": "dca_skips", "plan_id": p["plan_id"], "due": p["due"]}]
+    else:
+        ref = target["saved"][0]
+        skip_dca_day(c, ref["plan_id"], _parse(SkipDcaIn, {"due": ref["due"], "skipped": False}))
+        refs = [{"table": "dca_skips", "plan_id": ref["plan_id"], "due": ref["due"], "op": "unskip"}]
+    with c:
+        chat.mark_saved_in_tx(c, d["id"], edited, refs, target, effect)
+    return chat.get_draft(c, d["id"])
 
 
 def _parse(model: type[BaseModel], body: dict) -> BaseModel:

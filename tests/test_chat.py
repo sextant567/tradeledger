@@ -548,3 +548,292 @@ def test_relative_dates_resolve_against_today(setup):
     [d] = send(c, "昨天奖金 1.2 万")["messages"][1]["drafts"]
     row = d["payload"]["row"]
     assert (row["on_date"], row["to_currency"], row["to_amount"]) == ((today - timedelta(days=1)).isoformat(), "CNY", "12000")
+
+
+# ---------- 汇款到了、改和撤销刚才那张、定投和账户的变化、全部还清、问数（10-28 加的） ----------
+
+def first_draft(out):
+    return out["messages"][1]["drafts"][0]
+
+
+def save(c, d, payload=None):
+    return ok(c.post(f"/api/chat/drafts/{d['id']}/save", json={} if payload is None else {"payload": payload}))
+
+
+def drafts_in(c, chat_id):
+    return {d["id"]: d for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]}
+
+
+def notes(sent):
+    return {m["tool_call_id"]: m["content"] for m in sent if m["role"] == "tool"}
+
+
+def test_arrived_remittance_is_found_without_telling_the_model_which(setup):
+    """汇款到了：模型看不到在路上的有哪几笔，按用户说的找；几笔都像的只告诉它有几笔，让它问；
+    找到了补上到账日期、实际到账的金额、收款行另外扣的。"""
+    c, model, ids = setup
+    a = ok(c.post("/api/moves", json={"on_date": "2026-10-20", "from_account": ids["cmb"], "from_currency": "CNY",
+                                      "from_amount": "20000", "to_account": ids["hsbc"], "to_currency": "HKD",
+                                      "to_amount": "21600"}))
+    ok(c.post("/api/moves", json={"on_date": "2026-10-22", "from_account": ids["cmb"], "from_currency": "CNY",
+                                  "from_amount": "8000", "to_account": ids["hsbc"], "to_currency": "HKD", "to_amount": "8640"}))
+    model.replies += [tools(call("mark_arrived", "r1", from_account=ids["cmb"], to_account=ids["hsbc"])),
+                      say("是哪天汇的那一笔？")]
+    out = send(c, "招行汇汇丰的钱到了")
+    assert out["messages"][1]["drafts"] == [] and out["messages"][1]["content"] == "是哪天汇的那一笔？"
+    note = notes(model.sent[1])["r1"]
+    assert "2 笔都对得上" in note and "20000" not in note and "21600" not in note
+    model.replies.append(tools(call("mark_arrived", sent_on="2026-10-20", arrived_on="2026-10-23", to_amount=21580, fee=50)))
+    d = first_draft(send(c, "20 号那笔，23 号到的，到账 21580，收款行扣了 50", out["chat"]["id"]))
+    assert d["kind"] == "arrive" and d["problems"] == []
+    assert d["payload"] == {"move_id": a["id"], "version": a["version"], "arrived_on": "2026-10-23", "to_amount": "21580",
+                            "fees": [{"kind": "收款行", "currency": "HKD", "amount": "50"}]}
+    assert (d["info"]["from_amount"], d["info"]["to_amount"]) == ("20000", "21600")
+    save(c, d)
+    m = next(m for m in ok(c.get("/api/summary"))["moves"] if m["id"] == a["id"])
+    assert (m["arrived_on"], m["to_amount"], m["in_transit"]) == ("2026-10-23", "21580", False)
+    assert [(f["kind"], f["amount"]) for f in m["fees"]] == [("收款行", 50)]
+    # 剩下的那笔：只说了「到了」也找得到；都到了以后再说，告诉模型没有在路上的
+    model.replies.append(tools(call("mark_arrived")))
+    save(c, first_draft(send(c, "另一笔也到了", out["chat"]["id"])))
+    model.replies += [tools(call("mark_arrived", "r3")), say("在路上的都到了")]
+    send(c, "到了", out["chat"]["id"])
+    assert "没有在路上的汇款" in notes(model.sent[-1])["r3"]
+
+
+def test_fixing_a_draft_changes_the_record_instead_of_adding_one(setup):
+    """说「刚才那笔不对」：模型照改过的再填一张、写上改的是哪张；存的时候把那张记的撤掉、记这张，账本里还是一条。
+    那张还没存的，存这张时那张算不要了。下一轮告诉模型每张的编号、后来改成了哪张。"""
+    c, model, ids = setup
+    model.replies.append(tools(call("record_income", "i1", on_date="2026-10-15", to_account=ids["cmb"], currency="CNY",
+                                    amount=21000, income_name="工资")))
+    first = send(c, "15 号工资到了 2 万 1")
+    cid, old = first["chat"]["id"], first_draft(first)
+    save(c, old)
+    model.replies.append(tools(call("record_income", "i2", on_date="2026-10-15", to_account=ids["cmb"], currency="CNY",
+                                    amount=22000, income_name="工资", replaces=old["id"])))
+    new = first_draft(send(c, "不对，是 2 万 2", cid))
+    assert notes(model.sent[1]) == {"i1": f"草稿 {old['id']}：用户点了「存」，已经记进账本"}
+    assert new["payload"]["replaces"] == old["id"] and new["problems"] == []
+    saved = save(c, new)
+    assert [r["op"] for r in saved["saved"]] == ["insert"]  # 只记这张自己写的，撤掉那张的不算
+    [m] = ok(c.get("/api/summary"))["moves"]
+    assert m["to_amount"] == "22000"
+    assert drafts_in(c, cid)[old["id"]]["replaced_by"] == new["id"]
+    model.replies.append(tools(call("record_income", "i3", on_date="2026-10-20", to_account=ids["cmb"], currency="CNY",
+                                    amount=5000, income_name="奖金")))
+    pending = first_draft(send(c, "20 号奖金 5000", cid))
+    model.replies.append(tools(call("record_income", "i4", on_date="2026-10-20", to_account=ids["cmb"], currency="CNY",
+                                    amount=6000, income_name="奖金", replaces=pending["id"])))
+    fixed = first_draft(send(c, "是 6000", cid))
+    save(c, fixed)
+    gone = drafts_in(c, cid)[pending["id"]]
+    assert (gone["status"], gone["replaced_by"]) == ("dropped", fixed["id"])
+    assert sorted(m["to_amount"] for m in ok(c.get("/api/summary"))["moves"]) == ["22000", "6000"]
+    model.replies.append(say("好"))
+    send(c, "好了", cid)
+    told = notes(model.sent[-1])
+    assert told["i1"] == f"草稿 {old['id']}：存过，后来改成了草稿 {new['id']}"
+    assert told["i3"] == f"草稿 {pending['id']}：没存，换成了草稿 {fixed['id']}"
+    # 改的不是这个会话里的：退回去
+    model.replies += [tools(call("record_income", "i5", on_date="2026-10-20", to_account=ids["cmb"], currency="CNY",
+                                 amount=6000, income_name="奖金", replaces=9999)), say("找不到那一张")]
+    send(c, "改一下", cid)
+    assert "这个会话里没有草稿 9999" in notes(model.sent[-1])["i5"]
+
+
+def test_fixing_a_loan_payment_keeps_the_same_period(setup):
+    """改刚存的还款：按那张存以前的账本查，同一期不算「已经确认过了」，存的时候那一期换成新的金额。"""
+    c, model, ids = setup
+    loan = ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                         "months": 12, "first_due": "2026-03-12", "method": "annuity",
+                                         "account_id": ids["cmb"]}))
+    model.replies.append(tools(call("pay_loan", "p1", loan=loan["id"])))
+    first = send(c, "装修贷这一期还了")
+    old = first_draft(first)
+    save(c, old)
+    model.replies.append(tools(call("pay_loan", "p2", loan=loan["id"], period=old["payload"]["period"], amount=4100,
+                                    replaces=old["id"])))
+    new = first_draft(send(c, "实际扣了 4100", first["chat"]["id"]))
+    assert new["problems"] == [] and new["payload"]["period"] == old["payload"]["period"]
+    save(c, new)
+    [view] = ok(c.get("/api/summary"))["loans"]
+    paid = [p for p in view["schedule"] if p["confirmed"]]
+    assert [(p["period"], p["paid"]) for p in paid] == [(old["payload"]["period"], 4100)]
+
+
+def test_undo_saved_draft(setup, tmp_path):
+    """撤销刚存的：记进账本的那几条按修改记录倒回去；撤销过的再撤告诉模型；存了以后在页面上又改过的撤销不了；
+    以前存的（只记了是哪张表的哪一条）也撤得了。"""
+    c, model, ids = setup
+    withdraw = dict(on_date="2026-10-21", from_account=ids["cmb"], from_currency="CNY", to_currency="CNY")
+    model.replies.append(tools(call("record_move", "m1", **withdraw, from_amount=3000, to_amount=3000)))
+    first = send(c, "21 号招行取了 3000 现金")
+    cid, old = first["chat"]["id"], first_draft(first)
+    save(c, old)
+    model.replies.append(tools(call("undo_saved", "u1", draft=old["id"])))
+    u = first_draft(send(c, "撤销刚才那笔", cid))
+    assert (u["kind"], u["payload"], u["problems"]) == ("undo", {"draft_id": old["id"]}, [])
+    save(c, u)
+    assert ok(c.get("/api/summary"))["moves"] == []
+    assert drafts_in(c, cid)[old["id"]]["undone_by"] == u["id"]
+    model.replies += [tools(call("undo_saved", "u2", draft=old["id"])), say("那笔已经撤销了")]
+    send(c, "撤销", cid)
+    assert "已经撤销了" in notes(model.sent[-1])["u2"]
+    # 存了以后在页面上又改过：撤销不了
+    model.replies.append(tools(call("record_move", "m2", **withdraw, from_amount=2000, to_amount=2000)))
+    d = first_draft(send(c, "又取了 2000", cid))
+    save(c, d)
+    [m] = ok(c.get("/api/summary"))["moves"]
+    body = {k: m[k] for k in ("on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
+                              "to_amount", "arrived_on", "is_opening", "income_name")}
+    ok(c.put(f"/api/moves/{m['id']}", json={**body, "fees": [], "note": "页面上改的", "version": m["version"]}))
+    model.replies.append(tools(call("undo_saved", "u3", draft=d["id"])))
+    r = c.post(f"/api/chat/drafts/{first_draft(send(c, '撤销刚才那笔', cid))['id']}/save", json={})
+    assert r.status_code == 409 and "页面上又改过" in r.json()["detail"]
+    # 以前存的草稿：saved 里只有表和编号
+    model.replies.append(tools(call("record_move", "m3", **withdraw, from_amount=500, to_amount=500)))
+    legacy = first_draft(send(c, "取了 500", cid))
+    saved = save(c, legacy)["saved"]
+    conn = db.connect(tmp_path / "t.db")
+    conn.execute("UPDATE chat_drafts SET saved = ? WHERE id = ?",
+                 (json.dumps([{"table": "moves", "id": saved[0]["id"]}]), legacy["id"]))
+    conn.commit()
+    model.replies.append(tools(call("undo_saved", "u4", draft=legacy["id"])))
+    save(c, first_draft(send(c, "撤销刚才那笔", cid)))
+    assert [m["from_amount"] for m in ok(c.get("/api/summary"))["moves"]] == ["2000"]
+
+
+def test_dca_pause_resume_change_amount(setup):
+    """定投暂停（没说哪天按明天）、恢复（原来的到暂停前一天结束，恢复那天起新记一个，暂停那段不补、不算没确认）、
+    撤销恢复、改金额；已经暂停的再说暂停告诉模型。"""
+    c, model, ids = setup
+    today = calc.today_bj()
+    tomorrow, back = (today + timedelta(days=1)).isoformat(), (today + timedelta(days=40)).isoformat()
+    plan = ok(c.post("/api/dca_plans", json={"account_id": ids["futu"], "name": "某红利基金", "amount": "600", "currency": "HKD",
+                                             "from_account": ids["hsbc"], "freq": "monthly", "day": 5,
+                                             "start_on": (today - timedelta(days=90)).isoformat()}))
+    plans = lambda: {p["id"]: p for p in ok(c.get("/api/summary"))["dca_plans"]}
+    model.replies.append(tools(call("change_dca", "c1", plan=plan["id"], action="pause")))
+    first = send(c, "某红利基金先停了")
+    cid, d = first["chat"]["id"], first_draft(first)
+    assert (d["payload"]["action"], d["payload"]["from_date"], d["problems"]) == ("pause", tomorrow, [])
+    save(c, d)
+    assert plans()[plan["id"]]["paused_on"] == tomorrow
+    model.replies.append(tools(call("change_dca", "c2", plan=plan["id"], action="resume", from_date=back)))
+    r = first_draft(send(c, "恢复", cid))
+    save(c, r)
+    now = plans()
+    [new] = [p for p in now.values() if p["id"] != plan["id"]]
+    assert (now[plan["id"]]["paused_on"], now[plan["id"]]["end_on"]) == (None, today.isoformat())
+    assert (new["start_on"], new["amount"], new["day"], new["paused_on"], new["name"]) == (back, "600", 5, None, "某红利基金")
+    model.replies.append(tools(call("undo_saved", "c3", draft=r["id"])))
+    save(c, first_draft(send(c, "撤销刚才那张", cid)))
+    assert [(p["id"], p["paused_on"], p["end_on"]) for p in plans().values()] == [(plan["id"], tomorrow, None)]
+    model.replies.append(tools(call("change_dca", "c4", plan=plan["id"], action="amount", amount=800)))
+    a = first_draft(send(c, "改成每月 800", cid))
+    assert (a["payload"]["from_date"], a["payload"]["amount"]) == (None, "800")
+    save(c, a)
+    assert plans()[plan["id"]]["amount"] == "800"
+    model.replies += [tools(call("change_dca", "c5", plan=plan["id"], action="pause")), say("已经暂停了")]
+    send(c, "停了", cid)
+    assert f"某红利基金已经暂停了（{tomorrow} 起）" in notes(model.sent[-1])["c5"]
+
+
+def test_close_account_shows_what_is_left(setup):
+    """销户：卡片上写着这个账户还有多少（关掉以后不再算进资产，只给用户看）；存了从那天起关掉。"""
+    c, model, ids = setup
+    ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-10-01", "amount": "317.45"}))
+    model.replies.append(tools(call("close_account", account=ids["hsbc"])))
+    d = first_draft(send(c, "汇丰销户了"))
+    today = calc.today_bj().isoformat()
+    assert d["payload"]["closed_on"] == today and d["info"]["left"] == [{"currency": "HKD", "value": "317.45"}]
+    assert "317.45" not in json.dumps(model.sent[0], ensure_ascii=False)
+    save(c, d)
+    acc = next(a for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["hsbc"])
+    assert (acc["closed_on"], acc["closed"]) == (today, True)
+
+
+def test_prepay_all_pays_off_what_is_left(tmp_path):
+    """一次性全部还清：其中本金是那天剩的（那天以前到期没确认的几期按计划还了算），没说扣了多少的按本金写；
+    说的比剩的本金少的退回去；存了以后还清。"""
+    conn, ids = make_data(tmp_path)
+    late = draft(conn, date(2026, 6, 20), "prepay_loan", loan=ids["loan"], all=True)
+    assert late["problems"] == [] and late["info"]["assumed"] == [4]
+    today = date(2026, 6, 5)
+    d = draft(conn, today, "prepay_loan", loan=ids["loan"], all=True)
+    row = d["payload"]["row"]
+    assert d["problems"] == [] and d["info"]["payoff"] and d["info"]["assumed"] == []
+    assert row["principal"] == row["amount"] == d["info"]["left"] and calc.D(row["principal"]) > 0
+    assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True, amount=1000)["problems"] == \
+        ["说的是全部还清，可金额比剩的本金少；问用户是不是只还了一部分"]
+    from ledger.server import _save_draft
+    _save_draft(conn, "prepay", {"row": {**row, "amount": str(calc.D(row["principal"]) + calc.D("35.20"))}})
+    s = calc.loan_schedule(db.get(conn, "loans", ids["loan"]), db.rows(conn, "SELECT * FROM loan_payments"), today)
+    assert s["settled"] and s["prepays"][0]["interest"] == calc.D("35.20")
+    assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True)["problems"] == ["装修贷已经还清了"]
+
+
+def test_ask_ledger_shows_numbers_only_to_the_user(setup):
+    """问数：账本算好放在卡片上给用户看，按页面上的本位币折；模型只知道给用户看了，不知道数；这种卡片不能存、不能丢。"""
+    c, model, ids = setup
+    today = calc.today_bj()
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-10-01", "amount": "15000"}))
+    ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                  "months": 12, "first_due": "2026-03-12", "method": "annuity", "account_id": ids["cmb"]}))
+    ok(c.post("/api/moves", json={"on_date": today.isoformat(), "from_account": ids["cmb"], "from_currency": "CNY",
+                                  "from_amount": "1000", "to_account": ids["hsbc"], "to_currency": "HKD", "to_amount": "1080"}))
+    model.replies.append(tools(call("ask_ledger", "q1", topic="loans")))
+    first = ok(c.post("/api/chat/send", json={"text": "贷款还欠多少", "base": "USD"}))
+    cid, d = first["chat"]["id"], first_draft(first)
+    assert (d["kind"], d["payload"]["topic"], d["info"]["base"]) == ("answer", "loans", "USD")
+    [loan] = d["payload"]["rows"]
+    assert (loan["name"], loan["remaining"], loan["next"]["period"]) == ("装修贷", "48000", 1)
+    assert c.post(f"/api/chat/drafts/{d['id']}/save", json={}).status_code == 409
+    assert c.post(f"/api/chat/drafts/{d['id']}/drop", json={}).status_code == 409
+    model.replies.append(tools(call("ask_ledger", "q2", topic="accounts", account=ids["cmb"])))
+    acc = first_draft(send(c, "招行现在多少", cid))
+    assert notes(model.sent[1]) == {"q1": f"草稿 {d['id']}：账本算好的数已经给用户看了（你看不到）"}
+    assert "48000" not in json.dumps(model.sent[1], ensure_ascii=False)
+    [row] = acc["payload"]["rows"]
+    assert row["name"] == "招行" and [(r["currency"], r["value"]) for r in row["rows"]] == [("CNY", "14000")]
+    model.replies.append(tools(call("ask_ledger", "q3", topic="transit")))
+    [t] = first_draft(send(c, "在路上的有哪些", cid))["payload"]["rows"]
+    assert (t["from_amount"], t["to_account"]) == ("1000", ids["hsbc"])
+    model.replies.append(tools(call("ask_ledger", "q4", topic="upcoming")))
+    up = first_draft(send(c, "这个月要还多少", cid))["payload"]
+    assert up["from"] == today.replace(day=1).isoformat() and [i["kind"] for i in up["items"]] == ["loan"]
+    model.replies.append(tools(call("ask_ledger", "q5", topic="month")))
+    mon = first_draft(send(c, "这个月花了多少", cid))["payload"]
+    assert mon["month"] == calc.month_key(today) and set(mon["components"]) >= {"income", "spend"}
+    model.replies += [tools(call("ask_ledger", "q6", topic="month", month="2020-01")), say("那时候还没开始记")]
+    send(c, "2020 年 1 月呢", cid)
+    assert "没有 2020-01 的账" in notes(model.sent[-1])["q6"]
+
+
+def test_arrival_amount_close_to_recorded_still_matches(setup):
+    """用户说的「到账 21580」模型填进了汇了多少：和当时记的到账金额差不到 3% 也算这一笔，当成实际到账；差远了的对不上。"""
+    c, model, ids = setup
+    a = ok(c.post("/api/moves", json={"on_date": "2026-10-20", "from_account": ids["cmb"], "from_currency": "CNY",
+                                      "from_amount": "20000", "to_account": ids["hsbc"], "to_currency": "HKD",
+                                      "to_amount": "21600"}))
+    model.replies.append(tools(call("mark_arrived", from_account=ids["cmb"], amount=21580)))
+    d = first_draft(send(c, "招行汇汇丰的到了，到账 21580"))
+    assert d["problems"] == [] and (d["payload"]["move_id"], d["payload"]["to_amount"]) == (a["id"], "21580")
+    model.replies += [tools(call("mark_arrived", "x2", amount=30000)), say("是哪一笔？")]
+    send(c, "3 万那笔到了")
+    assert "在路上的 1 笔里没有对得上的" in notes(model.sent[-1])["x2"]
+
+
+def test_arrived_said_but_left_empty_by_model_is_filled(setup):
+    """跨境汇款说了「到账 21630 港币」「已经到账」，模型没填到账日期的，照规矩算汇出那天到了；说了在路上的、同一个地区转账的不管。"""
+    c, model, ids = setup
+    remit = dict(on_date="2026-10-27", from_account=ids["cmb"], from_currency="CNY", from_amount=20000,
+                 to_account=ids["hsbc"], to_currency="HKD", to_amount=21630)
+    for text, want in (("昨天招行汇了 2 万到汇丰，到账 21630 港币", "2026-10-27"), ("昨天招行汇汇丰 2 万，已经到账", "2026-10-27"),
+                       ("昨天招行汇了 2 万到汇丰，到账 21630 港币，还在路上", None), ("昨天招行汇了 2 万到汇丰", None)):
+        model.replies.append(tools(call("record_move", **remit)))
+        assert first_draft(send(c, text))["payload"]["row"]["arrived_on"] == want, text
+    model.replies.append(tools(call("record_move", on_date="2026-10-27", from_account=ids["hsbc"], from_currency="HKD",
+                                    from_amount=1000, to_account=ids["futu"], to_currency="HKD", to_amount=1000)))
+    assert first_draft(send(c, "汇丰转了 1000 到富途，到账 1000"))["payload"]["row"]["arrived_on"] is None
