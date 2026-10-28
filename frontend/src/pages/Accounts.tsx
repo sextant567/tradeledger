@@ -4,7 +4,7 @@ import { api, save } from '../api'
 import { AccountBars } from '../assetCharts'
 import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, edit, editSync, moveFields } from '../forms'
-import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, span, todayBJ, WEEKDAY } from '../fmt'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, span, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Tag, useInstitutions } from '../ui'
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
@@ -292,7 +292,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       {a.method === 'polaris' && (
         <div className="muted">
           {s.polaris
-            ? <>从 Polaris 自动同步：截至 {md(s.polaris.day)}，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
+            ? <>{whenBJ(s.polaris.fetched_at, s.today)} 从 Polaris 同步过：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
             : '从 Polaris 自动同步，还没取到数。'}
           Polaris 记的换了账户，点「改账户」换名称和机构，以前的数还算在这一条上
           {s.polaris_check && !s.polaris_check.ok && <Tag kind="warn">和流水对不上，差 {money(s.polaris_check.diff, 'USD')}</Tag>}

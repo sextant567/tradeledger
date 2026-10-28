@@ -135,6 +135,13 @@ export function todayBJ(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
 }
 
+// 库里存的北京时间（2026-10-24T05:12:00+08:00）写成「今天 05:12」「昨天 05:12」「10-24 05:12」；today 是北京时间的今天
+export function whenBJ(t: string, today: string): string {
+  const day = t.slice(0, 10)
+  const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10)
+  return `${day === today ? '今天' : day === yesterday ? '昨天' : md(day)} ${t.slice(11, 16)}`
+}
+
 // 右上角的时钟：某个时区的「10-24 周六」和「21:35:07」
 const CLOCKS: Record<string, Intl.DateTimeFormat> = {}
 export function clockAt(t: number, timeZone = 'Asia/Shanghai'): { day: string; time: string } {

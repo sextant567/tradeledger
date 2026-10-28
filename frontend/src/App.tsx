@@ -160,7 +160,7 @@ function Status({ s, refreshing }: { s: Summary; refreshing: boolean }) {
   return (
     <div className="status">
       {missing.length > 0 && <span className="tag red">缺{missing.map(curName).join('、')}的汇率，先按 0 算</span>}
-      {s.polaris_error && <span className="tag warn" title={s.polaris_error}>Polaris 取不到，{syncName(s)}用的是{s.polaris ? ` ${md(s.polaris.day)} ` : '上次'}的数</span>}
+      {s.polaris_error && <span className="tag warn" title={s.polaris_error}>Polaris 取不到，{syncName(s)}用的是{s.polaris ? `美股 ${md(s.polaris.day)} 收盘` : '上次'}的数</span>}
     </div>
   )
 }

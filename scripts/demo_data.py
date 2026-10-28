@@ -98,9 +98,11 @@ def main(path: str) -> None:
     conn = db.connect(p)
     print(importer.run(conn, CHECKLIST))
     with conn:
-        for day, equity, deposits in [("2026-09-01", "45000", "40000"), ("2026-10-23", "50600", "49985")]:
+        # 美股那天收盘是北京时间第二天早上，取到的时间写在那以后
+        for day, fetched, equity, deposits in [("2026-09-01", "2026-09-02T05:12:00+08:00", "45000", "40000"),
+                                               ("2026-10-23", "2026-10-24T05:12:00+08:00", "50600", "49985")]:
             conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
-                         (day + "T09:00:00+08:00", day, equity, deposits))
+                         (fetched, day, equity, deposits))
 
 
 if __name__ == "__main__":
