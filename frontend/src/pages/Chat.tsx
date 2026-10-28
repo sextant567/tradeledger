@@ -2,12 +2,15 @@ import { Fragment, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, u
 import type { PageProps } from '../App'
 import { api, Row } from '../api'
 import { accountOptions, incomeNames, moveFields } from '../forms'
-import { curName, md, money, moveKind, quoteRank, rate, todayBJ, weekdayOf, ymd } from '../fmt'
+import { FREQ, WEEKDAY, curName, md, money, moveKind, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 
-// 方案第 19 节：说一句话，智谱的模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
+// 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
 // 中间说过的话，底下一个圆角的输入框（照 Gemini、ChatGPT 的样子）；地址 /chat#c12 是第 12 个会话
-type Draft = { id: number; kind: string; status: 'pending' | 'saved' | 'dropped'; payload: Row; info: Row; problems: string[]; edited: boolean; saved: Row[] | null }
+type Draft = {
+  id: number; kind: string; status: 'pending' | 'saved' | 'dropped'; payload: Row; info: Row; problems: string[]; edited: boolean
+  saved: Row[] | null; replaced_by: number | null; undone_by: number | null
+}
 type Msg = { id: number; role: 'user' | 'assistant'; content: string; at: string; drafts: Draft[] }
 type ChatRow = { id: number; title: string; created_at: string; updated_at: string }
 type Home = { chats: ChatRow[] }
@@ -49,6 +52,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   const loadHome = useCallback(() => api<Home>('GET', '/api/chat').then(setHome, (e) => setErr(e.message)), [])
   useEffect(() => { loadHome() }, [loadHome])
+  const [models, pickModel] = useModels(setErr)
 
   useEffect(() => {
     const onHash = () => setCur(chatInHash())
@@ -108,7 +112,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
     setText('')
     setMsgs((m) => [...m, mine])
     try {
-      const r = await api<{ chat: ChatRow; messages: Msg[] }>('POST', '/api/chat/send', { chat_id: cur, text: body })
+      const r = await api<{ chat: ChatRow; messages: Msg[] }>('POST', '/api/chat/send', { chat_id: cur, text: body, base: s.base })
       setMsgs((m) => [...m.filter((x) => x !== mine), ...r.messages])
       if (cur !== r.chat.id) {
         shown.current = r.chat.id
@@ -135,8 +139,15 @@ export default function Chat({ s, reload, open, go }: PageProps) {
   }
 
   const putDraft = (d: Draft) => setMsgs((ms) => ms.map((m) => ({ ...m, drafts: m.drafts.map((x) => (x.id === d.id ? d : x)) })))
+  const find = (id: number) => msgs.flatMap((m) => m.drafts).find((x) => x.id === id)
   async function saveDraft(d: Draft, payload?: Row) {
     putDraft(await api<Draft>('POST', `/api/chat/drafts/${d.id}/save`, payload ? { payload } : {}))
+    // 改、撤销的是上面哪一张：那张跟着标「改过了」「撤销了」「换成了下面那张」
+    const target = d.kind === 'undo' ? d.payload.draft_id : d.payload.replaces
+    if (target != null && cur != null) {
+      const c = await api<{ messages: Msg[] }>('GET', `/api/chat/${cur}`)
+      if (shown.current === cur) setMsgs(c.messages)
+    }
     if (d.kind === 'positions' || d.kind === 'trade') api('POST', '/api/refresh').catch(() => undefined) // 新的代码马上去取价格
     await reload()
   }
@@ -196,10 +207,10 @@ export default function Chat({ s, reload, open, go }: PageProps) {
                 ) : (
                   <div key={m.id} className="msg bot">
                     {m.content && <div className="text">{m.content}</div>}
-                    {m.drafts.map((d) => (
-                      <DraftCard key={d.id} d={d} s={s} go={go} save={(p) => saveDraft(d, p)} drop={() => dropDraft(d)}
+                    {m.drafts.map((d) => (d.kind === 'answer' ? <AnswerCard key={d.id} d={d} s={s} go={go} /> : (
+                      <DraftCard key={d.id} d={d} s={s} go={go} find={find} save={(p) => saveDraft(d, p)} drop={() => dropDraft(d)}
                         edit={() => editDraft(open, s, d, (p) => saveDraft(d, p))} />
-                    ))}
+                    )))}
                   </div>
                 )))}
                 {busy && <div className="msg bot"><span className="typing" role="status"><i /><i /><i /> 在想…</span></div>}
@@ -207,8 +218,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
             )}
             <div className="composer-wrap">
               {err && <div className="error chat-err">{err}</div>}
-              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input} />
-              <div className="chat-foot">{'填好的先给你看，点「存」才记进账本；你说的话和账户、贷款的名称会发给智谱'}</div>
+              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input} models={models} pickModel={pickModel} />
             </div>
           </>
         )}
@@ -232,8 +242,52 @@ function groups(chats: ChatRow[]): [string, ChatRow[]][] {
   return out
 }
 
-function Composer({ value, set, send, busy, inputRef: ta }: {
+// 输入框里挑模型：有 key 的那几家、各家的模型（服务一天取一次列表）、现在用的哪个；挑了以后每句都用它（记在库里）
+type Models = {
+  current: { platform: string; model: string } | null
+  platforms: { id: string; name: string; models: string[]; error: string | null }[]
+}
+
+function useModels(onError: (message: string) => void): [Models | null, (platform: string, model: string) => void] {
+  const [models, setModels] = useState<Models | null>(null)
+  // 没读到（后台的 llm.json 写错了之类）就不放下拉，发的时候会说哪里不对
+  useEffect(() => { api<Models>('GET', '/api/chat/models').then(setModels, () => setModels(null)) }, [])
+  const pick = useCallback((platform: string, model: string) => {
+    api<Models>('PUT', '/api/chat/model', { platform, model }).then(setModels, (e) => onError(e.message))
+  }, [onError])
+  return [models, pick]
+}
+
+function ModelPick({ models, pick }: { models: Models; pick: (platform: string, model: string) => void }) {
+  const cur = models.current
+  // 两家都有的同名模型，后面写上是哪家的
+  const count = new Map<string, number>()
+  for (const p of models.platforms) for (const m of p.models) count.set(m, (count.get(m) ?? 0) + 1)
+  const text = (p: { name: string }, m: string) => ((count.get(m) ?? 0) > 1 ? `${m}（${p.name}）` : m)
+  const curPlatform = models.platforms.find((p) => p.id === cur?.platform)
+  // 看得见的是现在用的那个（框跟着字宽），点开是盖在上面的、看不见的下拉（各家浏览器自己的列表）
+  return (
+    <label className="model-pick" title="用哪个模型">
+      <span>{cur && curPlatform ? text(curPlatform, cur.model) : '挑一个模型'}</span>
+      <select aria-label="用哪个模型" value={cur ? `${cur.platform}:${cur.model}` : ''}
+        onChange={(e) => {
+          const v = e.target.value
+          const i = v.indexOf(':')
+          pick(v.slice(0, i), v.slice(i + 1))
+        }}>
+        {models.platforms.map((p) => (
+          <optgroup key={p.id} label={p.error ? `${p.name}（今天的列表没取到）` : p.name}>
+            {p.models.map((m) => <option key={m} value={`${p.id}:${m}`}>{text(p, m)}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function Composer({ value, set, send, busy, inputRef: ta, models, pickModel }: {
   value: string; set: (v: string) => void; send: () => void; busy: boolean; inputRef: React.RefObject<HTMLTextAreaElement>
+  models: Models | null; pickModel: (platform: string, model: string) => void
 }) {
   // 跟着字数长高，最多 8 行左右，再多在框里滚；框变宽变窄（窗口拉伸、页面在后台时没量准）再量一次
   const fit = useCallback(() => {
@@ -268,11 +322,14 @@ function Composer({ value, set, send, busy, inputRef: ta }: {
           e.preventDefault()
           if (can) send()
         }} />
-      <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-        </svg>
-      </button>
+      <div className="composer-bar">
+        {models && models.platforms.length > 0 && <ModelPick models={models} pick={pickModel} />}
+        <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+          </svg>
+        </button>
+      </div>
     </form>
   )
 }
@@ -295,7 +352,7 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
   return (
     <div className="welcome">
       <h2>说一句，帮你填好</h2>
-      <p className="muted">{'换汇、汇款、工资、还款、定投、月底的余额、买卖股票都行。填好的先给你看，点「存」才记进账本'}</p>
+      <p className="muted"><Names items={['换汇', '汇款', '工资', '还款', '定投', '月底的余额', '买卖股票都行']} /></p>
       <div className="chips">
         {examples.map((t) => <button key={t} className="chip" onClick={() => pick(t)}>{t}</button>)}
       </div>
@@ -328,9 +385,22 @@ function dealRate(r: Row): string | null {
     : `1 ${curName(r.to_currency)} = ${rate(a / b)} ${curName(r.from_currency)}`
 }
 
-type View = { title: string; sub?: string; lines: [string, ReactNode][]; table?: ReactNode; go?: [string, string] }
+type View = { title: string; sub?: string; lines: [string, ReactNode][]; table?: ReactNode; warn?: ReactNode; go?: [string, string] }
+type Find = (id: number) => Draft | undefined
 
-function view(s: S, d: Draft): View {
+const line = (k: string, v: ReactNode): [string, ReactNode][] => [[k, v]]
+const DCA_ACTION: Record<string, string> = { pause: '暂停', resume: '恢复', stop: '停掉', amount: '改金额' }
+
+// 定投什么时候扣：每月 8 号、每周三、每个交易日
+function dcaWhen(i: Row): string {
+  if (i.freq === 'monthly') return `每月 ${i.day} 号`
+  if (i.freq === 'daily') return FREQ.daily
+  return `${FREQ[i.freq]}的${WEEKDAY[i.day] ?? ''}`
+}
+
+const dayWeek = (d: string | null | undefined) => (d ? <span className="nw">{day(d)} {weekdayOf(d)}</span> : '—')
+
+function view(s: S, d: Draft, find: Find = () => undefined): View {
   const p = d.payload
   const note = (x: string | null | undefined): [string, ReactNode][] => (x ? [['备注', x]] : [])
   switch (d.kind) {
@@ -398,6 +468,24 @@ function view(s: S, d: Draft): View {
     case 'prepay': {
       const r = p.row ?? {}
       const cur = d.info.currency ?? 'CNY'
+      if (d.info.payoff) {
+        const interest = Number(r.amount) - Number(r.principal)
+        const assumed: number[] = d.info.assumed ?? []
+        return {
+          title: '全部还清', sub: d.info.name,
+          lines: [
+            ['日期', day(r.paid_on)],
+            ['剩的本金', amt(r.principal, cur)],
+            ['一共扣了', amt(r.amount, cur)],
+            ...(interest > 0 ? line('其中利息', amt(interest, cur)) : []),
+            ...note(r.note),
+          ],
+          warn: d.status !== 'pending' ? undefined : assumed.length
+            ? `第 ${assumed.join('、')} 期还没确认，先按已经按计划还了算；存完去「贷款」把${assumed.length > 1 ? '那几期' : '那一期'}确认了`
+            : interest <= 0 ? '扣了多少没说，先按剩的本金写；银行连利息一起扣的，点「改一下」填上实际扣的' : undefined,
+          go: ['loans', '贷款'],
+        }
+      }
       return {
         title: '提前还款', sub: d.info.name,
         lines: [
@@ -466,17 +554,80 @@ function view(s: S, d: Draft): View {
         go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
       }
     }
+    case 'arrive': {
+      const i = d.info
+      if (!p.move_id) return { title: '汇款到了', lines: [] }
+      const fees: Row[] = p.fees ?? []
+      const changed = p.to_amount != null && Number(p.to_amount) !== Number(i.to_amount)
+      return {
+        title: '汇款到了',
+        lines: [
+          ['汇出', <span className="nw">{day(i.on_date)} {accName(s, i.from_account)} {amt(i.from_amount, i.from_currency)}</span>],
+          ['到账', <span className="nw">{day(p.arrived_on)} {accName(s, i.to_account)} {amt(changed ? p.to_amount : i.to_amount, i.to_currency)}</span>],
+          ...(changed ? line('原来记的', amt(i.to_amount, i.to_currency)) : []),
+          ...(fees.length ? line('收款行扣了', <Names items={fees.map((f) => amt(f.amount, f.currency))} />) : []),
+        ],
+        go: ['moves', '流水'],
+      }
+    }
+    case 'dca_change': {
+      const i = d.info
+      if (!p.action) return { title: '定投', lines: [] }
+      const cur = i.currency ?? 'CNY'
+      const lines: [string, ReactNode][] = [['原来', <span className="nw">{dcaWhen(i)} {amt(i.amount, cur)}</span>]]
+      if (p.action === 'pause') lines.push(['从哪天起不扣', dayWeek(p.from_date)])
+      if (p.action === 'stop') lines.push(['从哪天起不再扣', dayWeek(p.from_date)])
+      if (p.action === 'resume') lines.push(['暂停的', <span className="nw">{day(i.paused_on)} 起</span>], ['接着扣', dayWeek(p.from_date)])
+      if (p.action === 'amount') lines.push(['改成', <span className="nw">每期 {amt(p.amount, cur)}，下一次扣起</span>])
+      return {
+        title: `定投${DCA_ACTION[p.action] ?? ''}`, sub: i.name, lines,
+        warn: p.action === 'resume' && d.status === 'pending' ? '暂停的那几天不补记，也不算没扣' : undefined,
+        go: i.account_id ? [`accounts#a${i.account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'close_account': {
+      const left: Row[] = d.info.left ?? []
+      return {
+        title: '销户', sub: d.info.name,
+        lines: p.account_id ? [
+          ['哪天关的', day(p.closed_on)],
+          ...(left.length ? line('里面还有', <Names items={left.map((r) => amt(r.value, r.currency))} />) : []),
+        ] : [],
+        warn: left.length && d.status === 'pending' ? '关掉以后这些钱不再算进资产：还在的先转走、记一笔，再关' : undefined,
+        go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'undo': {
+      const t = p.draft_id != null ? find(p.draft_id) : undefined
+      const v = t ? view(s, t, find) : null
+      return { title: '撤销', sub: v ? v.title + (v.sub ? ` ${v.sub}` : '') : undefined, lines: v?.lines ?? [], table: v?.table }
+    }
     default:
       return { title: '看不懂的一张', lines: [] }
   }
 }
 
-function DraftCard({ d, s, go, save, drop, edit }: {
-  d: Draft; s: S; go: (path: string) => void; save: (payload?: Row) => Promise<void>; drop: () => Promise<void>; edit: () => void
+// 草稿现在怎么样了：存了、改过以后存了、不要了；改、撤销以后上面那张写「改成了下面那张」「撤销了」
+function statusTag(d: Draft): ReactNode {
+  if (d.status === 'dropped') return <Tag>{d.replaced_by != null ? '换成了下面那张' : '不要了'}</Tag>
+  if (d.status !== 'saved') return null
+  if (d.undone_by != null) return <Tag>撤销了</Tag>
+  if (d.replaced_by != null) return <Tag>改成了下面那张</Tag>
+  if (d.kind === 'undo') return <Tag kind="good">撤销了</Tag>
+  if (d.payload.replaces != null) return <Tag kind="good">改好了</Tag>
+  return <Tag kind="good">{d.edited ? '改过以后存了' : '存了'}</Tag>
+}
+
+function DraftCard({ d, s, go, find, save, drop, edit }: {
+  d: Draft; s: S; go: (path: string) => void; find: Find; save: (payload?: Row) => Promise<void>; drop: () => Promise<void>
+  edit: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const v = view(s, d)
+  const v = view(s, d, find)
+  const undo = d.kind === 'undo'
+  // 存过、后来撤销了或者改成了下面那张的：灰掉，不再给「去哪看」
+  const gone = d.status === 'saved' && (d.undone_by != null || d.replaced_by != null)
   async function run(f: () => Promise<void>) {
     setBusy(true)
     setErr(null)
@@ -489,12 +640,12 @@ function DraftCard({ d, s, go, save, drop, edit }: {
     }
   }
   return (
-    <div className={'draft ' + d.status}>
+    <div className={'draft ' + d.status + (gone ? ' gone' : '')}>
       <div className="draft-head">
         <b>{v.title}</b>
         {v.sub && <span className="nw">{v.sub}</span>}
-        {d.status === 'saved' && <Tag kind="good">{d.edited ? '改过以后存了' : '存了'}</Tag>}
-        {d.status === 'dropped' && <Tag>不要了</Tag>}
+        {d.payload.replaces != null && d.status === 'pending' && <span className="muted nw">改上面那张</span>}
+        {statusTag(d)}
       </div>
       {v.lines.length > 0 && (
         <dl className="draft-lines">
@@ -502,21 +653,182 @@ function DraftCard({ d, s, go, save, drop, edit }: {
         </dl>
       )}
       {v.table}
+      {v.warn && <div className="draft-warn">{v.warn}</div>}
       {d.problems.map((p) => <div key={p} className="draft-problem">{p}</div>)}
       {err && <div className="error">{err}</div>}
       {d.status === 'pending' && (
         <div className="draft-actions">
-          <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>存</button>
-          {d.kind !== 'unknown' && <button className="btn" disabled={busy} onClick={edit}>改一下</button>}
+          <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>{undo ? '撤销' : '存'}</button>
+          {d.kind !== 'unknown' && !undo && <button className="btn" disabled={busy} onClick={edit}>改一下</button>}
           <button className="btn link" disabled={busy} onClick={() => run(drop)}>不要了</button>
           {d.problems.length > 0 && <span className="hint">改好了才能存；也可以直接跟它说哪里不对</span>}
         </div>
       )}
-      {d.status === 'saved' && v.go && (
+      {d.status === 'saved' && !gone && v.go && (
         <div className="draft-actions"><button className="btn link" onClick={() => go(v.go![0])}>去{v.go[1]}看</button></div>
       )}
     </div>
   )
+}
+
+// ---------- 问数：账本算好的数，只给你看（模型看不到） ----------
+
+const ANSWER_GO: Record<string, [string, string]> = {
+  loans: ['loans', '贷款'], upcoming: ['overview', '总览'], transit: ['moves', '流水'], accounts: ['accounts', '账户'],
+  month: ['monthly', '每月'],
+}
+
+// 2026-10 写成「10 月」，不是今年的带上年
+const monthName = (m: string) => (m.slice(0, 4) === todayBJ().slice(0, 4) ? '' : `${m.slice(0, 4)} 年 `) + `${Number(m.slice(5, 7))} 月`
+
+function AnswerCard({ d, s, go }: { d: Draft; s: S; go: (path: string) => void }) {
+  const p = d.payload
+  const base: string = d.info.base ?? s.base
+  const b = (x: any) => money(Number(x), base, 0)
+  const at: string = d.info.at ?? ''
+  const [title, body] = answerBody(s, p, b, base)
+  const to = ANSWER_GO[p.topic]
+  return (
+    <div className="draft answer">
+      <div className="draft-head">
+        <b>{title}</b>
+        {at && <span className="muted nw">{day(at)} {at.slice(11, 16)} 算的</span>}
+      </div>
+      {d.problems.length > 0 ? d.problems.map((x) => <div key={x} className="draft-problem">{x}</div>) : body}
+      {d.problems.length === 0 && (p.missing ?? []).length > 0 && (
+        <div className="draft-warn">缺{(p.missing as string[]).map(curName).join('、')}的汇率，折成{curName(base)}的数不全</div>
+      )}
+      {d.problems.length === 0 && to && (
+        <div className="draft-actions"><button className="btn link" onClick={() => go(to[0])}>去{to[1]}看</button></div>
+      )}
+    </div>
+  )
+}
+
+function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string, ReactNode] {
+  const empty = (t: string) => <div className="muted">{t}</div>
+  switch (p.topic) {
+    case 'loans': {
+      const rows: Row[] = p.rows ?? []
+      return [rows.length === 1 ? `${rows[0].name}还欠多少` : '贷款还欠多少', rows.length === 0 ? empty('没有没还完的贷款') : (
+        <table className="mini">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.loan_id}>
+                <td className="wrap">
+                  <span className="nw">{r.name}</span>
+                  <div className="muted">
+                    {r.next ? (
+                      <><span className="nw">下一期 {day(r.next.due)}</span> <span className="nw">应还 {amt(r.next.payment, r.currency)}</span>
+                        {r.next.due < todayBJ() && <span className="nw">，还没确认</span>}</>
+                    ) : '还清了'}
+                    {' · '}<span className="nw">已还 {r.done}/{r.periods} 期</span>
+                  </div>
+                </td>
+                <td className="num">{amt(r.remaining, r.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 1 && <tfoot><tr className="total"><td>一共还欠</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
+        </table>
+      )]
+    }
+    case 'upcoming': {
+      const items: Row[] = p.items ?? []
+      const status = (r: Row) => (r.kind === 'dca_daily' ? `扣了 ${r.done_days}/${r.days} 天`
+        : r.done ? (r.kind === 'loan' ? '还了' : '扣了') : r.due < todayBJ() ? '还没确认' : '')
+      return [`${day(p.from)} 到 ${day(p.to)} 要还、要扣的`, items.length === 0 ? empty('这几天没有要还的贷款、要扣的定投') : (
+        <table className="mini">
+          <tbody>
+            {items.map((r, i) => (
+              <tr key={i}>
+                <td className="nw">{r.kind === 'dca_daily' ? `${md(r.due)}–${md(r.last)}` : md(r.due)}</td>
+                <td className="wrap">
+                  <span className="nw">{r.name}</span>{' '}
+                  <span className="nw">{r.kind === 'loan' ? '还款' : r.kind === 'dca_daily' ? '每个交易日' : '定投'}</span>
+                  {status(r) && <>{' '}<span className="muted nw">· {status(r)}</span></>}
+                </td>
+                <td className="num">{amt(r.amount, r.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot><tr className="total"><td colSpan={2} className="wrap">一共 {b(p.total_base)}，还没还、没扣的</td><td className="num">{b(p.left_base)}</td></tr></tfoot>
+        </table>
+      )]
+    }
+    case 'transit': {
+      const rows: Row[] = p.rows ?? []
+      return ['在路上的汇款', rows.length === 0 ? empty('没有在路上的汇款，都到了') : (
+        <table className="mini">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td className="nw">{md(r.on_date)}</td>
+                <td className="wrap">
+                  <span className="nw">{accName(s, r.from_account)} →</span> <span className="nw">{accName(s, r.to_account)}</span>
+                  {r.transit_overdue && <> <Tag kind="warn">超过 5 个工作日</Tag></>}
+                </td>
+                <td className="num">{amt(r.from_amount, r.from_currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          {rows.length > 1 && <tfoot><tr className="total"><td colSpan={2}>一共</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
+        </table>
+      )]
+    }
+    case 'accounts': {
+      const rows: Row[] = p.rows ?? []
+      const one = rows.length === 1 && !p.top
+      const top = p.top
+      return [one ? `${rows[0].name}现在有多少` : '账户现在有多少', (
+        <>
+          {top && (
+            <dl className="draft-lines">
+              <dt>净资产</dt><dd>{b(top.net_worth)}</dd>
+              <dt>资产</dt><dd>{b(top.assets)}{Number(top.in_transit) ? <span className="muted">（含在路上的 {b(top.in_transit)}）</span> : null}</dd>
+              <dt>负债</dt><dd>{b(top.debt)}</dd>
+            </dl>
+          )}
+          {rows.length === 0 ? empty('这个账户里没有钱') : (
+            <table className="mini">
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.account_id}>
+                    <td className="wrap">
+                      <span className="nw">{r.name}</span>
+                      {r.updated_on && r.method === 'balance' && <div className="muted">{day(r.updated_on)} 填的加之后的流水</div>}
+                      {r.stale && <> <Tag kind="warn">很久没填了</Tag></>}
+                    </td>
+                    <td className="num">
+                      {(r.rows as Row[]).map((x) => <div key={x.currency} className="nw">{amt(x.value, x.currency)}</div>)}
+                      {(r.rows as Row[]).some((x) => x.currency !== base) && Number(r.value_base) !== 0 && <div className="muted nw">≈ {b(r.value_base)}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )]
+    }
+    case 'month': {
+      const c: Row = p.components ?? {}
+      const n = (k: string) => Number(c[k] ?? 0)
+      const items: Row[] = p.income_items ?? []
+      return [`${monthName(p.month)}的账${p.partial ? `（到 ${day(p.to)}）` : ''}`, (
+        <dl className="draft-lines">
+          <dt>收入</dt><dd>{b(n('income'))}{items.length > 0 && <span className="muted">（<Names items={items.map((i) => i.name)} />）</span>}</dd>
+          <dt>花销</dt><dd>{b(-n('spend'))}</dd>
+          <dt>投资涨跌</dt><dd>{signed(n('invest'), base, 0)}</dd>
+          <dt>汇率涨跌</dt><dd>{signed(n('fx'), base, 0)}</dd>
+          <dt>利息和费用</dt><dd>{signed(n('interest') + n('costs'), base, 0)}</dd>
+          <dt>净资产</dt><dd>{signed(Number(p.change), base, 0)}<span className="muted">，{p.partial ? '现在' : '月底'} {b(p.net_end)}</span></dd>
+        </dl>
+      )]
+    }
+    default:
+      return ['账本里的数', null]
+  }
 }
 
 // 「改一下」：和页面上对应的对话框一样的几项，存的时候还是走这张草稿（存了就标「改过以后存了」）
@@ -529,7 +841,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     case 'move':
       fields = moveFields(s).filter((f) => f.key !== 'is_opening')
       initial = p.row
-      toPayload = (v) => ({ row: { ...p.row, ...v, is_opening: false } })
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v, is_opening: false } })
       break
     case 'income':
       fields = [
@@ -541,7 +853,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p.row
-      toPayload = (v) => ({ row: { ...p.row, ...v, from_account: null, from_currency: v.to_currency, from_amount: v.to_amount } })
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v, from_account: null, from_currency: v.to_currency, from_amount: v.to_amount } })
       break
     case 'balances':
     case 'positions': {
@@ -556,6 +868,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       ]
       initial = { on_date: rows[0]?.on_date, ...Object.fromEntries(rows.map((r, i) => [`x${i}`, qty ? r.quantity : r.amount])) }
       toPayload = (v) => ({
+        ...p,
         rows: rows.map((r, i) => ({ ...r, on_date: v.on_date, [qty ? 'quantity' : 'amount']: v[`x${i}`] }))
           .filter((r) => r[qty ? 'quantity' : 'amount'] !== null),
       })
@@ -582,7 +895,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p.row
-      toPayload = (v) => ({ row: { ...p.row, ...v } })
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
       break
     case 'dca':
       fields = [{ key: 'amount', label: '扣了多少', type: 'money', required: true }]
@@ -607,7 +920,38 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p.row
-      toPayload = (v) => ({ row: { ...p.row, ...v } })
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
+      break
+    case 'arrive': {
+      // 实际到账和原来记的一样的不写（存的时候照原来的）
+      const i = d.info
+      const fee: Row = (p.fees ?? [])[0] ?? {}
+      fields = [
+        { key: 'arrived_on', label: '到账日期', type: 'date', required: true },
+        { key: 'to_amount', label: `实际到账（${curName(i.to_currency)}）`, type: 'money', required: true,
+          hint: `原来记的 ${amt(i.to_amount, i.to_currency)}；中转行扣掉的直接少写` },
+        { key: 'fee', label: '收款行扣了', type: 'money', hint: '到了以后收款行另外扣的；没有就空着',
+          unit: { key: 'fee_currency', label: '币种', type: 'currency', required: true } },
+      ]
+      initial = { arrived_on: p.arrived_on, to_amount: p.to_amount ?? i.to_amount, fee: fee.amount, fee_currency: fee.currency ?? i.to_currency }
+      toPayload = (v) => ({
+        ...p, arrived_on: v.arrived_on,
+        to_amount: v.to_amount == null || Number(v.to_amount) === Number(i.to_amount) ? null : v.to_amount,
+        fees: v.fee ? [{ kind: '收款行', currency: v.fee_currency, amount: v.fee }] : [],
+      })
+      break
+    }
+    case 'dca_change':
+      fields = p.action === 'amount'
+        ? [{ key: 'amount', label: '每期改成', type: 'money', required: true }]
+        : [{ key: 'from_date', label: p.action === 'resume' ? '从哪天起接着扣' : '从哪天起不扣', type: 'date', required: true }]
+      initial = p
+      toPayload = (v) => ({ ...p, ...v })
+      break
+    case 'close_account':
+      fields = [{ key: 'closed_on', label: '哪天关的', type: 'date', required: true, hint: '从这天起不再算进资产，以前的记录还在' }]
+      initial = p
+      toPayload = (v) => ({ ...p, ...v })
       break
     default:
       return

@@ -552,42 +552,51 @@ def insert_in_tx(conn: sqlite3.Connection, table: str, data: dict) -> dict:
 
 
 def update(conn: sqlite3.Connection, table: str, id: int, data: dict, version: int) -> dict:
+    with conn:
+        return update_in_tx(conn, table, id, data, version)
+
+
+def update_in_tx(conn: sqlite3.Connection, table: str, id: int, data: dict, version: int) -> dict:
+    """不自己提交，给对话里存草稿用（改、撤销刚才那张和存这张一起成、一起不成）。"""
     cols = _clean(table, data)
     check_sensitive(cols)
-    with conn:
-        before = get(conn, table, id)
-        if before is None:
-            raise NotFound(f"{table} 没有编号 {id}")
-        if before["version"] != version:
-            raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
-        if table == "accounts" and (before["method"] == "polaris") != (cols.get("method", before["method"]) == "polaris"):
-            raise Refused("自动同步那条的记法改不了；别的账户也改不成自动同步")
-        sets = ", ".join(f"{c} = ?" for c in cols)
-        conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ?", [*cols.values(), id])
-        after = get(conn, table, id)
-        log_change(conn, table, str(id), "update", before, after)
+    before = get(conn, table, id)
+    if before is None:
+        raise NotFound(f"{table} 没有编号 {id}")
+    if before["version"] != version:
+        raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
+    if table == "accounts" and (before["method"] == "polaris") != (cols.get("method", before["method"]) == "polaris"):
+        raise Refused("自动同步那条的记法改不了；别的账户也改不成自动同步")
+    sets = ", ".join(f"{c} = ?" for c in cols)
+    conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ?", [*cols.values(), id])
+    after = get(conn, table, id)
+    log_change(conn, table, str(id), "update", before, after)
     return after
 
 
 def delete(conn: sqlite3.Connection, table: str, id: int, version: int | None = None) -> None:
-    _check_table(table)
     with conn:
-        before = get(conn, table, id)
-        if before is None:
-            raise NotFound(f"{table} 没有编号 {id}")
-        if version is not None and before["version"] != version:
-            raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
-        if table == "accounts" and before["method"] == "polaris":
-            raise Refused("自动同步那条删不了；不用了可以填「关掉的日期」")
-        for child, fk in CHILDREN.get(table, []):
-            for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = ?", (id,)):
-                conn.execute(f"DELETE FROM {child} WHERE id = ?", (c["id"],))
-                log_change(conn, child, str(c["id"]), "delete", c, None)
-        try:
-            conn.execute(f"DELETE FROM {table} WHERE id = ?", (id,))
-        except sqlite3.IntegrityError:
-            raise Refused("还有别的记录用着这一条（比如账户下面的余额、流水），删不了；账户可以填「关掉的日期」")
-        log_change(conn, table, str(id), "delete", before, None)
+        delete_in_tx(conn, table, id, version)
+
+
+def delete_in_tx(conn: sqlite3.Connection, table: str, id: int, version: int | None = None) -> None:
+    _check_table(table)
+    before = get(conn, table, id)
+    if before is None:
+        raise NotFound(f"{table} 没有编号 {id}")
+    if version is not None and before["version"] != version:
+        raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
+    if table == "accounts" and before["method"] == "polaris":
+        raise Refused("自动同步那条删不了；不用了可以填「关掉的日期」")
+    for child, fk in CHILDREN.get(table, []):
+        for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = ?", (id,)):
+            conn.execute(f"DELETE FROM {child} WHERE id = ?", (c["id"],))
+            log_change(conn, child, str(c["id"]), "delete", c, None)
+    try:
+        conn.execute(f"DELETE FROM {table} WHERE id = ?", (id,))
+    except sqlite3.IntegrityError:
+        raise Refused("还有别的记录用着这一条（比如账户下面的余额、流水），删不了；账户可以填「关掉的日期」")
+    log_change(conn, table, str(id), "delete", before, None)
 
 
 def list_changes(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
@@ -600,6 +609,12 @@ def list_changes(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
 
 def revert(conn: sqlite3.Connection, change_id: int) -> None:
     """把一条修改放回去：插入的删掉，改过的改回去，删掉的加回来（还用原来的编号）。放回去本身也记一条。"""
+    with conn:
+        revert_in_tx(conn, change_id)
+
+
+def revert_in_tx(conn: sqlite3.Connection, change_id: int, strict: bool = False) -> None:
+    """strict：那一条后来又改过的不放回去（对话里撤销、改刚存的那张用，免得把页面上后来改的盖掉）。"""
     c = conn.execute("SELECT * FROM changes WHERE id = ?", (change_id,)).fetchone()
     if c is None:
         raise NotFound(f"没有第 {change_id} 条修改记录")
@@ -609,23 +624,24 @@ def revert(conn: sqlite3.Connection, change_id: int) -> None:
     _check_table(table)
     pk = int(c["pk"])
     current = get(conn, table, pk)
+    if strict and op != "delete" and current is not None and current["version"] != after["version"]:
+        raise Conflict("这一条存了以后在页面上又改过，在这里撤销不了，去页面上改")
     if op == "insert":
         if current is None:
             raise Conflict("这一条已经不在了")
-        delete(conn, table, pk)
+        delete_in_tx(conn, table, pk)
     elif op == "update":
         if current is None:
             raise Conflict("这一条已经删掉了，先放回删除那一条")
         # 加列以前记的修改没有新列，按空的放回去
-        update(conn, table, pk, {k: before.get(k) for k in COLUMNS[table]}, current["version"])
+        update_in_tx(conn, table, pk, {k: before.get(k) for k in COLUMNS[table]}, current["version"])
     else:
         if current is not None:
             raise Conflict("这个编号已经有一条了")
-        with conn:
-            cols = {"id": pk, **{k: before.get(k) for k in COLUMNS[table]}, "version": before["version"] + 1}
-            names = ", ".join(cols)
-            conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' for _ in cols)})", list(cols.values()))
-            log_change(conn, table, str(pk), "insert", None, get(conn, table, pk))
+        cols = {"id": pk, **{k: before.get(k) for k in COLUMNS[table]}, "version": before["version"] + 1}
+        names = ", ".join(cols)
+        conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('?' for _ in cols)})", list(cols.values()))
+        log_change(conn, table, str(pk), "insert", None, get(conn, table, pk))
 
 
 # ---------- 小工具 ----------
