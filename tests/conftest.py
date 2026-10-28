@@ -21,9 +21,10 @@ def add(conn, table, **fields):
     return db.insert(conn, table, to_row(table, fields))
 
 
-def rate(conn, on_date, currency, cny, source="yahoo"):
-    conn.execute("INSERT OR REPLACE INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, ?)",
-                 (on_date, currency, str(cny), source))
+def rate(conn, on_date, currency, value, source="yahoo", quote="CNY"):
+    """1 currency 合多少 quote，默认是对人民币的。"""
+    conn.execute("INSERT OR REPLACE INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, ?, ?, ?)",
+                 (on_date, currency, quote, str(value), source))
     conn.commit()
 
 

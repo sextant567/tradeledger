@@ -157,13 +157,13 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
   )
 }
 
-type RatePoint = { date: string; cny: number }
+type RatePoint = { date: string; rate: number }
 
 const DAY = 86400e3
 
-// 一种货币每天的汇率：只画最近 span 天（空的是全部），按住左右拖、或者触控板左右滑看别的时候，纵轴跟着看得见的那段。
-// mark：再画一道横的虚线（换汇的平均成本），纵轴放得下它
-export function RateChart({ points, label, span, mark }: { points: RatePoint[]; label: string; span: number | null; mark?: { value: number; label: string } }) {
+// 一对货币每天的汇率（label 是「1 美元」，unit 是合多少的那种）：只画最近 span 天（空的是全部），按住左右拖、
+// 或者触控板左右滑看别的时候，纵轴跟着看得见的那段。mark：再画一道横的虚线（换汇的平均成本），纵轴放得下它
+export function RateChart({ points, label, unit, span, mark }: { points: RatePoint[]; label: string; unit: string; span: number | null; mark?: { value: number; label: string } }) {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
   const [end, setEnd] = useState<number | null>(null) // 最右边是哪天，空的是最近一天
@@ -201,15 +201,15 @@ export function RateChart({ points, label, span, mark }: { points: RatePoint[]; 
   const shown = points.slice(a, b + 1)
   const ts = all.slice(a, b + 1)
   const pannable = len < last - first
-  const lo = Math.min(...shown.map((p) => p.cny), mark?.value ?? Infinity)
-  const hi = Math.max(...shown.map((p) => p.cny), mark?.value ?? -Infinity)
+  const lo = Math.min(...shown.map((p) => p.rate), mark?.value ?? Infinity)
+  const hi = Math.max(...shown.map((p) => p.rate), mark?.value ?? -Infinity)
   const pad = (hi - lo) * 0.1 || hi * 0.01
   const ticks = niceTicks(lo - pad, hi + pad, 4)
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
   const x = (t: number) => m.l + ((t - t0) / (len || 1)) * iw
   const y = (v: number) => m.t + ih - ((v - y0) / (y1 - y0)) * ih
-  const d = shown.map((p, i) => `${i ? 'L' : 'M'}${x(ts[i]).toFixed(1)},${y(p.cny).toFixed(1)}`).join('')
+  const d = shown.map((p, i) => `${i ? 'L' : 'M'}${x(ts[i]).toFixed(1)},${y(p.rate).toFixed(1)}`).join('')
   const labels = niceDates(t0, t1, Math.max(2, Math.floor(iw / 90)))
   const step = (ticks[1] - ticks[0])
   const digits = step < 0.001 ? 5 : step < 0.01 ? 4 : step < 0.1 ? 3 : 2
@@ -235,7 +235,7 @@ export function RateChart({ points, label, span, mark }: { points: RatePoint[]; 
   const hp = hover !== null ? shown[hover] : null
   return (
     <div className="chart" ref={ref}>
-      <svg ref={svg} width={width} height={H} role="img" aria-label={`${label}合多少人民币`}>
+      <svg ref={svg} width={width} height={H} role="img" aria-label={`${label}合多少${unit}`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
@@ -255,7 +255,7 @@ export function RateChart({ points, label, span, mark }: { points: RatePoint[]; 
         {hp && hover !== null && (
           <g>
             <line x1={x(ts[hover])} x2={x(ts[hover])} y1={m.t} y2={m.t + ih} stroke="var(--text-3)" />
-            <circle cx={x(ts[hover])} cy={y(hp.cny)} r={4} fill="var(--series-1)" stroke="var(--surface)" strokeWidth={2} />
+            <circle cx={x(ts[hover])} cy={y(hp.rate)} r={4} fill="var(--series-1)" stroke="var(--surface)" strokeWidth={2} />
           </g>
         )}
         <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" style={{ cursor: pannable ? 'grab' : undefined, touchAction: 'pan-y' }}
@@ -264,7 +264,7 @@ export function RateChart({ points, label, span, mark }: { points: RatePoint[]; 
       {hp && hover !== null && (
         <div className="tip" style={{ left: Math.min(x(ts[hover]) + 12, width - 170), top: 20 }}>
           <div style={{ fontWeight: 600 }}>{hp.date}</div>
-          <div className="row"><span>{label}</span><span>{rate(hp.cny)} 人民币</span></div>
+          <div className="row"><span>{label}</span><span>{rate(hp.rate)} {unit}</span></div>
         </div>
       )}
       <div className="hint" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 28 }}>

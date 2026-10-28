@@ -1,4 +1,4 @@
-"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用两种对人民币的汇率相除；
+"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用直接取的美元兑港币，没取到的用两种对人民币的相除；
 外币成本跟着本位币算；汇率、价格一小时取一次。"""
 
 import time
@@ -98,6 +98,37 @@ def test_fx_pools_in_usd(book):
     assert cny["moves"][0]["costs"]["spread_base"] == 200
 
 
+def test_usd_hkd_uses_direct_rate(book):
+    """存了直接取的美元兑港币就用它（10-28 起），不用两种对人民币的相除（6.66 ÷ 0.849 ≈ 7.8445）：
+    按港币看，嘉信的美元按 7.85 折；人民币、贷款还是按 1 港币合 0.849 人民币折。"""
+    conn, schwab = book
+    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
+    hkd = in_base("HKD")(conn)
+    assert next(a for a in hkd["accounts"] if a["id"] == schwab)["rows"][0]["in_base"]["rate"] == Decimal("7.85")
+    assert round(hkd["top"]["net_worth"], 2) == round(
+        50000 * Decimal("7.85") + 10000 + Decimal("-33400") / Decimal("0.849"), 2)
+    usd = in_base("USD")(conn)
+    assert round(usd["top"]["assets"], 2) == round(50000 + 10000 / Decimal("7.85") + Decimal("66600") / Decimal("6.66"), 2)
+
+
+def test_rate_tiles_and_history(book):
+    """汇率页签：最上面是常用的三个（人民币、美元、港币两两之间，不跟着本位币变），再是本位币和别的外币之间，
+    照习惯的写法哪种在前；下面的图是存着的每一对，美元兑港币也有每天的。"""
+    conn, _ = book
+    cmb = next(a for a in db.load_all(conn)["accounts"] if a["name"] == "招行")["id"]
+    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
+    rate(conn, "2026-10-01", "JPY", "0.048")
+    add(conn, "balances", account_id=cmb, currency="JPY", on_date="2026-10-01", amount="100000")
+    tiles = lambda s: [(x["currency"], x["quote"], x["rate"]) for x in s["rates_now"]]
+    common = [("USD", "CNY", Decimal("6.66")), ("HKD", "CNY", Decimal("0.849")), ("USD", "HKD", Decimal("7.85"))]
+    assert tiles(summary(conn)) == [*common, ("CNY", "JPY", 1 / Decimal("0.048"))]
+    # 美元和日元之间没直接取，用两种对人民币的相除
+    assert tiles(in_base("USD")(conn)) == [*common, ("USD", "JPY", Decimal("6.66") / Decimal("0.048"))]
+    hist = {(h["currency"], h["quote"]): h["points"] for h in summary(conn)["rate_history"]}
+    assert list(hist) == [("USD", "CNY"), ("HKD", "CNY"), ("USD", "HKD"), ("JPY", "CNY")]
+    assert [p["rate"] for p in hist[("USD", "HKD")]] == [Decimal("7.85")]
+
+
 def test_missing_base_rate(conn):
     a = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")["id"]
     add(conn, "balances", account_id=a, currency="CNY", on_date="2026-10-01", amount="1000")
@@ -124,10 +155,11 @@ def test_usd_hkd_always_fetched(conn):
 
 def counting_fetch():
     calls = []
+    quotes = {"USDCNY=X": 6.66, "HKDCNY=X": 0.849, "USDHKD=X": 7.84}
 
     def fetch(symbol, start, end):
         calls.append(symbol)
-        return {"currency": "CNY", "bars": [(end, 6.66 if symbol == "USDCNY=X" else 0.849)], "price": None, "price_date": None}
+        return {"currency": "CNY", "bars": [(end, quotes.get(symbol, 1))], "price": None, "price_date": None}
 
     fetch.calls = calls
     return fetch
@@ -155,12 +187,12 @@ def test_refresh_at_most_hourly(tmp_path, monkeypatch):
     client = make_client(tmp_path, fetch)
     post = lambda q="": client.post("/api/refresh" + q, json={}).json()
     first = post()
-    assert sorted(first["market"]["ok"]) == ["HKDCNY=X", "USDCNY=X"] and len(fetch.calls) == 2
-    assert post()["cached"] and len(fetch.calls) == 2  # 一小时内再问，用上次的
-    assert "cached" not in post("?force=true") and len(fetch.calls) == 4  # 点了「刷新汇率」
+    assert sorted(first["market"]["ok"]) == ["HKDCNY=X", "USDCNY=X", "USDHKD=X"] and len(fetch.calls) == 3
+    assert post()["cached"] and len(fetch.calls) == 3  # 一小时内再问，用上次的
+    assert "cached" not in post("?force=true") and len(fetch.calls) == 6  # 点了「刷新汇率」
     monkeypatch.setattr(server, "REFRESH_SECONDS", 0)
     post()
-    assert len(fetch.calls) == 6
+    assert len(fetch.calls) == 9
 
 
 def test_refresh_retries_sooner_after_failure(tmp_path, monkeypatch):
@@ -173,7 +205,7 @@ def test_refresh_retries_sooner_after_failure(tmp_path, monkeypatch):
     client.post("/api/refresh", json={})
     monkeypatch.setattr(server, "RETRY_SECONDS", 0)  # 没取到的不用等一小时
     client.post("/api/refresh", json={})
-    assert len(down.calls) == 4
+    assert len(down.calls) == 6
 
 
 def add_daily_plan(client):
@@ -191,7 +223,7 @@ def test_refresh_right_away_when_needs_change(tmp_path):
     client = make_client(tmp_path, fetch, fetch_holidays=lambda y: years.append(y) or [])
     post = lambda: client.post("/api/refresh", json={}).json()
     post()
-    assert post()["cached"] and len(fetch.calls) == 2 and years == []
+    assert post()["cached"] and len(fetch.calls) == 3 and years == []
     add_daily_plan(client)
     assert "cached" not in post() and calc.SSE_INDEX in fetch.calls and 2026 in years
     assert post()["cached"]  # 取过了，要取的没再变
@@ -221,6 +253,6 @@ def test_background_refresh_runs_while_served(tmp_path):
     (tmp_path / "bg").mkdir()
     with make_client(tmp_path / "bg", fetch, auto_refresh=True):
         deadline = time.time() + 10
-        while len(fetch.calls) < 2 and time.time() < deadline:
+        while len(fetch.calls) < 3 and time.time() < deadline:
             time.sleep(0.05)
-    assert sorted(fetch.calls[:2]) == ["HKDCNY=X", "USDCNY=X"]
+    assert sorted(fetch.calls[:3]) == ["HKDCNY=X", "USDCNY=X", "USDHKD=X"]

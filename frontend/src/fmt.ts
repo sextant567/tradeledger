@@ -44,25 +44,10 @@ export function rate(x: number | null | undefined): string {
   return x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
 }
 
-// 写汇率时哪种在前，照习惯的写法：1 美元 = 7.84 港币、1 港币 = 0.849 人民币
+// 写汇率时哪种在前，照习惯的写法：1 美元 = 7.84 港币、1 港币 = 0.849 人民币（和 calc.QUOTE_ORDER 一样；
+// 汇率页签上的现在由接口按这个排好，这里给对话页签的成交汇率用）
 const QUOTE_ORDER = ['EUR', 'GBP', 'AUD', 'USD', 'CAD', 'SGD', 'HKD', 'MOP', 'CNY', 'JPY']
 export const quoteRank = (c: string) => (QUOTE_ORDER.includes(c) ? QUOTE_ORDER.indexOf(c) : 5.5)
-
-// 本位币和别的每种货币之间现在的汇率：库里存的是对人民币的，别的两两相除；date 是两种里旧的那个
-export type RatePair = { from: string; to: string; rate: number; date: string | null }
-export function ratePairs(s: { base: string; rates_now: Record<string, { rate: number; date: string } | null> }): RatePair[] {
-  const toCny = (c: string) => (c === 'CNY' ? { rate: 1, date: null } : s.rates_now[c])
-  const b = s.base
-  if (!toCny(b)) return []
-  return [...new Set(['CNY', ...Object.keys(s.rates_now)])]
-    .filter((c) => c !== b && toCny(c))
-    .sort(byCurrency)
-    .map((c) => {
-      const [x, y] = quoteRank(c) <= quoteRank(b) ? [c, b] : [b, c]
-      const dates = [toCny(x)!.date, toCny(y)!.date].filter(Boolean) as string[]
-      return { from: x, to: y, rate: toCny(x)!.rate / toCny(y)!.rate, date: dates.sort()[0] ?? null }
-    })
-}
 
 export const md = (d: string | null | undefined) => (d ? d.slice(5, 10) : '—')
 export const ymd = (d: string | null | undefined) => (d ? d.slice(0, 10) : '—')
@@ -164,7 +149,3 @@ export function symbolCurrency(sym: string): string {
   for (const [suffix, cur] of [['.HK', 'HKD'], ['.SS', 'CNY'], ['.SZ', 'CNY'], ['.SI', 'SGD'], ['.T', 'JPY']]) if (sym.endsWith(suffix)) return cur
   return 'USD'
 }
-
-// 币种的先后：人民币、美元、港币，别的按字母
-const RANK: Record<string, number> = { CNY: 0, USD: 1, HKD: 2 }
-export const byCurrency = (a: string, b: string) => (RANK[a] ?? 9) - (RANK[b] ?? 9) || a.localeCompare(b)

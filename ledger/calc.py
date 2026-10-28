@@ -25,9 +25,14 @@ REGION_NAMES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡
 # 页面上的字写币种的中文名，不写 USD 这种缩写（和 frontend/src/fmt.ts 的 curName 一样）
 CURRENCY_NAMES = {"CNY": "人民币", "USD": "美元", "HKD": "港币", "EUR": "欧元", "GBP": "英镑", "JPY": "日元",
                   "SGD": "新加坡元", "AUD": "澳元", "CAD": "加元", "MOP": "澳门元"}
-# 币种的先后：人民币、美元、港币，别的按字母（和 fmt.ts 的 byCurrency 一样）
+# 币种的先后：人民币、美元、港币，别的按字母
 CURRENCY_RANK = {"CNY": 0, "USD": 1, "HKD": 2}
 BASES = ("CNY", "USD", "HKD")
+# 常用的几个汇率：能当本位币的三种两两之间，都直接从 Yahoo 取、存着，不用两种对人民币的相除（10-28 定的）。
+# 照习惯的写法哪种在前：1 美元合多少人民币、1 港币合多少人民币、1 美元合多少港币
+COMMON_PAIRS = (("USD", "CNY"), ("HKD", "CNY"), ("USD", "HKD"))
+# 写汇率时哪种在前（和 fmt.ts 的 QUOTE_ORDER 一样）：1 美元 = 7.84 港币、1 港币 = 0.849 人民币、1 人民币 = 20.8 日元
+QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "JPY"]
 RATES_FROM = date(2025, 1, 1)  # 汇率至少从这天起取、存（10-24 定的）
 STALE_BALANCE_DAYS = 40
 TRANSIT_ALERT_BUSINESS_DAYS = 5
@@ -95,43 +100,52 @@ def business_days_between(a: date, b: date) -> int:
 # ---------- 汇率和价格 ----------
 
 class Market:
-    """库里的估值汇率（1 单位合多少人民币）和收盘价，按日期查。"""
+    """库里的估值汇率和收盘价，按日期查。汇率按货币对存：1 currency 合多少 quote（第 9 节）。"""
 
     def __init__(self, rate_rows: list[dict], price_rows: list[dict]):
-        self._rates: dict[str, list[tuple[date, Decimal, str]]] = defaultdict(list)
+        self._rates: dict[tuple[str, str], list[tuple[date, Decimal, str]]] = defaultdict(list)
         for r in rate_rows:
-            self._rates[r["currency"]].append((day(r["on_date"]), D(r["cny"]), r["source"]))
+            self._rates[(r["currency"], r["quote"])].append((day(r["on_date"]), D(r["rate"]), r["source"]))
         self._prices: dict[str, list[tuple[date, Decimal, str]]] = defaultdict(list)
         for p in price_rows:
             self._prices[p["symbol"]].append((day(p["on_date"]), D(p["close"]), p["currency"]))
         for series in (*self._rates.values(), *self._prices.values()):
             series.sort(key=lambda t: t[0])
 
-    def rate_info(self, currency: str, d: date) -> dict | None:
-        """那天的汇率；那天没有用之前最近的一个，再没有用之后最近的。"""
-        if currency == "CNY":
+    def rate_info(self, currency: str, d: date, quote: str = "CNY") -> dict | None:
+        """那天 1 currency 合多少 quote；那天没有用之前最近的一个，再没有用之后最近的。
+        库里存了这一对（或者反过来的一对）用存的；没存的（欧元合多少美元这种）用两种对人民币的相除，日期是两种里旧的那个。"""
+        if currency == quote:
             return {"rate": ONE, "date": d, "source": "fixed"}
-        hit = _nearest(self._rates.get(currency, []), d)
-        return {"rate": hit[1], "date": hit[0], "source": hit[2]} if hit else None
+        hit = _nearest(self._rates.get((currency, quote), []), d)
+        if hit:
+            return {"rate": hit[1], "date": hit[0], "source": hit[2]}
+        hit = _nearest(self._rates.get((quote, currency), []), d)
+        if hit:
+            return {"rate": ONE / hit[1], "date": hit[0], "source": hit[2]}
+        if "CNY" in (currency, quote):
+            return None
+        a, b = self.rate_info(currency, d), self.rate_info(quote, d)
+        if a is None or b is None:
+            return None
+        return {"rate": a["rate"] / b["rate"], "date": min(a["date"], b["date"]), "source": "cross"}
 
-    def rate(self, currency: str, d: date) -> Decimal | None:
-        info = self.rate_info(currency, d)
+    def rate(self, currency: str, d: date, quote: str = "CNY") -> Decimal | None:
+        info = self.rate_info(currency, d, quote)
         return info["rate"] if info else None
-
-    def rate_in(self, currency: str, base: str, d: date) -> Decimal | None:
-        """1 单位合多少本位币。库里存的都是对人民币的，别的本位币用两种对人民币的相除
-        （1 港币合多少美元 = HKDCNY ÷ USDCNY），不用另外取。"""
-        if currency == base:
-            return ONE
-        a, b = self.rate(currency, d), self.rate(base, d)
-        return a / b if a is not None and b is not None else None
 
     def price_info(self, symbol: str, d: date) -> dict | None:
         hit = _nearest(self._prices.get(symbol, []), d)
         return {"close": hit[1], "date": hit[0], "currency": hit[2]} if hit else None
 
-    def history(self, currency: str) -> list[dict]:
-        return [{"date": d, "cny": v, "source": s} for d, v, s in self._rates.get(currency, [])]
+    def history(self, currency: str, quote: str = "CNY") -> list[dict]:
+        return [{"date": d, "rate": v, "source": s} for d, v, s in self._rates.get((currency, quote), [])]
+
+
+def quote_order(a: str, b: str) -> tuple[str, str]:
+    """两种货币写汇率时哪种在前（QUOTE_ORDER，不在里面的排在新加坡元和港币之间）。"""
+    rank = lambda c: QUOTE_ORDER.index(c) if c in QUOTE_ORDER else 5.5
+    return (a, b) if rank(a) <= rank(b) else (b, a)
 
 
 def _nearest(series: list[tuple], d: date):
@@ -150,7 +164,7 @@ class Converter:
         self.missing: set[str] = set()
 
     def rate(self, currency: str, d: date) -> Decimal | None:
-        r = self.market.rate_in(currency, self.base, d)
+        r = self.market.rate(currency, d, self.base)
         if r is None:
             self.missing.update(c for c in (currency, self.base) if self.market.rate(c, d) is None)
         return r
@@ -645,10 +659,10 @@ def move_costs(m: dict, kind: str, conv: Converter) -> dict:
             deducted_base = conv(deducted, fc, d)
     else:
         deal_rate = fa_amt / ta_amt if ta_amt else None
-        rf, rt = conv.rate(fc, d), conv.rate(tc, d)
-        if rf is not None and rt is not None:
-            mid_rate = rt / rf
-            spread_base = fa_amt * rf - ta_amt * rt
+        # 中间价：1 到账的货币合多少付出的货币，两种之间直接取的（美元换港币用美元兑港币）；点差先按付出的货币算再折本位币
+        mid_rate = conv.market.rate(tc, d, fc)
+        if mid_rate is not None:
+            spread_base = conv(fa_amt - ta_amt * mid_rate, fc, d)
     sent = conv(fa_amt, fc, d)
     total = fees_base + deducted_base + spread_base
     return {"fees": fees, "fees_base": fees_base, "deducted": deducted, "deducted_base": deducted_base,
@@ -1149,6 +1163,16 @@ def currencies_in_use(data: dict) -> dict[str, date]:
     return {c: min(d, RATES_FROM) for c, d in first.items()}
 
 
+def rate_pairs_in_use(data: dict) -> dict[tuple[str, str], date]:
+    """要取的汇率，各从哪天补起：常用的几个（COMMON_PAIRS）在前，再是用到的别的外币对人民币的。
+    美元兑港币从两种里早的那天起。"""
+    first = currencies_in_use(data)
+    pairs = {(a, b): min(first.get(a, RATES_FROM), first.get(b, RATES_FROM)) for a, b in COMMON_PAIRS}
+    for c in sorted(first, key=lambda c: (CURRENCY_RANK.get(c, 9), c)):
+        pairs.setdefault((c, "CNY"), first[c])
+    return pairs
+
+
 
 def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
     """持仓和买卖的代码：没关掉的账户的（任何账户都能有持仓，10-28 起不分记法），从第一次记的那天取；有每个交易日扣的
@@ -1400,12 +1424,13 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
                           monthly_out, cash, conv, cal)
 
-    # 汇率
-    used = set(currencies_in_use(data))
-    rates_now = {}
-    for c in sorted(used):
-        info = market.rate_info(c, today)
-        rates_now[c] = info
+    # 汇率页签：最上面一排是常用的几个，再是本位币和用到的别的每种外币之间；下面的图是存着的每一对每天的
+    pairs = rate_pairs_in_use(data)
+    rates_now = []
+    for a, b in [*COMMON_PAIRS, *(quote_order(c, base) for c, _ in pairs if c not in BASES)]:
+        info = market.rate_info(a, today, b)
+        if info:
+            rates_now.append({"currency": a, "quote": b, **info})
     return {
         "today": today, "now": now, "base": base,
         "rates_now": rates_now,
@@ -1430,7 +1455,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "accounts": accounts_out,
         "moves": moves_out, "fx_pools": pools_out,
         "dca_plans": plans_out,
-        "rate_history": {c: market.history(c) for c in sorted(used)},
+        "rate_history": [{"currency": a, "quote": b, "points": market.history(a, b)} for a, b in pairs],
         "missing_rates": sorted(conv.missing),
     }
 

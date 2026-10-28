@@ -377,6 +377,22 @@ UPDATE positions SET symbol = printf('%04d.HK', CAST(substr(symbol, 1, length(sy
   WHERE symbol GLOB '?*.HK' AND substr(symbol, 1, length(symbol) - 3) NOT GLOB '*[^0-9]*';
 UPDATE positions SET symbol = substr(symbol, 1, length(symbol) - 3) || '.SS' WHERE symbol GLOB '?*.SH';
 """),
+    # 汇率按货币对存（10-28 定的，方案第 9 节）：1 currency 合多少 quote。人民币、美元、港币两两之间都直接从 Yahoo 取，
+    # 不再用两种对人民币的相除（相除的美元兑港币和直接取的差到小数第三位，有的天差 0.03）。以前存的都是对人民币的；
+    # 主键变了，SQLite 只能重建这张表
+    (13, """
+CREATE TABLE rates_new (
+  on_date TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  rate TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('yahoo', 'manual')),
+  PRIMARY KEY (on_date, currency, quote)
+);
+INSERT INTO rates_new (on_date, currency, quote, rate, source) SELECT on_date, currency, 'CNY', cny, source FROM rates;
+DROP TABLE rates;
+ALTER TABLE rates_new RENAME TO rates;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -487,7 +503,7 @@ def polaris_account(conn: sqlite3.Connection) -> dict:
 def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     """算页面要的数时一次读全部（个人账本，几千行以内）。"""
     out = {t: rows(conn, f"SELECT * FROM {t} ORDER BY id") for t in COLUMNS}
-    out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, on_date")
+    out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date")
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
     out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")

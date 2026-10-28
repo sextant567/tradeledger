@@ -86,6 +86,17 @@ def test_remit_example_cost_spread_fees(setup):
     assert s["fees_year"]["spread_base"] == 200
 
 
+def test_usd_to_hkd_spread_uses_direct_rate(setup):
+    """美元换港币的中间价用直接取的美元兑港币（10-28 起），不用两种对人民币的相除：当天 1 美元合 7.85 港币，
+    $1,000 换到 HK$7,800，点差约 $6.37，折 ¥42.42（相除的中间价 7.8445 会算成 ¥37.80）。"""
+    conn, _, hsbc, _ = setup
+    rate(conn, "2026-10-01", "USD", "7.85", quote="HKD")
+    x = mv(conn, "2026-10-05", hsbc, "USD", "1000", hsbc, "HKD", "7800")
+    c = next(m for m in summary(conn)["moves"] if m["id"] == x["id"])["costs"]
+    assert c["mid_rate"] == 1 / Decimal("7.85")
+    assert round(c["spread_base"], 2) == round((1000 - 7800 / Decimal("7.85")) * Decimal("6.66"), 2) == Decimal("42.42")
+
+
 def test_receiving_bank_fee_in_one_move(setup):
     """招行汇 ¥17,000 到汇丰成 HK$20,000，换 HK$19,500 成 $2,500，10-05 电汇到美国的银行，汇出行收 HK$60，
     10-07 到了以后收款行扣 $12：一笔流水，到账写全额、$12 写进费用。不算中途扣的；美元少 $12、成本不变，

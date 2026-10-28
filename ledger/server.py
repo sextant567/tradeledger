@@ -295,9 +295,9 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         return db.connect(db_path or db.db_path())
 
     def wanted(c) -> str:
-        """要取哪些：用到的货币、代码各从哪天起，要哪几年的放假安排。"""
+        """要取哪些：汇率、代码各从哪天起，要哪几年的放假安排。"""
         data, today = db.load_all(c), calc.today_bj()
-        return repr((calc.currencies_in_use(data), calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
+        return repr((calc.rate_pairs_in_use(data), calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
 
     def do_refresh(force: bool = False) -> dict:
         """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。

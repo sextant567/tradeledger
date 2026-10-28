@@ -27,8 +27,8 @@ class Empty(Exception):
     """Yahoo 没给数据（代码不对，或者被限流）。"""
 
 
-def fx_symbol(currency: str) -> str:
-    return f"{currency}CNY=X"
+def fx_symbol(currency: str, quote: str = "CNY") -> str:
+    return f"{currency}{quote}=X"
 
 
 def fetch_chart(symbol: str, start: date, end: date) -> dict:
@@ -65,14 +65,15 @@ Fetch = Callable[[str, date, date], dict]
 
 def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = fetch_chart,
             pause: float = PAUSE) -> dict:
-    """把用到的每种货币对人民币的汇率、每个代码的价格补到今天。返回取到了哪些、哪些没取到。"""
+    """把常用的几个汇率、用到的每种外币对人民币的汇率、每个代码的价格补到今天。返回取到了哪些、哪些没取到。"""
     today = today or calc.today_bj()
     data = db.load_all(conn)
-    jobs = []  # (类型, 币种或代码, Yahoo 代码, 从哪天补)
-    for cur, first in calc.currencies_in_use(data).items():
-        jobs.append(("rate", cur, fx_symbol(cur), _start(conn, "rates", "currency", cur, first, today)))
+    jobs = []  # (类型, 货币对或代码, Yahoo 代码, 从哪天补)
+    for (cur, quote), first in calc.rate_pairs_in_use(data).items():
+        jobs.append(("rate", (cur, quote), fx_symbol(cur, quote),
+                     _start(conn, "rates", {"currency": cur, "quote": quote}, first, today)))
     for sym, first in calc.symbols_in_use(data, today).items():
-        jobs.append(("price", sym, sym, _start(conn, "prices", "symbol", sym, first, today)))
+        jobs.append(("price", sym, sym, _start(conn, "prices", {"symbol": sym}, first, today)))
 
     def run(job):
         kind, key, symbol, start = job
@@ -97,7 +98,7 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
                 rows = [r for r in rows if r[0] != res["price_date"]] + [(res["price_date"], res["price"])]
             for d, v in rows:
                 if kind == "rate":
-                    upsert_rate(conn, d, key, v)
+                    upsert_rate(conn, d, *key, v)
                 else:
                     upsert_price(conn, d, key, res.get("currency") or "", v)
             ok.append(symbol)
@@ -107,20 +108,21 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
     return {"ok": ok, "errors": errors, "at": stamp}
 
 
-def _start(conn, table: str, keycol: str, key: str, first: date, today: date) -> date:
+def _start(conn, table: str, key: dict, first: date, today: date) -> date:
     """从库里最后一天重取；库里没有，或者最早的一天比 first 晚（first 往前挪了），从 first 起补；
-    往前多取几天，周末节假日也有个数。"""
-    r = conn.execute(f"SELECT min(on_date), max(on_date) FROM {table} WHERE {keycol} = ?", (key,)).fetchone()
+    往前多取几天，周末节假日也有个数。表名、列名只从代码里来。"""
+    where = " AND ".join(f"{col} = ?" for col in key)
+    r = conn.execute(f"SELECT min(on_date), max(on_date) FROM {table} WHERE {where}", tuple(key.values())).fetchone()
     covered = r and r[0] and calc.dayn(r[0]) <= first
     start = (calc.dayn(r[1]) if covered else first) - timedelta(days=7)
     return min(start, today - timedelta(days=7))
 
 
-def upsert_rate(conn: sqlite3.Connection, d: date, currency: str, value) -> None:
+def upsert_rate(conn: sqlite3.Connection, d: date, currency: str, quote: str, value) -> None:
     conn.execute(
-        "INSERT INTO rates (on_date, currency, cny, source) VALUES (?, ?, ?, 'yahoo') "
-        "ON CONFLICT (on_date, currency) DO UPDATE SET cny = excluded.cny",
-        (d.isoformat(), currency, _num(value)))
+        "INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, ?, ?, 'yahoo') "
+        "ON CONFLICT (on_date, currency, quote) DO UPDATE SET rate = excluded.rate",
+        (d.isoformat(), currency, quote, _num(value)))
 
 
 def upsert_price(conn: sqlite3.Connection, d: date, symbol: str, currency: str, value) -> None:
