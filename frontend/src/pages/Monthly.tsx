@@ -202,8 +202,12 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
                 {cols.map((c) => <td key={c.label} className="num">{z(c.v(a), a.currency)}</td>)}
                 <td className="num">{money(a.expected, a.currency)}</td>
                 <td className="num">{money(a.end, a.currency)}</td>
-                <td className={'num ' + cls(a.residual)} title={a.residual_kind === 'spend' ? '花销、利息这些没记的' : '投资涨跌'}>
-                  {z(a.residual, a.currency)}{a.residual ? <span className="muted">{a.residual_kind === 'spend' ? ' 花销等' : ' 投资'}</span> : ''}
+                {/* 没记的分两块：银行现金那块是花销、利息这些，持仓和别的账户是投资涨跌（10-28）；两块都有的分两行写 */}
+                <td className="num">
+                  {[[a.residual_spend, ' 花销等', '花销、利息这些没记的'], [a.residual_invest, ' 投资', '投资涨跌']]
+                    .filter(([x]) => x).map(([x, label, title]) => (
+                      <div key={label} className={cls(x)} title={title}>{z(x, a.currency)}<span className="muted">{label}</span></div>
+                    ))}
                 </td>
                 <td>{a.method === 'polaris' ? <span className="muted">自动同步</span>
                   : a.filled_on ? <span className="muted">{md(a.filled_on)} 填的</span>
@@ -214,7 +218,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
         </table>
       </div>
       <div className="hint" style={{ marginTop: 8 }}>
-        {'应剩 = 月初 + 收入 + 转进转出 + 贷款进出 + 记了的花出去；月底 − 应剩是没记的：银行是花销、利息这些，券商、基金、嘉信是投资涨跌。'}
+        {'应剩 = 月初 + 收入 + 转进转出 + 贷款进出 + 记了的花出去；月底 − 应剩是没记的：银行的余额是花销、利息这些，股票（在银行里的也算）、券商、基金、嘉信是投资涨跌；买卖股票是现金换股票，不算花销。'}
         没填月底余额的按流水算，没记的是 0，挪到下次填的那个月。折{curName(base)}按 {md(m.to)} 的汇率
       </div>
     </div>
@@ -229,8 +233,9 @@ function fillDialog(open: PageProps['open'], reload: () => Promise<void>, m: Row
     <FormDialog title={`填 ${m.to} 的余额`} submitLabel="存"
       initial={Object.fromEntries(rows.map((a) => [key(a), a.fill_row?.amount ?? '']))}
       fields={rows.map((a) => ({
-        key: key(a), label: `${a.name}（${curName(a.currency)}${a.method === 'holdings' ? '现金' : ''}）`, type: 'money' as const,
-        hint: `按流水算 ${money(a.end, a.currency)}${a.filled_on ? `，${md(a.filled_on)} 填过` : ''}`,
+        // 有股票的只填现金（余额），不含股票：股票按股数和收盘价算
+        key: key(a), label: `${a.name}（${curName(a.currency)}${a.has_holdings ? a.cash_word : ''}）`, type: 'money' as const,
+        hint: `按流水${a.has_holdings ? '和买卖' : ''}算 ${money(a.cash_end, a.currency)}${a.filled_on ? `，${md(a.filled_on)} 填过` : ''}`,
       }))}
       extra={<div className="hint">填 {m.to} 那天晚上的数：App 交易明细里每笔后面的余额，或者月结单上的。空着的不填，按流水算</div>}
       onSubmit={async (d) => {

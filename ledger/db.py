@@ -354,6 +354,29 @@ CREATE TABLE chat_drafts (
 );
 CREATE INDEX chat_drafts_message ON chat_drafts (message_id);
 """),
+    # 股票（10-28 定的，方案第 5 节「股票」）：任何账户都能有持仓，不再分按持仓、按余额两种记法（都存成 balance，
+    # 只有 polaris 是自动同步那条）；加「买卖」（买了、卖了多少股，付了、收到多少钱），现金和股数一起变；持仓加平均成本（每股，
+    # App 上照抄，空着的按那天的收盘价算）。港股代码统一成 Yahoo 的写法：四位，00700.HK 存成 0700.HK（五位的 Yahoo 取不到）；
+    # 上海写成 .SH 的改成 .SS。价格表不用改：写成五位、.SH 的从来没取到过价格
+    (12, """
+CREATE TABLE trades (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  on_date TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+  quantity TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+ALTER TABLE positions ADD COLUMN avg_cost TEXT;
+UPDATE accounts SET method = 'balance' WHERE method = 'holdings';
+UPDATE positions SET symbol = printf('%04d.HK', CAST(substr(symbol, 1, length(symbol) - 3) AS INTEGER))
+  WHERE symbol GLOB '?*.HK' AND substr(symbol, 1, length(symbol) - 3) NOT GLOB '*[^0-9]*';
+UPDATE positions SET symbol = substr(symbol, 1, length(symbol) - 3) || '.SS' WHERE symbol GLOB '?*.SH';
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -363,7 +386,8 @@ COLUMNS: dict[str, list[str]] = {
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],
     "balances": ["account_id", "currency", "on_date", "amount", "is_opening", "opening_invested"],
-    "positions": ["account_id", "on_date", "symbol", "quantity"],
+    "positions": ["account_id", "on_date", "symbol", "quantity", "avg_cost"],
+    "trades": ["account_id", "on_date", "symbol", "side", "quantity", "amount", "currency", "note"],
     "dca_plans": ["account_id", "name", "symbol", "amount", "currency", "from_account", "freq", "day",
                   "skip_us_holidays", "start_on", "end_on", "paused_on", "note"],
     "dca_skips": ["plan_id", "due", "note"],

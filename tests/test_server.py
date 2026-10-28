@@ -117,8 +117,8 @@ def test_importer_writes_checklist(tmp_path):
     assert counts["accounts"] == 2
     assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []  # 只检查，不写
     counts = importer.run(conn, importer.load(path))
-    assert counts == {"accounts": 2, "loans": 1, "loan_payments": 1, "balances": 1, "positions": 1, "dca_plans": 1,
-                      "moves": 1}
+    assert counts == {"accounts": 2, "loans": 1, "loan_payments": 1, "balances": 1, "positions": 1, "trades": 0,
+                      "dca_plans": 1, "moves": 1}
     loan = db.rows(conn, "SELECT * FROM loans")[0]
     assert loan["note"] == "来源：合同.pdf 第 2 页" and loan["account_id"] == 2  # 1 号是建库就有的自动同步那条
     assert len(db.rows(conn, "SELECT * FROM loan_payments WHERE kind = 'scheduled'")) == 6

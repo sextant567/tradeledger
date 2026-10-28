@@ -65,8 +65,9 @@ def test_sync_account_is_fixed(conn):
         db.update(conn, "accounts", cmb["id"], {**cols(cmb), "method": "polaris"}, cmb["version"])
     after = db.update(conn, "accounts", sync["id"], {**cols(sync), "name": "盈透", "institution": "ibkr_us"}, sync["version"])
     assert (after["name"], after["method"]) == ("盈透", "polaris")
-    # 再挑嘉信加的是另一个户头，按持仓记
-    assert add(conn, "accounts", institution="schwab")["method"] == "holdings"
+    # 再挑嘉信加的是另一个户头：记法不分了（10-28），以前的「按持仓」也存成 balance，持仓照样能记
+    assert add(conn, "accounts", institution="schwab")["method"] == "balance"
+    assert add(conn, "accounts", name="富途", region="hk", kind="broker", method="holdings")["method"] == "balance"
 
 
 def test_importer_points_schwab_at_sync_account(conn):

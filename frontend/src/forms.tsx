@@ -1,7 +1,7 @@
 // 各张表的对话框。加、改都用这里的字段，存的时候带版本，同一条在别处改过了不覆盖
 import { ReactNode, useState } from 'react'
 import { api, Row, save, Summary, remove } from './api'
-import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, METHOD, money, REGION, todayBJ, weekdayOf } from './fmt'
+import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, money, REGION, todayBJ, weekdayOf } from './fmt'
 import { ConfirmDialog, Dialog, Field, FormDialog, institution, Tag, Vals } from './ui'
 
 type Open = (el: ReactNode | null) => void
@@ -15,21 +15,20 @@ export function accountOptions(s: Summary, withOutside = false): [string | numbe
   return withOutside ? [['', '外面'], ...list] : list
 }
 
+// 记法不用挑了（10-28）：任何账户都能填余额、记股票，银行里买的股票也一样记
 export const accountFields: Field[] = [
   { key: 'institution', label: '机构', type: 'institution', full: true,
-    hint: '挑一个，名称、地区、类型、记法跟着填上（都还能改）；清单里没有的不挑，自己填',
+    hint: '挑一个，名称、地区、类型跟着填上（都还能改）；清单里没有的不挑，自己填',
     // 名称空着、或者还是上一个机构的叫法时换成新的；自己改过的名称不动
     fill: (i, v) => ({
       ...(!v.name || v.name === institution(v.institution)?.short ? { name: i.short } : {}),
-      region: i.region, kind: i.kind, method: i.method,
+      region: i.region, kind: i.kind,
     }) },
   { key: 'name', label: '名称', required: true, placeholder: '招行、汇丰港币、富途……' },
   { key: 'region', label: '地区', type: 'select', options: opts(REGION), required: true },
-  { key: 'kind', label: '类型', type: 'select', options: opts(ACCOUNT_KIND), required: true },
+  { key: 'kind', label: '类型', type: 'select', options: opts(ACCOUNT_KIND), required: true,
+    hint: '按机构定：香港的银行里也买股票的，还是银行' },
   { key: 'last4', label: '账号后四位', hint: '可以不填，只用来区分同一家的两个账户；不存完整账号' },
-  // 自动同步的那条建库就有，这里只挑这两种（改它用 editSync，没有这一项）
-  { key: 'method', label: '记法', type: 'cards', required: true, options: opts(METHOD).filter(([k]) => k !== 'polaris'),
-    notes: { holdings: '填代码和股数，价格每天自动取；股票、场内 ETF', balance: '一个月填一次余额；存款、理财、场外基金、保险' } },
   { key: 'closed_on', label: '关掉的日期', type: 'date', hint: '关掉的不再算，历史还在' },
   { key: 'note', label: '备注', type: 'note' },
 ]
@@ -80,10 +79,11 @@ export function moveFields(s: Summary): Field[] {
   ]
 }
 
-export function balanceFields(method: string): Field[] {
+// what：填的叫现金还是余额（有股票的券商这类账户填的是现金，接口给的 cash_word）
+export function balanceFields(what: string): Field[] {
   return [
     { key: 'on_date', label: '日期', type: 'date', required: true },
-    { key: 'amount', label: method === 'holdings' ? '现金' : '余额', type: 'money', required: true,
+    { key: 'amount', label: what, type: 'money', required: true,
       unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
     { key: 'is_opening', label: '期初（第一次记）', type: 'check' },
     { key: 'opening_invested', label: '期初投入', type: 'money', show: (v) => v.is_opening,

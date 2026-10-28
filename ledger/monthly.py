@@ -4,7 +4,8 @@
 
 - 每个账户每种货币一个月一行：月初 + 收入 + 转进转出 + 记了的花出去 + 贷款进出（放款进、还款出扣款账户）= 应剩，
   月底 − 应剩 = 没记的。
-  银行（按余额记的）没记的是花销、利息这些，别的账户没记的是投资涨跌。
+  没记的分两块（10-28 定的）：持仓那一块（市值的变化减掉买卖花的、收的钱）是投资涨跌，不管在银行还是券商；
+  现金（余额）那一块，银行的是花销、利息这些，别的账户（券商、基金、理财）是投资涨跌。买卖是现金换股票，两边对消。
   嘉信（读 Polaris 的）的进出以 Polaris 的累计入金为准，流水里没记的那部分算「新记的」，没记的就只剩投资涨跌
 - 每月净资产的变化拆成收入、花销、投资涨跌、汇率、贷款利息、手续费和点差，几块加起来正好等于变化。
   月中才开始记的账户，开始那天的数是「新记的」，不算增长；借的钱进了还没开始记的账户、或者没填扣款账户的，欠的也是新记的
@@ -18,8 +19,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
-                   add_months, arrival_day, day, first_record_day, index, loan_schedule, loan_start, month_end,
-                   month_key, move_kind, remaining_as_of)
+                   add_months, arrival_day, cash_word, day, first_record_day, has_holdings, index, loan_schedule,
+                   loan_start, month_end, month_key, move_kind, remaining_as_of)
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月底的余额还没填
@@ -29,7 +30,7 @@ COMPONENTS = ["income", "spend", "invest", "fx", "interest", "costs"]
 # ---------- 提醒 ----------
 
 def missing_fills(ix: dict, me: date) -> list[dict]:
-    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（按余额记的，和填过现金的按持仓记的）；那个月才开始记的不算。"""
+    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；自动同步的不算）；那个月才开始记的不算。"""
     out = []
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     for a in ix["accounts"].values():
@@ -174,9 +175,12 @@ class _Book:
 
     def classify(self, e: dict) -> str:
         """一笔进出算哪一类：外面进来的是收入，到外面的是记了的花出去，还款，账户之间的是转进转出；
-        对面的账户那天还没开始记的，钱是从没记的地方来、到没记的地方去，算「新记的」，不算增长。"""
+        对面的账户那天还没开始记的，钱是从没记的地方来、到没记的地方去，算「新记的」，不算增长。
+        买卖股票是同一个账户里现金换股票（trade），只用来分开现金和持仓两块没记的。"""
         if e.get("role") == "loan":
             return "loans"
+        if e.get("role") == "trade":
+            return "trade"
         if e["role"] == "fee":
             return "internal"
         m = self.moves[e["move_id"]]
@@ -230,20 +234,27 @@ class _Book:
                 # 不然会当成投资涨跌
                 usd = flows["USD"]
                 usd["opening"] += st1["invested"].get("USD", ZERO) - st0["invested"].get("USD", ZERO) - sum(usd.values(), ZERO)
-            # 银行没记的是花销、利息这些；别的账户（券商、基金、理财、嘉信）没记的是投资涨跌
-            spend_like = acct["kind"] == "bank" and acct["method"] == "balance"
+            # 没记的分两块：现金（余额）那一块，银行的是花销、利息这些，别的账户（券商、基金、理财）是投资涨跌；
+            # 持仓那一块（市值的变化 − 买的花的 + 卖的收的）不管在哪都是投资涨跌。嘉信全是投资涨跌
+            bank = acct["kind"] == "bank" and acct["method"] != "polaris"
+            holds = acct["method"] != "polaris" and has_holdings(aid, ix)
+            c0, c1 = st0["cash"], st1["cash"]
             bals = ix["balances_by_account"].get(aid, [])
             for cur in sorted(set(v0) | set(v1) | set(flows)):
                 q0, q1 = v0.get(cur, ZERO), v1.get(cur, ZERO)
                 f = flows[cur]
+                trade = f.pop("trade", ZERO)
                 known = sum(f.values(), ZERO)
                 residual = q1 - q0 - known
+                cash_res = residual if acct["method"] == "polaris" else c1.get(cur, ZERO) - c0.get(cur, ZERO) - known - trade
+                hold_res = residual - cash_res
+                spend_res, invest_res = (cash_res, hold_res) if bank else (ZERO, residual)
                 r0, r1 = self.rate(cur, ws), self.rate(cur, end)
                 comps["income"] += f["income"] * r1
                 comps["costs"] += f["internal"] * r1
                 # 还贷和下面负债减少的本金、利息对消，剩下的是从没记的地方付的还款，算花销
-                comps["spend"] += (f["spent"] + f["loans"] + (residual if spend_like else ZERO)) * r1
-                comps["invest"] += ZERO if spend_like else residual * r1
+                comps["spend"] += (f["spent"] + f["loans"] + spend_res) * r1
+                comps["invest"] += invest_res * r1
                 comps["fx"] += q0 * (r1 - r0)
                 spent_recorded += f["spent"] * r1
                 opening += f["opening"] * r1 + (q0 * r0 if new else ZERO)
@@ -256,9 +267,11 @@ class _Book:
                               key=lambda b: b["id"], default=None)
                 rows.append({"account_id": aid, "name": acct["name"], "region": acct["region"], "kind": acct["kind"],
                              "method": acct["method"], "currency": cur, "new": new, "from_day": ws,
+                             "has_holdings": holds, "cash_word": cash_word(acct, ix),
                              "start": q0, "income": f["income"], "internal": f["internal"], "spent": f["spent"],
-                             "loans": f["loans"], "opening": f["opening"], "expected": q0 + known, "end": q1,
-                             "residual": residual, "residual_kind": "spend" if spend_like else "invest",
+                             "loans": f["loans"], "opening": f["opening"], "trade": trade, "expected": q0 + known, "end": q1,
+                             "cash_end": c1.get(cur, ZERO), "residual": residual,
+                             "residual_spend": spend_res, "residual_invest": invest_res,
                              "end_base": q1 * r1, "filled_on": max(fills, default=None),
                              "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
             if new:

@@ -42,12 +42,14 @@ class AccountIn(BaseModel):
     institution: str | None = None
     region: Literal["cn", "hk", "us", "sg", "other"]
     kind: Literal["bank", "broker", "fund", "wealth", "other"]
-    method: Literal["polaris", "holdings", "balance"]
+    # 记法 10-28 起不分了：任何账户都能填余额、记持仓，都存成 balance（以前的 holdings 也认，存成 balance）；
+    # polaris 是自动同步的那条，加不了、改不成（db.insert、db.update 里拦）
+    method: Literal["polaris", "holdings", "balance"] = "balance"
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
     closed_on: date | None = None
 
-    # 挑了机构的，没写的名称、地区、类型、记法按机构填（导入清单里只写 institution 就行）
+    # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
     @model_validator(mode="before")
     @classmethod
     def _from_institution(cls, data):
@@ -56,10 +58,15 @@ class AccountIn(BaseModel):
             if inst is None:
                 raise ValueError(f"机构清单里没有 {data['institution']}")
             data = {**data}
-            for k, src in (("name", "short"), ("region", "region"), ("kind", "kind"), ("method", "method")):
+            for k, src in (("name", "short"), ("region", "region"), ("kind", "kind")):
                 if data.get(k) in (None, ""):
                     data[k] = inst[src]
         return data
+
+    @field_validator("method", mode="before")
+    @classmethod
+    def _one_method(cls, v):
+        return "balance" if v in (None, "", "holdings") else v
 
 
 class LoanIn(BaseModel):
@@ -118,15 +125,35 @@ class BalanceIn(BaseModel):
 
 
 class PositionIn(BaseModel):
+    """改持仓：那天晚上一共多少股（期初、和 App 对一下）；平均成本是每股的，App 上照抄，空着的按那天的收盘价算。"""
     account_id: int
     on_date: date
     symbol: str = Field(min_length=1, max_length=20)
     quantity: Decimal = Field(ge=0)
+    avg_cost: Decimal | None = Field(default=None, ge=0)
+
+    # 港股写 00700.HK、0700.HK 都行，存成 Yahoo 的写法（calc.normalize_symbol）
+    @field_validator("symbol")
+    @classmethod
+    def _symbol(cls, v: str) -> str:
+        return calc.normalize_symbol(v)
+
+
+class TradeIn(BaseModel):
+    """买卖：买了的金额是一共付了多少（含佣金、印花税这些），卖了的是扣完费用到手多少；币种是这只买卖用的货币。"""
+    account_id: int
+    on_date: date
+    symbol: str = Field(min_length=1, max_length=20)
+    side: Literal["buy", "sell"]
+    quantity: Decimal = Field(gt=0)
+    amount: Decimal = Field(ge=0)
+    currency: str = Currency
+    note: str | None = None
 
     @field_validator("symbol")
     @classmethod
-    def _upper(cls, v: str) -> str:
-        return v.strip().upper()
+    def _symbol(cls, v: str) -> str:
+        return calc.normalize_symbol(v)
 
 
 class DcaPlanIn(BaseModel):
@@ -198,7 +225,7 @@ class MoveIn(BaseModel):
 
 MODELS: dict[str, type[BaseModel]] = {
     "accounts": AccountIn, "loans": LoanIn, "loan_payments": LoanPaymentIn, "balances": BalanceIn,
-    "positions": PositionIn, "dca_plans": DcaPlanIn, "moves": MoveIn,
+    "positions": PositionIn, "trades": TradeIn, "dca_plans": DcaPlanIn, "moves": MoveIn,
 }
 
 
@@ -531,6 +558,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         row = to_row(table, await request.json())
         c = conn()
         try:
+            if table in ("positions", "trades"):
+                check_holding(c, table, row)
             return calc.plain(db.insert(c, table, row))
         finally:
             c.close()
@@ -550,6 +579,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 before = db.get(c, "moves", id)
                 if before:
                     row.update(dca_plan_id=before["dca_plan_id"], dca_due=before["dca_due"])
+            if table in ("positions", "trades"):
+                check_holding(c, table, row, id)
             if table != "dca_plans":
                 return calc.plain(db.update(c, table, id, row, version))
             # 每个交易日扣的：先按改以前的记到今天，改的金额、扣款账户从下一个交易日起算，已经记了的不变
@@ -614,6 +645,29 @@ def _schedule(c, loan_id: int):
         raise db.NotFound(f"没有编号 {loan_id} 的贷款")
     pays = db.rows(c, "SELECT * FROM loan_payments WHERE loan_id = ?", (loan_id,))
     return loan, calc.loan_schedule(loan, pays, calc.today_bj())
+
+
+def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
+    """改持仓、买卖存之前（方案第 5 节「股票」）：自动同步的那条不记；已经取到价格的，买卖的币种要和价格的一样
+    （成本和市值才比得了）；卖的不能比那天有的多。id 是改的那一条（算那天有多少股时不算它）。"""
+    a = db.get(c, "accounts", row["account_id"])
+    if a is None:
+        raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
+    if a["method"] == "polaris":
+        raise db.Refused(f"{a['name']}从 Polaris 自动同步净值，不记持仓、买卖")
+    if table != "trades":
+        return
+    p = db.rows(c, "SELECT currency FROM prices WHERE symbol = ? ORDER BY on_date DESC LIMIT 1", (row["symbol"],))
+    if p and p[0]["currency"] != row["currency"]:
+        cur = calc.currency_name(p[0]["currency"])
+        raise db.Refused(f"{row['symbol']}是用{cur}买卖的，金额写{cur}")
+    if row["side"] == "sell":
+        data = db.load_all(c)
+        data["trades"] = [t for t in data["trades"] if t["id"] != id]
+        held = calc.holdings_book(row["account_id"], calc.index(data), None, calc.day(row["on_date"])).get(row["symbol"])
+        have = held["quantity"] if held else Decimal(0)
+        if Decimal(row["quantity"]) > have:
+            raise db.Refused(f"卖的比 {row['on_date']} 那天有的多：那天{row['symbol']}有 {format(have.normalize(), 'f')} 股")
 
 
 def confirm_loan_payment(c, id: int, body: ConfirmLoanIn) -> dict:
@@ -687,8 +741,15 @@ def _save_draft(c, kind: str, p: dict) -> list[dict]:
             rows = [to_row(kind, r) for r in p.get("rows") or []]
             if not rows:
                 raise HTTPException(422, "一条都没有")
+            if kind == "positions":
+                for r in rows:
+                    check_holding(c, kind, r)
             with c:
                 return [ref(kind, db.insert_in_tx(c, kind, r)) for r in rows]
+        if kind == "trade":
+            row = to_row("trades", p["row"])
+            check_holding(c, "trades", row)
+            return [ref("trades", db.insert(c, "trades", row))]
         if kind == "pay_loan":
             body = _parse(ConfirmLoanIn, {k: p.get(k) for k in ("period", "paid_on", "amount", "principal", "note")})
             return [ref("loan_payments", confirm_loan_payment(c, p["loan_id"], body))]

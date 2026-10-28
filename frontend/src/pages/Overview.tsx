@@ -207,7 +207,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </h2>
           <ShareBar items={shares[by]} currency={s.base} />
           <div className="hint" style={{ marginTop: 8 }}>
-            {by === 'kind' && '按账户的类型分，券商账户里的现金算在券商。'}
+            {by === 'kind' && '按账户的类型分，券商账户里的现金算在券商，银行里买的股票算在银行。'}
             {by === 'currency' && '每种货币的资产，不扣贷款；汇率风险看下面的「按币种」。'}
             {s.schwab_share !== null && `${syncName(s)}占资产合计 ${pct(s.schwab_share)}`}
           </div>

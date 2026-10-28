@@ -133,10 +133,10 @@ def test_bank_left_over_is_spending_and_fund_is_investment(conn):
     oct_ = month(report(conn), "2026-10")
     c = row(oct_, "招行")
     assert (c["start"], c["income"], c["internal"], c["expected"], c["end"], c["residual"]) == (50000, 20000, -1000, 69000, 55000, -14000)
-    assert c["residual_kind"] == "spend" and c["filled_on"] == date(2026, 10, 31)
+    assert (c["residual_spend"], c["residual_invest"]) == (-14000, 0) and c["filled_on"] == date(2026, 10, 31)
     assert c["fill_row"]["amount"] == "55000"
     a = row(oct_, "蚂蚁")
-    assert (a["internal"], a["residual"], a["residual_kind"]) == (1000, 200, "invest")
+    assert (a["internal"], a["residual"], a["residual_spend"], a["residual_invest"]) == (1000, 200, 0, 200)
     assert oct_["components"] == {"income": 20000, "spend": -14000, "invest": 200, "fx": 0, "interest": 0, "costs": 0}
     assert (oct_["net_prev"], oct_["net_end"], oct_["opening"]) == (60000, 66200, 0)
     assert oct_["income_items"] == [{"name": "工资", "currency": "CNY", "amount": 20000, "base": 20000}]
@@ -318,7 +318,7 @@ def test_schwab_moves_follow_polaris_deposits(conn):
     r = monthly.build_monthly(db.load_all(conn), date(2026, 11, 3), "USD")
     sep, oct_ = month(r, "2026-09"), month(r, "2026-10")
     s = row(sep, "嘉信", "USD")
-    assert (s["start"], s["opening"], s["end"], s["residual"], s["residual_kind"]) == (10000, -3000, 7400, 400, "invest")
+    assert (s["start"], s["opening"], s["end"], s["residual"], s["residual_invest"]) == (10000, -3000, 7400, 400, 400)
     assert sep["components"]["invest"] == 400
     s = row(oct_, "嘉信", "USD")
     assert (s["internal"], s["opening"], s["residual"]) == (2000, 0, 300)
@@ -338,3 +338,23 @@ def test_month_end_fill_alert(conn):
         {"level": "warn", "tab": "monthly", "text": "10 月底的余额还没填：招行（到「每月」里一次填完，日期写 10-31）"}]
     assert monthly.fill_alerts(ix, date(2026, 11, 11)) == []
     assert month(report(conn), "2026-10")["missing_fills"] == [{"account_id": cmb["id"], "name": "招行"}]
+
+
+def test_bank_with_stocks_splits_spending_and_investment(conn):
+    """银行里有股票的（10-28）：没记的分两块，现金那块是花销，持仓那块（市值的变化减掉买的钱）是投资涨跌；
+    买卖是现金换股票，两边对消，不算花销。"""
+    hk = bank(conn, "某港银", "hk")["id"]
+    add(conn, "balances", account_id=hk, currency="HKD", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "trades", account_id=hk, on_date="2026-10-10", symbol="2800.HK", side="buy", quantity="1000",
+        amount="25050", currency="HKD")
+    conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES ('2026-10-10', '2800.HK', 'HKD', '25'),"
+                 " ('2026-10-30', '2800.HK', 'HKD', '26')")
+    conn.commit()
+    add(conn, "balances", account_id=hk, currency="HKD", on_date="2026-10-31", amount="20950")  # 另外花了 4,000
+
+    oct_ = month(monthly.build_monthly(db.load_all(conn), date(2026, 11, 3), "HKD"), "2026-10")
+    r = row(oct_, "某港银", "HKD")
+    assert (r["start"], r["trade"], r["expected"], r["end"], r["cash_end"]) == (50000, -25050, 50000, 46950, 20950)
+    assert (r["residual"], r["residual_spend"], r["residual_invest"], r["has_holdings"]) == (-3050, -4000, 950, True)
+    assert oct_["components"]["spend"] == -4000 and oct_["components"]["invest"] == 950
+    adds_up(oct_)

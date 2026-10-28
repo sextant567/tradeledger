@@ -65,12 +65,12 @@ def client(tmp_path):
 def test_account_from_institution(client):
     listed = client.get("/api/institutions").json()
     assert {i["id"] for i in listed} == set(institutions.BY_ID)
-    # 只写机构：名称、地区、类型、记法按机构填
+    # 只写机构：名称、地区、类型按机构填（记法 10-28 起不分，都是 balance）
     a = client.post("/api/accounts", json={"institution": "dbs"}).json()
     assert (a["name"], a["institution"], a["region"], a["kind"], a["method"]) == ("星展", "dbs", "sg", "bank", "balance")
     # 写了的不改
     b = client.post("/api/accounts", json={"institution": "hsbc_hk", "name": "汇丰港币", "method": "holdings"}).json()
-    assert (b["name"], b["region"], b["method"]) == ("汇丰港币", "hk", "holdings")
+    assert (b["name"], b["region"], b["method"]) == ("汇丰港币", "hk", "balance")
     # 清单里没有的机构不收；不挑机构的照旧
     r = client.post("/api/accounts", json={"institution": "nope"})
     assert r.status_code == 422 and "机构清单里没有" in r.text
@@ -96,7 +96,7 @@ def test_importer_fills_from_institution(conn):
                                  "balances": [{"account": "f", "currency": "HKD", "on_date": "2026-10-01", "amount": "100"}]})
     assert counts["accounts"] == 1
     a = db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'")[0]
-    assert (a["name"], a["region"], a["kind"], a["method"], a["institution"]) == ("富途", "hk", "broker", "holdings", "futu")
+    assert (a["name"], a["region"], a["kind"], a["method"], a["institution"]) == ("富途", "hk", "broker", "balance", "futu")
 
 
 def test_upgrade_from_first_version_keeps_data(tmp_path):

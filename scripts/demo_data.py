@@ -58,6 +58,14 @@ CHECKLIST = {
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
+        # 香港的银行里也买股票：类型还是银行，股票按持仓算；平均成本照 App 抄的
+        {"account": "hsbc", "on_date": "2026-09-01", "symbol": "00005.HK", "quantity": "400", "avg_cost": "88.5"},
+    ],
+    "trades": [
+        {"account": "hsbc", "on_date": "2026-10-09", "symbol": "02800.HK", "side": "buy", "quantity": "200",
+         "amount": "5060", "currency": "HKD"},
+        {"account": "futu", "on_date": "2026-10-16", "symbol": "0700.HK", "side": "sell", "quantity": "50",
+         "amount": "19850", "currency": "HKD"},
     ],
     "dca_plans": [
         {"ref": "hs300", "account": "ant", "name": "沪深300", "symbol": "510300.SS", "amount": "1000", "currency": "CNY",

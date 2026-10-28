@@ -11,7 +11,10 @@
       "loan_payments":  [{"loan": "car", "kind": "prepay", "paid_on": "2026-06-20", "amount": "30000", "recalc": "shorten"}],
       "balances":       [{"account": "cmb", "currency": "CNY", "on_date": "2026-10-24", "amount": "50000",
                           "is_opening": true, "opening_invested": null}],
-      "positions":      [{"account": "futu", "on_date": "2026-10-24", "symbol": "0700.HK", "quantity": "200"}],
+      "positions":      [{"account": "futu", "on_date": "2026-10-24", "symbol": "0700.HK", "quantity": "200",
+                          "avg_cost": "352.4"}],
+      "trades":         [{"account": "futu", "on_date": "2026-10-26", "symbol": "0700.HK", "side": "buy",
+                          "quantity": "100", "amount": "38150", "currency": "HKD"}],
       "dca_plans":      [{"ref": "hs300", "account": "ant", "name": "沪深300", "amount": "1000", "currency": "CNY",
                           "from_account": "cmb", "freq": "monthly", "day": 8, "start_on": "2026-11-01"}],
       "moves":          [{"on_date": "2026-10-10", "from_account": "cmb", "from_currency": "CNY", "from_amount": "66800",
@@ -20,8 +23,10 @@
                           "to_account": "cmb", "to_currency": "CNY", "to_amount": "18000", "income_name": "工资"}]
     }
 
-- 账户写 institution（ledger/institutions.py 里的代号）的，没写的名称、地区、类型、记法按机构填；清单里没有的机构不写 institution，四项自己写
-- 自动同步的嘉信建库就有，不用加，别的条目直接用 "schwab" 指它；记法只有 holdings、balance
+- 账户写 institution（ledger/institutions.py 里的代号）的，没写的名称、地区、类型按机构填；清单里没有的机构不写 institution，三项自己写
+- 自动同步的嘉信建库就有，不用加，别的条目直接用 "schwab" 指它；记法不用写（10-28 起不分，任何账户都能有余额和持仓）
+- 持仓（positions）是那天一共多少股，avg_cost 是 App 上每股的平均成本（不写按那天的收盘价算）；买卖（trades）的 amount
+  买的写一共付了多少（含佣金这些），卖的写扣完费用到手多少。港股代码写 00700.HK、0700.HK 都行
 - 每条可以带 source（来源文件和页码）：写进备注，以后对得上
 - 贷款的 confirmed_through：到那天为止的各期都按计划确认（「到上个月都按计划还了」）
 - 贷款的放款日 disbursed_on、到期日 matures_on、计息 interest_basis（monthly 按月 / daily 按天）可以不写；银行按天计息、首末两期不满一个月的写上，还款计划才和银行一样
@@ -45,7 +50,7 @@ from pathlib import Path
 from . import calc, db
 from .server import MODELS, to_row
 
-ORDER = ["accounts", "loans", "loan_payments", "balances", "positions", "dca_plans", "moves"]
+ORDER = ["accounts", "loans", "loan_payments", "balances", "positions", "trades", "dca_plans", "moves"]
 REFS = {  # 清单里的字段 -> 指向哪一类
     "account": "accounts", "account_id": "accounts", "from_account": "accounts", "to_account": "accounts",
     "loan": "loans", "loan_id": "loans", "dca_plan": "dca_plans", "dca_plan_id": "dca_plans",

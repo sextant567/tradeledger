@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from ledger import calc, chat, db
 from ledger.server import create_app, to_row
 
-from .conftest import add
+from .conftest import add, price
 
 
 def call(name, cid="c1", **args):
@@ -289,15 +289,55 @@ def test_positions_change_adds_to_what_is_held(tmp_path):
     conn, ids = make_data(tmp_path)
     today = date(2026, 10, 26)
     d = draft(conn, today, "set_positions", account=ids["futu"], on_date="2026-10-20",
-              items=[{"symbol": "0700.hk", "change": 100}, {"symbol": "AAPL", "quantity": 15}])
+              items=[{"symbol": "00700.hk", "change": 100}, {"symbol": "AAPL", "quantity": 15, "avg_cost": "180.5"}])
     assert d["problems"] == []
-    assert [(r["symbol"], r["quantity"]) for r in d["payload"]["rows"]] == [("0700.HK", "300"), ("AAPL", "15")]
+    assert [(r["symbol"], r["quantity"], r["avg_cost"]) for r in d["payload"]["rows"]] == [
+        ("0700.HK", "300", None), ("AAPL", "15", "180.5")]
     assert d["info"]["before"] == {"0700.HK": "200", "AAPL": None}
     oversold = draft(conn, today, "set_positions", account=ids["futu"], on_date="2026-10-20",
                      items=[{"symbol": "0700.HK", "change": -300}])
     assert oversold["problems"] == ["0700.HK卖得比有的还多（原来 200 股）"]
-    assert "不是按持仓记的" in draft(conn, today, "set_positions", account=ids["bank"], on_date="2026-10-20",
-                                    items=[{"symbol": "AAPL", "quantity": 1}])["problems"][0]
+    # 记法不分了（10-28）：银行里也能有股票；只有自动同步的那条不记
+    assert draft(conn, today, "set_positions", account=ids["bank"], on_date="2026-10-20",
+                 items=[{"symbol": "AAPL", "quantity": 1}])["problems"] == []
+    sync = db.polaris_account(conn)["id"]
+    assert "自动同步" in draft(conn, today, "set_positions", account=sync, on_date="2026-10-20",
+                              items=[{"symbol": "AAPL", "quantity": 1}])["problems"][0]
+
+
+def test_trade_draft(tmp_path):
+    """买了、卖了：代码写五位的也认；没说金额的按之前最近一天的收盘价估，卡片上写是估的；卖的不能比有的多；
+    存了以后股数、现金一起变。"""
+    conn, ids = make_data(tmp_path)
+    today = date(2026, 10, 26)
+    price(conn, "2026-10-23", "0700.HK", "HKD", "380")
+    d = draft(conn, today, "record_trade", account=ids["futu"], side="buy", symbol="00700.HK", quantity=100,
+              amount="38,150", currency="港币")
+    assert d["problems"] == [] and d["kind"] == "trade"
+    assert {k: d["payload"]["row"][k] for k in ("symbol", "side", "quantity", "amount", "currency", "on_date")} == {
+        "symbol": "0700.HK", "side": "buy", "quantity": "100", "amount": "38150", "currency": "HKD", "on_date": "2026-10-26"}
+    assert d["info"] == {"held": "200"}
+    guess = draft(conn, today, "record_trade", account=ids["bank"], side="buy", symbol="0700.HK", quantity=10)
+    assert guess["problems"] == [] and guess["payload"]["row"]["amount"] == "3800"
+    assert guess["info"]["estimate"] == {"date": "2026-10-23", "close": "380"}
+    assert draft(conn, today, "record_trade", account=ids["bank"], side="buy", symbol="AAPL", quantity=1)["problems"] == [
+        "没说花了多少钱"]
+    assert draft(conn, today, "record_trade", account=ids["futu"], side="sell", symbol="0700.HK", quantity=300,
+                 amount=1)["problems"] == ["0700.HK卖得比有的还多（那天有 200 股）"]
+
+
+def test_trade_draft_saves_like_the_dialog(setup):
+    c, model, ids = setup
+    model.replies.append(tools(call("record_trade", account=ids["hsbc"], side="buy", symbol="0005.hk", quantity=400,
+                                    amount=25230, currency="HKD", on_date="2026-10-20")))
+    out = send(c, "汇丰买了 400 股 0005.HK，一共 25230 港币")
+    [d] = out["messages"][-1]["drafts"]
+    saved = ok(c.post(f"/api/chat/drafts/{d['id']}/save", json={}))
+    assert saved["status"] == "saved" and saved["saved"][0]["table"] == "trades"
+    s = ok(c.get("/api/summary"))
+    hsbc = next(a for a in s["accounts"] if a["id"] == ids["hsbc"])
+    assert hsbc["has_holdings"] and hsbc["trades"][0]["symbol"] == "0005.HK"
+    assert {r["currency"]: r["cash"] for r in hsbc["rows"]}["HKD"] == -25230  # 没填过余额：现金按流水和买卖算
 
 
 def test_context_has_what_the_model_needs_and_no_amounts(tmp_path):

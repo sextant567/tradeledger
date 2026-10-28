@@ -73,21 +73,36 @@ def test_empty_response_counts_as_failure_and_keeps_old(conn):
         market.parse_chart({"chart": {"result": None, "error": None}})
 
 
-def test_only_fetches_prices_of_open_holdings_accounts(conn):
-    """价格只取按持仓记、没关掉的账户的：改成按余额记以后留下的持仓、关掉的账户的持仓不去取，取不到也不报。"""
-    futu = add(conn, "accounts", name="富途", region="hk", kind="broker", method="holdings")
-    bank = add(conn, "accounts", name="某某银行", region="hk", kind="bank", method="balance")
-    old = add(conn, "accounts", name="老券商", region="hk", kind="broker", method="holdings", closed_on="2026-09-30")
-    for a, sym in ((futu, "0700.HK"), (bank, "09999.HK"), (old, "0005.HK")):
+def test_only_fetches_prices_of_open_accounts(conn):
+    """价格取没关掉的账户的持仓和买卖（10-28 起银行里也能有股票）：关掉的账户的不去取，取不到也不报。
+    港股写成五位的（App 上的写法）存成 Yahoo 的四位，不然取不到。"""
+    futu = add(conn, "accounts", name="富途", region="hk", kind="broker")
+    bank = add(conn, "accounts", name="某某银行", region="hk", kind="bank")
+    old = add(conn, "accounts", name="老券商", region="hk", kind="broker", closed_on="2026-09-30")
+    for a, sym in ((futu, "00700.HK"), (bank, "02800.hk"), (old, "0005.HK")):
         add(conn, "positions", account_id=a["id"], on_date="2026-09-01", symbol=sym, quantity="100")
+    add(conn, "trades", account_id=bank["id"], on_date="2026-10-08", symbol="aapl", side="buy", quantity="2",
+        amount="400", currency="USD")
     today = date(2026, 10, 24)
-    assert calc.symbols_in_use(db.load_all(conn), today) == {"0700.HK": date(2026, 9, 1)}
-    fetch = fake_fetch({"HKDCNY=X": [(today, 0.85)], "USDCNY=X": [(today, 6.66)], "0700.HK": [(today, 380)]})
+    assert calc.symbols_in_use(db.load_all(conn), today) == {"0700.HK": date(2026, 9, 1), "2800.HK": date(2026, 9, 1),
+                                                             "AAPL": date(2026, 10, 8)}
+    fetch = fake_fetch({"HKDCNY=X": [(today, 0.85)], "USDCNY=X": [(today, 6.66)], "0700.HK": [(today, 380)],
+                        "2800.HK": [(today, 25)], "AAPL": [(today, 200)]})
     r = market.refresh(conn, today, fetch=fetch, pause=0)
-    assert "0700.HK" in r["ok"] and not r["errors"] and db.setting(conn, "market_error") is None
-    assert not {"09999.HK", "0005.HK"} & {s for s, _, _ in fetch.calls}
+    assert {"0700.HK", "2800.HK", "AAPL"} <= set(r["ok"]) and not r["errors"] and db.setting(conn, "market_error") is None
+    assert "0005.HK" not in {s for s, _, _ in fetch.calls}
     # 关掉以前的日子照样算这个账户：关掉的日子还没到，照样取
     assert "0005.HK" in calc.symbols_in_use(db.load_all(conn), date(2026, 9, 29))
+
+
+@pytest.mark.parametrize("typed, stored", [
+    ("00700.HK", "0700.HK"), ("0700.hk", "0700.HK"), ("700.HK", "0700.HK"), ("02318.HK", "2318.HK"),
+    ("09988.HK", "9988.HK"), ("80737.HK", "80737.HK"), (" 510300.sh ", "510300.SS"), ("000001.SZ", "000001.SZ"),
+    ("msft", "MSFT"), ("BRK-B", "BRK-B"),
+])
+def test_symbols_stored_the_yahoo_way(typed, stored):
+    """港股写 00700.HK 或 0700.HK 都行（10-28 定的），存成 Yahoo 认的四位；上海的 .SH 改成 .SS。"""
+    assert calc.normalize_symbol(typed) == stored
 
 
 def test_parse_chart_dates_follow_exchange_timezone():

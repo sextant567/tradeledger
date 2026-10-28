@@ -1,7 +1,7 @@
 """对话（方案第 19 节）：在「对话」页签说一句话，交给智谱的模型（GLM）听懂，填成一张或几张草稿；
 页面上看了点「存」才写进库，存的时候和对应的对话框一样过字段检查。模型只管听懂这句话，金额、成本、利息还是代码算。
 
-每一轮发给智谱的：这个会话里最近说过的话、今天的日期和前后几周的日历、账户（名称、后四位、机构、地区、类型、记法、
+每一轮发给智谱的：这个会话里最近说过的话、今天的日期和前后几周的日历、账户（名称、后四位、机构、地区、类型、
 用过的币种、持仓的代码）、没还完的贷款（名称、币种、下两期哪天还多少）、定投计划、以前记过的收入名目。
 余额、市值、以前的流水不发。key 配在后台：data/glm.key 里一行（不进 git，每次发都重新读，改了不用重启）；
 有 LEDGER_GLM_KEY 的用它。页面上没有填 key 的地方（10-26 定的）。
@@ -33,8 +33,7 @@ RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问�
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
 
 KIND_NAMES = {"bank": "银行", "broker": "券商", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
-METHOD_NAMES = {"polaris": "自动同步（从 Polaris 读净值和入金，不填余额、持仓；汇款到这里照常记流水）",
-                "holdings": "按持仓（填股数和现金）", "balance": "按余额"}
+SYNC_NOTE = "自动同步（从 Polaris 读净值和入金，不填余额、不记持仓和买卖；汇款到这里照常记流水）"
 FREQ_DAYS = "一二三四五六日"
 FEE_KINDS = ["汇出行", "电报费", "中转行", "收款行", "其他"]
 _CURRENCY_WORDS = {"人民币": "CNY", "元": "CNY", "块": "CNY", "rmb": "CNY", "美元": "USD", "美金": "USD", "港币": "HKD",
@@ -138,7 +137,12 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 不同账户之间是转账；跨了地区（内地、香港、美国、新加坡……）是跨境汇款，说了到账日期的写上，没说的不写（算在路上）
 - 中途被扣掉的（比如中转行扣了 15 美元）直接少写到账的金额，不写进费用；另外付的（汇出行手续费、电报费）写进费用；到了以后收款行才扣的，到账写全额，扣的写一项「收款行」费用
 - 存现金：从不写；取现金、花到外面：到不写。工资、奖金这类收入用 record_income
-- 汇到自动同步的那个账户照常记流水"""
+- 汇到自动同步的那个账户照常记流水
+
+股票（银行、券商的账户都能买）：
+- 这次买了、卖了多少股用 record_trade：买的金额是一共付了多少（含佣金、印花税这些），卖的是扣完费用到手多少；用户没说金额的不写
+- 用户说的是现在一共有多少股（和 App 对一下、以前就有的）用 set_positions，App 上的平均成本说了才写
+- 代码：港股写 0700.HK（五位的 00700.HK 也行），A 股上海 510300.SS、深圳 000001.SZ，美股 AAPL；只说了名字、对不上代码的先问"""
 
 
 def context(data: dict, today: date) -> str:
@@ -148,7 +152,7 @@ def context(data: dict, today: date) -> str:
         d = today + timedelta(days=k)
         lines.append(f"{d.isoformat()} 周{FREQ_DAYS[d.weekday()]}" + ("（今天）" if k == 0 else ""))
     accounts = [a for a in data["accounts"] if not _closed(a, today)]
-    lines += ["", "账户（编号：名称｜机构｜地区和类型｜记法｜用过的币种｜持仓）："]
+    lines += ["", "账户（编号：名称｜机构｜地区和类型｜用过的币种｜现在的持仓）："]
     lines += [_account_line(a, data, today) for a in accounts] or ["（还没有账户）"]
     loans = [x for x in (_loan_line(loan, data, today) for loan in data["loans"]) if x]
     lines += ["", "没还完的贷款（编号：名称｜币种｜没确认的几期）："] + (loans or ["（没有）"])
@@ -178,14 +182,13 @@ def _account_line(a: dict, data: dict, today: date) -> str:
         if m["to_account"] == a["id"]:
             curs.add(m["to_currency"])
     curs |= set(inst["currencies"] if inst else [])
-    held = _holdings(a["id"], data, today) if a["method"] == "holdings" else {}
+    kind = calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]]
     bits = [f"{a['id']}：{a['name']}" + (f"（尾号 {a['last4']}）" if a["last4"] else ""),
             inst["name"] if inst else "—",
-            calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]],
-            METHOD_NAMES[a["method"]],
+            kind + ("，" + SYNC_NOTE if a["method"] == "polaris" else ""),
             "、".join(sorted(curs, key=_currency_rank)) or "—"]
-    if a["method"] == "holdings":
-        bits.append("、".join(s for s, q in held.items() if q > 0) or "没有持仓")
+    if a["method"] != "polaris":
+        bits.append("、".join(s for s, q in _holdings(a["id"], data, today).items() if q > 0) or "没有")
     return "｜".join(bits)
 
 
@@ -194,12 +197,9 @@ def _currency_rank(c: str):
 
 
 def _holdings(account_id: int, data: dict, as_of: date) -> dict[str, Decimal]:
-    """一个按持仓记的账户在 as_of 那天每个代码的股数（改了持仓存新的一天，用最近一天的）。"""
-    out: dict[str, Decimal] = {}
-    rows = [p for p in data["positions"] if p["account_id"] == account_id and calc.day(p["on_date"]) <= as_of]
-    for p in sorted(rows, key=lambda p: (p["on_date"], p["id"])):
-        out[p["symbol"]] = Decimal(p["quantity"])
-    return out
+    """一个账户在 as_of 那天每只股票有多少股：最近一次改持仓填的，加减那以后的买卖（calc.holdings_book）。"""
+    book = calc.holdings_book(account_id, calc.index(data), None, as_of)
+    return {s: h["quantity"] for s, h in sorted(book.items())}
 
 
 def _schedule(loan: dict, data: dict, today: date) -> dict:
@@ -270,6 +270,7 @@ def _id(d: str) -> dict:
 
 
 _NOTE = {"type": "string", "description": "备注，用户特别交代的才写"}
+_SYMBOL = {"type": "string", "description": "代码：港股 0700.HK（00700.HK 也行），A 股 510300.SS 或 000001.SZ，美股 AAPL"}
 
 TOOLS = [
     _fn("record_move", "记一笔流水：换汇、转账、跨境汇款、存现金、取现金。工资、奖金这类收入用 record_income。", {
@@ -296,7 +297,7 @@ TOOLS = [
         "income_name": {"type": "string", "description": "名目：工资、奖金、房租收入……以前记过的照用"},
         "note": _NOTE,
     }, ["on_date", "to_account", "currency", "amount", "income_name"]),
-    _fn("fill_balances", "填余额：一个或几个账户某天的余额（按持仓记的账户填的是现金）。用户报的是 App 上看到的数，照抄。", {
+    _fn("fill_balances", "填余额：一个或几个账户某天的余额（有持仓的账户填的是现金，不含股票）。用户报的是 App 上看到的数，照抄。", {
         "on_date": _date("哪天的余额；「月底」是那个月的最后一天"),
         "items": {"type": "array", "items": {"type": "object", "properties": {
             "account": _id("账户编号"), "currency": _cur("币种"), "amount": _num("余额")},
@@ -328,14 +329,24 @@ TOOLS = [
         "plan": _id("定投计划编号"),
         "day": _date("哪天没扣"),
     }, ["plan", "day"]),
-    _fn("set_positions", "按持仓记的账户改持仓：买卖以后的股数。", {
+    _fn("record_trade", "买卖股票：这次买了、卖了多少股，花了、收到多少钱。股数和现金一起变。", {
+        "account": _id("在哪个账户买卖的（账户编号）"),
+        "on_date": _date("成交那天"),
+        "side": {"type": "string", "enum": ["buy", "sell"], "description": "buy 买了，sell 卖了"},
+        "symbol": _SYMBOL,
+        "quantity": _num("多少股"),
+        "amount": _num("买的写一共付了多少（含佣金、印花税这些），卖的写扣完费用到手多少；没说的不写"),
+        "currency": _cur("付的、收的币种；没说的不写"),
+        "note": _NOTE,
+    }, ["account", "side", "symbol", "quantity"]),
+    _fn("set_positions", "改持仓：某天一共有多少股（以前就有的、和 App 对一下）。这次买了、卖了的用 record_trade。", {
         "account": _id("账户编号"),
         "on_date": _date("哪天"),
         "items": {"type": "array", "items": {"type": "object", "properties": {
-            "symbol": {"type": "string", "description": "代码，按 Yahoo 的写法：港股 0700.HK，A 股 510300.SS 或 000001.SZ，美股 AAPL"},
-            "quantity": _num("现在一共多少股（用户说了总数才写）"),
-            "change": _num("这次买了多少写正数、卖了多少写负数（用户说的是买卖才写）")},
-            "required": ["symbol"]}},
+            "symbol": _SYMBOL,
+            "quantity": _num("现在一共多少股"),
+            "avg_cost": _num("App 上每股的平均成本（说了才写）")},
+            "required": ["symbol", "quantity"]}},
     }, ["account", "on_date", "items"]),
 ]
 
@@ -619,22 +630,29 @@ def _dca_skip(x: _Fill, a: dict):
     return "dca_skip", {"plan_id": plan["id"], "due": due}, {"name": plan["name"]}
 
 
-def _positions(x: _Fill, a: dict):
-    aid = x.account(a.get("account"), "账户")
+def _holding_account(x: _Fill, v) -> int | None:
+    """记持仓、买卖的账户：任何账户都行，自动同步的那条除外（它的净值从 Polaris 读）。"""
+    aid = x.account(v, "账户")
     acc = x.accounts.get(aid)
-    if acc and acc["method"] != "holdings":
-        x.bad(f"{acc['name']}不是按持仓记的，没有持仓")
+    if acc and acc["method"] == "polaris":
+        x.bad(f"{acc['name']}从 Polaris 自动同步净值，不记持仓、买卖")
+    return aid
+
+
+def _positions(x: _Fill, a: dict):
+    aid = _holding_account(x, a.get("account"))
     on = x.day(a.get("on_date"), "日期", x.today)
     held = _holdings(aid, x.data, calc.day(on)) if aid and on else {}
     rows, before = [], {}
     if not _items(a.get("items")):
         x.bad("没说哪只、多少股")
     for it in _items(a.get("items")):
-        sym = str(it.get("symbol") or "").strip().upper()
+        sym = calc.normalize_symbol(str(it.get("symbol") or ""))
         if not sym:
             x.bad("有一只没写代码")
             continue
         q = x.amount(it.get("quantity"), f"{sym}的股数", required=False)
+        # 以前的工具有「这次买卖了多少」（change），模型偶尔还这么填：照原来的股数加减
         ch = x.amount(it.get("change"), f"{sym}买卖的股数", required=False, signed=True)
         old = held.get(sym)
         if q is None and ch is None:
@@ -644,13 +662,44 @@ def _positions(x: _Fill, a: dict):
         if new < 0:
             x.bad(f"{sym}卖得比有的还多（原来 {_plain_number(old or Decimal(0))} 股）")
         before[sym] = _plain_number(old) if old is not None else None
-        body = {"account_id": aid, "on_date": on, "symbol": sym, "quantity": _plain_number(new)}
+        body = {"account_id": aid, "on_date": on, "symbol": sym, "quantity": _plain_number(new),
+                "avg_cost": x.amount(it.get("avg_cost"), f"{sym}的平均成本", required=False)}
         rows.append(body if x.problems else x.row("positions", body))
     return "positions", {"rows": rows}, {"before": before}
 
 
+def _trade(x: _Fill, a: dict):
+    """买了、卖了：没说金额的按那天（之前最近一天）的收盘价 × 股数估一个，卡片上写明是估的，照成交记录改。"""
+    aid = _holding_account(x, a.get("account"))
+    on = x.day(a.get("on_date"), "日期", x.today)
+    side = a.get("side") if a.get("side") in ("buy", "sell") else None
+    if side is None:
+        x.bad("没说是买了还是卖了")
+    sym = calc.normalize_symbol(str(a.get("symbol") or ""))
+    if not sym:
+        x.bad("没说是哪只（代码）")
+    q = x.amount(a.get("quantity"), "多少股")
+    held = _holdings(aid, x.data, calc.day(on)).get(sym) if aid and on and sym else None
+    if side == "sell" and q is not None and Decimal(q) > (held or 0):
+        x.bad(f"{sym}卖得比有的还多（那天有 {_plain_number(held or Decimal(0))} 股）")
+    price = calc.Market([], [p for p in x.data["prices"] if p["symbol"] == sym]).price_info(sym, calc.day(on)) if sym and on else None
+    cur = x.currency(a.get("currency"), "币种") if a.get("currency") else (price["currency"] if price else calc.symbol_currency(sym))
+    amount = x.amount(a.get("amount"), "金额", required=False)
+    info = {"held": _plain_number(held) if held is not None else None}
+    if amount is None and q is not None:
+        if price and price["currency"] == cur:
+            amount = _plain_number(calc.cents(Decimal(q) * price["close"]))
+            info["estimate"] = {"date": price["date"].isoformat(), "close": _plain_number(price["close"])}
+        else:
+            x.bad("没说卖了收到多少钱" if side == "sell" else "没说花了多少钱")
+    body = {"account_id": aid, "on_date": on, "symbol": sym, "side": side, "quantity": q, "amount": amount,
+            "currency": cur, "note": x.note(a.get("note"))}
+    return "trade", {"row": body if x.problems else x.row("trades", body)}, info
+
+
 BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _balances, "pay_loan": _pay_loan,
-            "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions}
+            "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions,
+            "record_trade": _trade}
 
 
 def build(data: dict, today: date, call: dict, check: Check) -> dict:

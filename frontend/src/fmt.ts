@@ -81,7 +81,6 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 // 账户还没有余额时，填余额先给的币种（挑了机构的先用机构常用的）
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', fund: '基金', wealth: '理财 / 保险', other: '其他' }
-export const METHOD: Record<string, string> = { polaris: '自动同步', holdings: '按持仓', balance: '按余额' }
 // 自动同步（读 Polaris）的那条账户叫什么：现在是嘉信，换了账户在「自动同步」里改了名称就跟着变
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
@@ -150,6 +149,20 @@ export function clockAt(t: number, timeZone = 'Asia/Shanghai'): { day: string; t
   })
   const p = Object.fromEntries(CLOCKS[timeZone].formatToParts(t).map((x) => [x.type, x.value]))
   return { day: `${p.month}-${p.day} ${p.weekday}`, time: `${p.hour}:${p.minute}:${p.second}` }
+}
+
+// 股票代码存成 Yahoo 的写法（和 calc.normalize_symbol 一样）：港股 00700.HK、0700.HK 都是 0700.HK，上海的 .SH 是 .SS
+export function normSymbol(s: string): string {
+  const t = s.replace(/\s+/g, '').toUpperCase()
+  const m = /^(\d+)\.HK$/.exec(t)
+  if (m) return String(parseInt(m[1], 10)).padStart(4, '0') + '.HK'
+  return t.endsWith('.SH') && t.length > 3 ? t.slice(0, -3) + '.SS' : t
+}
+
+// 还没取到价格时按代码猜用什么货币买卖（和 calc.symbol_currency 一样）
+export function symbolCurrency(sym: string): string {
+  for (const [suffix, cur] of [['.HK', 'HKD'], ['.SS', 'CNY'], ['.SZ', 'CNY'], ['.SI', 'SGD'], ['.T', 'JPY']]) if (sym.endsWith(suffix)) return cur
+  return 'USD'
 }
 
 // 币种的先后：人民币、美元、港币，别的按字母

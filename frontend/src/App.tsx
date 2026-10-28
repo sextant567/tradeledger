@@ -199,8 +199,8 @@ function Clock() {
 }
 
 const TABLE_NAMES: Record<string, string> = {
-  accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', dca_plans: '定投计划',
-  moves: '流水', rates: '汇率',
+  accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', trades: '买卖',
+  dca_plans: '定投计划', moves: '流水', rates: '汇率',
 }
 const OP = { insert: '加', update: '改', delete: '删' } as Record<string, string>
 
@@ -217,6 +217,7 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
     if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还 ') + r.amount + when
     if (c.tbl === 'rates') return `1 ${curName(r.currency)} = ${rate(Number(r.cny))} 人民币${when}`
     if (c.tbl === 'positions') return `${r.symbol} ${r.quantity} 股${when}`
+    if (c.tbl === 'trades') return `${r.side === 'sell' ? '卖' : '买'} ${r.symbol} ${r.quantity} 股 ${money(Number(r.amount), r.currency)}${when}`
     return (r.amount ? (r.currency ? money(Number(r.amount), r.currency) : r.amount) : '') + when
   }
   return (

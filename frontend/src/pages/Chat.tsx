@@ -137,7 +137,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
   const putDraft = (d: Draft) => setMsgs((ms) => ms.map((m) => ({ ...m, drafts: m.drafts.map((x) => (x.id === d.id ? d : x)) })))
   async function saveDraft(d: Draft, payload?: Row) {
     putDraft(await api<Draft>('POST', `/api/chat/drafts/${d.id}/save`, payload ? { payload } : {}))
-    if (d.kind === 'positions') api('POST', '/api/refresh').catch(() => undefined) // 新的代码马上去取价格
+    if (d.kind === 'positions' || d.kind === 'trade') api('POST', '/api/refresh').catch(() => undefined) // 新的代码马上去取价格
     await reload()
   }
   async function dropDraft(d: Draft) {
@@ -284,11 +284,13 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
   const hk = live.find((a: Row) => a.region === 'hk')?.name ?? '汇丰'
   const sync = s.accounts.find((a: Row) => a.method === 'polaris')?.name ?? '嘉信'
   const other = live.find((a: Row) => a.name !== bank)?.name ?? '蚂蚁基金'
+  const stock = live.find((a: Row) => a.has_holdings || a.kind === 'broker')?.name ?? hk
   const examples = [
     `昨天${bank}换了 6 万 8 人民币，到账 1 万美元`,
     `从${hk}汇 5000 美元到${sync}，汇出行收了 100 港币`,
     `工资到了 2 万 3，进${bank}`,
     `上个月底：${bank} 5 万 5，${other} 1 万 1200`,
+    `${stock}买了 100 股 00700.HK，一共付了 3 万 8 港币`,
   ]
   return (
     <div className="welcome">
@@ -368,7 +370,7 @@ function view(s: S, d: Draft): View {
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
-                  <td className="nw">{accName(s, r.account_id)}{accOf(s, r.account_id)?.method === 'holdings' && <span className="muted">（现金）</span>}</td>
+                  <td className="nw">{accName(s, r.account_id)}{accOf(s, r.account_id)?.cash_word === '现金' && <span className="muted">（现金）</span>}</td>
                   <td className="num">{amt(r.amount, r.currency)}</td>
                 </tr>
               ))}
@@ -426,24 +428,42 @@ function view(s: S, d: Draft): View {
     case 'positions': {
       const rows: Row[] = p.rows ?? []
       const before: Row = d.info.before ?? {}
+      const avg = rows.some((r) => r.avg_cost != null)
       return {
         title: '改持仓', sub: rows[0] ? accName(s, rows[0].account_id) : undefined,
         lines: [['日期', day(rows[0]?.on_date)]],
         table: (
           <table className="mini">
-            <thead><tr><th>代码</th><th className="num">原来</th><th className="num">改成</th></tr></thead>
+            <thead><tr><th>代码</th><th className="num">原来</th><th className="num">改成</th>{avg && <th className="num">平均成本</th>}</tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.symbol}>
                   <td>{r.symbol}</td>
                   <td className="num">{before[r.symbol] == null ? <span className="muted">没有</span> : `${Number(before[r.symbol]).toLocaleString('en-US')} 股`}</td>
                   <td className="num">{Number(r.quantity).toLocaleString('en-US')} 股</td>
+                  {avg && <td className="num">{r.avg_cost == null ? '' : Number(r.avg_cost).toLocaleString('en-US')}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         ),
         go: rows[0] ? [`accounts#a${rows[0].account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'trade': {
+      const r = p.row ?? {}
+      const sell = r.side === 'sell'
+      const est = d.info.estimate
+      return {
+        title: sell ? '卖了' : '买了', sub: r.account_id ? accName(s, r.account_id) : undefined,
+        lines: [
+          ['日期', day(r.on_date)],
+          ['哪只', <span className="nw">{r.symbol} {r.quantity != null && `${Number(r.quantity).toLocaleString('en-US')} 股`}</span>],
+          [sell ? '到手' : '付了', r.amount == null ? '—' : <>{amt(r.amount, r.currency)}{est && <Tag kind="warn">按 {day(est.date)} 收盘价估的，照成交记录改一下</Tag>}</>],
+          ...(d.info.held != null ? [['原来', `${Number(d.info.held).toLocaleString('en-US')} 股`] as [string, ReactNode]] : []),
+          ...note(r.note),
+        ],
+        go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
       }
     }
     default:
@@ -573,6 +593,21 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [{ key: 'due', label: '哪天没扣', type: 'date', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
+      break
+    case 'trade':
+      fields = [
+        { key: 'account_id', label: '账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
+        { key: 'on_date', label: '日期', type: 'date', required: true },
+        { key: 'side', label: '买还是卖', type: 'select', options: [['buy', '买了'], ['sell', '卖了']], required: true },
+        { key: 'symbol', label: '代码', required: true, placeholder: '00700.HK' },
+        { key: 'quantity', label: '几股', type: 'money', required: true },
+        { key: 'amount', label: '金额', type: 'money', required: true,
+          hint: '买的写一共付了多少（含佣金、印花税这些），卖的写扣完费用到手多少，照成交记录填',
+          unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
+        { key: 'note', label: '备注', type: 'note' },
+      ]
+      initial = p.row
+      toPayload = (v) => ({ row: { ...p.row, ...v } })
       break
     default:
       return

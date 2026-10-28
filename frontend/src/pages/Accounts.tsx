@@ -3,8 +3,8 @@ import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { AccountBars } from '../assetCharts'
 import { KIND_COLOR, KIND_ORDER } from '../charts'
-import { accountFields, balanceFields, dcaDaysDialog, dcaFields, edit, editSync, moveFields } from '../forms'
-import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, METHOD, money, moveKind, num, pct, rate, REGION, REGION_CURRENCY, signed, span, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
+import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Tag, useInstitutions } from '../ui'
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
@@ -26,7 +26,10 @@ function currenciesFor(a: any, inst: Institution | null): string[] {
   return out.length ? out : [REGION_CURRENCY[a.region] ?? 'CNY']
 }
 
-// 方案第 5 节：一个账户一行；点开改持仓、填余额、看流水和定投计划；最后一列折本位币（右上角切换）
+// 能买卖股票的：有过持仓、买卖的，券商，和内地以外的银行（香港的银行里也能买股票；内地的银行不行，不放这几个按钮）
+const canTrade = (a: any) => a.method !== 'polaris' && (a.has_holdings || a.kind === 'broker' || (a.kind === 'bank' && a.region !== 'cn'))
+
+// 方案第 5 节：一个账户一行；点开填余额、记买卖、改持仓、看流水和定投计划；最后一列折本位币（右上角切换）
 export default function Accounts(props: PageProps) {
   const { s, reload, open } = props
   const B = inBase(s)
@@ -50,22 +53,23 @@ export default function Accounts(props: PageProps) {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  // 加完接着填：按余额记的填期初余额，按持仓记的先填持仓再填现金
+  // 加完接着填：券商先填持仓再填现金，别的填期初余额（银行里的股票以后在「改持仓」「买了」里记）
   function addAccount() {
     let created: any = null
     const close = () => open(null)
     open(
       <FormDialog title="加一个账户" fields={accountFields.filter((f) => f.key !== 'closed_on')}
-        initial={{ region: 'cn', kind: 'bank', method: 'balance' }}
+        initial={{ region: 'cn', kind: 'bank' }}
         onSubmit={async (d) => { created = await save('accounts', null, d) }}
         onClose={close}
         onDone={() => reload().then(() => {
           if (!created) return
           show(created.id)
-          const a = { ...created, rows: [], balances: [], positions: [] }
+          const broker = created.kind === 'broker'
+          const a = { ...created, rows: [], balances: [], positions: [], trades: [], has_holdings: false, cash_word: broker ? '现金' : '余额' }
           const fill = () => open(<BalancesDialog a={a} inst={instOf(a)} reload={reload} close={close} />)
-          if (a.method === 'balance') fill()
-          else if (a.method === 'holdings') open(<PositionsDialog a={a} reload={reload} close={close} next={fill} />)
+          if (broker) open(<PositionsDialog a={a} reload={reload} close={close} next={fill} />)
+          else fill()
         })} />,
     )
   }
@@ -102,7 +106,7 @@ export default function Accounts(props: PageProps) {
         {s.accounts.length > 0 && (
           <div className="scroll">
             <table>
-              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>记法</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次填</th></tr></thead>
+              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次填</th></tr></thead>
               <tbody>
                 {list.map((a: any) => {
                   const rows = shownRows(a)
@@ -118,12 +122,11 @@ export default function Accounts(props: PageProps) {
                       <td rowSpan={n}><span className="chev" />{a.name}{a.last4 && <span className="muted"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
                       <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
                       <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
-                      <td rowSpan={n}>{METHOD[a.method]}</td>
                     </>
                   )
                   const updated = (
-                    <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}
-                      {a.stale && <Tag kind="warn">{daysBetween(a.updated_on, s.today)} 天没填</Tag>}</td>
+                    <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}{a.method === 'polaris' && a.updated_on && <span className="muted"> 同步</span>}
+                      {a.stale && <Tag kind="warn">{daysBetween(a.filled_on, s.today)} 天没填</Tag>}</td>
                   )
                   return (
                     <Fragment key={a.id}>
@@ -137,12 +140,14 @@ export default function Accounts(props: PageProps) {
                           <td>{curName(r.currency)}</td>
                           <td className="num">{money(r.value, r.currency)}
                             {/* 两次填余额之间跟着流水变（方案第 5 节）；其中多少是流水算的不在列表里写，点开账户写成算式（10-26 定的） */}
-                            {r.cash_negative && <Tag kind="warn">算成负数，填一下{a.method === 'holdings' ? '现金' : '余额'}</Tag>}
+                            {r.cash_negative && <Tag kind="warn">算成负数，填一下{a.cash_word}</Tag>}
                           </td>
-                          {/* 银行账户是钱进进出出的地方，投入、收益没有意义 */}
+                          {/* 银行账户是钱进进出出的地方，投入、收益没有意义；里面有股票的，收益写持仓那一块赚了多少 */}
                           <td className="num">{a.kind === 'bank' ? <span className="muted">—</span> : money(r.invested, r.currency)}</td>
-                          <td className={'num ' + (a.kind === 'bank' ? '' : cls(r.gain))}>
-                            {a.kind === 'bank' ? <span className="muted">—</span> : <>{signed(r.gain, r.currency)}{r.invested > 0 && <span className="muted">（{pct(r.gain_pct)}）</span>}</>}
+                          <td className={'num ' + cls(a.kind === 'bank' ? r.holdings?.gain : r.gain)}>
+                            {a.kind !== 'bank' ? <>{signed(r.gain, r.currency)}{r.invested > 0 && <span className="muted">（{pct(r.gain_pct)}）</span>}</>
+                              : r.holdings?.gain != null ? <><span className="muted">持仓 </span>{signed(r.holdings.gain, r.currency)}<span className="muted">（{pct(r.holdings.gain_pct)}）</span></>
+                                : <span className="muted">—</span>}
                           </td>
                           <td className="num">{B(r.value_base)}
                             {/* 外币的投入按平均成本折本位币，收益拆成投资和汇率两块（方案第 5 节） */}
@@ -156,16 +161,16 @@ export default function Accounts(props: PageProps) {
                           {i === 0 && updated}
                         </tr>
                       ))}
-                      {isOpen && <tr className="detail"><td colSpan={10}><AccountDetail a={a} inst={inst} {...props} /></td></tr>}
+                      {isOpen && <tr className="detail"><td colSpan={9}><AccountDetail a={a} inst={inst} {...props} /></td></tr>}
                     </Fragment>
                   )
                 })}
               </tbody>
               <tfoot>
                 {s.top.in_transit > 0 && (
-                  <tr><td colSpan={8}>在途<span className="muted">（汇出了还没到账的，按汇出的金额算）</span></td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
+                  <tr><td colSpan={7}>在途<span className="muted">（汇出了还没到账的，按汇出的金额算）</span></td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
                 )}
-                <tr className="total"><td colSpan={8}>合计</td><td className="num">{B(s.top.assets)}</td><td /></tr>
+                <tr className="total"><td colSpan={7}>合计</td><td className="num">{B(s.top.assets)}</td><td /></tr>
               </tfoot>
             </table>
           </div>
@@ -209,7 +214,7 @@ function emptyText(a: any): string {
   if (a.closed) return `关掉了（${a.closed_on}）`
   if (a.rows.length) return '都是 0'
   if (a.method === 'polaris') return '还没取到 Polaris 的数'
-  return a.method === 'holdings' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
+  return a.kind === 'broker' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
 }
 
 const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
@@ -228,8 +233,9 @@ const FIRST = 12
 function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; inst: Institution | null }) {
   const [allMoves, setAllMoves] = useState(false)
   const [allBals, setAllBals] = useState(false)
+  const [allTrades, setAllTrades] = useState(false)
   const [unfold, setUnfold] = useState<Record<string, boolean>>({})
-  const what = a.method === 'holdings' ? '现金' : '余额'
+  const what = a.cash_word ?? '余额'
   const close = () => open(null)
   const acc: Record<number, string> = Object.fromEntries(s.accounts.map((x: any) => [x.id, x.name]))
   const moveById: Record<number, any> = Object.fromEntries(s.moves.map((m: any) => [m.id, m]))
@@ -259,7 +265,9 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const folded = foldDaily(moves, (g) => g.m, (g) => g.key, s.dca_plans)
   const shownMoves = allMoves ? folded : folded.slice(0, FIRST)
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
-  // 按余额记的现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
+  const trades = allTrades ? a.trades : a.trades.slice(0, FIRST)
+  const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
+  // 没股票的账户，现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
   const valueRows = shownRows(a)
   const lastFill = (c: string) => a.balances.filter((b: any) => b.currency === c).map((b: any) => b.on_date as string).sort().pop()
   const valueSum = (r: any) => {
@@ -278,7 +286,13 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         {a.method !== 'polaris' && (
           <button className="btn primary" onClick={() => open(<BalancesDialog a={a} inst={inst} reload={reload} close={close} />)}>填{what}</button>
         )}
-        {a.method === 'holdings' && <button className="btn" onClick={() => open(<PositionsDialog a={a} reload={reload} close={close} />)}>改持仓</button>}
+        {canTrade(a) && !a.closed && (
+          <>
+            <button className="btn" onClick={() => tradeDialog('buy')}>买了</button>
+            {a.positions.length > 0 && <button className="btn" onClick={() => tradeDialog('sell')}>卖了</button>}
+            <button className="btn" onClick={() => open(<PositionsDialog a={a} reload={reload} close={close} />)}>改持仓</button>
+          </>
+        )}
         {!a.closed && (
           <button className="btn" onClick={() => edit(open, reload, `记一笔：从 ${a.name}`, 'moves', moveFields(s), null, undefined,
             { on_date: todayBJ(), from_account: a.id, from_currency: cur, to_currency: cur, fees: [] })}>记一笔流水</button>
@@ -299,35 +313,62 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         </div>
       )}
 
-      {a.method === 'balance' && valueRows.length > 0 && (
+      {a.method !== 'polaris' && !a.has_holdings && valueRows.length > 0 && (
         <section>
           <h4>现值怎么来的</h4>
           {valueRows.map((r: any) => <div key={r.currency}>{valueSum(r)}</div>)}
         </section>
       )}
 
-      {a.method === 'holdings' && (
+      {/* 有股票的（银行里的也一样）：现值 = 持仓的市值 + 现金；每只写成本和赚了多少（方案第 5 节「股票」） */}
+      {a.has_holdings && (
         <section>
           <h4>现值怎么来的</h4>
-          {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">还没填持仓和现金</div> : (
-            <table className="mini">
-              <thead><tr><th>持仓</th><th className="num">数量</th><th className="num">价格</th><th>价格日期</th><th className="num">市值</th></tr></thead>
+          {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">股票都卖了，{what}也是 0</div> : (
+            <div className="scroll"><table className="mini">
+              <thead><tr><th>持仓</th><th className="num">股数</th><th className="num">价格</th><th className="num">市值</th><th className="num">成本</th><th className="num">赚了</th></tr></thead>
               <tbody>
                 {a.positions.map((p: any) => (
                   <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{num(p.quantity, 4)}</td>
-                    <td className="num">{p.price === null ? <Tag kind="warn">取不到</Tag> : money(p.price, p.currency, 3)}</td>
-                    <td>{p.price_date ? md(p.price_date) : '—'}</td><td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td></tr>
+                    <td className="num">{p.price === null ? <Tag kind="warn">取不到</Tag> : <>{money(p.price, p.currency, 3)}<div className="hint">{md(p.price_date)} 收盘</div></>}</td>
+                    <td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td>
+                    <td className="num">{p.cost === null ? <span className="muted">—</span> : <>{money(p.cost, p.currency)}<div className="hint">每股 {money(p.avg_cost, p.currency, 3)}</div></>}</td>
+                    <td className={'num ' + cls(p.gain)}>{p.gain === null ? <span className="muted">—</span> : <>{signed(p.gain, p.currency)}{p.gain_pct !== null && <div className="hint">{pct(p.gain_pct)}</div>}</>}</td></tr>
                 ))}
                 {cashRows.map((r: any) => (
-                  <tr key={'c' + r.currency}><td>{curName(r.currency)}现金</td><td colSpan={3} className="muted">{r.flow === 0 ? '' : r.flow_since ? `${md(r.flow_since)} 填的 + 之后的流水 ${signed(r.flow, r.currency)}` : `流水 ${signed(r.flow, r.currency)}`}</td>
-                    <td className="num">{money(r.cash, r.currency)}</td></tr>
+                  <tr key={'c' + r.currency}><td colSpan={3}>{curName(r.currency)}{what}
+                    {r.flow !== 0 && <div className="hint">{r.flow_since ? `${md(r.flow_since)} 填的 + 之后的流水和买卖 ${signed(r.flow, r.currency)}` : `都是按流水和买卖算的 ${signed(r.flow, r.currency)}`}</div>}</td>
+                    <td className="num">{money(r.cash, r.currency)}</td><td colSpan={2} /></tr>
                 ))}
                 {shownRows(a).map((r: any) => (
-                  <tr key={'t' + r.currency} className="total"><td>{curName(r.currency)}合计</td><td colSpan={3} /><td className="num">{money(r.value, r.currency)}</td></tr>
+                  <tr key={'t' + r.currency} className="total"><td colSpan={3}>{curName(r.currency)}合计</td><td className="num">{money(r.value, r.currency)}</td><td colSpan={2} /></tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
+          <div className="hint">成本 = 买的时候一共付了多少（含佣金、印花税这些），卖了按比例减掉；改持仓没填平均成本的按那天的收盘价算（以前赚的不算）</div>
+        </section>
+      )}
+
+      {a.trades.length > 0 && (
+        <section>
+          <h4>买卖</h4>
+          <div className="scroll"><table className="mini">
+            <thead><tr><th>日期</th><th>是什么</th><th className="num">这个账户</th><th className="num">落袋</th><th>算进{what}了没有</th><th /></tr></thead>
+            <tbody>{trades.map((t: any) => {
+              const cash = t.side === 'buy' ? -Number(t.amount) : Number(t.amount)
+              return (
+                <tr key={t.id}><td>{t.on_date}</td>
+                  <td>{t.side === 'buy' ? '买' : '卖'} <span className="nw">{t.symbol}</span> <span className="nw">{num(Number(t.quantity), 4)} 股</span></td>
+                  <td className={'num ' + cls(cash)}>{signed(cash, t.currency)}</td>
+                  <td className={'num ' + cls(t.realized)}>{t.realized == null ? '' : signed(t.realized, t.currency)}</td>
+                  <td>{t.status ? FLOW_STATUS[t.status](t) : ''}</td>
+                  <td className="num"><button className="btn small" onClick={() => tradeDialog(t.side, t)}>改</button></td></tr>
+              )
+            })}</tbody>
+          </table></div>
+          {a.trades.length > FIRST && <button className="btn link" onClick={() => setAllTrades(!allTrades)}>{allTrades ? '收起' : `全部 ${a.trades.length} 条`}</button>}
+          <div className="hint">买的钱从{what}里减、卖的加进去，和流水一样；落袋 = 卖了到手的 − 卖掉那几股的成本</div>
         </section>
       )}
 
@@ -341,11 +382,11 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
                 <td className="num">{b.check ? money(b.check.expected, b.currency) : <span className="muted">—</span>}</td>
                 <td className={'num ' + (b.check ? cls(b.check.diff) : '')}>{b.check ? (b.check.diff === 0 ? '对上了' : signed(b.check.diff, b.currency)) : ''}</td>
                 <td>{b.is_opening ? <Tag>期初{a.kind === 'bank' ? '' : `，投入 ${b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按那天的现值'}`}</Tag> : ''}</td>
-                <td className="num"><button className="btn small" onClick={() => edit(open, reload, `改${what}`, 'balances', balanceFields(a.method), b, { account_id: a.id })}>改</button></td></tr>
+                <td className="num"><button className="btn small" onClick={() => edit(open, reload, `改${what}`, 'balances', balanceFields(what), b, { account_id: a.id })}>改</button></td></tr>
             ))}</tbody>
           </table>
           {a.balances.length > FIRST && <button className="btn link" onClick={() => setAllBals(!allBals)}>{allBals ? '收起' : `全部 ${a.balances.length} 条`}</button>}
-          <div className="hint">按流水算的 = 上次填的 + 之间的流水；差的是利息、收益、工资、花销这些没记流水的，也可能是漏记了一笔流水</div>
+          <div className="hint">按流水算的 = 上次填的 + 之间的流水{a.has_holdings ? '和买卖' : ''}；差的是利息、收益、工资、花销这些没记流水的，也可能是漏记了一笔流水</div>
         </section>
       )}
 
@@ -360,7 +401,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         {folded.length > FIRST && <button className="btn link" onClick={() => setAllMoves(!allMoves)}>{allMoves ? '收起' : `全部 ${folded.length} 条`}</button>}
         <div className="hint">{a.method === 'polaris'
           ? '自动同步：现值和投入是 Polaris 的净值、累计入金；流水只用来对入金'
-          : `现值 = 每种货币最近一次填的${what} + 之后的流水和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</div>
+          : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</div>
       </section>
 
       {(plans.length > 0 || loans.length > 0) && (
@@ -426,9 +467,9 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   }
 }
 
-// 填余额（按持仓记的是填现金）：一次填几种货币，空着的不填；旁边写现在按流水算的是多少，填了以后差多少
+// 填余额（有股票的券商这类账户是填现金）：一次填几种货币，空着的不填；旁边写现在按流水算的是多少，填了以后差多少
 function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution | null; reload: () => Promise<void>; close: () => void }) {
-  const what = a.method === 'holdings' ? '现金' : '余额'
+  const what = a.cash_word ?? '余额'
   const today = todayBJ()
   const known: Record<string, number> = {}
   for (const r of a.rows) if (r.cash !== null && r.cash !== undefined) known[r.currency] = r.cash
@@ -508,11 +549,11 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
         </table></div>
         <button type="button" className="btn small" onClick={() => setRows([...rows, { currency: '', amount: '', invested: '', fixed: false, saved: false }])}>加一种货币</button>
         <div className="hint" style={{ marginTop: 8 }}>
-          填的是那天晚上的数；空着的货币这次不记，还是现在算的那个数。现在算的 = 上次填的{what} + 之后的流水（没填过的就是流水加起来）；差的是利息、收益、工资、花销这些没记流水的，存了以后以填的为准{day !== today && '（日期不是今天，差先不算）'}。
-          {withInvested && (a.method === 'holdings'
+          填的是那天晚上的数；空着的货币这次不记，还是现在算的那个数。现在算的 = 上次填的{what} + 之后的流水{a.has_holdings ? '和买卖' : ''}（没填过的就是流水加起来）；差的是利息、收益、工资、花销这些没记流水的，存了以后以填的为准{day !== today && '（日期不是今天，差先不算）'}。
+          {withInvested && (a.has_holdings
             ? '期初投入：这个账户（含持仓）大概一共投进去多少；不填就当等于那天的现金加持仓市值，以前赚的不算。'
             : '期初投入：大概投进去多少；不填就当等于余额，以前赚的不算。')}
-          {a.method === 'holdings' && '持仓在「改持仓」里改。'}
+          {a.has_holdings && `只填${what}，不含股票：股票在「改持仓」里对，买卖在「买了」「卖了」里记。`}
         </div>
         {err && <div className="error">{err}</div>}
         <div className="actions">
@@ -524,12 +565,15 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
   )
 }
 
-// 改持仓：一行一只，改了的存成那天的新一条；卖光了填 0。新加的代码存完马上去 Yahoo 取价格
+// 改持仓（期初、和 App 对一下）：一行一只，股数和平均成本（每股）照 App 抄，改了的存成那天的新一条；卖光了填 0。
+// 平均成本空着的按那天的收盘价算（以前赚的不算）。新加的代码存完马上去取价格
 function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Promise<void>; close: () => void; next?: () => void }) {
-  type R = { symbol: string; quantity: string; old?: string; price?: number | null; currency?: string | null; saved?: boolean }
+  type R = { symbol: string; quantity: string; avg: string; old?: string; oldAvg?: string; price?: number | null; currency?: string | null; saved?: boolean }
+  const avgText = (x: number | null | undefined) => (x == null ? '' : String(Math.round(x * 10000) / 10000))
   const [rows, setRows] = useState<R[]>(() => a.positions.length
-    ? a.positions.map((p: any) => ({ symbol: p.symbol, quantity: String(p.quantity), old: String(p.quantity), price: p.price, currency: p.currency }))
-    : [{ symbol: '', quantity: '' }])
+    ? a.positions.map((p: any) => ({ symbol: p.symbol, quantity: String(p.quantity), old: String(p.quantity), avg: avgText(p.avg_cost),
+      oldAvg: avgText(p.avg_cost), price: p.price, currency: p.currency }))
+    : [{ symbol: '', quantity: '', avg: '' }])
   const [day, setDay] = useState(todayBJ())
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -537,15 +581,18 @@ function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Pro
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    const syms = rows.map((r) => r.symbol.trim().toUpperCase()).filter(Boolean)
-    if (new Set(syms).size !== syms.length) return setErr('同一个代码写了两行')
-    const todo = rows.filter((r) => r.symbol.trim() && !r.saved && clean(r.quantity) !== (r.old ?? ''))
-    if (todo.some((r) => clean(r.quantity) === '' || Number.isNaN(Number(clean(r.quantity))))) return setErr('数量写数字，卖光了填 0')
+    const syms = rows.map((r) => normSymbol(r.symbol)).filter(Boolean)
+    if (new Set(syms).size !== syms.length) return setErr('同一只写了两行（00700.HK 和 0700.HK 是同一只）')
+    const avgChanged = (r: R) => clean(r.avg) !== (r.oldAvg ?? '')
+    const todo = rows.filter((r) => r.symbol.trim() && !r.saved && (clean(r.quantity) !== (r.old ?? '') || avgChanged(r)))
+    if (todo.some((r) => clean(r.quantity) === '' || Number.isNaN(Number(clean(r.quantity))))) return setErr('股数写数字，卖光了填 0')
+    if (todo.some((r) => clean(r.avg) !== '' && Number.isNaN(Number(clean(r.avg))))) return setErr('平均成本写数字，不知道的空着')
     setBusy(true)
     setErr(null)
     try {
       for (const r of todo) {
-        await api('POST', '/api/positions', { account_id: a.id, on_date: day, symbol: r.symbol.trim(), quantity: clean(r.quantity) })
+        await api('POST', '/api/positions', { account_id: a.id, on_date: day, symbol: r.symbol.trim(), quantity: clean(r.quantity),
+          avg_cost: avgChanged(r) && clean(r.avg) !== '' ? clean(r.avg) : null })
         setRows((rs) => rs.map((x) => (x === r ? { ...x, saved: true } : x)))
         r.saved = true
       }
@@ -562,19 +609,24 @@ function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Pro
   return (
     <Dialog title={`${a.name}：改持仓`} onClose={close}>
       <form onSubmit={submit}>
-        <div className="hint" style={{ marginBottom: 8 }}>代码按 Yahoo 的写法：港股 0700.HK，A 股 510300.SS / 000001.SZ，美股 AAPL。买卖以后改数量，卖光了填 0；现金在「填现金」里改</div>
+        <div className="hint" style={{ marginBottom: 8 }}>
+          {'和 App 上的对一下：股数、平均成本（每股）照抄，以前就有的股票在这里加；这次买了、卖了的记在「买了」「卖了」里，'}{a.cash_word ?? '余额'}跟着变。
+          {'平均成本不知道的空着，按那天的收盘价算（以前赚的不算）。港股写 00700.HK 或 0700.HK 都行，A 股 510300.SS / 000001.SZ，美股 AAPL'}
+        </div>
         <div className="form"><label><span>日期</span><DateInput value={day} onChange={setDay} required /></label></div>
         <div className="scroll"><table className="fill">
-          <thead><tr><th>代码</th><th>数量</th><th className="num">价格</th><th className="num">市值</th><th /></tr></thead>
+          <thead><tr><th>代码</th><th>股数</th><th>平均成本</th><th className="num">价格</th><th className="num">市值</th><th /></tr></thead>
           <tbody>
             {rows.map((r, i) => {
               const q = Number(clean(r.quantity))
               return (
                 <tr key={i}>
-                  <td>{r.old !== undefined ? r.symbol : <input className="inline" value={r.symbol} placeholder="0700.HK" disabled={r.saved}
+                  <td>{r.old !== undefined ? r.symbol : <input className="inline" value={r.symbol} placeholder="00700.HK" disabled={r.saved}
                     data-autofocus={i === 0 ? '' : undefined} onChange={(e) => upd(i, 'symbol', e.target.value.toUpperCase())} />}</td>
                   <td><input className="inline" inputMode="decimal" value={r.quantity} disabled={r.saved}
                     data-autofocus={i === 0 && r.old !== undefined ? '' : undefined} onChange={(e) => upd(i, 'quantity', e.target.value)} /></td>
+                  <td><input className="inline" inputMode="decimal" value={r.avg} disabled={r.saved} placeholder="不知道空着"
+                    onChange={(e) => upd(i, 'avg', e.target.value)} /></td>
                   <td className="num">{r.price != null ? money(r.price, r.currency ?? undefined, 3) : <span className="muted">{r.old !== undefined ? '取不到' : '存了以后取'}</span>}</td>
                   <td className="num">{r.price != null && !Number.isNaN(q) ? money(q * r.price, r.currency ?? undefined) : ''}</td>
                   <td>{r.old === undefined && !r.saved && <button type="button" className="btn small" onClick={() => setRows(rows.filter((_, j) => j !== i))}>去掉</button>}</td>
@@ -583,11 +635,93 @@ function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Pro
             })}
           </tbody>
         </table></div>
-        <button type="button" className="btn small" onClick={() => setRows([...rows, { symbol: '', quantity: '' }])}>加一只</button>
+        <button type="button" className="btn small" onClick={() => setRows([...rows, { symbol: '', quantity: '', avg: '' }])}>加一只</button>
         {err && <div className="error">{err}</div>}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>{next ? '先不填' : '取消'}</button>
           <button type="submit" className="btn primary" disabled={busy}>{busy ? '存着…' : next ? '存，接着填现金' : '存'}</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+// 买了、卖了（方案第 5 节「股票」）：股数和现金一起变。买的写一共付了多少（含佣金、印花税这些），卖的写扣完费用到手多少，
+// 照成交记录填，成本和 App 上的持仓成本才对得上；旁边按最近的收盘价估一个数，只是对一眼用。row 是改的那一条
+function TradeDialog({ a, side, row, reload, close, open }: {
+  a: any; side: string; row?: any; reload: () => Promise<void>; close: () => void; open: (el: React.ReactNode | null) => void
+}) {
+  const [v, setV] = useState(() => ({
+    on_date: row?.on_date ?? todayBJ(), side: row?.side ?? side,
+    symbol: row?.symbol ?? (side === 'sell' && a.positions.length === 1 ? a.positions[0].symbol : ''),
+    quantity: row ? String(Number(row.quantity)) : '', amount: row ? String(Number(row.amount)) : '',
+    currency: row?.currency ?? '', note: row?.note ?? '',
+  }))
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k: string, x: string) => setV((o) => ({ ...o, [k]: x }))
+  const sym = normSymbol(v.symbol)
+  const held = a.positions.find((p: any) => p.symbol === sym)
+  const cur = v.currency || held?.currency || (sym ? symbolCurrency(sym) : '')
+  const q = Number(clean(v.quantity))
+  const sell = v.side === 'sell'
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!sym) return setErr(sell ? '挑卖的是哪只' : '写代码')
+    if (!(q > 0)) return setErr('股数写大于 0 的数')
+    if (clean(v.amount) === '' || Number.isNaN(Number(clean(v.amount)))) return setErr(sell ? '写到手多少钱' : '写一共付了多少钱')
+    setBusy(true)
+    setErr(null)
+    try {
+      await save('trades', row ?? null, { account_id: a.id, on_date: v.on_date, symbol: sym, side: v.side, quantity: clean(v.quantity),
+        amount: clean(v.amount), currency: cur, note: v.note.trim() || null })
+      if (!held && !row) await api('POST', '/api/refresh?force=true').catch(() => undefined) // 新的代码马上去取价格
+      await reload()
+      close()
+    } catch (x: any) {
+      setErr(x.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog title={`${a.name}：${row ? '改买卖' : sell ? '卖了' : '买了'}`} onClose={close}>
+      <form className="form" onSubmit={submit}>
+        <label><span>日期</span><DateInput value={v.on_date} onChange={(x) => set('on_date', x)} required /></label>
+        {row ? (
+          <label><span>买还是卖</span>
+            <select value={v.side} onChange={(e) => set('side', e.target.value)}><option value="buy">买了</option><option value="sell">卖了</option></select>
+          </label>
+        ) : <span />}
+        <label><span>哪只</span>
+          {sell && !row && a.positions.length > 0 ? (
+            <select value={v.symbol} onChange={(e) => set('symbol', e.target.value)} required data-autofocus="">
+              <option value="">—</option>
+              {a.positions.map((p: any) => <option key={p.symbol} value={p.symbol}>{p.symbol}（{num(p.quantity, 4)} 股）</option>)}
+            </select>
+          ) : (
+            <>
+              <input value={v.symbol} placeholder="00700.HK" list="trade-symbols" data-autofocus="" onChange={(e) => set('symbol', e.target.value.toUpperCase())} />
+              <datalist id="trade-symbols">{a.positions.map((p: any) => <option key={p.symbol} value={p.symbol} />)}</datalist>
+            </>
+          )}
+          {held && <span className="hint">现在 {num(held.quantity, 4)} 股{held.price != null && `，${md(held.price_date)} 收盘 ${money(held.price, held.currency, 3)}`}</span>}
+        </label>
+        <label><span>{sell ? '卖了几股' : '买了几股'}</span><input inputMode="decimal" value={v.quantity} onChange={(e) => set('quantity', e.target.value)} required /></label>
+        <label className="full"><span>{sell ? '到手多少（扣完费用）' : '一共付了多少（含佣金、印花税这些）'}</span>
+          <span className="amount"><CurrencySelect v={cur} set={(c) => set('currency', c)} required />
+            <input inputMode="decimal" value={v.amount} onChange={(e) => set('amount', e.target.value)} required aria-label="金额" /></span>
+          <span className="hint">{`照成交记录填${held?.price != null && q > 0 && held.currency === cur ? `；按收盘价算约 ${money(q * held.price, cur)}` : ''}。`
+            + `${sell ? `加进${a.cash_word ?? '余额'}` : `从${a.cash_word ?? '余额'}里减掉`}，成本、落袋的赚亏按这个算`}</span>
+        </label>
+        <label className="full"><span>备注</span><textarea value={v.note} onChange={(e) => set('note', e.target.value)} /></label>
+        {err && <div className="error full">{err}</div>}
+        <div className="actions full">
+          {row && <span className="left"><button type="button" className="btn danger" onClick={() => del(open, reload, 'trades', row)}>删掉这一条</button></span>}
+          <button type="button" className="btn" onClick={close}>取消</button>
+          <button type="submit" className="btn primary" disabled={busy}>{busy ? '存着…' : '存'}</button>
         </div>
       </form>
     </Dialog>

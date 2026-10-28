@@ -10,6 +10,7 @@ from __future__ import annotations
 import bisect
 import calendar
 import json
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -159,6 +160,27 @@ class Converter:
             return ZERO
         r = self.rate(currency, d)
         return amount * r if r is not None else ZERO
+
+
+def normalize_symbol(s: str | None) -> str:
+    """股票代码统一成 Yahoo 的写法再存（10-28 定的）：港股 00700.HK、0700.HK、700.HK 都存成 0700.HK（Yahoo 要四位，
+    五位开头是 0 的去掉 0，不到四位的前面补 0；80737.HK 这种五位的照写）；上海写成 .SH 的改成 .SS；大写，去掉空格。"""
+    s = re.sub(r"\s+", "", s or "").upper()
+    m = re.fullmatch(r"(\d+)\.HK", s)
+    if m:
+        return f"{int(m.group(1)):04d}.HK"
+    if s.endswith(".SH") and len(s) > 3:
+        return s[:-3] + ".SS"
+    return s
+
+
+def symbol_currency(symbol: str) -> str:
+    """还没取到价格时，按代码猜是用什么货币买卖的：港股港币、A 股人民币、新加坡新加坡元、东京日元，别的美元。
+    取到价格以后以 Yahoo 给的为准。"""
+    for suffix, cur in ((".HK", "HKD"), (".SS", "CNY"), (".SZ", "CNY"), (".SI", "SGD"), (".T", "JPY")):
+        if symbol.endswith(suffix):
+            return cur
+    return "USD"
 
 
 # ---------- 贷款（第 6 节） ----------
@@ -731,6 +753,7 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
     转进来的记在到账那天，跨境汇款还在路上的没有日期。on_date 是流水（或还款）那天，排先后用。
 
     贷款的扣款账户：借的钱在放款那天进来，确认过的还款（按期的、提前还的）在还款那天出去（role 是 loan，第 6 节）。
+    买卖股票（role 是 trade）：买的付出去、卖的收进来，在买卖那天，现金跟着变（第 5 节「股票」）。
     """
     out = []
     for m in ix["moves_by_account"].get(aid, []):
@@ -761,6 +784,11 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
             out.append({"move_id": None, "role": "loan", "loan_id": loan["id"], "payment_id": p["id"],
                         "loan_kind": p["kind"], "period": p.get("period"), "currency": loan["currency"],
                         "amount": -D(p["amount"]), "date": paid, "on_date": paid})
+    for t in ix["trades_by_account"].get(aid, []):
+        on, amt = day(t["on_date"]), D(t["amount"])
+        out.append({"move_id": None, "role": "trade", "trade_id": t["id"], "side": t["side"], "symbol": t["symbol"],
+                    "quantity": D(t["quantity"]), "currency": t["currency"],
+                    "amount": -amt if t["side"] == "buy" else amt, "date": on, "on_date": on})
     return out
 
 
@@ -771,16 +799,19 @@ def first_record_day(aid: int, ix: dict) -> date | None:
 
 
 def first_positions_day(aid: int, ix: dict) -> date | None:
-    """没填过的货币从哪天以后的流水算起：按持仓记的是第一次记持仓那天（买卖股票不记流水，那以前转进来的钱
-    算不清还剩多少现金）；按余额记的没有这一天，流水全算。别的货币填了不影响它。"""
-    first = [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
-    return min(first) if first else None
+    """没填过的货币从哪天以后的流水算起：第一次记持仓（改持仓）那天，那以前转进来的钱买了多少股票算不清，剩多少现金
+    也就算不清。一开始就记买卖的（第一笔买卖比第一次改持仓早）、没有持仓的，流水全算。别的货币填了不影响它。"""
+    snaps = [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
+    if not snaps:
+        return None
+    trades = [day(t["on_date"]) for t in ix["trades_by_account"].get(aid, [])]
+    return None if trades and min(trades) < min(snaps) else min(snaps)
 
 
 def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> tuple[dict[str, dict], list[dict]]:
-    """按余额记的余额、按持仓记的现金：最近一次填的数之后的流水，按币种加减，不然换汇、汇款的钱会算两遍。
+    """余额（有持仓的是现金）：最近一次填的数之后的流水和买卖，按币种加减，不然换汇、汇款的钱会算两遍。
 
-    填余额那天的流水当作已经在填的数里；一种货币没填过的，流水全算（按持仓记的从第一次记持仓那天以后算）。
+    填余额那天的流水当作已经在填的数里；一种货币没填过的，流水全算（有持仓的从第一次记持仓那天以后算）。
     返回按币种加起来的数，和每一笔算没算进去（status：counted 算进了、in_fill 在填的数里、
     transit 还在路上、later 在那天以后）。
     """
@@ -806,7 +837,7 @@ def flows_since_fill(aid: int, ix: dict, as_of: date, bal: dict[str, dict]) -> t
 def fill_checks(aid: int, ix: dict) -> dict[int, dict]:
     """每次填余额（期初的除外）和「上次填的 + 之间的流水」比：差的是利息、收益、工资、花销这些没记流水的。
 
-    一种货币第一次填的，和那天以前的流水比（按持仓记的从第一次记持仓那天以后算）；以前没流水、账户也是那天才开始记的不比。
+    一种货币第一次填的，和那天以前的流水比（有持仓的从第一次记持仓那天以后算）；以前没流水、账户也是那天才开始记的不比。
     """
     bals = sorted(ix["balances_by_account"].get(aid, []), key=lambda b: (b["on_date"], b["id"]))
     floor = first_record_day(aid, ix)
@@ -828,33 +859,95 @@ def fill_checks(aid: int, ix: dict) -> dict[int, dict]:
     return out
 
 
+def has_holdings(aid: int, ix: dict) -> bool:
+    """记过持仓或者买卖的账户（不管哪天、卖光了没有）：现值 = 现金 + 持仓，页面上有持仓表。"""
+    return bool(ix["positions_by_account"].get(aid) or ix["trades_by_account"].get(aid))
+
+
+def cash_word(acct: dict, ix: dict) -> str:
+    """填的叫「现金」还是「余额」：有持仓的券商这类账户填的是现金；银行（有持仓的也是）、没持仓的叫余额。"""
+    return "现金" if acct["kind"] != "bank" and has_holdings(acct["id"], ix) else "余额"
+
+
+def holdings_book(aid: int, ix: dict, market: Market | None, as_of: date) -> dict[str, dict]:
+    """一个账户每只股票到 as_of 那天为止的股数、成本和落袋的赚亏（第 5 节「股票」），按日期走一遍改持仓和买卖。
+
+    - 买了：股数加上，成本加上付了多少（含佣金、印花税这些）
+    - 卖了：成本按卖掉的比例转出，到手的减转出的成本就是落袋的赚亏（和第 8 节外币成本一样的平均成本法）
+    - 改持仓填的是那天晚上的股数，那天的买卖已经在里面：填了平均成本的，成本 = 平均成本 × 股数；没填的，多出来的股数
+      按那天的收盘价算成本（第一次记的就是那天的市值，以前赚的不算），少了的按比例转出成本
+    成本按买卖的币种（和价格的币种一样）；那天取不到价格、算不出成本的 cost_known 是 False。market 是 None 时只算股数。
+    """
+    events = [(day(t["on_date"]), 0, t["id"], t) for t in ix["trades_by_account"].get(aid, [])]
+    events += [(day(p["on_date"]), 1, p["id"], p) for p in ix["positions_by_account"].get(aid, [])]
+    out: dict[str, dict] = {}
+    for d, is_snap, _, r in sorted(events, key=lambda e: e[:3]):
+        if d > as_of:
+            break
+        h = out.setdefault(r["symbol"], {"symbol": r["symbol"], "quantity": ZERO, "cost": ZERO, "cost_known": True,
+                                         "realized": ZERO, "currency": None, "sells": {}})
+        q = D(r["quantity"])
+        if not is_snap:
+            h["currency"] = r["currency"]
+            if r["side"] == "buy":
+                h["quantity"] += q
+                h["cost"] += D(r["amount"])
+                continue
+            held = h["quantity"]
+            out_cost = h["cost"] if q >= held else h["cost"] * q / held
+            gain = D(r["amount"]) - out_cost if h["cost_known"] else None
+            h["sells"][r["id"]] = gain
+            h["realized"] += gain or ZERO
+            h["quantity"], h["cost"] = max(held - q, ZERO), h["cost"] - out_cost
+            continue
+        avg = Dn(r.get("avg_cost"))
+        if avg is not None:
+            h["cost"], h["cost_known"] = avg * q, True
+        elif q > h["quantity"]:
+            price = market.price_info(r["symbol"], d) if market else None
+            if price:
+                h["cost"] += (q - h["quantity"]) * price["close"]
+                h["currency"] = h["currency"] or price["currency"]
+            else:
+                h["cost_known"] = False
+        elif q < h["quantity"]:
+            h["cost"] -= h["cost"] * (h["quantity"] - q) / h["quantity"]
+        h["quantity"] = q
+        if q == 0:
+            h["cost"], h["cost_known"] = ZERO, True
+    return out
+
+
 def holdings_value(aid: int, ix: dict, market: Market, d: date) -> dict[str, Decimal]:
-    """按持仓记的账户某天持仓的市值，按币种；取不到价格的不算。"""
+    """某天持仓的市值，按币种；取不到价格的不算。"""
     out: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for sym, p in latest_by(ix["positions_by_account"].get(aid, []), "symbol", d).items():
+    for sym, h in holdings_book(aid, ix, None, d).items():
         price = market.price_info(sym, d)
-        if price:
-            out[price["currency"]] += D(p["quantity"]) * price["close"]
+        if price and h["quantity"]:
+            out[price["currency"]] += h["quantity"] * price["close"]
     return dict(out)
 
 
 def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     """一个账户某天各币种的现值和投入。投入 = 期初投入 + 转进来的 − 转出去的（含定投）；嘉信用 Polaris 的累计入金。
 
-    现金（按余额记的余额、按持仓记的现金）= 最近一次填的数 + 之后的流水；现值 = 现金 + 持仓的市值。
+    现金（余额）= 最近一次填的数 + 之后的流水和买卖；现值 = 现金 + 持仓的市值。任何账户都能有持仓（10-28 起不分记法）：
+    holdings 是持仓那一块按币种的市值、成本（算得出成本的那几只）。
     """
     values: dict[str, Decimal] = defaultdict(lambda: ZERO)
     invested: dict[str, Decimal] = defaultdict(lambda: ZERO)
     cash: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    holdings: dict[str, dict] = {}
+    realized: dict[int, Decimal | None] = {}
     flows: dict[str, dict] = {}
     events: list[dict] = []
-    updated = None
+    updated = filled = None
     missing_prices: list[str] = []
     positions_out: list[dict] = []
     aid = acct["id"]
     if acct.get("closed_on") and day(acct["closed_on"]) <= as_of:
-        return {"values": {}, "invested": {}, "cash": {}, "flows": {}, "events": [], "updated_on": None,
-                "missing_prices": [], "positions": [], "closed": True}
+        return {"values": {}, "invested": {}, "cash": {}, "holdings": {}, "realized": {}, "flows": {}, "events": [],
+                "updated_on": None, "filled_on": None, "missing_prices": [], "positions": [], "closed": True}
     if acct["method"] == "polaris":
         r = polaris_as_of(ix["polaris_reads"], as_of)
         if r:
@@ -865,38 +958,48 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
         bal = latest_by(ix["balances_by_account"].get(aid, []), "currency", as_of)
         for cur, b in bal.items():
             cash[cur] += D(b["amount"])
-            updated = max(updated, day(b["on_date"])) if updated else day(b["on_date"])
+            filled = max(filled, day(b["on_date"])) if filled else day(b["on_date"])
+        updated = filled
         flows, events = flows_since_fill(aid, ix, as_of, bal)
         for cur, f in flows.items():
             cash[cur] += f["amount"]
         for cur, v in cash.items():
             values[cur] += v
-        if acct["method"] == "holdings":
-            pos = latest_by(ix["positions_by_account"].get(aid, []), "symbol", as_of)
-            for sym, p in sorted(pos.items()):
-                qty = D(p["quantity"])
-                updated = max(updated, day(p["on_date"])) if updated else day(p["on_date"])
-                if qty == 0:
-                    continue
-                price = market.price_info(sym, as_of)
-                row = {"symbol": sym, "quantity": qty, "on_date": day(p["on_date"]), "id": p["id"],
-                       "version": p["version"], "price": None, "price_date": None, "currency": None, "value": None}
-                if price:
-                    row.update(price=price["close"], price_date=price["date"], currency=price["currency"],
-                               value=qty * price["close"])
-                    values[price["currency"]] += qty * price["close"]
-                else:
-                    missing_prices.append(sym)
-                positions_out.append(row)
-        # 期初投入不填就当等于那天的现值（以前赚的不算）：按持仓记的是现金加上那天持仓的市值
+        snaps = [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, []) if day(p["on_date"]) <= as_of]
+        if snaps:
+            updated = max(updated, max(snaps)) if updated else max(snaps)
+        book = holdings_book(aid, ix, market, as_of)
+        realized = {tid: g for h in book.values() for tid, g in h["sells"].items()}
+        for sym, h in sorted(book.items()):
+            qty = h["quantity"]
+            if qty == 0:
+                continue
+            price = market.price_info(sym, as_of)
+            row = {"symbol": sym, "quantity": qty, "price": None, "price_date": None, "currency": h["currency"],
+                   "value": None, "cost": h["cost"] if h["cost_known"] else None,
+                   "avg_cost": h["cost"] / qty if h["cost_known"] else None,
+                   "gain": None, "gain_pct": None, "realized": h["realized"]}
+            if price:
+                value = qty * price["close"]
+                row.update(price=price["close"], price_date=price["date"], currency=price["currency"], value=value)
+                values[price["currency"]] += value
+                hv = holdings.setdefault(price["currency"], {"value": ZERO, "cost": ZERO, "cost_value": ZERO})
+                hv["value"] += value
+                if h["cost_known"] and h["currency"] in (None, price["currency"]):
+                    row.update(gain=value - h["cost"], gain_pct=(value - h["cost"]) / h["cost"] * 100 if h["cost"] else None)
+                    hv["cost"] += h["cost"]
+                    hv["cost_value"] += value
+            else:
+                missing_prices.append(sym)
+            positions_out.append(row)
+        # 期初投入不填就当等于那天的现值（以前赚的不算）：有持仓的是现金加上那天持仓的市值
         openings = [b for b in ix["balances_by_account"].get(aid, []) if b["is_opening"] and day(b["on_date"]) <= as_of]
         for b in openings:
             if b["opening_invested"] not in (None, ""):
                 invested[b["currency"]] += D(b["opening_invested"])
             else:
                 invested[b["currency"]] += D(b["amount"])
-                if acct["method"] == "holdings":
-                    invested[b["currency"]] += holdings_value(aid, ix, market, day(b["on_date"])).get(b["currency"], ZERO)
+                invested[b["currency"]] += holdings_value(aid, ix, market, day(b["on_date"])).get(b["currency"], ZERO)
         # 期初那天和以前的流水已经在那种货币的期初投入里，不再加；没记期初的货币流水全算
         opened: dict[str, date] = {}
         for b in openings:
@@ -926,8 +1029,9 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 paid = day(p["paid_on"])
                 if paid <= as_of and not before_opening(loan["currency"], paid):
                     invested[loan["currency"]] -= D(p["amount"])
-    return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "flows": flows, "events": events,
-            "updated_on": updated, "missing_prices": missing_prices, "positions": positions_out, "closed": False}
+    return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "holdings": holdings,
+            "realized": realized, "flows": flows, "events": events, "updated_on": updated, "filled_on": filled,
+            "missing_prices": missing_prices, "positions": positions_out, "closed": False}
 
 
 def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None) -> dict:
@@ -999,6 +1103,7 @@ def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -
 def account_first_date(aid: int, ix: dict) -> date | None:
     ds = [day(b["on_date"]) for b in ix["balances_by_account"].get(aid, [])]
     ds += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
+    ds += [day(t["on_date"]) for t in ix["trades_by_account"].get(aid, [])]
     ds += [day(m["on_date"]) for m in ix["moves"] if aid in (m.get("from_account"), m.get("to_account"))]
     if ix["accounts"][aid]["method"] == "polaris":
         ds += [day(r["day"]) for r in ix["polaris_reads"]]
@@ -1030,6 +1135,8 @@ def currencies_in_use(data: dict) -> dict[str, date]:
             see(f["currency"], m["on_date"])
     for p in data["dca_plans"]:
         see(p["currency"], p["start_on"])
+    for t in data["trades"]:
+        see(t["currency"], t["on_date"])
     if any(a["method"] == "polaris" for a in data["accounts"]):
         ds = [r["day"] for r in data["polaris_reads"]]
         see("USD", min(ds) if ds else today_bj())
@@ -1044,14 +1151,14 @@ def currencies_in_use(data: dict) -> dict[str, date]:
 
 
 def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
-    """持仓的代码：只算按持仓记、没关掉的账户的（改成按余额记以后留下的持仓不看，不取）；有每个交易日扣的定投时
-    加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，只用来看哪天开了盘。"""
+    """持仓和买卖的代码：没关掉的账户的（任何账户都能有持仓，10-28 起不分记法），从第一次记的那天取；有每个交易日扣的
+    定投时加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，只用来看哪天开了盘。"""
     today = today or today_bj()
     accounts = {a["id"]: a for a in data["accounts"]}
     first: dict[str, date] = {}
-    for p in data["positions"]:
+    for p in [*data["positions"], *data["trades"]]:
         a = accounts.get(p["account_id"])
-        if not a or a["method"] != "holdings" or (a.get("closed_on") and day(a["closed_on"]) <= today):
+        if not a or a["method"] == "polaris" or (a.get("closed_on") and day(a["closed_on"]) <= today):
             continue
         d = day(p["on_date"])
         first[p["symbol"]] = min(first.get(p["symbol"], d), d)
@@ -1074,6 +1181,9 @@ def index(data: dict) -> dict:
     ix["positions_by_account"] = defaultdict(list)
     for p in data["positions"]:
         ix["positions_by_account"][p["account_id"]].append(p)
+    ix["trades_by_account"] = defaultdict(list)
+    for t in data["trades"]:
+        ix["trades_by_account"][t["account_id"]].append(t)
     ix["payments_by_loan"] = defaultdict(list)
     for p in data["loan_payments"]:
         ix["payments_by_loan"][p["loan_id"]].append(p)
@@ -1224,10 +1334,11 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                           "next_due": next((d for d in dca_dues(plan, today, today + timedelta(days=400))), None)})
     monthly_out = regular + dca_regular
 
-    # 现金：按余额记、类型是银行的，加按持仓记的账户里的现金（都是最近填的数加之后的流水）
+    # 现金：银行、券商的余额，和别的账户有持仓的现金那一块（都是最近填的数加之后的流水和买卖）；持仓不算，
+    # 基金、理财没持仓的余额是投资，也不算
     cash = ZERO
     for a in data["accounts"]:
-        if (a["method"] == "balance" and a["kind"] == "bank") or a["method"] == "holdings":
+        if a["method"] != "polaris" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
 
@@ -1241,29 +1352,42 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         for c in curs:
             v, inv = st["values"].get(c, ZERO), st["invested"].get(c, ZERO)
             f = st["flows"].get(c)
+            h = st["holdings"].get(c)
             rows_.append({"currency": c, "value": v, "invested": inv, "gain": v - inv,
                           "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, today),
                           "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, today),
                           "cash": st["cash"].get(c),
+                          # 持仓那一块：银行账户的投入、收益不写，只写持仓赚了多少（算得出成本的那几只）
+                          "holdings": h and {"value": h["value"], "cost": h["cost"],
+                                             "gain": h["cost_value"] - h["cost"] if h["cost"] else None,
+                                             "gain_pct": (h["cost_value"] - h["cost"]) / h["cost"] * 100 if h["cost"] else None},
                           "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
                           "cash_negative": st["cash"].get(c, ZERO) < 0})
-        stale = (a["method"] == "balance" and not st.get("closed") and st["updated_on"] is not None
-                 and (today - st["updated_on"]).days > STALE_BALANCE_DAYS)
-        # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看 Polaris，不跟流水
+        # 一个月填一次余额的：券商（值跟着价格和买卖变）、自动同步的不算
+        filled = st.get("filled_on")
+        stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and filled is not None
+                 and (today - filled).days > STALE_BALANCE_DAYS)
+        # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看 Polaris，不跟流水。买卖单独列
         if a["method"] == "polaris":
             events = [{**e, "status": "transit" if e["date"] is None else "polaris", "since": None}
                       for e in account_flow_events(a["id"], ix)]
         else:
             events = st["events"]
-        events = sorted(events, key=lambda e: (e["on_date"], e["move_id"] or 0, e.get("payment_id") or 0), reverse=True)
+        trade_status = {e["trade_id"]: e for e in events if e["role"] == "trade"}
+        events = sorted((e for e in events if e["role"] != "trade"),
+                        key=lambda e: (e["on_date"], e["move_id"] or 0, e.get("payment_id") or 0), reverse=True)
+        trades = [{**t, "realized": st["realized"].get(t["id"]), "status": trade_status.get(t["id"], {}).get("status"),
+                   "since": trade_status.get(t["id"], {}).get("since")}
+                  for t in sorted(ix["trades_by_account"].get(a["id"], []), key=lambda t: (t["on_date"], t["id"]), reverse=True)]
         checks = fill_checks(a["id"], ix)
         balances = [{**b, "check": checks.get(b["id"])}
                     for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
-        accounts_out.append({**a, "rows": rows_, "updated_on": st["updated_on"], "stale": stale,
+        accounts_out.append({**a, "rows": rows_, "updated_on": st["updated_on"], "filled_on": filled, "stale": stale,
                              "closed": st.get("closed", False), "positions": st["positions"],
+                             "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": st["missing_prices"],
                              "value_base": sum((r["value_base"] for r in rows_), ZERO),
-                             "balances": balances, "flow_events": events})
+                             "balances": balances, "flow_events": events, "trades": trades})
 
     # 嘉信入金对账
     check = polaris_check(data["polaris_reads"], data["moves"], polaris_ids)
@@ -1340,7 +1464,7 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
     conv = Converter(market, base)
     # 从第一次记资产的那个月画起（从现在开始记，不补历史）；贷款早就借了也不往前画，不然那几个月资产是 0
     starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
-    starts += [day(p["on_date"]) for p in ix["positions"]] + [day(r["day"]) for r in ix["polaris_reads"]]
+    starts += [day(p["on_date"]) for p in [*ix["positions"], *ix["trades"]]] + [day(r["day"]) for r in ix["polaris_reads"]]
     trend = []
     if starts:
         d = min(starts).replace(day=1)
@@ -1439,10 +1563,10 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
     for a in accounts_out:
         if a["stale"]:
             out.append({"level": "warn", "account_id": a["id"],
-                        "text": f"{a['name']}的余额 {(today - a['updated_on']).days} 天没更新了"})
+                        "text": f"{a['name']}的{a['cash_word']} {(today - a['filled_on']).days} 天没更新了"})
         for r in a["rows"]:
             if r["cash_negative"]:
-                what = "现金" if a["method"] == "holdings" else "余额"
+                what = a["cash_word"]
                 out.append({"level": "warn", "account_id": a["id"],
                             "text": f"{a['name']}的{currency_name(r['currency'])}{what}按填的数加之后的流水算成了负数，"
                                     f"填一下现在的{what}"})
