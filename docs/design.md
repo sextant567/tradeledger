@@ -29,7 +29,7 @@ Excel 做不好，所以做一个本机的小网站。最早打算做成 Polaris
 
 | 东西 | 放哪 | 和 Polaris 的关系 |
 |---|---|---|
-| 代码和方案 | `~/IdeaProjects/ledger`，自己的 git 仓库，推到 GitHub 私有仓库；数据和原始文件不进 git（下面两行） | 不 import Polaris 的代码，要用的（Yahoo 取数）自己写一份 |
+| 代码和方案 | `~/projects/ledger`，自己的 git 仓库，推到 GitHub 私有仓库；数据和原始文件不进 git（下面两行） | 不 import Polaris 的代码，要用的（Yahoo 取数）自己写一份 |
 | 数据 | `data/ledger.db`（SQLite，本机一个文件，不进 git） | 不在 Polaris 的云端库里 |
 | 原始文件（对账单、截图） | `inbox/`（不进 git），导完你决定留不留 | — |
 | Claude 的记忆和对话记录 | Claude 按文件夹分：在 ledger 里开的会话，记忆和对话记录都记在 ledger 名下 | Polaris 的会话加载不到 |

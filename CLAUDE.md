@@ -5,7 +5,7 @@
 ## 规矩
 
 - 分析、总结、对话都用简体中文
-- **和 Polaris 隔离**（`~/IdeaProjects/polaris`）：不读写那个文件夹，不 import 它的代码。唯一的联系是单向读 Polaris 的本机接口
+- **和 Polaris 隔离**（`~/projects/polaris`）：不读写那个文件夹，不 import 它的代码。唯一的联系是单向读 Polaris 的本机接口
   `GET http://127.0.0.1:8000/api/journal/account` 里 `last` 和 `series` 的 `day`、`equity`、`deposits`（嘉信最新一天和以前每天的净值、累计入金），什么都不往 Polaris 写
 - **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
 - 数据、原始文件不出这个文件夹：`data/`、`inbox/` 永远不进 git，备份只拷到移动硬盘。代码推到 GitHub 私有仓库，里面只有代码、
