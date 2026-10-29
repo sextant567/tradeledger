@@ -219,11 +219,11 @@ export default function Overview({ s, reload, open, go }: PageProps) {
               <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
               <tr><td>定投</td><td className="num">{B(s.monthly_out.dca)}</td></tr>
               <tr className="total"><td>合计</td><td className="num">{B(s.monthly_out.total)}</td></tr>
-              <tr><td>现金</td><td className="num">{B(s.cash.amount)}</td></tr>
+              <tr><td>内地的现金</td><td className="num">{B(s.cash.amount)}</td></tr>
               <tr><td>现金够付几个月</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
             </tbody>
           </table>
-          <div className="hint" style={{ marginTop: 8 }}>先息后本只算利息，到期那笔本金在提醒里单独写。现金是银行账户的余额加券商账户里的现金</div>
+          <div className="hint" style={{ marginTop: 8 }}>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</div>
         </div>
       </div>
 

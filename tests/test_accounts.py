@@ -197,7 +197,6 @@ def test_balance_follows_moves_between_fills(conn):
     s = summary(conn)
     row = next(r for r in next(a for a in s["accounts"] if a["id"] == hsbc)["rows"] if r["currency"] == "HKD")
     assert row["value"] == 9450 and row["flow"] == -500 and row["flow_since"] == date(2026, 10, 20)
-    assert s["cash"]["amount"] == Decimal("9450") * Decimal("0.849")
 
 
 def test_balance_flows_start_at_first_fill_and_negative_alert(conn):

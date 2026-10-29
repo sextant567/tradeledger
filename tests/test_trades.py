@@ -24,7 +24,7 @@ def trade(conn, aid, on, symbol, side, qty, amount, currency):
 
 def test_bank_with_stocks(conn):
     """香港的银行里买了股票：类型还是银行；现值 = 现金 + 持仓的市值，买的钱从现金里减，不算两遍；
-    银行不写投入、收益，持仓那一块写赚了多少；现金够付几个月只算现金。"""
+    银行不写投入、收益，持仓那一块写赚了多少；现金够付几个月只算内地的账户，香港的银行不算。"""
     rate(conn, "2026-10-01", "USD", "7.1")
     hk = add(conn, "accounts", name="某港银", region="hk", kind="bank")["id"]
     add(conn, "balances", account_id=hk, currency="USD", on_date="2026-10-01", amount="10000", is_opening=True)
@@ -40,7 +40,7 @@ def test_bank_with_stocks(conn):
     (p,) = a["positions"]
     assert (p["symbol"], p["quantity"], p["cost"], p["avg_cost"], p["gain"]) == ("AAPL", 20, 2005, Decimal("100.25"), 395)
     assert a["has_holdings"] and a["cash_word"] == "余额" and a["trades"][0]["status"] == "counted"
-    assert s["cash"]["amount"] == Decimal("7995") * Decimal("7.1")
+    assert s["cash"]["amount"] == 0
     assert s["top"]["assets"] == Decimal("10395") * Decimal("7.1")
 
 

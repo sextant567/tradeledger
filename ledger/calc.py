@@ -1316,11 +1316,11 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                           "next_due": next((d for d in dca_dues(plan, today, today + timedelta(days=400))), None)})
     monthly_out = regular + dca_regular
 
-    # 现金：银行、券商的余额，和别的账户有持仓的现金那一块（都是最近填的数加之后的流水和买卖）；持仓不算，
-    # 基金、理财没持仓的余额是投资，也不算
+    # 现金：只算内地的账户（10-28 定的，香港、美国这些地方的不算）：银行、券商的余额，和别的账户有持仓的现金那一块
+    # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，也不算
     cash = ZERO
     for a in data["accounts"]:
-        if a["method"] != "polaris" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
+        if a["region"] == "cn" and a["method"] != "polaris" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
 
@@ -1563,7 +1563,7 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
             out.append({"level": "warn", "account_id": a["id"],
                         "text": f"{a['name']}有代码取不到价格：{'、'.join(a['missing_prices'])}"})
     if monthly_out > 0 and cash < monthly_out * 3:
-        out.append({"level": "info", "text": f"现金 {money(cash, conv.base)} 不够付 3 个月固定支出（每月 {money(monthly_out, conv.base)}）"})
+        out.append({"level": "info", "text": f"内地的现金 {money(cash, conv.base)} 不够付 3 个月固定支出（每月 {money(monthly_out, conv.base)}）"})
     return out
 
 

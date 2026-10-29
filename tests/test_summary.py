@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from ledger import calc, db
 
-from .conftest import add, rate, summary
+from .conftest import add, price, rate, summary
 
 LOAN = {"currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12}
 
@@ -31,11 +31,37 @@ def test_alerts(conn):
     assert any("招行的余额 53 天没更新了" in t for t in texts)
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
-    assert any(t.startswith("现金 ¥20,000.00 不够付 3 个月") for t in texts)
+    assert any(t.startswith("内地的现金 ¥20,000.00 不够付 3 个月") for t in texts)
     # 这个月：过了日期没确认的也列出来，能直接点「已还」
     rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
     assert [r["period"] for r in rows] == list(range(1, 11))
     assert rows[-1]["due"] == date(2026, 10, 15) and rows[-1]["overdue"]
+
+
+def test_cash_only_mainland(conn):
+    """现金够付几个月只算内地的账户（10-28 定的）：内地银行的余额（跟着之后的流水变）、券商里的现金算，券商里的股票、
+    基金的余额不算；香港、美国、新加坡的银行和券商都不算。"""
+    rate(conn, "2026-10-01", "USD", "7.1")
+    rate(conn, "2026-10-01", "HKD", "0.9")
+    bank = add(conn, "accounts", name="某内地银行", region="cn", kind="bank")["id"]
+    broker = add(conn, "accounts", name="某内地券商", region="cn", kind="broker")["id"]
+    fund = add(conn, "accounts", name="某基金平台", region="cn", kind="fund")["id"]
+    hk = add(conn, "accounts", name="某港银", region="hk", kind="bank")["id"]
+    us = add(conn, "accounts", name="某美国银行", region="us", kind="bank")["id"]
+    sg = add(conn, "accounts", name="某新加坡券商", region="sg", kind="broker")["id"]
+    for aid, cur, amount in ((bank, "CNY", "30000"), (broker, "CNY", "5000"), (fund, "CNY", "20000"),
+                             (hk, "HKD", "10000"), (us, "USD", "2000"), (sg, "USD", "1000")):
+        add(conn, "balances", account_id=aid, currency=cur, on_date="2026-10-01", amount=amount)
+    add(conn, "moves", on_date="2026-10-10", from_account=bank, from_currency="CNY", from_amount="1000",
+        to_account=None, to_currency="CNY", to_amount="1000")
+    add(conn, "trades", account_id=broker, on_date="2026-10-08", symbol="510300.SS", side="buy", quantity="1000",
+        amount="4000", currency="CNY")
+    price(conn, "2026-10-08", "510300.SS", "CNY", "4")
+    add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
+    s = summary(conn)
+    assert s["cash"]["amount"] == 29000 + 1000  # 内地银行 ¥30,000 − 花掉的 ¥1,000，券商 ¥5,000 − 买股票的 ¥4,000
+    texts = [a["text"] for a in s["alerts"]]
+    assert not any("不够付 3 个月" in t for t in texts)  # 月供 ¥8,496.73，¥30,000 够付 3 个月
 
 
 def test_alerts_leave_this_month_rows_to_the_table(conn):
