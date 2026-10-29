@@ -74,10 +74,10 @@ export default function Accounts(props: PageProps) {
     )
   }
 
-  // 先后：按地区（美国、香港、内地、新加坡、其他）；地区里同类挨着，券商、基金、理财在前，银行在后；同类里折本位币大的在上，
+  // 先后：按地区（美国、香港、内地、新加坡、其他）；地区里同类挨着，券商、期货、基金、理财在前，银行在后；同类里折本位币大的在上，
   // 整数一样的（多是 0）按加的先后；关掉的放最后
   const regionRank = (a: any) => ['us', 'hk', 'cn', 'sg', 'other'].indexOf(a.region)
-  const kindRank = (a: any) => ['broker', 'fund', 'wealth', 'other', 'bank'].indexOf(a.kind)
+  const kindRank = (a: any) => ['broker', 'futures', 'fund', 'wealth', 'other', 'bank'].indexOf(a.kind)
   const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed)
     || regionRank(x) - regionRank(y) || kindRank(x) - kindRank(y)
     || Math.round(y.value_base) - Math.round(x.value_base) || x.id - y.id)

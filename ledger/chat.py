@@ -42,7 +42,7 @@ HISTORY = 40  # 最近多少条话发给模型
 RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问题告诉模型，让它改或者问你，最多几次
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
 
-KIND_NAMES = {"bank": "银行", "broker": "券商", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
+KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
 SYNC_NOTE = "自动同步（从 Polaris 读净值和入金，不填余额、不记持仓和买卖；汇款到这里照常记流水）"
 FREQ_DAYS = "一二三四五六日"
 FEE_KINDS = ["汇出行", "电报费", "中转行", "收款行", "其他"]

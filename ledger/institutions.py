@@ -1,4 +1,4 @@
-"""常用的银行、券商、基金、保险（方案第 5 节）：加账户时挑一个，名称、地区、类型、记法跟着填上，填余额时先给常用的币种。
+"""常用的银行、券商、期货公司和期货商、基金、保险（方案第 5 节）：加账户时挑一个，名称、地区、类型、记法跟着填上，填余额时先给常用的币种。
 
 这是公开的机构名单，写在代码里跟着 git 走，不在库里；库里的账户只存机构的代号（accounts.institution）。
 清单里没有的照样能不挑机构、自己填名称。代号发出去以后不改（库里存着），改名的机构改叫法、把旧名字放进别名。
@@ -10,7 +10,8 @@ from pypinyin import Style, pinyin
 
 # 按类型给的默认记法：券商按持仓，别的按余额（10-28 起不分记法，不用了，留在清单里）。自动同步（读 Polaris）的嘉信是建库就有的那一条，不从这里加；
 # 再挑嘉信加的是另一个户头
-METHOD_BY_KIND = {"bank": "balance", "broker": "holdings", "fund": "balance", "wealth": "balance", "other": "balance"}
+METHOD_BY_KIND = {"bank": "balance", "broker": "holdings", "futures": "balance", "fund": "balance", "wealth": "balance",
+                  "other": "balance"}
 
 # 每组：地区、类型、常用币种，下面一行一家：(代号, 叫法, 全称, 英文, 别名[, 要改的项])
 # 叫法是加账户时默认的名称；别名用来搜（旧名字、App 名字、简称）
@@ -99,6 +100,49 @@ _GROUPS = [
         ("fcsc", "第一创业", "第一创业证券", "First Capital Securities", ["一创"]),
         ("hwabao", "华宝证券", "华宝证券", "Hwabao Securities", []),
         ("bocichina", "中银证券", "中银证券", "BOC International (China)", ["中银国际证券", "中银"]),
+    ]),
+    # 期货公司（10-29 加的）：类型是期货，不是券商；股东是哪家券商、哪家集团的写进别名，搜母公司也搜得到
+    ("cn", "futures", ["CNY"], [
+        ("citic_fut", "中信期货", "中信期货", "CITIC Futures", ["中信"]),
+        ("gtja_fut", "国泰君安期货", "国泰君安期货", "Guotai Junan Futures", ["国泰君安", "国泰海通"]),
+        ("haitong_fut", "海通期货", "海通期货", "Haitong Futures", ["海通", "国泰海通"]),
+        ("yongan_fut", "永安期货", "永安期货", "Yongan Futures", ["永安"]),
+        ("galaxy_fut", "银河期货", "银河期货", "Galaxy Futures", ["银河"]),
+        ("huatai_fut", "华泰期货", "华泰期货", "Huatai Futures", ["华泰"]),
+        ("orient_fut", "东证期货", "上海东证期货", "Orient Futures", ["东证", "东方证券"]),
+        ("nanhua_fut", "南华期货", "南华期货", "Nanhua Futures", ["南华"]),
+        ("gf_fut", "广发期货", "广发期货", "GF Futures", ["广发"]),
+        ("csc_fut", "中信建投期货", "中信建投期货", "China Futures", ["中信建投"]),
+        ("cms_fut", "招商期货", "招商期货", "China Merchants Futures", ["招商"]),
+        ("everbright_fut", "光大期货", "光大期货", "Everbright Futures", ["光大"]),
+        ("founder_fut", "方正中期", "方正中期期货", "Founder CIFCO Futures", ["方正"]),
+        ("pingan_fut", "平安期货", "平安期货", "Ping An Futures", ["平安"]),
+        ("sywg_fut", "申银万国期货", "申银万国期货", "Shenyin Wanguo Futures", ["申万期货", "申万"]),
+        ("sdic_fut", "国投期货", "国投期货", "SDIC Futures", ["国投安信期货", "国投安信"]),
+        ("cicc_fut", "中金期货", "中金期货", "CICC Futures", ["中金"]),
+        ("cofco_fut", "中粮期货", "中粮期货", "COFCO Futures", ["中粮"]),
+        ("minmetals_fut", "五矿期货", "五矿期货", "Minmetals Futures", ["五矿"]),
+        ("zheshang_fut", "浙商期货", "浙商期货", "Zheshang Futures", ["浙商"]),
+        ("xinhu_fut", "新湖期货", "新湖期货", "Xinhu Futures", ["新湖"]),
+        ("hongyuan_fut", "宏源期货", "宏源期货", "Hongyuan Futures", ["申万宏源"]),
+        ("yide_fut", "一德期货", "一德期货", "Yide Futures", []),
+        ("donghai_fut", "东海期货", "东海期货", "Donghai Futures", []),
+        ("cj_fut", "长江期货", "长江期货", "Changjiang Futures", []),
+        ("huishang_fut", "徽商期货", "徽商期货", "Huishang Futures", []),
+        ("xingzheng_fut", "兴证期货", "兴证期货", "Industrial Futures", ["兴业证券"]),
+        ("guosen_fut", "国信期货", "国信期货", "Guosen Futures", ["国信"]),
+        ("zhongtai_fut", "中泰期货", "中泰期货", "Zhongtai Futures", ["中泰"]),
+        ("ruida_fut", "瑞达期货", "瑞达期货", "Ruida Futures", []),
+        ("hongye_fut", "弘业期货", "弘业期货", "Holly Futures", []),
+        ("wuchan_fut", "物产中大期货", "物产中大期货", "Wuchan Zhongda Futures", ["物产中大"]),
+        ("jinrui_fut", "金瑞期货", "金瑞期货", "Jinrui Futures", []),
+        ("eastmoney_fut", "东方财富期货", "东方财富期货", "Eastmoney Futures", ["东财", "东方财富", "期货宝"]),
+        ("guoyuan_fut", "国元期货", "国元期货", "Guoyuan Futures", []),
+        ("soochow_fut", "东吴期货", "东吴期货", "Soochow Futures", ["东吴"]),
+        ("huaan_fut", "华安期货", "华安期货", "Huaan Futures", []),
+        ("shanjin_fut", "山金期货", "山金期货", "Shanjin Futures", []),
+        ("gzf_fut", "广州期货", "广州期货", "Guangzhou Futures", []),
+        ("huaxin_fut", "华鑫期货", "华鑫期货", "Huaxin Futures", []),
     ]),
     ("cn", "fund", ["CNY"], [
         ("alipay", "支付宝", "蚂蚁基金（支付宝）", "Ant Fund", ["蚂蚁基金", "蚂蚁财富", "余额宝"]),
@@ -206,6 +250,15 @@ _GROUPS = [
         ("eddid", "艾德", "艾德证券期货", "Eddid Securities and Futures", []),
         ("usmart", "盈立", "盈立证券", "uSMART Securities", ["uSMART"]),
     ]),
+    # 香港的期货商（10-29 加的）：内地期货公司在香港的子公司做外盘的多；富途、老虎、盈透这些券商的期货在同一个户里，挑券商
+    ("hk", "futures", ["HKD", "USD"], [
+        ("citic_fut_hk", "中信期货国际", "中信期货国际", "CITIC Futures International", ["中信期货", "中信"]),
+        ("hengua", "横华国际", "横华国际", "Hengua International", ["南华期货", "南华香港"]),
+        ("xinyongan", "新永安期货", "中国新永安期货", "China Xin Yongan Futures", ["永安期货", "新永安国际"]),
+        ("gf_fut_hk", "广发期货香港", "广发期货（香港）", "GF Futures (Hong Kong)", ["广发期货", "广发"]),
+        ("brightsmart_fut", "耀才期货", "耀才期货及商品", "Bright Smart Futures & Commodities", ["耀才"]),
+        ("phillip_comm_hk", "辉立商品", "辉立商品（香港）", "Phillip Commodities (HK)", ["辉立"]),
+    ]),
     ("hk", "fund", ["HKD", "USD"], [
         ("fsmone_hk", "FSMOne 香港", "FSMOne（奕丰香港）", "FSMOne Hong Kong", ["奕丰", "iFAST"]),
     ]),
@@ -242,6 +295,19 @@ _GROUPS = [
         ("etrade", "E*TRADE", "E*TRADE（摩根士丹利）", "E*TRADE from Morgan Stanley", ["摩根士丹利"]),
         ("merrill", "美林", "美林（Merrill Edge）", "Merrill Edge", ["Merrill"]),
     ]),
+    # 美国的期货商（10-29 加的）；嘉信的期货是单独一个户
+    ("us", "futures", ["USD"], [
+        ("amp", "AMP", "AMP Futures", "AMP Global Clearing", []),
+        ("ninjatrader", "NinjaTrader", "NinjaTrader", "NinjaTrader Clearing", []),
+        ("tradovate", "Tradovate", "Tradovate", "Tradovate", []),
+        ("optimus", "Optimus", "Optimus Futures", "Optimus Futures", []),
+        ("ironbeam", "Ironbeam", "Ironbeam", "Ironbeam", []),
+        ("schwab_fut", "嘉信期货", "嘉信期货", "Charles Schwab Futures and Forex", ["嘉信", "Schwab"]),
+        ("phillip_us", "辉立美国", "辉立资本（美国）", "PhillipCapital Inc.", ["辉立", "Phillip"]),
+        ("dorman", "Dorman", "Dorman Trading", "Dorman Trading", []),
+        ("edgeclear", "EdgeClear", "EdgeClear", "EdgeClear", []),
+        ("cannon", "Cannon", "Cannon Trading", "Cannon Trading", []),
+    ]),
     ("sg", "bank", ["SGD", "USD"], [
         ("dbs", "星展", "星展银行", "DBS Bank", ["DBS"]),
         ("posb", "POSB", "POSB 储蓄银行", "POSB", ["星展"]),
@@ -263,6 +329,9 @@ _GROUPS = [
         ("phillip_sg", "辉立新加坡", "辉立证券（新加坡）", "Phillip Securities", ["辉立", "POEMS"]),
         ("saxo_sg", "盛宝", "盛宝（新加坡）", "Saxo Markets Singapore", ["Saxo"]),
         ("fsmone", "FSMOne", "FSMOne（奕丰）", "FSMOne", ["奕丰", "iFAST"]),
+    ]),
+    ("sg", "futures", ["SGD", "USD"], [
+        ("phillip_fut_sg", "辉立期货", "辉立期货（新加坡）", "Phillip Futures", ["辉立", "POEMS"]),
     ]),
     ("sg", "fund", ["SGD", "USD"], [
         ("endowus", "Endowus", "Endowus", "Endowus", []),

@@ -1317,7 +1317,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     monthly_out = regular + dca_regular
 
     # 现金：只算内地的账户（10-28 定的，香港、美国这些地方的不算）：银行、券商的余额，和别的账户有持仓的现金那一块
-    # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，也不算
+    # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，期货户的权益是保证金（10-29），也不算
     cash = ZERO
     for a in data["accounts"]:
         if a["region"] == "cn" and a["method"] != "polaris" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):

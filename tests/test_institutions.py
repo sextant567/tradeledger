@@ -41,6 +41,9 @@ def test_catalog_is_well_formed():
     for region in ("cn", "hk", "us", "sg"):
         for kind in ("bank", "broker"):
             assert any(i["region"] == region and i["kind"] == kind for i in institutions.INSTITUTIONS), (region, kind)
+    # 期货公司、期货商（10-29 加的）：内地、香港、美国、新加坡都有，类型是期货、不是券商
+    for region in ("cn", "hk", "us", "sg"):
+        assert any(i["region"] == region and i["kind"] == "futures" for i in institutions.INSTITUTIONS), region
     assert not [i["id"] for i in institutions.INSTITUTIONS if i["method"] == "polaris"]
     assert institutions.get("schwab")["method"] == "holdings"
     assert institutions.get("futu")["method"] == "holdings" and institutions.get("cmb")["method"] == "balance"
@@ -68,6 +71,8 @@ def test_account_from_institution(client):
     # 只写机构：名称、地区、类型按机构填（记法 10-28 起不分，都是 balance）
     a = client.post("/api/accounts", json={"institution": "dbs"}).json()
     assert (a["name"], a["institution"], a["region"], a["kind"], a["method"]) == ("星展", "dbs", "sg", "bank", "balance")
+    f = client.post("/api/accounts", json={"institution": "amp"}).json()
+    assert (f["name"], f["region"], f["kind"]) == ("AMP", "us", "futures")
     # 写了的不改
     b = client.post("/api/accounts", json={"institution": "hsbc_hk", "name": "汇丰港币", "method": "holdings"}).json()
     assert (b["name"], b["region"], b["method"]) == ("汇丰港币", "hk", "balance")
@@ -135,5 +140,35 @@ def test_upgrade_from_first_version_keeps_data(tmp_path):
         assert summary(conn)["accounts"][0]["name"] == "招行老名字"
         # 境外收益不做了：表删了
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'foreign_income'").fetchone() is None
+    finally:
+        conn.close()
+
+
+def test_upgrade_adds_futures_kind(tmp_path, monkeypatch):
+    """第 17 版的库升级（类型加期货，重建账户这张表）：账户一条不少，编号、机构、版本、下面的余额都在，外键对得上；
+    升级以后能加期货户；升级以前记的修改还能放回去。"""
+    path = tmp_path / "v16.db"
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:16])
+    old = db.connect(path)
+    a = add(old, "accounts", institution="hsbc_hk")
+    add(old, "balances", account_id=a["id"], currency="HKD", on_date="2026-10-01", amount="100")
+    db.update(old, "accounts", a["id"], {c: a[c] for c in db.COLUMNS["accounts"]} | {"name": "某港银"}, a["version"])
+    with pytest.raises(sqlite3.IntegrityError):  # 升级以前记不了期货
+        with old:
+            old.execute("INSERT INTO accounts (name, region, kind, method) VALUES ('某期货公司', 'cn', 'futures', 'balance')")
+    before = db.rows(old, "SELECT * FROM accounts ORDER BY id")
+    old.close()
+    monkeypatch.undo()
+
+    conn = db.connect(path)
+    try:
+        assert db.rows(conn, "SELECT * FROM accounts ORDER BY id") == before
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.rows(conn, "SELECT account_id FROM balances") == [{"account_id": a["id"]}]
+        f = add(conn, "accounts", institution="citic_fut")
+        assert (f["name"], f["region"], f["kind"]) == ("中信期货", "cn", "futures")
+        change = next(c for c in db.list_changes(conn) if c["tbl"] == "accounts" and c["op"] == "update")
+        db.revert(conn, change["id"])
+        assert db.get(conn, "accounts", a["id"])["name"] == a["name"]
     finally:
         conn.close()

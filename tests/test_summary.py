@@ -40,17 +40,18 @@ def test_alerts(conn):
 
 def test_cash_only_mainland(conn):
     """现金够付几个月只算内地的账户（10-28 定的）：内地银行的余额（跟着之后的流水变）、券商里的现金算，券商里的股票、
-    基金的余额不算；香港、美国、新加坡的银行和券商都不算。"""
+    基金的余额、期货户的权益（保证金，10-29 定的）不算；香港、美国、新加坡的银行和券商都不算。"""
     rate(conn, "2026-10-01", "USD", "7.1")
     rate(conn, "2026-10-01", "HKD", "0.9")
     bank = add(conn, "accounts", name="某内地银行", region="cn", kind="bank")["id"]
     broker = add(conn, "accounts", name="某内地券商", region="cn", kind="broker")["id"]
     fund = add(conn, "accounts", name="某基金平台", region="cn", kind="fund")["id"]
+    futures = add(conn, "accounts", name="某期货公司", region="cn", kind="futures")["id"]
     hk = add(conn, "accounts", name="某港银", region="hk", kind="bank")["id"]
     us = add(conn, "accounts", name="某美国银行", region="us", kind="bank")["id"]
     sg = add(conn, "accounts", name="某新加坡券商", region="sg", kind="broker")["id"]
     for aid, cur, amount in ((bank, "CNY", "30000"), (broker, "CNY", "5000"), (fund, "CNY", "20000"),
-                             (hk, "HKD", "10000"), (us, "USD", "2000"), (sg, "USD", "1000")):
+                             (futures, "CNY", "40000"), (hk, "HKD", "10000"), (us, "USD", "2000"), (sg, "USD", "1000")):
         add(conn, "balances", account_id=aid, currency=cur, on_date="2026-10-01", amount=amount)
     add(conn, "moves", on_date="2026-10-10", from_account=bank, from_currency="CNY", from_amount="1000",
         to_account=None, to_currency="CNY", to_amount="1000")

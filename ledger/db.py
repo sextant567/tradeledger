@@ -414,6 +414,26 @@ ALTER TABLE rates_new RENAME TO rates;
     # 对话页上换的只换那一个对话（记在 chats 的 model，空着是用默认模型）。以前存的见 _one_llm
     (15, "ALTER TABLE chats ADD COLUMN model TEXT"),
     (16, lambda conn: _one_llm(conn)),
+    # 类型加「期货」（10-29 定的，方案第 5 节）：期货公司、期货商按机构定是期货，不算券商；内地的期货户不算进「内地的现金」，
+    # 不记股票的持仓、买卖。SQLite 改不了 CHECK，只能重建这张表
+    (17, """
+CREATE TABLE accounts_new (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  institution TEXT,
+  region TEXT NOT NULL CHECK (region IN ('cn', 'hk', 'us', 'sg', 'other')),
+  kind TEXT NOT NULL CHECK (kind IN ('bank', 'broker', 'futures', 'fund', 'wealth', 'other')),
+  method TEXT NOT NULL CHECK (method IN ('polaris', 'holdings', 'balance')),
+  last4 TEXT CHECK (last4 IS NULL OR length(last4) <= 4),
+  note TEXT,
+  closed_on TEXT,
+  version INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO accounts_new (id, name, institution, region, kind, method, last4, note, closed_on, version)
+  SELECT id, name, institution, region, kind, method, last4, note, closed_on, version FROM accounts;
+DROP TABLE accounts;
+ALTER TABLE accounts_new RENAME TO accounts;
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
