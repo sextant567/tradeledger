@@ -1,5 +1,5 @@
-"""设置页（方案第 20 节）：对话用的各家的接口地址、key，Polaris 的地址，都存在库里。key 填了以后不再整个给页面；
-以前放在后台 llm.json、glm.key 的搬进库里一次。key 都是编的，不联网。"""
+"""设置页（方案第 20 节）：对话用的一个接口地址、一个 key（不分是哪家的）、默认模型，Polaris 的地址，都存在库里。
+key 填了以后不再整个给页面；以前智谱、千问云分开存的升级成一个。key 都是编的，不联网。"""
 
 import json
 
@@ -9,6 +9,7 @@ from ledger import chat, db, polaris
 from ledger.server import create_app
 
 KEY = "sk-made-up-0000000000-WXYZ"  # 编的
+MODELS = [{"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "text-embedding-v4"}]
 
 
 def ok(r):
@@ -20,123 +21,124 @@ def client(tmp_path, **kw):
     return TestClient(create_app(tmp_path / "t.db", static_dir=None, **kw), base_url="http://127.0.0.1:8100")
 
 
-def one(s, platform):
-    return next(p for p in s["llm"] if p["id"] == platform)
-
-
-def test_key_and_address_are_filled_on_settings_page(tmp_path, monkeypatch):
-    """填了 key 才能说话；每句都按库里现在的接口地址和 key 发，改了不用重启；页面、整页的数、模型下拉里都没有整个 key。"""
+def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
+    """填了接口地址、key，挑了默认模型才能说话；每句都按库里现在的发，改了不用重启；页面、整页的数、模型下拉里都没有整个 key。"""
     used = []
-    monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append((llm.key, llm.url)) or
+    monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append((llm.key, llm.url, llm.model)) or
                         {"role": "assistant", "content": "好"})
-    c = client(tmp_path, fetch_models=lambda llm: [{"id": "glm-5.3-flashx"}])
+    c = client(tmp_path, fetch_models=lambda llm: MODELS)
     r = c.post("/api/chat/send", json={"text": "工资到了"})
-    assert r.status_code == 422 and r.json()["detail"] == "还没填模型的 key：在「设置」页签里填"
-    s = ok(c.get("/api/settings"))
-    assert one(s, "glm") == {"id": "glm", "name": "智谱", "base": "https://open.bigmodel.cn/api/paas/v4",
-                             "default_base": "https://open.bigmodel.cn/api/paas/v4", "has_key": False, "key_tail": None,
-                             "models": 0, "fetched_at": None, "tried_at": None, "error": None}
-    assert [p["name"] for p in s["llm"]] == ["智谱", "千问云"]
+    assert r.status_code == 422 and r.json()["detail"] == "还没填模型的接口地址和 key：在「设置」页签里填"
+    assert ok(c.get("/api/settings"))["llm"] == {
+        "base": None, "has_key": False, "key_tail": None, "ready": False, "default": None, "models": [],
+        "fetched_at": None, "tried_at": None, "error": None}
 
-    s = ok(c.put("/api/settings/llm/glm", json={"key": f"  {KEY}\n"}))
-    assert one(s, "glm")["has_key"] and one(s, "glm")["key_tail"] == "WXYZ" and not one(s, "qianwen")["has_key"]
+    # 贴了整个 …/chat/completions 的去掉这一截
+    s = ok(c.put("/api/settings/llm", json={"base": " https://llm.example.com/v1/chat/completions/ ", "key": f"  {KEY}\n"}))
+    assert s["llm"]["base"] == "https://llm.example.com/v1" and s["llm"]["key_tail"] == "WXYZ" and s["llm"]["ready"]
+    r = c.post("/api/chat/send", json={"text": "工资到了"})
+    assert r.status_code == 422 and r.json()["detail"] == "还没挑模型：在「设置」页签挑一个默认模型"
+    # 页面存完接着「试一下」，取到了模型列表才能挑默认模型；不在列表里的不让挑
+    s = ok(c.post("/api/settings/llm/check", json={}))
+    assert s["llm"]["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"]
+    r = c.put("/api/settings/llm/model", json={"model": "text-embedding-v4"})
+    assert r.status_code == 422 and "取到的模型里没有 text-embedding-v4" in r.json()["detail"]
+    assert ok(c.put("/api/settings/llm/model", json={"model": "qwen3.7-plus"}))["llm"]["default"] == "qwen3.7-plus"
     ok(c.post("/api/chat/send", json={"text": "工资到了"}))
-    assert used == [(KEY, "https://open.bigmodel.cn/api/paas/v4/chat/completions")]
+    assert used == [(KEY, "https://llm.example.com/v1/chat/completions", "qwen3.7-plus")]
     for got in (s, c.get("/api/settings"), c.get("/api/summary"), c.get("/api/chat/models"), c.get("/api/monthly")):
         assert KEY[:-4] not in (json.dumps(got) if isinstance(got, dict) else got.text)
 
-    # 只改接口地址，key 不动；贴了整个 …/chat/completions 的去掉这一截
-    s = ok(c.put("/api/settings/llm/glm", json={"base": " https://open.bigmodel.cn/api/coding/paas/v4/chat/completions/ "}))
-    assert one(s, "glm")["base"] == "https://open.bigmodel.cn/api/coding/paas/v4" and one(s, "glm")["has_key"]
+    # 同一个网站换个地址，key 不动；以前取的模型列表不算了，默认模型留着
+    s = ok(c.put("/api/settings/llm", json={"base": "https://llm.example.com/v2"}))
+    assert s["llm"]["has_key"] and s["llm"]["models"] == [] and s["llm"]["default"] == "qwen3.7-plus"
     ok(c.post("/api/chat/send", json={"text": "奖金到了"}))
-    assert used[-1] == (KEY, "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions")
-    # 空着、写回默认的都是用默认的（以后代码里的默认换了跟着换）
-    for base in ("", "https://open.bigmodel.cn/api/paas/v4/"):
-        ok(c.put("/api/settings/llm/glm", json={"base": "https://example.com/v1"}))
-        assert one(ok(c.put("/api/settings/llm/glm", json={"base": base})), "glm")["base"] == chat.PLATFORMS["glm"]["base"]
-    assert json.loads(db.setting(db.connect(tmp_path / "t.db"), "llm")) == {"glm": {"key": KEY}}
+    assert used[-1] == (KEY, "https://llm.example.com/v2/chat/completions", "qwen3.7-plus")
+    # 换了网站 key 也要重新填，原来的 key 不发给别的网站
+    r = c.put("/api/settings/llm", json={"base": "https://other.example.com/v1"})
+    assert r.status_code == 422 and "key 也要重新填" in r.json()["detail"]
+    ok(c.put("/api/settings/llm", json={"base": "https://other.example.com/v1", "key": "sk-made-up-other-00000001"}))
+    assert json.loads(db.setting(db.connect(tmp_path / "t.db"), "llm")) == {
+        "base": "https://other.example.com/v1", "key": "sk-made-up-other-00000001"}
 
     # 清掉 key：又说不了话了
-    s = ok(c.put("/api/settings/llm/glm", json={"key": None}))
-    assert not one(s, "glm")["has_key"] and one(s, "glm")["key_tail"] is None
+    s = ok(c.put("/api/settings/llm", json={"key": None}))
+    assert not s["llm"]["has_key"] and s["llm"]["key_tail"] is None and not s["llm"]["ready"]
     assert c.post("/api/chat/send", json={"text": "房租到了"}).status_code == 422 and len(used) == 2
 
 
 def test_settings_refuse_bad_address_and_key(tmp_path):
     c = client(tmp_path)
-    for base, says in (("open.bigmodel.cn/api/paas/v4", "写得不对"), ("https://x.example.com/v1?a=1", "写得不对"),
+    for base, says in (("llm.example.com/v1", "写得不对"), ("https://x.example.com/v1?a=1", "写得不对"),
                        ("https://x.example .com/v1", "写得不对"), ("ftp://x.example.com/v1", "写得不对"),
                        ("http://x.example.com/v1", "https://")):
-        r = c.put("/api/settings/llm/qianwen", json={"base": base})
+        r = c.put("/api/settings/llm", json={"base": base})
         assert r.status_code == 422 and says in r.json()["detail"], base
     # 本机自己起的转发可以 http://
-    assert one(ok(c.put("/api/settings/llm/qianwen", json={"base": "http://127.0.0.1:4000/v1"})), "qianwen")["base"] == \
-        "http://127.0.0.1:4000/v1"
+    assert ok(c.put("/api/settings/llm", json={"base": "http://127.0.0.1:4000/v1"}))["llm"]["base"] == "http://127.0.0.1:4000/v1"
     for key in ("sk-abc def", "sk-中文", "Bearer sk-abc"):
-        r = c.put("/api/settings/llm/qianwen", json={"key": key})
+        r = c.put("/api/settings/llm", json={"key": key})
         assert r.status_code == 422 and "多复制" in r.json()["detail"], key
-    assert not one(ok(c.get("/api/settings")), "qianwen")["has_key"]
-    assert c.put("/api/settings/llm/openai", json={"key": KEY}).status_code == 404
-    assert c.post("/api/settings/llm/openai/check", json={}).status_code == 404
+    assert not ok(c.get("/api/settings"))["llm"]["has_key"]
     # 改设置也要是本站的 JSON，别的网页借浏览器改不了
-    r = c.put("/api/settings/llm/glm", json={"key": KEY}, headers={"origin": "http://evil.example"})
+    r = c.put("/api/settings/llm", json={"key": KEY}, headers={"origin": "http://evil.example"})
     assert r.status_code == 403
 
 
 def test_check_fetches_model_list_now(tmp_path):
-    """「试一下」：马上取那家的模型列表，取到了写几个，没取到写原因；没填 key 的不去取。"""
+    """「试一下」：马上取模型列表，取到了写几个，没取到写原因；接口地址、key 没填好的不去取。"""
     asked = []
 
     def fetch(llm):
-        asked.append((llm.platform, llm.key, llm.root))
+        asked.append((llm.key, llm.base))
         if llm.key == "bad-key":
-            raise chat.LLMError("千问云的 key 不对或者过期了")
-        return [{"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "text-embedding-v4"}]
+            raise chat.LLMError("key 不对或者过期了")
+        return MODELS
 
     c = client(tmp_path, fetch_models=fetch)
-    assert one(ok(c.post("/api/settings/llm/qianwen/check", json={})), "qianwen")["models"] == 0 and asked == []
-    ok(c.put("/api/settings/llm/qianwen", json={"key": "bad-key", "base": "https://x.example.com/v1"}))
-    p = one(ok(c.post("/api/settings/llm/qianwen/check", json={})), "qianwen")
-    assert p["error"] == "千问云的 key 不对或者过期了" and p["models"] == 0 and p["tried_at"]
-    assert asked == [("qianwen", "bad-key", "https://x.example.com/v1")]
-    ok(c.put("/api/settings/llm/qianwen", json={"key": KEY}))
-    p = one(ok(c.post("/api/settings/llm/qianwen/check", json={})), "qianwen")
-    assert p["error"] is None and p["models"] == 2 and p["fetched_at"]
+    ok(c.put("/api/settings/llm", json={"key": "bad-key"}))
+    assert ok(c.post("/api/settings/llm/check", json={}))["llm"]["tried_at"] is None and asked == []
+    ok(c.put("/api/settings/llm", json={"key": "bad-key", "base": "https://x.example.com/v1"}))
+    p = ok(c.post("/api/settings/llm/check", json={}))["llm"]
+    assert p["error"] == "key 不对或者过期了" and p["models"] == [] and p["tried_at"]
+    assert asked == [("bad-key", "https://x.example.com/v1")]
+    ok(c.put("/api/settings/llm", json={"key": KEY}))
+    p = ok(c.post("/api/settings/llm/check", json={}))["llm"]
+    assert p["error"] is None and p["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"] and p["fetched_at"]
     # 对话页的下拉跟着是新的列表
-    assert ok(c.get("/api/chat/models"))["platforms"][0]["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"]
+    assert ok(c.get("/api/chat/models"))["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"]
 
 
-def test_old_key_files_move_into_db_once(tmp_path):
-    """10-28 以前 key 放在后台的 llm.json（更早智谱的单放 glm.key）：常驻的服务起来时搬进库里一次，以后只认库里的。"""
-    old = tmp_path / "old"
-    old.mkdir()
-    (old / "glm.key").write_text("glm-made-up-000000000001\n")
-    (old / "llm.json").write_text('{"qianwen": " qw-made-up-0000000000002 "}')
-    with TestClient(create_app(tmp_path / "t.db", static_dir=None, old_keys=old), base_url="http://127.0.0.1:8100") as c:
-        s = ok(c.get("/api/settings"))
-    assert [(p["id"], p["has_key"], p["key_tail"]) for p in s["llm"]] == [("glm", True, "0001"), ("qianwen", True, "0002")]
-    conn = db.connect(tmp_path / "t.db")
-    assert chat.config(conn)["qianwen"]["key"] == "qw-made-up-0000000000002"
-    # 搬过一次：设置页上清掉的、文件后来又改了的，都不再搬
-    chat.save_platform(conn, "glm", key=None)
-    (old / "llm.json").write_text('{"glm": "glm-made-up-000000000003"}')
-    chat.move_old_keys(conn, old)
-    assert chat.config(conn)["glm"]["key"] is None
-    # llm.json 里有智谱的就用它的，不用 glm.key；写得不对的不搬，在设置页上重新填
-    fresh = db.connect(tmp_path / "u.db")
-    chat.move_old_keys(fresh, old)
-    assert chat.config(fresh)["glm"]["key"] == "glm-made-up-000000000003"
-    (old / "llm.json").write_text("glm: k")
-    (old / "glm.key").unlink()
-    bad = db.connect(tmp_path / "v.db")
-    chat.move_old_keys(bad, old)
-    assert [x["key"] for x in chat.config(bad).values()] == [None, None]
-    for x in (conn, fresh, bad):
-        x.close()
-    # 没给 old_keys 的（测试、检查页面用的编的库）起来时不搬
-    with TestClient(create_app(tmp_path / "w.db", static_dir=None), base_url="http://127.0.0.1:8100") as c:
-        assert not any(p["has_key"] for p in ok(c.get("/api/settings"))["llm"])
-    assert db.setting(db.connect(tmp_path / "w.db"), "llm") is None
+def test_old_per_platform_settings_become_one(tmp_path):
+    """10-28 晚上那版智谱、千问云分开存的：升级时留现在用的那家（对话页上挑过、还有 key 的；没挑过的先智谱后千问云），
+    接口地址没改过的写上那家默认的，挑的模型（没挑过的是那家默认的）成了默认模型；哪家都没 key 的清掉。"""
+    def old(name, **settings):
+        path = tmp_path / f"{name}.db"
+        with db.connect(path) as conn:
+            conn.execute("DELETE FROM schema_migrations WHERE version = 16")
+            for k, v in settings.items():
+                db.set_setting(conn, k, json.dumps(v))
+        conn.close()
+        conn = db.connect(path)
+        got = {k: db.setting(conn, k) for k in ("llm", "chat_model", "chat_models")}
+        conn.close()
+        return {**got, "llm": json.loads(got["llm"]) if got["llm"] else None}
+
+    keys = {"glm": {"key": "glm-made-up-000000000001", "base": "https://open.bigmodel.cn/api/coding/paas/v4"},
+            "qianwen": {"key": "qw-made-up-0000000000002"}}
+    lists = {"glm": {"ids": ["glm-5.3-flashx"], "at": "2026-10-28T09:00:00+08:00"},
+             "qianwen": {"ids": ["deepseek-v4.1-flash", "qwen3.7-plus"], "at": "2026-10-28T10:00:00+08:00"}}
+    got = old("picked", llm=keys, chat_model={"platform": "qianwen", "model": "deepseek-v4.1-flash"}, chat_models=lists)
+    assert got["llm"] == {"base": "https://maas.qianwenaiapi.com/compatible-mode/v1", "key": "qw-made-up-0000000000002"}
+    assert got["chat_model"] == "deepseek-v4.1-flash" and json.loads(got["chat_models"]) == lists["qianwen"]
+    got = old("not-picked", llm=keys)
+    assert got["llm"] == keys["glm"] and got["chat_model"] == "glm-5.3-flashx" and got["chat_models"] is None
+    got = old("picked-no-key", llm={"glm": keys["glm"]}, chat_model={"platform": "qianwen", "model": "qwen3.7-plus"},
+              chat_models=lists)
+    assert got["llm"] == keys["glm"] and got["chat_model"] == "glm-5.3-flashx"
+    assert old("no-key", llm={"glm": {"base": "https://x.example.com/v1"}}, chat_model={"platform": "glm"}) == \
+        {"llm": None, "chat_model": None, "chat_models": None}
+    assert old("fresh") == {"llm": None, "chat_model": None, "chat_models": None}
 
 
 def test_polaris_address_on_settings_page(tmp_path, monkeypatch):

@@ -1,7 +1,8 @@
-import { Fragment, ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, Row } from '../api'
 import { accountOptions, incomeNames, moveFields } from '../forms'
+import { ModelPick, useModels } from '../modelPick'
 import { FREQ, WEEKDAY, curName, md, money, moveKind, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 
@@ -12,7 +13,7 @@ type Draft = {
   saved: Row[] | null; replaced_by: number | null; undone_by: number | null
 }
 type Msg = { id: number; role: 'user' | 'assistant'; content: string; at: string; drafts: Draft[] }
-type ChatRow = { id: number; title: string; created_at: string; updated_at: string }
+type ChatRow = { id: number; title: string; model: string | null; created_at: string; updated_at: string } // model 空着是用默认模型
 type Home = { chats: ChatRow[] }
 type S = PageProps['s']
 
@@ -52,7 +53,8 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   const loadHome = useCallback(() => api<Home>('GET', '/api/chat').then(setHome, (e) => setErr(e.message)), [])
   useEffect(() => { loadHome() }, [loadHome])
-  const picker = useModels(setErr)
+  const picker = useModels()
+  const [newModel, setNewModel] = useState<string | null>(null) // 新对话发第一句以前换的模型
 
   useEffect(() => {
     const onHash = () => setCur(chatInHash())
@@ -65,6 +67,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
     if (cur === shown.current) return
     shown.current = cur
     setErr(null)
+    setNewModel(null)
     if (cur === null) return setMsgs([])
     setMsgs([])
     setLoading(true)
@@ -112,11 +115,13 @@ export default function Chat({ s, reload, open, go }: PageProps) {
     setText('')
     setMsgs((m) => [...m, mine])
     try {
-      const r = await api<{ chat: ChatRow; messages: Msg[] }>('POST', '/api/chat/send', { chat_id: cur, text: body, base: s.base })
+      const r = await api<{ chat: ChatRow; messages: Msg[] }>('POST', '/api/chat/send',
+        { chat_id: cur, text: body, base: s.base, ...(cur === null && newModel ? { model: newModel } : {}) })
       setMsgs((m) => [...m.filter((x) => x !== mine), ...r.messages])
       if (cur !== r.chat.id) {
         shown.current = r.chat.id
         pick(r.chat.id)
+        setNewModel(null) // 换的模型已经记在这个对话上了
       }
       setHome((h) => h && { ...h, chats: [r.chat, ...h.chats.filter((c) => c.id !== r.chat.id)] })
     } catch (e: any) {
@@ -136,6 +141,19 @@ export default function Chat({ s, reload, open, go }: PageProps) {
       input.current?.focus()
       input.current?.setSelectionRange(t.length, t.length)
     })
+  }
+
+  // 输入框里的模型：这个对话换过的，没换过的（还有新对话）用设置页上的默认模型。换了只换这一个对话
+  const curRow = cur === null ? null : home?.chats.find((c) => c.id === cur)
+  const model = (cur === null ? newModel : curRow?.model) ?? picker.models?.default ?? null
+  async function pickModel(m: string) {
+    if (cur === null) return setNewModel(m)
+    try {
+      const row = await api<ChatRow>('PUT', `/api/chat/${cur}/model`, { model: m })
+      setHome((h) => h && { ...h, chats: h.chats.map((c) => (c.id === row.id ? row : c)) })
+    } catch (e: any) {
+      setErr(e.message)
+    }
   }
 
   const putDraft = (d: Draft) => setMsgs((ms) => ms.map((m) => ({ ...m, drafts: m.drafts.map((x) => (x.id === d.id ? d : x)) })))
@@ -218,7 +236,9 @@ export default function Chat({ s, reload, open, go }: PageProps) {
             )}
             <div className="composer-wrap">
               {err && <div className="error chat-err">{err}</div>}
-              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input} picker={picker} />
+              <Composer value={text} set={setText} send={send} busy={busy} inputRef={input}
+                pickModel={picker.models?.ready ? <ModelPick models={picker.models} current={model} problem={picker.problem}
+                  reload={picker.reload} pick={pickModel} done={() => input.current?.focus()} markDefault /> : null} />
             </div>
           </>
         )}
@@ -242,167 +262,9 @@ function groups(chats: ChatRow[]): [string, ChatRow[]][] {
   return out
 }
 
-// 输入框里挑模型：有 key 的那几家、各家的模型（服务一天取一次列表）、现在用的哪个；挑了以后每句都用它（记在库里）
-type Models = {
-  current: { platform: string; model: string } | null
-  platforms: { id: string; name: string; models: string[]; fetched_at: string | null; error: string | null }[]
-}
-type Picker = ReturnType<typeof useModels>
-
-function useModels(onError: (message: string) => void) {
-  const [models, setModels] = useState<Models | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
-  // 打开页面取一次，点开下拉再取一次（设置页上刚填了、换了 key 的不用刷新页面）。打开页面就没读到的（服务正在重启之类）
-  // 不放下拉，发的时候会说哪里不对；点开时没读到的，原因写在下拉底下
-  const load = useCallback((first: boolean) => {
-    api<Models>('GET', '/api/chat/models').then((m) => {
-      setModels(m)
-      setProblem(null)
-    }, (e) => (first ? setModels(null) : setProblem(e.message)))
-  }, [])
-  useEffect(() => { load(true) }, [load])
-  const reload = useCallback(() => load(false), [load])
-  const pick = useCallback((platform: string, model: string) => {
-    api<Models>('PUT', '/api/chat/model', { platform, model }).then(setModels, (e) => onError(e.message))
-  }, [onError])
-  return { models, problem, reload, pick }
-}
-
-// 挑模型照 ChatGPT、Gemini 的样子：点开往上弹一张圆角卡片，一行一个模型、现在用的打勾。不分是哪家的（设置页上填了哪家的 key
-// 就是哪家的），两家都有的同名模型后面淡淡写上是哪家的；多过一屏（千问云有几十个）上面有个搜的框。
-// 上下键挑、回车选、Esc 收起，点外面也收起
-type ModelOpt = { platform: string; name: string; model: string; twin: boolean }
-const SEARCH_FROM = 13
-const bare = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '') // 搜的时候不管大小写、横杠和点：glm5 搜得到 glm-5.3
-
-function ModelPick({ models, problem, reload, pick, done }: {
-  models: Models; problem: string | null; reload: () => void; pick: (platform: string, model: string) => void; done: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [q, setQ] = useState('')
-  const [hi, setHi] = useState(0)
-  const wrap = useRef<HTMLDivElement>(null)
-  const btn = useRef<HTMLButtonElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const search = useRef<HTMLInputElement>(null)
-  const id = useId()
-  const count = new Map<string, number>()
-  for (const p of models.platforms) for (const m of p.models) count.set(m, (count.get(m) ?? 0) + 1)
-  const all: ModelOpt[] = models.platforms.flatMap((p) => p.models.map((m) => ({ platform: p.id, name: p.name, model: m, twin: (count.get(m) ?? 0) > 1 })))
-  const isCur = (o: ModelOpt) => o.platform === models.current?.platform && o.model === models.current.model
-  const now = all.find(isCur)
-  const many = all.length >= SEARCH_FROM
-  const hits = q.trim() ? all.filter((o) => bare(q) !== '' && bare(o.model).includes(bare(q))) : all
-  const notes = models.platforms.filter((p) => p.error).map((p) => p.error + (p.fetched_at ? '，列的是上次取到的' : ''))
-  if (problem) notes.push(problem)
-
-  function show() {
-    reload()
-    setQ('')
-    setHi(Math.max(0, all.findIndex(isCur)))
-    setOpen(true)
-  }
-  function hide() {
-    setOpen(false)
-    btn.current?.focus()
-  }
-  function choose(o: ModelOpt) {
-    setOpen(false)
-    if (!isCur(o)) pick(o.platform, o.model)
-    done()
-  }
-  function go(n: number) {
-    setHi(n)
-    list.current?.children[n]?.scrollIntoView({ block: 'nearest' })
-  }
-  function onKey(e: React.KeyboardEvent) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return // 输入法还在拼字：回车、上下键是给输入法的
-    if (e.key === 'ArrowDown') go(Math.max(0, Math.min(hi + 1, hits.length - 1)))
-    else if (e.key === 'ArrowUp') go(Math.max(hi - 1, 0))
-    else if (e.key === 'Enter') {
-      if (hits[hi]) choose(hits[hi]) // 没搜到也不放过回车：外面是输入框的表单，会把说的话发出去
-    } else if (e.key === 'Escape') hide()
-    else return
-    e.preventDefault()
-    e.stopPropagation()
-  }
-  // 点开时有搜的框进搜的框，没有就在清单上（上下键挑）；点开再取的列表回来多出了搜的框，也挪进去
-  useLayoutEffect(() => {
-    if (open) (search.current ?? list.current)?.focus({ preventScroll: true })
-  }, [open, many])
-  // 现在用的那个滚到清单中间
-  useLayoutEffect(() => {
-    if (!open) return
-    const box = list.current
-    const on = box?.querySelector<HTMLElement>('[aria-selected="true"]')
-    if (box && on) box.scrollTop = on.offsetTop - (box.clientHeight - on.offsetHeight) / 2
-  }, [open])
-  useEffect(() => {
-    if (!open) return
-    const away = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
-  }, [open])
-
-  return (
-    // Tab 走到外面也收起（点外面的由上面的 pointerdown 管）
-    <div className="model" ref={wrap} onBlur={(e) => { if (e.relatedTarget && !wrap.current?.contains(e.relatedTarget)) setOpen(false) }}>
-      <button ref={btn} type="button" className="model-pick" title="换模型" aria-haspopup="listbox" aria-expanded={open}
-        onClick={() => (open ? hide() : show())}
-        onKeyDown={(e) => {
-          if (open || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
-          e.preventDefault()
-          show()
-        }}>
-        <span>{now ? (now.twin ? `${now.model}（${now.name}）` : now.model) : '挑一个模型'}</span>
-        <svg width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M1 1l4 4 4-4" />
-        </svg>
-      </button>
-      {open && (
-        <div className="model-menu" onKeyDown={onKey}>
-          {many && (
-            <label className="model-search">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                <circle cx="6" cy="6" r="4.5" /><path d="M9.5 9.5 13 13" />
-              </svg>
-              <input ref={search} value={q} placeholder="搜模型" aria-label="搜模型" role="combobox" aria-expanded="true" aria-controls={id}
-                aria-activedescendant={hits[hi] ? `${id}-${hi}` : undefined} autoComplete="off" spellCheck={false}
-                onChange={(e) => {
-                  setQ(e.target.value)
-                  setHi(0)
-                }} />
-            </label>
-          )}
-          <div ref={list} id={id} className="model-list" role="listbox" aria-label="用哪个模型" tabIndex={-1}
-            aria-activedescendant={!many && hits[hi] ? `${id}-${hi}` : undefined}>
-            {hits.map((o, n) => (
-              <div key={`${o.platform}:${o.model}`} id={`${id}-${n}`} role="option" aria-selected={isCur(o)}
-                className={'model-item' + (n === hi ? ' hi' : '')}
-                onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setHi(n)} onClick={() => choose(o)}>
-                <span className="name">{o.model}</span>
-                {o.twin && <span className="from">{o.name}</span>}
-                {isCur(o) && (
-                  <svg className="tick" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-                  </svg>
-                )}
-              </div>
-            ))}
-          </div>
-          {hits.length === 0 && <div className="model-none">没有叫这个的模型</div>}
-          {notes.length > 0 && <div className="model-note">{notes.join('；')}</div>}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Composer({ value, set, send, busy, inputRef: ta, picker }: {
+function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
   value: string; set: (v: string) => void; send: () => void; busy: boolean; inputRef: React.RefObject<HTMLTextAreaElement>
-  picker: Picker
+  pickModel: ReactNode
 }) {
   // 跟着字数长高，最多 8 行左右，再多在框里滚；框变宽变窄（窗口拉伸、页面在后台时没量准）再量一次
   const fit = useCallback(() => {
@@ -438,9 +300,7 @@ function Composer({ value, set, send, busy, inputRef: ta, picker }: {
           if (can) send()
         }} />
       <div className="composer-bar">
-        {picker.models && picker.models.platforms.length > 0 && (
-          <ModelPick models={picker.models} problem={picker.problem} reload={picker.reload} pick={picker.pick} done={() => ta.current?.focus()} />
-        )}
+        {pickModel}
         <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />

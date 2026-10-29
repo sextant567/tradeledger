@@ -12,6 +12,7 @@ import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 from zoneinfo import ZoneInfo
 
 BJ = ZoneInfo("Asia/Shanghai")
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = ROOT / "data" / "ledger.db"
 
 # 按编号往后加，跑过的记在 schema_migrations 里，不改已经发出去的
-MIGRATIONS: list[tuple[int, str]] = [
+MIGRATIONS: list[tuple[int, str | Callable[[sqlite3.Connection], None]]] = [
     (1, """
 CREATE TABLE accounts (
   id INTEGER PRIMARY KEY,
@@ -409,7 +410,15 @@ INSERT INTO rates_new (on_date, currency, quote, rate, source)
 DROP TABLE rates;
 ALTER TABLE rates_new RENAME TO rates;
 """),
+    # 对话的模型只填一个接口地址和 key，不分是哪家的（10-28 夜里定的，方案第 20 节）；设置页上挑默认模型，
+    # 对话页上换的只换那一个对话（记在 chats 的 model，空着是用默认模型）。以前存的见 _one_llm
+    (15, "ALTER TABLE chats ADD COLUMN model TEXT"),
+    (16, lambda conn: _one_llm(conn)),
 ]
+
+# 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
+_OLD_LLM = {"glm": ("https://open.bigmodel.cn/api/paas/v4", "glm-5.3-flashx"),
+            "qianwen": ("https://maas.qianwenaiapi.com/compatible-mode/v1", "qwen3.7-plus")}
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
@@ -480,8 +489,11 @@ def migrate(conn: sqlite3.Connection) -> None:
         for version, sql in todo:
             conn.execute("BEGIN")
             try:
-                for stmt in _split(sql):
-                    conn.execute(stmt)
+                if callable(sql):
+                    sql(conn)
+                else:
+                    for stmt in _split(sql):
+                        conn.execute(stmt)
                 bad = conn.execute("PRAGMA foreign_key_check").fetchall()
                 if bad:
                     raise RuntimeError(f"升级到第 {version} 版以后有 {len(bad)} 处外键对不上，没升级")
@@ -497,6 +509,35 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 def _split(sql: str) -> list[str]:
     return [s.strip() for s in sql.split(";") if s.strip()]
+
+
+def _one_llm(conn: sqlite3.Connection) -> None:
+    """第 16 版：以前智谱、千问云分开存的（settings 的 llm 是 {"glm": {base, key}, "qianwen": …}，chat_model 是挑的
+    {platform, model}，chat_models 是各家取到的列表），留现在用的那家：对话页上挑过、那家还有 key 的；没挑过的先智谱后
+    千问云，和以前一样。它的接口地址（没改过的写上默认的）和 key 成了唯一的那个，挑的模型（没挑过的是那家默认的）成了默认模型。
+    哪家都没 key 的清掉，在设置页上重新填。"""
+    def read(key: str):
+        try:
+            return json.loads(setting(conn, key) or "null")
+        except ValueError:
+            return None
+
+    old, pick, lists = read("llm"), read("chat_model"), read("chat_models")
+    old, pick, lists = (x if isinstance(x, dict) else {} for x in (old, pick, lists))
+    have = [p for p in _OLD_LLM if isinstance(old.get(p), dict) and old[p].get("key")]
+    if not have:
+        for key in ("llm", "chat_model", "chat_models"):
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+        return
+    p = pick.get("platform") if pick.get("platform") in have else have[0]
+    base, model = _OLD_LLM[p]
+    if pick.get("platform") == p and isinstance(pick.get("model"), str) and pick["model"]:
+        model = pick["model"]
+    for key, value in (("llm", json.dumps({"base": old[p].get("base") or base, "key": old[p]["key"]})),
+                       ("chat_model", model),
+                       ("chat_models", json.dumps(lists[p], ensure_ascii=False) if isinstance(lists.get(p), dict) else None)):
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                     (key, value))
 
 
 # ---------- 读 ----------

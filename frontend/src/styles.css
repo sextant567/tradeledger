@@ -411,7 +411,8 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .composer textarea { flex: 1 1 280px; min-width: 0; max-height: 200px; padding: 6px 0; border: none; background: none; resize: none; font-size: 15px; line-height: 1.5; }
 .composer textarea:focus { border: none; box-shadow: none; }
 .composer-bar { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
-/* 挑模型：框里是现在用的那个（跟着字宽，太长的省略），点开往上弹一张圆角卡片、靠右对齐，一行一个、指着的那行底色深一点、现在用的打勾 */
+/* 挑模型：框里是现在用的那个（跟着字宽，太长的省略），点开往上弹一张圆角卡片、靠右对齐，一行一个、指着的那行底色深一点、现在用的打勾；
+   默认模型后面淡淡写「默认」 */
 .model { position: relative; display: flex; min-width: 0; max-width: 200px; }
 .model-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 34px; padding: 0 12px; border: none; border-radius: 17px; background: none; color: var(--text-2); font-size: 14px; cursor: pointer; }
 .model-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -462,14 +463,14 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .welcome h2 { font-size: 22px; }
 }
 
-/* ---------- 设置（方案第 20 节）：一家一块，左边一列名目、右边一列值；接口地址长，窄的时候哪儿都能折 ---------- */
+/* ---------- 设置（方案第 20 节）：一样东西一块，左边一列名目、右边一列值；接口地址长，窄的时候哪儿都能折 ---------- */
 .settings { max-width: 760px; }
-.setting { padding: 12px 0; border-top: 1px solid var(--grid); }
-.setting:first-of-type { border-top: none; padding-top: 4px; }
-.setting:last-child { padding-bottom: 0; }
-.setting-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.setting-head b { font-weight: 600; white-space: nowrap; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13px; }
 .kv dt { color: var(--text-3); white-space: nowrap; }
 .kv dd { margin: 0; min-width: 0; }
 .url { overflow-wrap: anywhere; }
+/* 默认模型：值就是挑模型的按钮（和对话页的一样，这里往下弹、靠左），字和别的值对齐，不另占高 */
+.kv dd.kv-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.kv .model-pick { height: 26px; margin: -4px 0 -4px -8px; padding: 0 8px; border-radius: 8px; color: var(--text); font-size: inherit; }
+.model.down .model-menu { top: calc(100% + 6px); bottom: auto; left: -8px; right: auto; transform-origin: left top; animation-name: pop-down; }
+@keyframes pop-down { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }

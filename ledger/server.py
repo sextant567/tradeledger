@@ -269,7 +269,6 @@ class SkipDcaIn(BaseModel):
 
 
 class ChatModelIn(BaseModel):
-    platform: str = Field(min_length=1, max_length=20)
     model: str = Field(min_length=1, max_length=100)
 
 
@@ -277,6 +276,7 @@ class ChatSendIn(BaseModel):
     chat_id: int | None = None  # 空着是开一个新对话
     text: str = Field(min_length=1, max_length=2000)
     base: Literal["CNY", "USD", "HKD"] = "CNY"  # 页面上的本位币：问数时折算用
+    model: str | None = Field(default=None, max_length=100)  # 新开的对话在发第一句以前换过的模型；空着用默认模型
 
 
 class ChatRenameIn(BaseModel):
@@ -284,8 +284,8 @@ class ChatRenameIn(BaseModel):
 
 
 class LlmSettingIn(BaseModel):
-    """设置页改一家：带了哪项改哪项（长短、写法在 chat.clean_base、clean_key 里查，说中文）。"""
-    base: str | None = None  # 接口地址，空着用默认的
+    """设置页改接口地址、key：带了哪项改哪项（长短、写法在 chat.clean_base、clean_key 里查，说中文）。"""
+    base: str | None = None  # 空着是清掉
     key: str | None = None  # 空着是清掉；不换 key 的不带这一项
 
 
@@ -302,12 +302,11 @@ class DraftSaveIn(BaseModel):
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, old_keys: Path | None = None,
-               fetch_models=None, fetch_rates=None) -> FastAPI:
-    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次各家的模型列表（常驻的服务开着，测试不开）。
+               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次模型列表（常驻的服务开着，测试不开）。
     fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
-    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用对话页上挑的模型，key 在设置页上填、存在库里。
-    old_keys：以前放 llm.json、glm.key 的文件夹，起来时搬进库里一次（只有常驻服务的真库给，见最下面）。
+    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
+    在设置页上填、存在库里。
     fetch_models：取模型列表的（测试换成编好的）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None, "wanted": None}
@@ -361,12 +360,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     @asynccontextmanager
     async def lifespan(_):
-        if old_keys is not None:
-            c = conn()
-            try:
-                chat.move_old_keys(c, old_keys)  # 库里存过的不再搬
-            finally:
-                c.close()
         if auto_refresh:
             threading.Thread(target=loop, name="ledger-refresh", daemon=True).start()
         yield
@@ -492,20 +485,25 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # ---------- 对话（方案第 19 节）：说一句话，模型填成草稿；点「存」才写进库 ----------
 
-    def ask(msgs, tools):
-        if ask_llm is not None:
-            return ask_llm(msgs, tools)
-        # 用对话页上挑的模型；接口地址和 key 在设置页上填、存在库里（每句都重新读，改了不用重启）
-        c = conn()
-        try:
-            llm = chat.chosen(c)
-        finally:
-            c.close()
-        if llm.key is None:
-            raise HTTPException(422, chat.NO_KEY)
-        return chat.ask_model(msgs, tools, llm)
+    def asker(model: str | None):
+        """问模型用的：这个对话换过的模型（model），没换过的用默认模型；接口地址和 key 在设置页上填、存在库里
+        （每句都重新读，改了不用重启）。"""
+        def ask(msgs, tools):
+            if ask_llm is not None:
+                return ask_llm(msgs, tools)
+            c = conn()
+            try:
+                llm = chat.chosen(c, model)
+            finally:
+                c.close()
+            if llm.base is None or llm.key is None:
+                raise HTTPException(422, chat.NO_KEY)
+            if llm.model is None:
+                raise HTTPException(422, chat.NO_MODEL)
+            return chat.ask_model(msgs, tools, llm)
+        return ask
 
-    # 对话页输入框里挑模型：有 key 的那几家、各家的模型（一天取一次，打开时过了一天的先取）、现在用的哪个
+    # 挑模型的下拉：取到的模型（一天取一次，打开时过了一天的先取）、默认模型
     @app.get("/api/chat/models")
     def chat_models():
         c = conn()
@@ -515,11 +513,12 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    @app.put("/api/chat/model")
-    def chat_pick_model(body: ChatModelIn):
+    # 给这一个对话换模型，默认模型不变
+    @app.put("/api/chat/{id}/model")
+    def chat_pick_model(id: int, body: ChatModelIn):
         c = conn()
         try:
-            return chat.choose(c, body.platform, body.model)
+            return chat.pick_model(c, id, body.model)
         finally:
             c.close()
 
@@ -537,7 +536,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def chat_send(body: ChatSendIn):
         c = conn()
         try:
-            return calc.plain(chat.reply(c, body.chat_id, body.text, ask, to_row, base=body.base))
+            row = chat.get_chat_row(c, body.chat_id) if body.chat_id is not None else None
+            model = row["model"] if row else body.model
+            return calc.plain(chat.reply(c, body.chat_id, body.text, asker(model), to_row, base=body.base,
+                                         model=None if row else body.model))
         except chat.LLMError as e:
             raise HTTPException(502, str(e))
         finally:
@@ -590,10 +592,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # ---------- 设置（方案第 20 节）：对话用的模型（各家的接口地址、key）、Polaris 的地址，存在库里 settings ----------
+    # ---------- 设置（方案第 20 节）：对话用的模型（接口地址、key、默认模型）、Polaris 的地址，存在库里 settings ----------
 
     def settings(c) -> dict:
-        return {"llm": chat.platform_view(c), "polaris": polaris.view(c)}
+        return {"llm": chat.llm_view(c), "polaris": polaris.view(c)}
 
     @app.get("/api/settings")
     def settings_get():
@@ -603,24 +605,32 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 改一家：带了哪项改哪项，key 带空的是清掉；整个 key 不回给页面。改完页面接着点「试一下」
-    @app.put("/api/settings/llm/{platform}")
-    def settings_llm(platform: str, body: LlmSettingIn):
+    # 改接口地址、key：带了哪项改哪项，带空的是清掉；整个 key 不回给页面。改完页面接着点「试一下」
+    @app.put("/api/settings/llm")
+    def settings_llm(body: LlmSettingIn):
         c = conn()
         try:
-            chat.save_platform(c, platform, **body.model_dump(include=body.model_fields_set))
+            chat.save_llm(c, **body.model_dump(include=body.model_fields_set))
             return settings(c)
         finally:
             c.close()
 
-    # 试一下：马上取一次那家的模型列表，取到了就是接口地址和 key 都对；对话页的下拉跟着换成新的
-    @app.post("/api/settings/llm/{platform}/check")
-    def settings_llm_check(platform: str):
+    # 试一下：马上取一次模型列表，取到了就是接口地址和 key 都对；挑模型的下拉跟着换成新的
+    @app.post("/api/settings/llm/check")
+    def settings_llm_check():
         c = conn()
         try:
-            if platform not in chat.PLATFORMS:
-                raise db.NotFound(f"没有「{platform}」这一家")
-            chat.refresh_models(c, fetch_models, only=platform)
+            chat.refresh_models(c, fetch_models, force=True)
+            return settings(c)
+        finally:
+            c.close()
+
+    # 默认模型：新开的对话、没换过模型的对话用它
+    @app.put("/api/settings/llm/model")
+    def settings_llm_model(body: ChatModelIn):
+        c = conn()
+        try:
+            chat.set_default_model(c, body.model)
             return settings(c)
         finally:
             c.close()
@@ -1049,8 +1059,7 @@ def _parse(model: type[BaseModel], body: dict) -> BaseModel:
         raise HTTPException(422, "；".join(_err(x) for x in e.errors()))
 
 
-# 10-28 以前 key 放在后台的 data/llm.json、data/glm.key：常驻服务的真库第一次起来时搬进库里（检查页面用的编的库不搬）
-app = create_app(auto_refresh=True, old_keys=chat.OLD_KEYS_DIR if db.db_path() == db.DEFAULT_PATH else None)
+app = create_app(auto_refresh=True)
 
 
 if __name__ == "__main__":

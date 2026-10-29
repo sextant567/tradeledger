@@ -1,6 +1,6 @@
 """对话（方案第 19 节）：模型填的变成草稿、点「存」才写进库；填错了告诉模型让它改；下一轮告诉模型上一轮存了没有；
-不发卡号；模型没回成什么都不存；会话改名、删掉；挑模型；调智谱、千问云的请求和出错的说法。模型都是编好的回答，不联网。
-接口地址、key 在设置页上填的在 test_settings.py。"""
+不发卡号；模型没回成什么都不存；会话改名、删掉；挑模型；调模型的请求（认得智谱、千问云的多带几项）和出错的说法。
+模型都是编好的回答，不联网。接口地址、key、默认模型在设置页上填的在 test_settings.py。"""
 
 import json
 from datetime import date, datetime, timedelta
@@ -64,73 +64,84 @@ def send(c, text, chat_id=None):
     return ok(c.post("/api/chat/send", json={"text": text, "chat_id": chat_id}))
 
 
-def test_model_is_picked_on_chat_page(tmp_path, monkeypatch):
-    """对话页的下拉：有 key 的那几家、各家取到的模型、现在用的哪个；挑了以后每句都用它；挑的那家没 key 了用别家默认的那个。"""
+def test_model_is_picked_per_chat(tmp_path, monkeypatch):
+    """挑模型的下拉：取到的模型（只留说话的）、默认模型。新开的对话用默认的，对话页上换的只换那一个对话，新对话发第一句以前
+    换的记在这个对话上；改了默认模型，没换过的对话跟着用新的。"""
     used, asked = [], []
-    lists = {"glm": [{"id": "glm-5.3", "created": 2}, {"id": "glm-5.3-flashx", "created": 2}, {"id": "glm-4.7", "created": 1}],
-             "qianwen": [{"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "deepseek-v4.1-flash-1017"},
-                         {"id": "text-embedding-v4"}, {"id": "wan2.5-t2v"}, {"id": "qwen3-vl-plus"}]}
-    monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append(llm) or say("好"))
-    c = TestClient(create_app(tmp_path / "t.db", static_dir=None,
-                              fetch_models=lambda llm: asked.append((llm.platform, llm.key)) or lists[llm.platform]),
+    items = [{"id": "glm-5.3", "created": 2}, {"id": "glm-5.3-flashx", "created": 2}, {"id": "glm-4.7", "created": 1},
+             {"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "deepseek-v4.1-flash-1017"},
+             {"id": "text-embedding-v4"}, {"id": "wan2.5-t2v"}, {"id": "qwen3-vl-plus"}]
+    monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append(llm.model) or say("好"))
+    c = TestClient(create_app(tmp_path / "t.db", static_dir=None, fetch_models=lambda llm: asked.append(llm.key) or items),
                    base_url="http://127.0.0.1:8100")
-    assert ok(c.get("/api/chat/models")) == {"current": None, "platforms": []}
-    for p, k in (("glm", "g.key"), ("qianwen", "q.key")):
-        ok(c.put(f"/api/settings/llm/{p}", json={"key": k}))
     m = ok(c.get("/api/chat/models"))
-    assert m["current"] == {"platform": "glm", "model": "glm-5.3-flashx"}
-    # 只留说话的模型，带日期的快照有不带日期的就不另列；同一家里新出的在前
-    assert [(p["id"], p["name"], p["models"]) for p in m["platforms"]] == [
-        ("glm", "智谱", ["glm-5.3-flashx", "glm-5.3", "glm-4.7"]), ("qianwen", "千问云", ["deepseek-v4.1-flash", "qwen3.7-plus"])]
+    assert not m["ready"] and m["models"] == [] and asked == []
+    ok(c.put("/api/settings/llm", json={"base": "https://llm.example.com/v1", "key": "k.1"}))
+    m = ok(c.get("/api/chat/models"))
+    # 只留说话的模型，带日期的快照有不带日期的就不另列；同一个系列放一起，新出的在前
+    assert m["ready"] and m["default"] is None
+    assert m["models"] == ["deepseek-v4.1-flash", "glm-5.3-flashx", "glm-5.3", "glm-4.7", "qwen3.7-plus"]
     ok(c.get("/api/chat/models"))
-    assert asked == [("glm", "g.key"), ("qianwen", "q.key")]  # 一天内取过的不再取
-    send(c, "工资到了")
-    assert (used[-1].platform, used[-1].model, used[-1].key) == ("glm", "glm-5.3-flashx", "g.key")
+    assert asked == ["k.1"]  # 一天内取过的不再取
 
-    m = ok(c.put("/api/chat/model", json={"platform": "qianwen", "model": "deepseek-v4.1-flash"}))
-    assert m["current"] == {"platform": "qianwen", "model": "deepseek-v4.1-flash"}
-    send(c, "奖金到了")
-    assert (used[-1].platform, used[-1].model, used[-1].key) == ("qianwen", "deepseek-v4.1-flash", "q.key")
-    r = c.put("/api/chat/model", json={"platform": "qianwen", "model": "text-embedding-v4"})
-    assert r.status_code == 422 and "千问云没有 text-embedding-v4" in r.json()["detail"]
-    ok(c.put("/api/settings/llm/qianwen", json={"key": None}))
-    send(c, "房租到了")
-    assert (used[-1].platform, used[-1].model) == ("glm", "glm-5.3-flashx")
-    r = c.put("/api/chat/model", json={"platform": "qianwen", "model": "qwen3.7-plus"})
-    assert r.status_code == 422 and "还没填千问云的 key" in r.json()["detail"]
+    ok(c.put("/api/settings/llm/model", json={"model": "glm-5.3-flashx"}))
+    a = send(c, "工资到了")["chat"]
+    assert a["model"] is None and used[-1] == "glm-5.3-flashx"
+    # 这个对话换一个：以后这个对话里每句都用它，默认模型不变
+    assert ok(c.put(f"/api/chat/{a['id']}/model", json={"model": "deepseek-v4.1-flash"}))["model"] == "deepseek-v4.1-flash"
+    send(c, "奖金到了", a["id"])
+    assert used[-1] == "deepseek-v4.1-flash" and ok(c.get("/api/chat/models"))["default"] == "glm-5.3-flashx"
+    # 新对话用默认的；发第一句以前换的记在这个对话上
+    b = send(c, "房租到了")["chat"]
+    assert b["model"] is None and used[-1] == "glm-5.3-flashx"
+    r = ok(c.post("/api/chat/send", json={"text": "利息到了", "model": "qwen3.7-plus"}))
+    assert r["chat"]["model"] == "qwen3.7-plus" and used[-1] == "qwen3.7-plus"
+    assert [x["model"] for x in ok(c.get("/api/chat"))["chats"]] == ["qwen3.7-plus", None, "deepseek-v4.1-flash"]
+    # 改了默认模型：没换过的对话跟着用新的，换过的不变
+    ok(c.put("/api/settings/llm/model", json={"model": "glm-4.7"}))
+    send(c, "又到了", b["id"])
+    assert used[-1] == "glm-4.7"
+    send(c, "又到了", a["id"])
+    assert used[-1] == "deepseek-v4.1-flash"
+    # 不在取到的模型里的不让挑
+    for r in (c.put(f"/api/chat/{a['id']}/model", json={"model": "text-embedding-v4"}),
+              c.put("/api/settings/llm/model", json={"model": "text-embedding-v4"}),
+              c.post("/api/chat/send", json={"text": "到了", "model": "text-embedding-v4"})):
+        assert r.status_code == 422 and "取到的模型里没有 text-embedding-v4" in r.json()["detail"]
+    assert c.put("/api/chat/999/model", json={"model": "glm-4.7"}).status_code == 404
 
 
 def test_model_list_is_fetched_once_a_day(tmp_path):
-    """各家的模型列表一天取一次；没取到的留着上次的、写上原因，一小时以后再试；设置页上点「试一下」的马上取。"""
+    """模型列表一天取一次；没取到的留着上次的、写上原因，一小时以后再试；设置页上点「试一下」的马上取。"""
     conn = db.connect(tmp_path / "t.db")
-    chat.save_platform(conn, "glm", key="g.key")
+    chat.save_llm(conn, base="https://llm.example.com/v1", key="g.key")
     calls = []
 
     def fetch(llm):
-        calls.append(llm.platform)
+        calls.append(llm.key)
         if len(calls) == 2:
-            raise chat.LLMError("连不上智谱，模型列表没取到")
+            raise chat.LLMError("连不上接口地址，模型列表没取到")
         return [{"id": "glm-5.3-flashx"}, {"id": f"glm-{len(calls)}"}]
 
     def shown():
-        return chat.model_list(conn)["platforms"][0]
+        return chat.model_list(conn)
 
     t0 = datetime(2026, 10, 28, 9, 0, tzinfo=db.BJ)
     for later in (timedelta(0), timedelta(hours=23)):
         chat.refresh_models(conn, fetch, now=t0 + later)
-    assert calls == ["glm"] and shown()["models"] == ["glm-5.3-flashx", "glm-1"] and shown()["error"] is None
+    assert calls == ["g.key"] and shown()["models"] == ["glm-5.3-flashx", "glm-1"] and shown()["error"] is None
     chat.refresh_models(conn, fetch, now=t0 + timedelta(days=1))
     assert len(calls) == 2 and shown()["models"] == ["glm-5.3-flashx", "glm-1"]
-    assert shown()["error"] == "连不上智谱，模型列表没取到" and shown()["fetched_at"] == t0.isoformat()
+    assert shown()["error"] == "连不上接口地址，模型列表没取到" and shown()["fetched_at"] == t0.isoformat()
     chat.refresh_models(conn, fetch, now=t0 + timedelta(days=1, minutes=30))
     assert len(calls) == 2
     chat.refresh_models(conn, fetch, now=t0 + timedelta(days=1, hours=1))
     assert len(calls) == 3 and shown()["models"] == ["glm-5.3-flashx", "glm-3"] and shown()["error"] is None
-    # 设置页上点「试一下」：刚取过也马上取；改了 key 的那家，以前取的列表不算了，下拉里先只有默认那个
-    chat.refresh_models(conn, fetch, now=t0 + timedelta(days=1, hours=1, minutes=1), only="glm")
+    # 设置页上点「试一下」：刚取过也马上取；改了 key，以前取的列表不算了
+    chat.refresh_models(conn, fetch, now=t0 + timedelta(days=1, hours=1, minutes=1), force=True)
     assert len(calls) == 4 and shown()["models"] == ["glm-5.3-flashx", "glm-4"]
-    chat.save_platform(conn, "glm", key="g.key2")
-    assert shown()["models"] == ["glm-5.3-flashx"] and shown()["fetched_at"] is None
+    chat.save_llm(conn, key="g.key2")
+    assert shown()["models"] == [] and shown()["fetched_at"] is None
 
 
 def test_move_becomes_draft_and_is_saved_only_on_click(setup):
@@ -471,8 +482,10 @@ def mock(handler):
     return httpx.MockTransport(handler)
 
 
-GLM = chat.LLM("glm", "glm-5.3-flashx", "k.1")
-QIANWEN = chat.LLM("qianwen", "qwen3.7-plus", "k.2")
+# 认得的接口地址多带几项（关思考、快一些），不认得的照 OpenAI 的发
+GLM = chat.LLM("glm-5.3-flashx", "k.1", "https://open.bigmodel.cn/api/paas/v4")
+QIANWEN = chat.LLM("qwen3.7-plus", "k.2", "https://maas.qianwenaiapi.com/compatible-mode/v1")
+OTHER = chat.LLM("deepseek-v4.1-flash", "k.3", "https://llm.example.com/v1")
 
 
 def test_model_request_and_errors():
@@ -492,16 +505,21 @@ def test_model_request_and_errors():
     other = {}
     say_ok = lambda r: other.update(json.loads(r.content)) or httpx.Response(
         200, json={"choices": [{"finish_reason": "stop", "message": {"content": "好"}}]})
-    chat.ask_model([], [], chat.LLM("glm", "glm-4.7-flash", "k"), transport=mock(say_ok))
+    chat.ask_model([], [], chat.LLM("glm-4.7-flash", "k", GLM.base), transport=mock(say_ok))
     assert other["thinking"] == {"type": "disabled"} and "reasoning_effort" not in other
 
-    # 千问云：OpenAI 那样的接口，思考用 enable_thinking 开关（默认关），不带智谱的 thinking
-    other.clear()
-    chat.ask_model([], [], QIANWEN, transport=mock(lambda r: seen.update(url=str(r.url), auth=r.headers["authorization"])
+    # 千问云：思考用 enable_thinking 开关（默认关），不带智谱的 thinking；它上面的 GLM 也是这样
+    for llm in (QIANWEN, chat.LLM("glm-5.3", "k.2", "https://dashscope-intl.example.com/compatible-mode/v1")):
+        other.clear()
+        chat.ask_model([], [], llm, transport=mock(lambda r: seen.update(url=str(r.url), auth=r.headers["authorization"])
                                                    or say_ok(r)))
-    assert seen["url"] == "https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions" and seen["auth"] == "Bearer k.2"
-    assert other["model"] == "qwen3.7-plus" and other["enable_thinking"] is False and other["max_completion_tokens"] == 8192
-    assert "thinking" not in other and "max_tokens" not in other
+        assert seen["url"] == llm.base + "/chat/completions" and seen["auth"] == "Bearer k.2"
+        assert other["model"] == llm.model and other["enable_thinking"] is False and other["max_completion_tokens"] == 8192
+        assert "thinking" not in other and "max_tokens" not in other
+    # 不认得的：照 OpenAI 的，不带思考的开关
+    other.clear()
+    chat.ask_model([], [], OTHER, transport=mock(say_ok))
+    assert other["max_tokens"] == 8192 and not set(other) & {"thinking", "reasoning_effort", "enable_thinking"}
 
     # 挑的模型不认思考的开关：去掉再发一次
     bodies = []
@@ -512,7 +530,7 @@ def test_model_request_and_errors():
             return httpx.Response(400, json={"error": {"code": "invalid_parameter_error",
                                                        "message": "enable_thinking only support true for this model"}})
         return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "好"}}]})
-    assert chat.ask_model([], [], chat.LLM("qianwen", "qwen3.8-max", "k"), transport=mock(picky))["content"] == "好"
+    assert chat.ask_model([], [], chat.LLM("qwen3.8-max", "k", QIANWEN.base), transport=mock(picky))["content"] == "好"
     assert len(bodies) == 2 and "enable_thinking" not in bodies[1] and bodies[1]["model"] == "qwen3.8-max"
 
     def fails(status, code=None, finish=None, llm=GLM):
@@ -524,42 +542,40 @@ def test_model_request_and_errors():
             chat.ask_model([], [], llm, transport=mock(h))
         return str(e.value)
 
-    assert fails(401, "1000") == "智谱的 key 不对或者过期了，在「设置」页签重新填一个"
+    assert fails(401, "1000") == "模型的 key 不对或者过期了，在「设置」页签重新填一个"
     assert "欠费" in fails(429, "1113")
     assert "忙不过来" in fails(429, "1302")
-    assert "智谱没有 glm-5.3-flashx 这个模型" in fails(400, "1211")
+    assert "接口里没有 glm-5.3-flashx 这个模型" in fails(400, "1211")
     assert "没说完" in fails(200, finish="length")
-    assert fails(401, "invalid_api_key", llm=QIANWEN) == "千问云的 key 不对或者过期了，在「设置」页签重新填一个"
-    assert "千问云的账户欠费了" in fails(400, "Arrearage", llm=QIANWEN)
+    assert fails(401, "invalid_api_key", llm=QIANWEN) == "模型的 key 不对或者过期了，在「设置」页签重新填一个"
+    assert "模型那边的账户欠费了" in fails(400, "Arrearage", llm=QIANWEN)
     assert "额度用完了" in fails(403, "AllocationQuota.FreeTierOnly", llm=QIANWEN)
-    assert "千问云没有 qwen3.7-plus 这个模型" in fails(404, "model_not_found", llm=QIANWEN)
+    assert "接口里没有 qwen3.7-plus 这个模型" in fails(404, "model_not_found", llm=QIANWEN)
     assert "不处理的内容" in fails(400, "data_inspection_failed", llm=QIANWEN)
     assert "不处理的内容" in fails(200, finish="content_filter", llm=QIANWEN)
-    assert "忙不过来" in fails(429, "limit_requests", llm=QIANWEN)
-    assert fails(500, "internal_error", llm=QIANWEN) == "千问云出错了（500，internal_error）：x"
+    assert "忙不过来" in fails(429, "limit_requests", llm=OTHER)
+    assert "额度用完了" in fails(429, "insufficient_quota", llm=OTHER)
+    assert fails(500, "internal_error", llm=OTHER) == "模型出错了（500，internal_error）：x"
 
     def down(req):
         raise httpx.ConnectError("no network")
-    with pytest.raises(chat.LLMError, match="连不上千问云"):
-        chat.ask_model([], [], QIANWEN, transport=mock(down))
+    with pytest.raises(chat.LLMError, match="连不上模型的接口地址"):
+        chat.ask_model([], [], OTHER, transport=mock(down))
 
-    # 模型列表：GET {base}/models，OpenAI 那样的列表
+    # 模型列表：GET {接口地址}/models，OpenAI 那样的列表
     def models(req):
         seen.update(url=str(req.url), auth=req.headers["authorization"])
         return httpx.Response(200, json={"object": "list", "data": [{"id": "glm-5.3-flashx", "created": 1, "owned_by": "z-ai"}]})
     assert chat.fetch_models(GLM, transport=mock(models)) == [{"id": "glm-5.3-flashx", "created": 1, "owned_by": "z-ai"}]
     assert seen["url"] == "https://open.bigmodel.cn/api/paas/v4/models" and seen["auth"] == "Bearer k.1"
-    with pytest.raises(chat.LLMError, match="千问云的 key 不对"):
-        chat.fetch_models(QIANWEN, transport=mock(lambda r: httpx.Response(401, json={})))
-    with pytest.raises(chat.LLMError, match="千问云的模型列表没取到（503）"):
-        chat.fetch_models(QIANWEN, transport=mock(lambda r: httpx.Response(503, text="busy")))
-
-    # 设置页上改了接口地址的：说话、取模型列表都发到改的那个地址
-    moved = chat.LLM("qianwen", "qwen3.7-plus", "k.3", "https://dashscope-intl.example.com/compatible-mode/v1")
-    chat.ask_model([], [], moved, transport=mock(lambda r: seen.update(url=str(r.url)) or say_ok(r)))
-    assert seen["url"] == "https://dashscope-intl.example.com/compatible-mode/v1/chat/completions"
-    chat.fetch_models(moved, transport=mock(models))
-    assert seen["url"] == "https://dashscope-intl.example.com/compatible-mode/v1/models" and seen["auth"] == "Bearer k.3"
+    chat.fetch_models(OTHER, transport=mock(models))
+    assert seen["url"] == "https://llm.example.com/v1/models" and seen["auth"] == "Bearer k.3"
+    with pytest.raises(chat.LLMError, match="key 不对"):
+        chat.fetch_models(OTHER, transport=mock(lambda r: httpx.Response(401, json={})))
+    with pytest.raises(chat.LLMError, match="模型列表没取到（503）"):
+        chat.fetch_models(OTHER, transport=mock(lambda r: httpx.Response(503, text="busy")))
+    with pytest.raises(chat.LLMError, match="连不上接口地址"):
+        chat.fetch_models(OTHER, transport=mock(down))
 
 
 def test_relative_dates_resolve_against_today(setup):

@@ -1,8 +1,8 @@
 """拿编的库、编的话试对话页签的模型（方案第 19 节）：一句开一个新会话，看填成的草稿对不对、一句几秒。
 会真的调模型，发出去的只有 scripts/demo_data.py 编的库和下面编的话，跑一遍几分钱。换平台、换模型以前跑一遍比一比。
 
-用法：uv run python scripts/chat_eval.py                    第一家有 key 的默认模型（接口地址、key 用真库设置页上填的）
-      uv run python scripts/chat_eval.py --platform qianwen --model deepseek-v4.1-flash
+用法：uv run python scripts/chat_eval.py                    默认模型（接口地址、key、默认模型用真库设置页上填的）
+      uv run python scripts/chat_eval.py --model deepseek-v4.1-flash
       --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/ledger/data/ledger.db
 """
 
@@ -108,8 +108,7 @@ CASES = [
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--platform", choices=list(chat.PLATFORMS))
-    ap.add_argument("--model", help="没写就是那一家默认的")
+    ap.add_argument("--model", help="没写就是设置页上的默认模型")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
     ap.add_argument("--db", type=lambda s: Path(s).expanduser(), default=db.DEFAULT_PATH, help="接口地址、key 从哪个库的设置里读（只读，不升级、不改）")
     a = ap.parse_args()
@@ -117,14 +116,15 @@ def main() -> None:
     # 只读打开：worktree 里的代码可能比常驻的服务新，不能顺手把真库升级了
     try:
         with contextlib.closing(sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)) as real:
-            conf = chat.config(real)
+            llm = chat.chosen(real, a.model)
     except sqlite3.Error:
         raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/ledger/data/ledger.db")
-    platform = a.platform or next((p for p in conf if conf[p]["key"]), "glm")
-    llm = chat.LLM(platform, a.model or chat.PLATFORMS[platform]["model"], conf[platform]["key"], conf[platform]["base"])
-    if llm.key is None:
-        raise SystemExit(f"没有{llm.name}的 key：在页面的「设置」页签里填（读的是 {a.db}）")
-    print(f"{llm.name} {llm.model}（{llm.root}），今天当 {TODAY}")
+    if llm.base is None or llm.key is None:
+        # 常驻的服务还是智谱、千问云分开填的那版，库里存的这里读不出来
+        raise SystemExit(f"{a.db} 里没有接口地址和 key：在页面的「设置」页签里填；填过的先跑 scripts/install-launchd.sh 升级")
+    if llm.model is None:
+        raise SystemExit("没挑模型：加 --model，或者在页面的「设置」页签挑默认模型")
+    print(f"{llm.model}（{llm.base}），今天当 {TODAY}")
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "eval.db"

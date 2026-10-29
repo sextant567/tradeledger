@@ -2,29 +2,27 @@ import { useCallback, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
 import { syncName, whenBJ } from '../fmt'
+import { ModelPick, type Models } from '../modelPick'
 import { ConfirmDialog, FormDialog } from '../ui'
 
-type Llm = {
-  id: string; name: string; base: string; default_base: string; has_key: boolean; key_tail: string | null
-  models: number; fetched_at: string | null; tried_at: string | null; error: string | null
-}
+type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null }
 type Polaris = { url: string | null; default: string | null; custom: boolean; read_at: string | null; error: string | null; closed: boolean }
-type Data = { llm: Llm[]; polaris: Polaris }
+type Data = { llm: Llm; polaris: Polaris }
 
-// 方案第 20 节：对话用的各家（接口地址、key）和 Polaris 的地址，都存在库里。key 填了以后不再整个给页面，只写最后 4 位；
-// 存完自动「试一下」（那家取一次模型列表、Polaris 读一次），填得对不对马上知道
+// 方案第 20 节：对话用的模型（一个接口地址、一个 key，不分是哪家的；默认模型）和 Polaris 的地址，都存在库里。
+// key 填了以后不再整个给页面，只写最后 4 位；存完自动「试一下」（取一次模型列表、Polaris 读一次），填得对不对马上知道
 export default function Settings({ s, reload, open }: PageProps) {
   const [data, setData] = useState<Data | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [trying, setTrying] = useState<string | null>(null) // 正在试的：各家的 id，Polaris 是 polaris
+  const [trying, setTrying] = useState<'llm' | 'polaris' | null>(null) // 正在试的
 
   useEffect(() => { api<Data>('GET', '/api/settings').then(setData, (e) => setErr(e.message)) }, [])
 
-  const tryIt = useCallback(async (what: string) => {
+  const tryIt = useCallback(async (what: 'llm' | 'polaris') => {
     setTrying(what)
     setErr(null)
     try {
-      setData(await api<Data>('POST', what === 'polaris' ? '/api/settings/polaris/check' : `/api/settings/llm/${what}/check`))
+      setData(await api<Data>('POST', `/api/settings/${what}/check`))
       if (what === 'polaris') await reload() // 标题下面的「Polaris 取不到」跟着变
     } catch (e: any) {
       setErr(e.message)
@@ -39,31 +37,39 @@ export default function Settings({ s, reload, open }: PageProps) {
 
   function editLlm(p: Llm) {
     open(
-      <FormDialog title={`${p.name}：接口地址和 key`} initial={{ base: p.base === p.default_base ? '' : p.base }}
+      <FormDialog title="对话用的模型：接口地址和 key" initial={{ base: p.base ?? '' }}
         fields={[
-          { key: 'base', label: '接口地址', full: true, placeholder: p.default_base, hint: '空着用默认的' },
-          { key: 'key', label: 'key', type: 'secret', full: true,
-            placeholder: p.has_key ? '不换就空着' : `从${p.name}的控制台复制过来`,
-            hint: '只存在这台电脑的库里，存了以后页面上只写最后 4 位' },
+          { key: 'base', label: '接口地址', full: true, required: true, placeholder: 'https://…/v1',
+            hint: '平台文档里兼容 OpenAI 的那个，贴整个 …/chat/completions 的也行' },
+          { key: 'key', label: 'key', type: 'secret', full: true, required: !p.has_key,
+            placeholder: p.has_key ? '不换就空着' : '从平台的控制台复制过来',
+            hint: '只存在这台电脑的库里，存了以后页面上只写最后 4 位；换了网站要重新填' },
         ]}
         onSubmit={async (d) => {
-          const next = await api<Data>('PUT', `/api/settings/llm/${p.id}`, d.key ? d : { base: d.base })
+          const next = await api<Data>('PUT', '/api/settings/llm', d.key ? d : { base: d.base })
           setData(next)
-          if (next.llm.find((x) => x.id === p.id)?.has_key) void tryIt(p.id)
+          if (next.llm.ready) void tryIt('llm')
         }}
         onClose={() => open(null)}
-        side={p.has_key && <button type="button" className="btn danger" onClick={() => clearKey(p)}>清掉 key</button>} />,
+        side={p.has_key && <button type="button" className="btn danger" onClick={clearKey}>清掉 key</button>} />,
     )
   }
 
-  function clearKey(p: Llm) {
-    const other = data!.llm.find((x) => x.id !== p.id && x.has_key)
+  function clearKey() {
     open(
-      <ConfirmDialog title={`清掉${p.name}的 key`} okLabel="清掉"
-        text={other ? `清掉以后对话不再用${p.name}，换成${other.name}的模型。` : '清掉以后对话就说不了话了，要用再填。'}
-        onOk={async () => setData(await api<Data>('PUT', `/api/settings/llm/${p.id}`, { key: null }))}
+      <ConfirmDialog title="清掉 key" okLabel="清掉" text="清掉以后对话就说不了话了，要用再填。"
+        onOk={async () => setData(await api<Data>('PUT', '/api/settings/llm', { key: null }))}
         onClose={() => open(null)} />,
     )
+  }
+
+  async function setDefault(model: string) {
+    setErr(null)
+    try {
+      setData(await api<Data>('PUT', '/api/settings/llm/model', { model }))
+    } catch (e: any) {
+      setErr(e.message)
+    }
   }
 
   function editPolaris(p: Polaris) {
@@ -82,41 +88,44 @@ export default function Settings({ s, reload, open }: PageProps) {
     )
   }
 
+  const llm = data.llm
   const pol = data.polaris
   return (
     <div className="settings">
       {err && <div className="error" style={{ marginBottom: 16 }}>{err}</div>}
       <div className="card">
-        <h2>对话用的模型</h2>
-        <div className="legend">「对话」页签把你说的话、账户和贷款的名称发给填了 key 的那家，模型在对话页的输入框里挑</div>
-        {data.llm.map((p) => (
-          <section className="setting" key={p.id}>
-            <div className="setting-head">
-              <b>{p.name}</b>
-              <span className="tools">
-                {p.has_key && <button className="btn small" disabled={trying === p.id} onClick={() => tryIt(p.id)}>试一下</button>}
-                <button className="btn small" onClick={() => editLlm(p)}>{p.has_key ? '改' : '填 key'}</button>
-              </span>
-            </div>
-            <dl className="kv">
-              <dt>接口地址</dt>
-              <dd><span className="url">{p.base}</span>{p.base === p.default_base && <span className="muted nw">（默认）</span>}</dd>
-              <dt>key</dt>
-              <dd>{p.has_key ? (p.key_tail ? `已填，最后 4 位是 ${p.key_tail}` : '已填') : <span className="muted">没填，对话不用这一家</span>}</dd>
-              {p.has_key && (
-                <>
-                  <dt>能不能用</dt>
-                  <dd>
-                    {trying === p.id ? <span className="muted">正在试…</span>
-                      : p.error ? <><span className="neg">{p.error}</span>{p.tried_at && <span className="muted nw">（{when(p.tried_at)}）</span>}</>
-                      : p.fetched_at ? `能用：${when(p.fetched_at)} 取到 ${p.models} 个模型`
-                      : <span className="muted">还没试过</span>}
-                  </dd>
-                </>
-              )}
-            </dl>
-          </section>
-        ))}
+        <h2>
+          对话用的模型
+          <span className="tools">
+            {llm.ready && <button className="btn small" disabled={trying === 'llm'} onClick={() => tryIt('llm')}>试一下</button>}
+            <button className="btn small" onClick={() => editLlm(llm)}>{llm.base || llm.has_key ? '改' : '填'}</button>
+          </span>
+        </h2>
+        <div className="legend">「对话」页签把你说的话、账户和贷款的名称发给这个接口地址，兼容 OpenAI 的都行</div>
+        <dl className="kv">
+          <dt>接口地址</dt>
+          <dd>{llm.base ? <span className="url">{llm.base}</span> : <span className="muted">没填</span>}</dd>
+          <dt>key</dt>
+          <dd>{llm.has_key ? (llm.key_tail ? `已填，最后 4 位是 ${llm.key_tail}` : '已填') : <span className="muted">没填</span>}</dd>
+          {llm.ready && (
+            <>
+              <dt>能不能用</dt>
+              <dd>
+                {trying === 'llm' ? <span className="muted">正在试…</span>
+                  : llm.error ? <><span className="neg">{llm.error}</span>{llm.tried_at && <span className="muted nw">（{when(llm.tried_at)}）</span>}</>
+                  : llm.fetched_at ? `能用：${when(llm.fetched_at)} 取到 ${llm.models.length} 个模型`
+                  : <span className="muted">还没试过</span>}
+              </dd>
+              <dt>默认模型</dt>
+              <dd className="kv-pick">
+                <ModelPick models={llm} current={llm.default} pick={setDefault} down />
+                {llm.default && llm.fetched_at && !llm.models.includes(llm.default)
+                  ? <span className="neg">取到的模型里没有它，换一个</span>
+                  : <span className="muted">新开的对话用它，对话页的输入框里能给一个对话换别的</span>}
+              </dd>
+            </>
+          )}
+        </dl>
       </div>
 
       <div className="card">
