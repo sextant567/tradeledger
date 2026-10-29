@@ -25,14 +25,15 @@ from fastapi import HTTPException
 
 from . import calc, db, institutions, monthly
 
-# 接口都是 OpenAI 那样的：{接口地址}/chat/completions 说话，{接口地址}/models 有哪些模型。智谱、千问云（阿里的，一个 key
-# 能用千问、DeepSeek、GLM、Kimi 这些），别的兼容 OpenAI 的也行。
+# 接口都照 OpenAI 的写法：{接口地址}/chat/completions 说话，{接口地址}/models 有哪些模型，不管接的是哪家（智谱、千问云……
+# 兼容 OpenAI 的都行），也不带哪家自己的参数。
 # 10-26 拿编的库、23 句编的话试过智谱的：5.3-flashx 和 5.3-flash 都全对，flashx 一句中位 4.7 秒（flash 6 秒、慢的时候 15 秒），
 # 贵一倍多也就一个月几毛钱；免费的 4.7-flash 快（1 秒多）但只对一半多，还常 429
 NO_KEY = "还没填模型的接口地址和 key：在「设置」页签里填"
 NO_MODEL = "还没挑模型：在「设置」页签挑一个默认模型"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # 接口地址只有本机的（自己起的转发）可以用 http://，别的 key 不能明着发
 TIMEOUT = 90
+MAX_TOKENS = 8192  # 一句最多回多少 token（想的也算在里面），草稿用不了这么多
 LIST_TIMEOUT = 15
 LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
 HISTORY = 40  # 最近多少条话发给模型
@@ -246,16 +247,10 @@ def _json_setting(c, key: str):
         return None
 
 
-# 挑的模型不认思考的开关（有的关不了、有的没有这个开关）：去掉这几项再发一次，按模型自己的来
-_THINKING = ("thinking", "reasoning_effort", "enable_thinking")
-
-
 def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None) -> dict:
-    """调一次对话补全，返回模型那条消息（content、tool_calls）。"""
-    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", **_extra(llm)}
+    """调一次对话补全，返回模型那条消息（content、tool_calls）。只照 OpenAI 的写法发，不管接的是哪家。"""
+    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": MAX_TOKENS}
     r = _post(llm, body, transport)
-    if r.status_code == 400 and re.search(r"thinking|reasoning|思考", r.text, re.I):
-        r = _post(llm, {k: v for k, v in body.items() if k not in _THINKING}, transport)
     if r.status_code != 200:
         raise LLMError(_explain(r, llm))
     try:
@@ -264,12 +259,12 @@ def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: http
     except (ValueError, KeyError, IndexError, TypeError):
         raise LLMError("模型回的东西看不懂，再发一次试试")
     reason = choice.get("finish_reason")
-    if reason in ("sensitive", "content_filter"):
+    if reason == "content_filter":
         raise LLMError("模型说这句话里有它不处理的内容，换个说法再发")
     if reason == "length":
         raise LLMError("模型没说完就停了，再发一次试试")
-    if reason in ("network_error", "model_context_window_exceeded"):
-        raise LLMError("模型那边出了点问题，再发一次试试；还不行就开个新对话")
+    if reason not in (None, "stop", "tool_calls", "function_call"):
+        raise LLMError(f"模型没好好说完（{reason}），再发一次试试；还不行就换个说法、开个新对话")
     return message
 
 
@@ -283,50 +278,22 @@ def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None) -> httpx.
         raise LLMError("连不上模型的接口地址，看看有没有联网")
 
 
-# 认得的接口地址多带几项，快一些；不认得的照 OpenAI 的发。按接口地址认，设置页上不用说是哪家的
-_QIANWEN = re.compile(r"qianwen|dashscope|aliyuncs")
-_ZHIPU = re.compile(r"(?:^|\.)(?:bigmodel\.cn|z\.ai)$")
-
-
-def _extra(llm: LLM) -> dict:
-    host, model = _host(llm.base) or "", llm.model or ""
-    if _QIANWEN.search(host):
-        # 千问云（阿里的）关掉思考，快一些；max_tokens 它说旧了，新接的用 max_completion_tokens
-        return {"max_completion_tokens": 8192, "enable_thinking": False}
-    if _ZHIPU.search(host):
-        # 智谱：glm-5.3 系列关不了思考（传 disabled 会报错），让它想得少一点、快一点；别的型号关掉
-        if model.startswith("glm-5.3"):
-            return {"max_tokens": 8192, "thinking": {"type": "enabled"}, "reasoning_effort": "low"}
-        return {"max_tokens": 8192, "thinking": {"type": "disabled"}}
-    return {"max_tokens": 8192}
-
-
-# 出错的说法：智谱的 code 是数字，千问云的是英文，不会撞上；别家的照 OpenAI 的
-_BAD_KEY = {"InvalidApiKey", "invalid_api_key"}
-_ARREARS = {"1113", *(str(n) for n in range(1316, 1322)), "Arrearage", "isv.OUT_OF_SERVICE"}
-_QUOTA = {"insufficient_quota", "Throttling.AllocationQuota", "AllocationQuota.FreeTierOnly"}
-_NO_MODEL = {"1211", "model_not_found", "ModelNotFound", "AccessDenied.Unpurchased"}
-_REFUSED = {"1301", "data_inspection_failed", "DataInspectionFailed"}
-
-
 def _explain(r: httpx.Response, llm: LLM) -> str:
+    """出错的说法：只认 OpenAI 的状态码和 code；别的把那边回的原话带上（国内几家回的多半是中文）。"""
     try:
         err = r.json().get("error") or {}
     except (ValueError, AttributeError):
         err = {}
+    err = err if isinstance(err, dict) else {"message": str(err)}
     code, msg = str(err.get("code") or ""), str(err.get("message") or r.text[:200])
-    if r.status_code == 401 or code in _BAD_KEY:
+    if r.status_code == 401 or code == "invalid_api_key":
         return "模型的 key 不对或者过期了，在「设置」页签重新填一个"
-    if code in _ARREARS:
-        return "模型那边的账户欠费了（或者到了用量上限），充值以后再发"
-    if code in _QUOTA:
-        return "模型的额度用完了（免费的用完了要在控制台开通按量付费）"
-    if code in _NO_MODEL or r.status_code == 404:
+    if r.status_code == 404 or code == "model_not_found":
         return f"接口里没有 {llm.model} 这个模型（或者还没开通），换一个试试"
-    if code in _REFUSED:
-        return "模型说这句话里有它不处理的内容，换个说法再发"
+    if code == "insufficient_quota":
+        return "模型的额度用完了，充值或者开通按量付费以后再发"
     if r.status_code == 429:
-        return "模型那边忙不过来，等一会儿再发"
+        return f"模型那边太忙或者到了用量上限，等一会儿再发：{msg}"
     return f"模型出错了（{r.status_code}{'，' + code if code else ''}）：{msg}"
 
 

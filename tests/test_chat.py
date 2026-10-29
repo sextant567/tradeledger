@@ -1,5 +1,5 @@
 """对话（方案第 19 节）：模型填的变成草稿、点「存」才写进库；填错了告诉模型让它改；下一轮告诉模型上一轮存了没有；
-不发卡号；模型没回成什么都不存；会话改名、删掉；挑模型；调模型的请求（认得智谱、千问云的多带几项）和出错的说法。
+不发卡号；模型没回成什么都不存；会话改名、删掉；挑模型；调模型的请求（只照 OpenAI 的写法）和出错的说法。
 模型都是编好的回答，不联网。接口地址、key、默认模型在设置页上填的在 test_settings.py。"""
 
 import json
@@ -482,7 +482,6 @@ def mock(handler):
     return httpx.MockTransport(handler)
 
 
-# 认得的接口地址多带几项（关思考、快一些），不认得的照 OpenAI 的发
 GLM = chat.LLM("glm-5.3-flashx", "k.1", "https://open.bigmodel.cn/api/paas/v4")
 QIANWEN = chat.LLM("qwen3.7-plus", "k.2", "https://maas.qianwenaiapi.com/compatible-mode/v1")
 OTHER = chat.LLM("deepseek-v4.1-flash", "k.3", "https://llm.example.com/v1")
@@ -501,61 +500,33 @@ def test_model_request_and_errors():
     assert seen["url"] == "https://open.bigmodel.cn/api/paas/v4/chat/completions" and seen["auth"] == "Bearer k.1"
     body = seen["body"]
     assert body["model"] == "glm-5.3-flashx" and body["tool_choice"] == "auto" and len(body["tools"]) == len(chat.TOOLS)
-    assert body["thinking"] == {"type": "enabled"} and body["reasoning_effort"] == "low" and body["max_tokens"] == 8192
-    other = {}
-    say_ok = lambda r: other.update(json.loads(r.content)) or httpx.Response(
-        200, json={"choices": [{"finish_reason": "stop", "message": {"content": "好"}}]})
-    chat.ask_model([], [], chat.LLM("glm-4.7-flash", "k", GLM.base), transport=mock(say_ok))
-    assert other["thinking"] == {"type": "disabled"} and "reasoning_effort" not in other
+    # 不管接的是哪家都只照 OpenAI 的写法发，不带哪家自己的思考开关
+    for llm in (GLM, QIANWEN, OTHER):
+        chat.ask_model([], [], llm, transport=mock(answer))
+        assert seen["url"] == llm.base + "/chat/completions" and seen["body"]["model"] == llm.model
+        assert set(seen["body"]) == {"model", "messages", "tools", "tool_choice", "max_tokens"}
+        assert seen["body"]["max_tokens"] == 8192
 
-    # 千问云：思考用 enable_thinking 开关（默认关），不带智谱的 thinking；它上面的 GLM 也是这样
-    for llm in (QIANWEN, chat.LLM("glm-5.3", "k.2", "https://dashscope-intl.example.com/compatible-mode/v1")):
-        other.clear()
-        chat.ask_model([], [], llm, transport=mock(lambda r: seen.update(url=str(r.url), auth=r.headers["authorization"])
-                                                   or say_ok(r)))
-        assert seen["url"] == llm.base + "/chat/completions" and seen["auth"] == "Bearer k.2"
-        assert other["model"] == llm.model and other["enable_thinking"] is False and other["max_completion_tokens"] == 8192
-        assert "thinking" not in other and "max_tokens" not in other
-    # 不认得的：照 OpenAI 的，不带思考的开关
-    other.clear()
-    chat.ask_model([], [], OTHER, transport=mock(say_ok))
-    assert other["max_tokens"] == 8192 and not set(other) & {"thinking", "reasoning_effort", "enable_thinking"}
-
-    # 挑的模型不认思考的开关：去掉再发一次
-    bodies = []
-
-    def picky(req):
-        bodies.append(json.loads(req.content))
-        if "enable_thinking" in bodies[-1]:
-            return httpx.Response(400, json={"error": {"code": "invalid_parameter_error",
-                                                       "message": "enable_thinking only support true for this model"}})
-        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "好"}}]})
-    assert chat.ask_model([], [], chat.LLM("qwen3.8-max", "k", QIANWEN.base), transport=mock(picky))["content"] == "好"
-    assert len(bodies) == 2 and "enable_thinking" not in bodies[1] and bodies[1]["model"] == "qwen3.8-max"
-
-    def fails(status, code=None, finish=None, llm=GLM):
+    def fails(status, code=None, finish=None, llm=OTHER, message="x"):
         def h(req):
             if finish:
                 return httpx.Response(200, json={"choices": [{"finish_reason": finish, "message": {"content": "…"}}]})
-            return httpx.Response(status, json={"error": {"code": code, "message": "x"}})
+            return httpx.Response(status, json={"error": {"code": code, "message": message}})
         with pytest.raises(chat.LLMError) as e:
             chat.ask_model([], [], llm, transport=mock(h))
         return str(e.value)
 
+    # 出错的说法只认 OpenAI 的状态码和 code，别的带上那边回的原话
     assert fails(401, "1000") == "模型的 key 不对或者过期了，在「设置」页签重新填一个"
-    assert "欠费" in fails(429, "1113")
-    assert "忙不过来" in fails(429, "1302")
-    assert "接口里没有 glm-5.3-flashx 这个模型" in fails(400, "1211")
+    assert fails(400, "invalid_api_key") == "模型的 key 不对或者过期了，在「设置」页签重新填一个"
+    assert fails(404, "model_not_found") == "接口里没有 deepseek-v4.1-flash 这个模型（或者还没开通），换一个试试"
+    assert "额度用完了" in fails(429, "insufficient_quota")
+    assert fails(429, "1113", message="您的账户已欠费") == "模型那边太忙或者到了用量上限，等一会儿再发：您的账户已欠费"
+    assert fails(400, "1211", message="模型不存在") == "模型出错了（400，1211）：模型不存在"
+    assert fails(500, "internal_error") == "模型出错了（500，internal_error）：x"
+    assert "不处理的内容" in fails(200, finish="content_filter")
     assert "没说完" in fails(200, finish="length")
-    assert fails(401, "invalid_api_key", llm=QIANWEN) == "模型的 key 不对或者过期了，在「设置」页签重新填一个"
-    assert "模型那边的账户欠费了" in fails(400, "Arrearage", llm=QIANWEN)
-    assert "额度用完了" in fails(403, "AllocationQuota.FreeTierOnly", llm=QIANWEN)
-    assert "接口里没有 qwen3.7-plus 这个模型" in fails(404, "model_not_found", llm=QIANWEN)
-    assert "不处理的内容" in fails(400, "data_inspection_failed", llm=QIANWEN)
-    assert "不处理的内容" in fails(200, finish="content_filter", llm=QIANWEN)
-    assert "忙不过来" in fails(429, "limit_requests", llm=OTHER)
-    assert "额度用完了" in fails(429, "insufficient_quota", llm=OTHER)
-    assert fails(500, "internal_error", llm=OTHER) == "模型出错了（500，internal_error）：x"
+    assert "没好好说完（sensitive）" in fails(200, finish="sensitive")
 
     def down(req):
         raise httpx.ConnectError("no network")
