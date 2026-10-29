@@ -7,7 +7,7 @@
 
 接哪个模型（10-28 夜里改的，方案第 20 节）：接口地址和 key 在「设置」页签上填一个，不分是哪家的，存在库里 settings 的 llm
 （库不进 git；页面上只给看 key 的最后 4 位）。那个接口有哪些模型一天取一次；设置页上挑默认模型，新开的对话用它，
-对话页的输入框里能给这一个对话换一个（记在 chats 的 model）。
+对话页的输入框里能给这一个对话换一个（记在 chats 的 model）。想多想少也在设置页上挑（settings 的 chat_reasoning）。
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ NO_MODEL = "还没挑模型：在「设置」页签挑一个默认模型"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # 接口地址只有本机的（自己起的转发）可以用 http://，别的 key 不能明着发
 TIMEOUT = 90
 MAX_TOKENS = 8192  # 一句最多回多少 token（想的也算在里面），草稿用不了这么多
+# 想多想少：设置页上挑的，发 OpenAI 的 reasoning_effort；没挑的（按模型自己的）不发。完全不想 OpenAI 的写法里没有统一的开关
+REASONING = {"low": "少想", "high": "多想"}
 LIST_TIMEOUT = 15
 LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
 HISTORY = 40  # 最近多少条话发给模型
@@ -75,6 +77,7 @@ class LLM:
     model: str | None
     key: str | None
     base: str | None  # 接口地址，设置页上填的
+    reasoning: str | None = None  # REASONING 里的 low、high；None 是按模型自己的
 
     @property
     def url(self) -> str:
@@ -135,6 +138,18 @@ def default_model(c) -> str | None:
     return db.setting(c, "chat_model") or None
 
 
+def reasoning(c) -> str | None:
+    got = db.setting(c, "chat_reasoning")
+    return got if got in REASONING else None
+
+
+def set_reasoning(c, value: str | None) -> None:
+    """设置页上挑想多想少：low、high，None 是按模型自己的。每句都按库里现在的发。"""
+    if value is not None and value not in REASONING:
+        raise db.Refused("想多想少只有按模型自己的、少想、多想")
+    db.set_setting(c, "chat_reasoning", value)
+
+
 def model_list(c) -> dict:
     """挑模型的下拉（对话页的输入框、设置页的默认模型）：填没填好接口地址和 key、默认模型、取到的模型、上次取的时候、
     没取到的原因。取到的列表里没有默认模型的（换了接口地址），下拉里照样列上它。"""
@@ -149,7 +164,7 @@ def llm_view(c) -> dict:
     """设置页上的：接口地址、填没填 key（只给最后 4 位，整个的不出库），再加上挑模型的下拉要的。"""
     k = config(c)["key"]
     return {"base": config(c)["base"], "has_key": k is not None, "key_tail": k[-4:] if k and len(k) >= 16 else None,
-            **model_list(c)}
+            "reasoning": reasoning(c), **model_list(c)}
 
 
 def _check_model(c, model: str, also: str | None = None) -> None:
@@ -175,9 +190,10 @@ def pick_model(c, chat_id: int, model: str) -> dict:
 
 
 def chosen(c, model: str | None = None) -> LLM:
-    """说话用哪个：这个对话换过的（model），没换过的用默认模型。接口地址、key、模型没填的是 None（发的时候说一句填在哪）。"""
+    """说话用哪个：这个对话换过的（model），没换过的用默认模型；想多想少按设置页上挑的。
+    接口地址、key、模型没填的是 None（发的时候说一句填在哪）。"""
     conf = config(c)
-    return LLM(model or default_model(c), conf["key"], conf["base"])
+    return LLM(model or default_model(c), conf["key"], conf["base"], reasoning(c))
 
 
 def refresh_models(c, fetch=None, now: datetime | None = None, force: bool = False) -> None:
@@ -248,9 +264,14 @@ def _json_setting(c, key: str):
 
 
 def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None) -> dict:
-    """调一次对话补全，返回模型那条消息（content、tool_calls）。只照 OpenAI 的写法发，不管接的是哪家。"""
+    """调一次对话补全，返回模型那条消息（content、tool_calls）。只照 OpenAI 的写法发，不管接的是哪家。
+    挑了想多想少的带上 reasoning_effort；模型不认（回 400 说到它）的去掉再发一次，按模型自己的来。"""
     body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": MAX_TOKENS}
+    if llm.reasoning:
+        body["reasoning_effort"] = llm.reasoning
     r = _post(llm, body, transport)
+    if llm.reasoning and r.status_code == 400 and re.search(r"reasoning", r.text, re.I):
+        r = _post(llm, {k: v for k, v in body.items() if k != "reasoning_effort"}, transport)
     if r.status_code != 200:
         raise LLMError(_explain(r, llm))
     try:

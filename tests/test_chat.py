@@ -506,6 +506,25 @@ def test_model_request_and_errors():
         assert seen["url"] == llm.base + "/chat/completions" and seen["body"]["model"] == llm.model
         assert set(seen["body"]) == {"model", "messages", "tools", "tool_choice", "max_tokens"}
         assert seen["body"]["max_tokens"] == 8192
+    # 设置页上挑了少想、多想的带上 OpenAI 的 reasoning_effort
+    chat.ask_model([], [], chat.LLM("glm-5.3-flashx", "k.1", GLM.base, "low"), transport=mock(answer))
+    assert seen["body"]["reasoning_effort"] == "low"
+    # 模型不认（回 400 说到它）：去掉再发一次，按模型自己的来；别的 400 不重发
+    bodies = []
+
+    def picky(req):
+        bodies.append(json.loads(req.content))
+        if "reasoning_effort" in bodies[-1]:
+            return httpx.Response(400, json={"error": {"code": "unsupported_parameter",
+                                                       "message": "Unsupported parameter: 'reasoning_effort'"}})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "好"}}]})
+    assert chat.ask_model([], [], chat.LLM("gpt-4.1", "k", OTHER.base, "high"), transport=mock(picky))["content"] == "好"
+    assert [b.get("reasoning_effort") for b in bodies] == ["high", None]
+    bodies.clear()
+    with pytest.raises(chat.LLMError):
+        chat.ask_model([], [], OTHER, transport=mock(lambda r: bodies.append(1) or httpx.Response(
+            400, json={"error": {"message": "reasoning 不对"}})))
+    assert len(bodies) == 1
 
     def fails(status, code=None, finish=None, llm=OTHER, message="x"):
         def h(req):

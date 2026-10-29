@@ -2,12 +2,13 @@
 会真的调模型，发出去的只有 scripts/demo_data.py 编的库和下面编的话，跑一遍几分钱。换平台、换模型以前跑一遍比一比。
 
 用法：uv run python scripts/chat_eval.py                    默认模型（接口地址、key、默认模型用真库设置页上填的）
-      uv run python scripts/chat_eval.py --model deepseek-v4.1-flash
+      uv run python scripts/chat_eval.py --model deepseek-v4.1-flash --reasoning low
       --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/ledger/data/ledger.db
 """
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import json
 import sqlite3
@@ -109,6 +110,8 @@ CASES = [
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", help="没写就是设置页上的默认模型")
+    ap.add_argument("--reasoning", choices=["model", *chat.REASONING],
+                    help="想多想少：model 是按模型自己的；没写就是设置页上挑的")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
     ap.add_argument("--db", type=lambda s: Path(s).expanduser(), default=db.DEFAULT_PATH, help="接口地址、key 从哪个库的设置里读（只读，不升级、不改）")
     a = ap.parse_args()
@@ -119,12 +122,14 @@ def main() -> None:
             llm = chat.chosen(real, a.model)
     except sqlite3.Error:
         raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/ledger/data/ledger.db")
+    if a.reasoning:
+        llm = dataclasses.replace(llm, reasoning=None if a.reasoning == "model" else a.reasoning)
     if llm.base is None or llm.key is None:
         # 常驻的服务还是智谱、千问云分开填的那版，库里存的这里读不出来
         raise SystemExit(f"{a.db} 里没有接口地址和 key：在页面的「设置」页签里填；填过的先跑 scripts/install-launchd.sh 升级")
     if llm.model is None:
         raise SystemExit("没挑模型：加 --model，或者在页面的「设置」页签挑默认模型")
-    print(f"{llm.model}（{llm.base}），今天当 {TODAY}")
+    print(f"{llm.model}（{llm.base}，{chat.REASONING.get(llm.reasoning or '', '想多想少按模型自己的')}），今天当 {TODAY}")
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "eval.db"

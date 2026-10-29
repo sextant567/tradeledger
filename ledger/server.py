@@ -283,6 +283,10 @@ class ChatRenameIn(BaseModel):
     title: str = Field(min_length=1, max_length=60)
 
 
+class ReasoningIn(BaseModel):
+    value: Literal["low", "high"] | None = None  # 空着是按模型自己的
+
+
 class LlmSettingIn(BaseModel):
     """设置页改接口地址、key：带了哪项改哪项（长短、写法在 chat.clean_base、clean_key 里查，说中文）。"""
     base: str | None = None  # 空着是清掉
@@ -631,6 +635,16 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         c = conn()
         try:
             chat.set_default_model(c, body.model)
+            return settings(c)
+        finally:
+            c.close()
+
+    # 想多想少：少想、多想，空着是按模型自己的
+    @app.put("/api/settings/llm/reasoning")
+    def settings_llm_reasoning(body: ReasoningIn):
+        c = conn()
+        try:
+            chat.set_reasoning(c, body.value)
             return settings(c)
         finally:
             c.close()

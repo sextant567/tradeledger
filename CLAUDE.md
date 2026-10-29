@@ -26,9 +26,10 @@
   （`LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off`，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m ledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`
 - 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的一个接口地址和 key（兼容 OpenAI
-  的都行，不分是哪家的）、默认模型、Polaris 的地址，存在库里 settings 的 `llm`、`chat_model`、`polaris_url`；每句都按库里现在的发，
+  的都行，不分是哪家的）、默认模型、思考（少想、多想发 OpenAI 的 `reasoning_effort`）、Polaris 的地址，存在库里 settings 的
+  `llm`、`chat_model`、`chat_reasoning`、`polaris_url`；每句都按库里现在的发，
   不用重启。以前的 `data/llm.json`、`data/glm.key` 已经搬进真库，不再读，环境变量的 key 也不认了。新会话用默认模型，对话页输入框里
   换的只换那一个会话（`chats` 的 `model`）；模型列表服务一天取一次。key 是用户自己填的，别在对话里要、别读出来（别查真库 settings 的 `llm`）；检查页面要下拉、要「试一下」的，
   在编的库的设置页填假 key，接口地址填本机的（连不上的 `http://127.0.0.1:9/v1`，或者本机起一个假的 `/models`），别往真的平台发
-- 比模型：`uv run python scripts/chat_eval.py [--model deepseek-v4.1-flash]`，21 句编的话一句一个新会话，
-  看草稿对不对、一句几秒；接口地址、key、默认模型只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/ledger/data/ledger.db`
+- 比模型：`uv run python scripts/chat_eval.py [--model deepseek-v4.1-flash] [--reasoning low]`，21 句编的话一句一个新会话，
+  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/ledger/data/ledger.db`

@@ -30,7 +30,7 @@ def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
     r = c.post("/api/chat/send", json={"text": "工资到了"})
     assert r.status_code == 422 and r.json()["detail"] == "还没填模型的接口地址和 key：在「设置」页签里填"
     assert ok(c.get("/api/settings"))["llm"] == {
-        "base": None, "has_key": False, "key_tail": None, "ready": False, "default": None, "models": [],
+        "base": None, "has_key": False, "key_tail": None, "reasoning": None, "ready": False, "default": None, "models": [],
         "fetched_at": None, "tried_at": None, "error": None}
 
     # 贴了整个 …/chat/completions 的去掉这一截
@@ -65,6 +65,23 @@ def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
     s = ok(c.put("/api/settings/llm", json={"key": None}))
     assert not s["llm"]["has_key"] and s["llm"]["key_tail"] is None and not s["llm"]["ready"]
     assert c.post("/api/chat/send", json={"text": "房租到了"}).status_code == 422 and len(used) == 2
+
+
+def test_reasoning_on_settings_page(tmp_path, monkeypatch):
+    """想多想少：按模型自己的（不发）、少想、多想（发 reasoning_effort）；每句都按库里现在的发。"""
+    used = []
+    monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append(llm.reasoning) or
+                        {"role": "assistant", "content": "好"})
+    c = client(tmp_path, fetch_models=lambda llm: MODELS)
+    ok(c.put("/api/settings/llm", json={"base": "https://llm.example.com/v1", "key": KEY}))
+    ok(c.post("/api/settings/llm/check", json={}))
+    ok(c.put("/api/settings/llm/model", json={"model": "qwen3.7-plus"}))
+    ok(c.post("/api/chat/send", json={"text": "工资到了"}))
+    for value in ("low", "high", None):
+        assert ok(c.put("/api/settings/llm/reasoning", json={"value": value}))["llm"]["reasoning"] == value
+        ok(c.post("/api/chat/send", json={"text": "工资到了"}))
+    assert used == [None, "low", "high", None]
+    assert c.put("/api/settings/llm/reasoning", json={"value": "medium"}).status_code == 422
 
 
 def test_settings_refuse_bad_address_and_key(tmp_path):

@@ -5,11 +5,14 @@ import { syncName, whenBJ } from '../fmt'
 import { ModelPick, type Models } from '../modelPick'
 import { ConfirmDialog, FormDialog } from '../ui'
 
-type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null }
+type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Polaris = { url: string | null; default: string | null; custom: boolean; read_at: string | null; error: string | null; closed: boolean }
 type Data = { llm: Llm; polaris: Polaris }
 
-// 方案第 20 节：对话用的模型（一个接口地址、一个 key，不分是哪家的；默认模型）和 Polaris 的地址，都存在库里。
+// 想多想少：发 OpenAI 的 reasoning_effort，按模型自己的不发
+const THINK: [Llm['reasoning'], string][] = [[null, '按模型自己的'], ['low', '少想'], ['high', '多想']]
+
+// 方案第 20 节：对话用的模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少）和 Polaris 的地址，都存在库里。
 // key 填了以后不再整个给页面，只写最后 4 位；存完自动「试一下」（取一次模型列表、Polaris 读一次），填得对不对马上知道
 export default function Settings({ s, reload, open }: PageProps) {
   const [data, setData] = useState<Data | null>(null)
@@ -63,10 +66,10 @@ export default function Settings({ s, reload, open }: PageProps) {
     )
   }
 
-  async function setDefault(model: string) {
+  async function put(path: string, body: object) {
     setErr(null)
     try {
-      setData(await api<Data>('PUT', '/api/settings/llm/model', { model }))
+      setData(await api<Data>('PUT', path, body))
     } catch (e: any) {
       setErr(e.message)
     }
@@ -118,10 +121,20 @@ export default function Settings({ s, reload, open }: PageProps) {
               </dd>
               <dt>默认模型</dt>
               <dd className="kv-pick">
-                <ModelPick models={llm} current={llm.default} pick={setDefault} down />
+                <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
                 {llm.default && llm.fetched_at && !llm.models.includes(llm.default)
                   ? <span className="neg">取到的模型里没有它，换一个</span>
                   : <span className="muted">新开的对话用它，对话页的输入框里能给一个对话换别的</span>}
+              </dd>
+              <dt className="seg-row">思考</dt>
+              <dd className="kv-pick">
+                <span className="seg" role="group" aria-label="思考">
+                  {THINK.map(([v, label]) => (
+                    <button key={label} className={v === llm.reasoning ? 'on' : ''} aria-pressed={v === llm.reasoning}
+                      onClick={() => v !== llm.reasoning && put('/api/settings/llm/reasoning', { value: v })}>{label}</button>
+                  ))}
+                </span>
+                <span className="muted">少想快一些，多想慢一些；模型不认的按它自己的</span>
               </dd>
             </>
           )}
