@@ -252,7 +252,7 @@ type Picker = ReturnType<typeof useModels>
 function useModels(onError: (message: string) => void) {
   const [models, setModels] = useState<Models | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  // 打开页面取一次，点开下拉再取一次（后台刚加了、换了 key 的不用刷新页面）。打开页面就没读到的（后台的 llm.json 写错了之类）
+  // 打开页面取一次，点开下拉再取一次（设置页上刚填了、换了 key 的不用刷新页面）。打开页面就没读到的（服务正在重启之类）
   // 不放下拉，发的时候会说哪里不对；点开时没读到的，原因写在下拉底下
   const load = useCallback((first: boolean) => {
     api<Models>('GET', '/api/chat/models').then((m) => {
@@ -268,7 +268,7 @@ function useModels(onError: (message: string) => void) {
   return { models, problem, reload, pick }
 }
 
-// 挑模型照 ChatGPT、Gemini 的样子：点开往上弹一张圆角卡片，一行一个模型、现在用的打勾。不分是哪家的（后台配了哪家的 key
+// 挑模型照 ChatGPT、Gemini 的样子：点开往上弹一张圆角卡片，一行一个模型、现在用的打勾。不分是哪家的（设置页上填了哪家的 key
 // 就是哪家的），两家都有的同名模型后面淡淡写上是哪家的；多过一屏（千问云有几十个）上面有个搜的框。
 // 上下键挑、回车选、Esc 收起，点外面也收起
 type ModelOpt = { platform: string; name: string; model: string; twin: boolean }

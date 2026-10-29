@@ -1,15 +1,16 @@
 """拿编的库、编的话试对话页签的模型（方案第 19 节）：一句开一个新会话，看填成的草稿对不对、一句几秒。
 会真的调模型，发出去的只有 scripts/demo_data.py 编的库和下面编的话，跑一遍几分钱。换平台、换模型以前跑一遍比一比。
 
-用法：uv run python scripts/chat_eval.py                    第一家有 key 的默认模型（key 在 data/llm.json）
+用法：uv run python scripts/chat_eval.py                    第一家有 key 的默认模型（接口地址、key 用真库设置页上填的）
       uv run python scripts/chat_eval.py --platform qianwen --model deepseek-v4.1-flash
-      --only 到账    只跑句子里有「到账」的；--dir 别的文件夹    llm.json 不在 data/ 的
+      --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/ledger/data/ledger.db
 """
 
 import argparse
 import contextlib
 import io
 import json
+import sqlite3
 import statistics
 import tempfile
 import time
@@ -110,15 +111,20 @@ def main() -> None:
     ap.add_argument("--platform", choices=list(chat.PLATFORMS))
     ap.add_argument("--model", help="没写就是那一家默认的")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
-    ap.add_argument("--dir", type=Path, default=chat.SETTINGS_DIR, help="llm.json 在哪个文件夹")
+    ap.add_argument("--db", type=lambda s: Path(s).expanduser(), default=db.DEFAULT_PATH, help="接口地址、key 从哪个库的设置里读（只读，不升级、不改）")
     a = ap.parse_args()
 
-    keys = chat.keys(a.dir)
-    platform = a.platform or next(iter(keys), "glm")
-    llm = chat.LLM(platform, a.model or chat.PLATFORMS[platform]["model"], keys.get(platform))
+    # 只读打开：worktree 里的代码可能比常驻的服务新，不能顺手把真库升级了
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)) as real:
+            conf = chat.config(real)
+    except sqlite3.Error:
+        raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/ledger/data/ledger.db")
+    platform = a.platform or next((p for p in conf if conf[p]["key"]), "glm")
+    llm = chat.LLM(platform, a.model or chat.PLATFORMS[platform]["model"], conf[platform]["key"], conf[platform]["base"])
     if llm.key is None:
-        raise SystemExit(f"没有{llm.name}的 key：在 {a.dir / 'llm.json'} 里写 {chat.EXAMPLE_KEYS}")
-    print(f"{llm.name} {llm.model}，今天当 {TODAY}")
+        raise SystemExit(f"没有{llm.name}的 key：在页面的「设置」页签里填（读的是 {a.db}）")
+    print(f"{llm.name} {llm.model}（{llm.root}），今天当 {TODAY}")
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "eval.db"

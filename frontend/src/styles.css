@@ -461,3 +461,15 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .chat-item .ops { opacity: 1; }
   .welcome h2 { font-size: 22px; }
 }
+
+/* ---------- 设置（方案第 20 节）：一家一块，左边一列名目、右边一列值；接口地址长，窄的时候哪儿都能折 ---------- */
+.settings { max-width: 760px; }
+.setting { padding: 12px 0; border-top: 1px solid var(--grid); }
+.setting:first-of-type { border-top: none; padding-top: 4px; }
+.setting:last-child { padding-bottom: 0; }
+.setting-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.setting-head b { font-weight: 600; white-space: nowrap; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13px; }
+.kv dt { color: var(--text-3); white-space: nowrap; }
+.kv dd { margin: 0; min-width: 0; }
+.url { overflow-wrap: anywhere; }

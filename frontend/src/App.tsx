@@ -9,6 +9,7 @@ import Moves from './pages/Moves'
 import Rates from './pages/Rates'
 import Monthly from './pages/Monthly'
 import Chat from './pages/Chat'
+import Settings from './pages/Settings'
 
 const TABS = [
   { path: 'overview', label: '总览' },
@@ -18,6 +19,7 @@ const TABS = [
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
   { path: 'chat', label: '对话' },
+  { path: 'settings', label: '设置' },
 ]
 // 汇率、价格服务器在后台一小时取一次；开着页面每 10 分钟重读一次库里的数
 const RELOAD_MS = 10 * 60 * 1000
@@ -143,6 +145,7 @@ export default function App() {
           {tab === 'moves' && <Moves {...props} />}
           {tab === 'rates' && <Rates {...props} />}
           {tab === 'chat' && <Chat {...props} />}
+          {tab === 'settings' && <Settings {...props} />}
         </>
       )}
       {dlg}

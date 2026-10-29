@@ -29,7 +29,8 @@ export type Vals = Record<string, any>
 export type Field = {
   key: string
   label: string
-  type?: 'text' | 'money' | 'int' | 'date' | 'select' | 'cards' | 'check' | 'note' | 'currency' | 'fees' | 'institution'
+  // secret：key 这类，打的字显示成圆点（截图也看不到）
+  type?: 'text' | 'money' | 'int' | 'date' | 'select' | 'cards' | 'check' | 'note' | 'currency' | 'fees' | 'institution' | 'secret'
   options?: [string | number, string][]
   // cards：几个选项摊开成卡片，每张下面一行说明（按选项的值找）
   notes?: Record<string, string>
@@ -184,6 +185,9 @@ function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: a
       return wrap(<Fees v={v} set={set} />)
     case 'institution':
       return wrap(<InstitutionPicker v={v} set={set} />)
+    case 'secret':
+      return wrap(<input type="password" value={v} onChange={(e) => set(e.target.value)} placeholder={f.placeholder}
+        autoComplete="off" spellCheck={false} />)
     case 'money':
     case 'int': {
       const box = <input inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} required={f.required} placeholder={f.placeholder}

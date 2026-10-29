@@ -26,7 +26,7 @@ from . import calc, chat, clock, db, dca, holidays, institutions, market, monthl
 
 PORT = int(os.environ.get("LEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "chat"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "chat", "settings"]
 # 汇率、价格、嘉信一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -283,6 +283,17 @@ class ChatRenameIn(BaseModel):
     title: str = Field(min_length=1, max_length=60)
 
 
+class LlmSettingIn(BaseModel):
+    """设置页改一家：带了哪项改哪项（长短、写法在 chat.clean_base、clean_key 里查，说中文）。"""
+    base: str | None = None  # 接口地址，空着用默认的
+    key: str | None = None  # 空着是清掉；不换 key 的不带这一项
+
+
+class PolarisSettingIn(BaseModel):
+    url: str | None = None  # 空着用默认的
+    off: bool = False  # 不读：嘉信用上次读到的数
+
+
 class DraftSaveIn(BaseModel):
     payload: dict | None = None  # 页面上「改一下」改过的；空着按草稿存
 
@@ -291,11 +302,12 @@ class DraftSaveIn(BaseModel):
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, llm_dir: Path = chat.SETTINGS_DIR,
+               auto_refresh: bool = False, ask_llm=None, old_keys: Path | None = None,
                fetch_models=None, fetch_rates=None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次各家的模型列表（常驻的服务开着，测试不开）。
     fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
-    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用对话页上挑的模型，key 在 llm_dir 的 llm.json。
+    ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用对话页上挑的模型，key 在设置页上填、存在库里。
+    old_keys：以前放 llm.json、glm.key 的文件夹，起来时搬进库里一次（只有常驻服务的真库给，见最下面）。
     fetch_models：取模型列表的（测试换成编好的）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None, "wanted": None}
@@ -334,7 +346,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def refresh_models():
         c = conn()
         try:
-            chat.refresh_models(c, llm_dir, fetch_models)  # 一天内取过的不再取
+            chat.refresh_models(c, fetch_models)  # 一天内取过的不再取
         finally:
             c.close()
 
@@ -343,12 +355,18 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             for job in (do_refresh, refresh_models):
                 try:
                     job()
-                except Exception:  # 库一时打不开、llm.json 写错了之类的，下一轮再试，线程不停
+                except Exception:  # 库一时打不开、没联网之类的，下一轮再试，线程不停
                     pass
             stop.wait(TICK_SECONDS)
 
     @asynccontextmanager
     async def lifespan(_):
+        if old_keys is not None:
+            c = conn()
+            try:
+                chat.move_old_keys(c, old_keys)  # 库里存过的不再搬
+            finally:
+                c.close()
         if auto_refresh:
             threading.Thread(target=loop, name="ledger-refresh", daemon=True).start()
         yield
@@ -477,10 +495,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def ask(msgs, tools):
         if ask_llm is not None:
             return ask_llm(msgs, tools)
-        # 用对话页上挑的模型；key 都在后台的 data/llm.json（每次都重新读，改了不用重启），页面上没有填 key 的地方
+        # 用对话页上挑的模型；接口地址和 key 在设置页上填、存在库里（每句都重新读，改了不用重启）
         c = conn()
         try:
-            llm = chat.chosen(c, llm_dir)
+            llm = chat.chosen(c)
         finally:
             c.close()
         if llm.key is None:
@@ -492,10 +510,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def chat_models():
         c = conn()
         try:
-            chat.refresh_models(c, llm_dir, fetch_models)
-            return chat.model_list(c, llm_dir)
-        except chat.LLMError as e:
-            raise HTTPException(502, str(e))
+            chat.refresh_models(c, fetch_models)
+            return chat.model_list(c)
         finally:
             c.close()
 
@@ -503,9 +519,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def chat_pick_model(body: ChatModelIn):
         c = conn()
         try:
-            return chat.choose(c, body.platform, body.model, llm_dir)
-        except chat.LLMError as e:
-            raise HTTPException(502, str(e))
+            return chat.choose(c, body.platform, body.model)
         finally:
             c.close()
 
@@ -573,6 +587,61 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             if d["status"] != "pending":
                 raise db.Conflict("这张已经存过了")
             return calc.plain(chat.mark_draft(c, id, "dropped"))
+        finally:
+            c.close()
+
+    # ---------- 设置（方案第 20 节）：对话用的模型（各家的接口地址、key）、Polaris 的地址，存在库里 settings ----------
+
+    def settings(c) -> dict:
+        return {"llm": chat.platform_view(c), "polaris": polaris.view(c)}
+
+    @app.get("/api/settings")
+    def settings_get():
+        c = conn()
+        try:
+            return settings(c)
+        finally:
+            c.close()
+
+    # 改一家：带了哪项改哪项，key 带空的是清掉；整个 key 不回给页面。改完页面接着点「试一下」
+    @app.put("/api/settings/llm/{platform}")
+    def settings_llm(platform: str, body: LlmSettingIn):
+        c = conn()
+        try:
+            chat.save_platform(c, platform, **body.model_dump(include=body.model_fields_set))
+            return settings(c)
+        finally:
+            c.close()
+
+    # 试一下：马上取一次那家的模型列表，取到了就是接口地址和 key 都对；对话页的下拉跟着换成新的
+    @app.post("/api/settings/llm/{platform}/check")
+    def settings_llm_check(platform: str):
+        c = conn()
+        try:
+            if platform not in chat.PLATFORMS:
+                raise db.NotFound(f"没有「{platform}」这一家")
+            chat.refresh_models(c, fetch_models, only=platform)
+            return settings(c)
+        finally:
+            c.close()
+
+    @app.put("/api/settings/polaris")
+    def settings_polaris(body: PolarisSettingIn):
+        c = conn()
+        try:
+            polaris.save_url(c, body.url, body.off)
+            return settings(c)
+        finally:
+            c.close()
+
+    # 试一下：马上读一次（和每小时取汇率那次不同时读）
+    @app.post("/api/settings/polaris/check")
+    def settings_polaris_check():
+        c = conn()
+        try:
+            with refresh_lock:
+                polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
+            return settings(c)
         finally:
             c.close()
 
@@ -980,7 +1049,8 @@ def _parse(model: type[BaseModel], body: dict) -> BaseModel:
         raise HTTPException(422, "；".join(_err(x) for x in e.errors()))
 
 
-app = create_app(auto_refresh=True)
+# 10-28 以前 key 放在后台的 data/llm.json、data/glm.key：常驻服务的真库第一次起来时搬进库里（检查页面用的编的库不搬）
+app = create_app(auto_refresh=True, old_keys=chat.OLD_KEYS_DIR if db.db_path() == db.DEFAULT_PATH else None)
 
 
 if __name__ == "__main__":

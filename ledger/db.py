@@ -523,7 +523,8 @@ def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
     out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
-    out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    # 对话的 key（settings 的 llm）只在调模型时读（chat.config），不跟着整页的数走
+    out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings WHERE key != 'llm'")}
     return out
 
 

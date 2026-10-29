@@ -10,9 +10,9 @@
 - **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
 - 数据、原始文件不出这个文件夹：`data/`、`inbox/` 永远不进 git，备份只拷到移动硬盘。代码推到 GitHub 私有仓库，里面只有代码、
   方案和编的例子（10-24 定的）。临时文件用完就删
-- 例外：「对话」页签把用户说的话、账户和贷款的名称发给智谱（GLM，10-26 定的，方案第 19 节）；放了千问云的 key、在对话页挑了
-  它上面的模型才改发给千问云（10-28 加的，换不换用户定）。key 都在 `data/llm.json`，不进 git。测试和检查页面用编好的模型回答，
-  不调真模型；只有比模型的 `scripts/chat_eval.py` 真调，发出去的只有编的库和编的话
+- 例外：「对话」页签把用户说的话、账户和贷款的名称发给智谱（GLM，10-26 定的，方案第 19 节）；在「设置」页签填了千问云的 key、
+  在对话页挑了它上面的模型才改发给千问云（10-28 加的，换不换用户定）。接口地址和 key 在设置页上填、存在库里（方案第 20 节），
+  不进 git。测试和检查页面用编好的模型回答，不调真模型；只有比模型的 `scripts/chat_eval.py` 真调，发出去的只有编的库和编的话
 - 第一次导入：读 `inbox/` 里的文件，先整理成「要导入的」清单（每条写来源文件和页码）给用户确认，确认了才写进库
 - 不存完整账号、卡号、身份证号，账户只存名称和可选的后四位
 - 电脑时钟是美东，用户按北京时间作息；贷款、汇款的日期按北京时间算
@@ -26,9 +26,10 @@
 - 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`，再用 `.claude/launch.json` 的 `ledger-demo`
   （`LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off`，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m ledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`
-- 对话页签的 key 都在后台一个文件 `data/llm.json`：`{"glm": "智谱的 key", "qianwen": "千问云的 key"}`，有哪家写哪家
-  （以前单放的 `data/glm.key` 还认；也认 `LEDGER_GLM_KEY`、`LEDGER_QIANWEN_KEY`）；每次发都重新读，不用重启。页面上不做填 key
-  的地方（10-26 定的），模型在对话页输入框里挑（10-28 定的），各家的模型列表服务一天取一次。key 是用户自己放的，别在对话里要、
-  别读出来；检查页面要下拉的，用假 key 的环境变量起服务、往编的库的 settings 里先放好 `chat_models`，别让它去真取
+- 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的各家（智谱、千问云）的接口地址
+  和 key、Polaris 的地址，存在库里 settings 的 `llm`、`polaris_url`；每句都按库里现在的发，不用重启。以前的 `data/llm.json`、
+  `data/glm.key` 只在常驻服务第一次起来时搬进真库一次，之后不再读，环境变量的 key 也不认了。模型在对话页输入框里挑，各家的模型
+  列表服务一天取一次。key 是用户自己填的，别在对话里要、别读出来（别查真库 settings 的 `llm`）；检查页面要下拉、要「试一下」的，
+  在编的库的设置页填假 key，接口地址填本机的（连不上的 `http://127.0.0.1:9/v1`，或者本机起一个假的 `/models`），别往真的平台发
 - 比模型：`uv run python scripts/chat_eval.py [--platform qianwen --model deepseek-v4.1-flash]`，21 句编的话一句一个新会话，
-  看草稿对不对、一句几秒；worktree 里没有 `data/` 的加 `--dir ~/projects/ledger/data`
+  看草稿对不对、一句几秒；接口地址和 key 只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/ledger/data/ledger.db`

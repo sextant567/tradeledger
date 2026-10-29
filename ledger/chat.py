@@ -5,21 +5,21 @@
 用过的币种、持仓的代码）、没还完的贷款（名称、币种、下两期哪天还多少）、定投计划、以前记过的收入名目。
 余额、市值、以前的流水不发。
 
-接哪家、用哪个模型（10-28 定的）：key 都放后台一个文件 data/llm.json，{"glm": "智谱的 key", "qianwen": "千问云的 key"}，
-有哪家写哪家（不进 git，每次发都重新读，改了不用重启；以前单放的 data/glm.key 还认）。有 key 的那几家，模型在对话页的输入框里挑，
-挑的记在库里；每家有哪些模型一天取一次。页面上没有填 key 的地方（10-26 定的）。
+接哪家、用哪个模型（10-28 晚上改的，方案第 20 节）：各家的接口地址和 key 在「设置」页签上填，存在库里 settings 的 llm
+（库不进 git；页面上只给看 key 的最后 4 位）。以前放在后台 data/llm.json（更早智谱的单放 data/glm.key）的，常驻的服务第一次
+起来时搬进库里，以后只认库里的。填了 key 的那几家，模型在对话页的输入框里挑，挑的记在库里；每家有哪些模型一天取一次。
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -31,14 +31,12 @@ from . import calc, db, institutions, monthly
 # 10-26 拿编的库、23 句编的话试过智谱的：5.3-flashx 和 5.3-flash 都全对，flashx 一句中位 4.7 秒（flash 6 秒、慢的时候 15 秒），
 # 贵一倍多也就一个月几毛钱；免费的 4.7-flash 快（1 秒多）但只对一半多，还常 429
 PLATFORMS = {
-    "glm": {"name": "智谱", "base": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-5.3-flashx",
-            "env": "LEDGER_GLM_KEY"},
-    "qianwen": {"name": "千问云", "base": "https://maas.qianwenaiapi.com/compatible-mode/v1", "model": "qwen3.7-plus",
-                "env": "LEDGER_QIANWEN_KEY"},
+    "glm": {"name": "智谱", "base": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-5.3-flashx"},
+    "qianwen": {"name": "千问云", "base": "https://maas.qianwenaiapi.com/compatible-mode/v1", "model": "qwen3.7-plus"},
 }
-SETTINGS_DIR = db.ROOT / "data"  # llm.json（还有以前单放的 glm.key）在这
-EXAMPLE_KEYS = '{"glm": "智谱的 key", "qianwen": "千问云的 key"}'
-NO_KEY = f"还没配模型的 key：在后台的 data/llm.json 里写 {EXAMPLE_KEYS}（有哪家写哪家，不用重启）"
+OLD_KEYS_DIR = db.ROOT / "data"  # 10-28 以前 key 放在这里的 llm.json（更早智谱的单放 glm.key），搬进库以后不再读
+NO_KEY = "还没填模型的 key：在「设置」页签里填"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # 接口地址只有本机的（自己起的转发）可以用 http://，别的 key 不能明着发
 TIMEOUT = 90
 LIST_TIMEOUT = 15
 LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
@@ -81,65 +79,135 @@ class LLM:
     platform: str  # PLATFORMS 里的 glm、qianwen
     model: str
     key: str | None
+    base: str | None = None  # 接口地址：设置页上改过的；没改是 PLATFORMS 里默认的
 
     @property
     def name(self) -> str:
         return PLATFORMS[self.platform]["name"]
 
     @property
+    def root(self) -> str:
+        return self.base or PLATFORMS[self.platform]["base"]
+
+    @property
     def url(self) -> str:
-        return PLATFORMS[self.platform]["base"] + "/chat/completions"
+        return self.root + "/chat/completions"
 
 
-def keys(folder: Path = SETTINGS_DIR) -> dict[str, str]:
-    """有 key 的那几家：环境变量、data/llm.json、以前单放的 data/glm.key，按这个先后。llm.json 写得不对的报 LLMError（页面上写原因）。"""
-    try:
-        conf = json.loads((folder / "llm.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        conf = {}
-    except ValueError:
-        conf = None
-    if not isinstance(conf, dict) or not all(isinstance(v, str) for v in conf.values()):
-        raise LLMError(f"后台的 data/llm.json 写得不对，照 {EXAMPLE_KEYS} 这样写")
-    unknown = sorted(set(conf) - set(PLATFORMS))
-    if unknown:
-        raise LLMError(f"后台的 data/llm.json 里只认 {'、'.join(PLATFORMS)}，不认 {'、'.join(unknown)}")
-    out = {}
+def config(c) -> dict[str, dict]:
+    """设置页上填的各家：{"glm": {"base": 接口地址（没改过的是默认的）, "key": 填的 key，没填是 None}, …}，PLATFORMS 里的每家都有。"""
+    saved = _saved(c)
+    return {p: {"base": saved.get(p, {}).get("base") or info["base"], "key": saved.get(p, {}).get("key") or None}
+            for p, info in PLATFORMS.items()}
+
+
+def _saved(c) -> dict[str, dict]:
+    got = _json_setting(c, "llm")
+    return {p: v for p, v in got.items() if p in PLATFORMS and isinstance(v, dict)} if isinstance(got, dict) else {}
+
+
+def _llm(conf: dict, platform: str, model: str | None = None) -> LLM:
+    return LLM(platform, model or PLATFORMS[platform]["model"], conf[platform]["key"], conf[platform]["base"])
+
+
+def save_platform(c, platform: str, **changes) -> None:
+    """设置页上改一家，带了哪项改哪项：base 是接口地址（空着、和默认的一样都存成空的，用默认的），key 空着是清掉。
+    改了的那家以前取的模型列表不算了（换了 key、换了地址，列表可能不一样），设置页存完马上「试一下」重取。"""
+    if platform not in PLATFORMS:
+        raise db.NotFound(f"没有「{platform}」这一家")
+    saved = _saved(c)
+    now = dict(saved.get(platform, {}))
+    if "base" in changes:
+        now["base"] = clean_base(platform, changes["base"])
+    if "key" in changes:
+        now["key"] = clean_key(changes["key"])
+    saved[platform] = {k: v for k, v in now.items() if v}
+    cache = _json_setting(c, "chat_models") or {}
+    cache.pop(platform, None)
+    db.set_setting(c, "llm", json.dumps(saved))
+    db.set_setting(c, "chat_models", json.dumps(cache, ensure_ascii=False))
+
+
+def clean_base(platform: str, text: str | None) -> str | None:
+    """接口地址：去掉前后的空格和末尾的 /，贴了整个 …/chat/completions 的去掉这一截；空着、和默认的一样的存成空的（用默认的）。
+    要 https:// 的，key 不能明着发出去；只有本机的（自己起的转发）可以 http://。"""
+    t = re.sub(r"/chat/completions$", "", (text or "").strip().rstrip("/")).rstrip("/")
+    default = PLATFORMS[platform]["base"]
+    if not t or t == default:
+        return None
+    u = urlsplit(t)
+    if re.search(r"\s", t) or len(t) > 300 or u.query or u.fragment or not u.hostname or u.scheme not in ("http", "https"):
+        raise db.Refused(f"接口地址写得不对，照 {default} 这样写")
+    if u.scheme == "http" and u.hostname not in LOCAL_HOSTS:
+        raise db.Refused("接口地址要 https:// 开头（不然 key 是明着发出去的），只有本机的可以 http://")
+    return t
+
+
+def clean_key(text: str | None) -> str | None:
+    """key：去掉前后的空格，空着是清掉；中间有空格、中文的多半是多复制了别的，不存。"""
+    t = (text or "").strip()
+    if not t:
+        return None
+    if len(t) > 400 or not t.isascii() or not t.isprintable() or re.search(r"\s", t):
+        raise db.Refused("key 里有空格、中文或者别的字，看看是不是多复制了")
+    return t
+
+
+def platform_view(c) -> list[dict]:
+    """设置页上的各家：接口地址（改没改过）、填没填 key（只给最后 4 位，整个的不出库）、模型列表上次取到几个、没取到的原因。"""
+    conf = config(c)
+    cache = _json_setting(c, "chat_models") or {}
+    out = []
     for p, info in PLATFORMS.items():
-        k = os.environ.get(info["env"], "").strip() or conf.get(p, "").strip() or _old_key(folder, p)
-        if k:
-            out[p] = k
+        k = conf[p]["key"]
+        got = (cache.get(p) or {}) if k else {}
+        out.append({"id": p, "name": info["name"], "base": conf[p]["base"], "default_base": info["base"],
+                    "has_key": k is not None, "key_tail": k[-4:] if k and len(k) >= 16 else None,
+                    "models": len(got.get("ids") or []), "fetched_at": got.get("at"), "tried_at": got.get("tried"),
+                    "error": got.get("error")})
     return out
 
 
-def _old_key(folder: Path, platform: str) -> str:
-    # 10-28 以前智谱的 key 单放 data/glm.key，还认；挪进 llm.json 以后可以删掉
-    if platform != "glm":
-        return ""
+def move_old_keys(c, folder: Path = OLD_KEYS_DIR) -> None:
+    """10-28 以前 key 放在后台：data/llm.json（{"glm": …, "qianwen": …}），更早智谱的单放 data/glm.key。库里还没存过的，
+    常驻的服务起来时搬进来一次，以后只认库里的、在设置页上改（文件不删，用户自己删）。读不了、写得不对的不搬，在设置页上重新填。"""
+    if db.setting(c, "llm") is not None:
+        return
     try:
-        return (folder / "glm.key").read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
+        old = json.loads((folder / "llm.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    found = {p: {"key": k.strip()} for p, k in (old.items() if isinstance(old, dict) else [])
+             if p in PLATFORMS and isinstance(k, str) and k.strip()}
+    if "glm" not in found:
+        try:
+            k = (folder / "glm.key").read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            k = ""
+        if k:
+            found["glm"] = {"key": k}
+    db.set_setting(c, "llm", json.dumps(found))
 
 
-def chosen(c, folder: Path = SETTINGS_DIR) -> LLM:
+def chosen(c) -> LLM:
     """现在用哪个模型：对话页上挑的（库里 settings 的 chat_model）；没挑过、挑的那家没 key 了，用第一家有 key 的默认那个。
-    哪家都没 key 的，key 是 None（发的时候说一句配在哪）。"""
-    ks = keys(folder)
+    哪家都没 key 的，key 是 None（发的时候说一句填在哪）。"""
+    conf = config(c)
+    have = [p for p in conf if conf[p]["key"]]
     pick = _json_setting(c, "chat_model") or {}
-    if pick.get("platform") in ks:
-        p = pick["platform"]
-        return LLM(p, str(pick.get("model") or PLATFORMS[p]["model"]), ks[p])
-    p = next(iter(ks), "glm")
-    return LLM(p, PLATFORMS[p]["model"], ks.get(p))
+    if pick.get("platform") in have:
+        return _llm(conf, pick["platform"], str(pick.get("model") or "") or None)
+    return _llm(conf, have[0] if have else "glm")
 
 
-def model_list(c, folder: Path = SETTINGS_DIR) -> dict:
+def model_list(c) -> dict:
     """对话页的下拉：有 key 的那几家、各家的模型（取到的列表；还没取到的只有默认那个）、现在用的哪个。"""
-    now = chosen(c, folder)
+    now = chosen(c)
     cache = _json_setting(c, "chat_models") or {}
     out = []
-    for p in keys(folder):
+    for p, x in config(c).items():
+        if not x["key"]:
+            continue
         got = cache.get(p) or {}
         ids = list(got.get("ids") or [PLATFORMS[p]["model"]])
         if p == now.platform and now.model not in ids:
@@ -149,30 +217,35 @@ def model_list(c, folder: Path = SETTINGS_DIR) -> dict:
     return {"current": {"platform": now.platform, "model": now.model} if now.key else None, "platforms": out}
 
 
-def choose(c, platform: str, model: str, folder: Path = SETTINGS_DIR) -> dict:
+def choose(c, platform: str, model: str) -> dict:
     """对话页上挑了一个模型：那家要有 key、模型要在它的列表里，记进库里（以后每句都用它）。返回和 model_list 一样的。"""
-    listed = {p["id"]: p["models"] for p in model_list(c, folder)["platforms"]}
+    listed = {p["id"]: p["models"] for p in model_list(c)["platforms"]}
     if platform not in listed:
-        raise db.Refused(f"还没配{PLATFORMS.get(platform, {}).get('name', platform)}的 key")
+        raise db.Refused(f"还没填{PLATFORMS.get(platform, {}).get('name', platform)}的 key")
     if model not in listed[platform]:
         raise db.Refused(f"{PLATFORMS[platform]['name']}没有 {model} 这个模型")
     db.set_setting(c, "chat_model", json.dumps({"platform": platform, "model": model}))
-    return model_list(c, folder)
+    return model_list(c)
 
 
-def refresh_models(c, folder: Path = SETTINGS_DIR, fetch=None, now: datetime | None = None) -> None:
+def refresh_models(c, fetch=None, now: datetime | None = None, only: str | None = None) -> None:
     """有 key 的每家，一天没取过模型列表的去取一次（没取到的一小时以后再试），存进库里；没取到的留着上次的。
-    常驻的服务在后台每 5 分钟看一次，打开对话页时也看一次。fetch 是测试换成编好的。"""
+    常驻的服务在后台每 5 分钟看一次，打开对话页时也看一次。only：设置页上点了「试一下」的那家，不管多久以前取过都马上取。
+    fetch 是测试换成编好的。"""
     now = now or db.now_bj()
     stamp = now.isoformat(timespec="seconds")
     cache = _json_setting(c, "chat_models") or {}
+    conf = config(c)
     changed = False
-    for p, k in keys(folder).items():
+    for p in conf:
+        if not conf[p]["key"] or only not in (None, p):
+            continue
         old = cache.get(p) or {}
-        if old.get("tried") and now - datetime.fromisoformat(old["tried"]) < (LIST_RETRY if old.get("error") else LIST_EVERY):
+        wait = LIST_RETRY if old.get("error") else LIST_EVERY
+        if only is None and old.get("tried") and now - datetime.fromisoformat(old["tried"]) < wait:
             continue
         try:
-            cache[p] = {"ids": clean_models((fetch or fetch_models)(p, k)), "at": stamp, "tried": stamp, "error": None}
+            cache[p] = {"ids": clean_models((fetch or fetch_models)(_llm(conf, p))), "at": stamp, "tried": stamp, "error": None}
         except LLMError as e:
             cache[p] = {**old, "tried": stamp, "error": str(e)}
         changed = True
@@ -180,12 +253,12 @@ def refresh_models(c, folder: Path = SETTINGS_DIR, fetch=None, now: datetime | N
         db.set_setting(c, "chat_models", json.dumps(cache, ensure_ascii=False))
 
 
-def fetch_models(platform: str, key: str, transport: httpx.BaseTransport | None = None) -> list:
-    """问一家有哪些模型：GET {base}/models，回的是 OpenAI 那样的 {"data": [{"id", "created"}, …]}。"""
-    who = PLATFORMS[platform]["name"]
+def fetch_models(llm: LLM, transport: httpx.BaseTransport | None = None) -> list:
+    """问一家有哪些模型：GET {接口地址}/models，回的是 OpenAI 那样的 {"data": [{"id", "created"}, …]}。"""
+    who = llm.name
     try:
         with httpx.Client(timeout=LIST_TIMEOUT, transport=transport) as h:
-            r = h.get(PLATFORMS[platform]["base"] + "/models", headers={"Authorization": f"Bearer {key}"})
+            r = h.get(llm.root + "/models", headers={"Authorization": f"Bearer {llm.key}"})
     except httpx.HTTPError:
         raise LLMError(f"连不上{who}，模型列表没取到")
     if r.status_code == 401:
@@ -291,7 +364,7 @@ def _explain(r: httpx.Response, llm: LLM) -> str:
     who = llm.name
     code, msg = str(err.get("code") or ""), str(err.get("message") or r.text[:200])
     if r.status_code == 401 or code in _BAD_KEY:
-        return f"{who}的 key 不对或者过期了，重新填一个"
+        return f"{who}的 key 不对或者过期了，在「设置」页签重新填一个"
     if code in _ARREARS:
         return f"{who}的账户欠费了（或者到了用量上限），充值以后再发"
     if code in _QUOTA:
