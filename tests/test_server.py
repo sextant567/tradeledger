@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import db, importer
+from ledger import calc, db, importer
 from ledger.server import create_app
 
 
@@ -147,6 +147,45 @@ def test_loan_dates_checked(client):
     assert view["schedule"][0]["interest"] == 260.0  # 12-20 到 01-15 共 26 天，每天 10 元
     assert view["schedule"][-1]["due"] == "2026-12-20"
     assert ok(client.post("/api/loans", json=LOAN))["interest_basis"] == "monthly"
+
+
+def test_paid_early_is_not_taken_twice(client, monkeypatch):
+    """还没到应还日就还了：不写日期的按今天记，接着填余额，到了应还日不再减一次。"""
+    today = {"d": date(2026, 3, 3)}
+    monkeypatch.setattr(calc, "today_bj", lambda now=None: today["d"])
+    a = ok(client.post("/api/accounts", json=ACCOUNT))
+    ok(client.post("/api/balances", json={"account_id": a["id"], "currency": "CNY", "on_date": "2026-01-01",
+                                          "amount": "60000", "is_opening": True}))
+    loan = ok(client.post("/api/loans", json={**LOAN, "account_id": a["id"]}))
+    assert ok(client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 1}))["paid_on"] == "2026-01-15"
+    assert ok(client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 2}))["paid_on"] == "2026-02-15"
+    p3 = ok(client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 3}))
+    assert p3["paid_on"] == "2026-03-03"  # 应还 03-15
+
+    def view():
+        acct = next(x for x in ok(client.get("/api/summary"))["accounts"] if x["id"] == a["id"])
+        return acct["rows"][0]["value"], next(e["status"] for e in acct["flow_events"] if e["period"] == 3)
+
+    assert view()[1] == "counted"  # 马上算进现值，不是「还没到那天」
+    ok(client.post("/api/balances", json={"account_id": a["id"], "currency": "CNY", "on_date": "2026-03-03", "amount": "30000"}))
+    assert view() == (30000.0, "in_fill")
+    today["d"] = date(2026, 3, 16)
+    assert view() == (30000.0, "in_fill")
+
+
+def test_paid_on_cannot_be_later_than_today(client, monkeypatch):
+    """还款是已经发生的事：确认、提前还款、改日子都不能写以后的；到上个月都按计划还了也只记到今天。"""
+    monkeypatch.setattr(calc, "today_bj", lambda now=None: date(2026, 3, 3))
+    loan = ok(client.post("/api/loans", json=LOAN))
+    r = client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 3, "paid_on": "2026-03-15"})
+    assert r.status_code == 422 and "还没到" in r.text
+    prepay = {"loan_id": loan["id"], "kind": "prepay", "amount": "1000"}
+    r = client.post("/api/loan_payments", json={**prepay, "paid_on": "2026-03-04"})
+    assert r.status_code == 422 and "还没到" in r.text
+    p = ok(client.post("/api/loan_payments", json={**prepay, "paid_on": "2026-03-03"}))
+    r = client.put(f"/api/loan_payments/{p['id']}", json={**prepay, "paid_on": "2026-03-04", "version": p["version"]})
+    assert r.status_code == 422 and "还没到" in r.text
+    assert ok(client.post(f"/api/loans/{loan['id']}/confirm-through", json={"until": "2026-12-31"}))["confirmed"] == 2
 
 
 def test_payment_principal(client):

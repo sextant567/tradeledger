@@ -527,7 +527,7 @@ TOOLS = [
             "required": ["account", "currency", "amount"]}},
         "replaces": _REPLACES,
     }, ["on_date", "items"]),
-    _fn("pay_loan", "贷款按期还了一期（「已还」）。没说第几期的不写，按最早一期没确认的算；金额、日期和计划一样的不写。", {
+    _fn("pay_loan", "贷款按期还了一期（「已还」）。没说第几期的不写，按最早一期没确认的算；金额和计划一样的不写；没说哪天还的不写日期（到了应还日的算应还日，还没到的算今天）。", {
         "loan": _id("贷款编号"),
         "period": _id("第几期"),
         "paid_on": _date("实际还款那天"),
@@ -711,6 +711,13 @@ class _Fill:
             return None
         return d.isoformat()
 
+    def paid_day(self, v, what: str, default: date) -> str | None:
+        """还款的日子：还款是已经发生的事，还没到的退回去。"""
+        d = self.day(v, what, default)
+        if d and d > self.today.isoformat():
+            self.bad(f"{what} {d} 还没到：还款记真正还的那天，还了再记")
+        return d
+
     def note(self, v) -> str | None:
         s = str(v or "").strip()
         return s or None
@@ -873,7 +880,7 @@ def _pay_loan(x: _Fill, a: dict):
     info = {"name": loan["name"], "currency": loan["currency"]}
     if p is None:
         return "pay_loan", {"loan_id": loan["id"]}, info
-    body = {"loan_id": loan["id"], "period": p["period"], "paid_on": x.day(a.get("paid_on"), "还款日", p["due"]),
+    body = {"loan_id": loan["id"], "period": p["period"], "paid_on": x.paid_day(a.get("paid_on"), "还款日", min(x.today, p["due"])),
             "amount": x.amount(a.get("amount"), "实际还了多少", required=False) or _plain_number(p["payment"]),
             "principal": x.amount(a.get("principal"), "其中本金", required=False), "note": x.note(a.get("note"))}
     if not x.problems:
@@ -885,7 +892,7 @@ def _prepay(x: _Fill, a: dict):
     loan = x.loan(a.get("loan"))
     recalc = a.get("recalc") if a.get("recalc") in ("shorten", "reduce") else "shorten"
     payoff = a.get("all") is True
-    paid_on = x.day(a.get("paid_on"), "日期", x.today)
+    paid_on = x.paid_day(a.get("paid_on"), "日期", x.today)
     amount = x.amount(a.get("amount"), "金额", required=not payoff)
     principal = x.amount(a.get("principal"), "其中本金", required=False)
     info = {"name": loan["name"], "currency": loan["currency"]} if loan else {}

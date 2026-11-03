@@ -145,13 +145,16 @@ export function del(open: Open, reload: () => Promise<void>, table: string, row:
   )
 }
 
-// 「已还」：按计划的金额和日期记一条；填了就按填的
+// 「已还」：按计划的金额和日期记一条；填了就按填的。还没到应还日就还了的日期默认今天，要记真正还的那天
 export function payDialog(open: Open, reload: () => Promise<void>, loan: Row, p: Row) {
+  const today = todayBJ()
+  const early = p.due > today
   open(
     <FormDialog title={`${loan.name} 第 ${p.period} 期`} submitLabel="记下"
-      initial={{ paid_on: p.due, amount: p.payment }}
+      initial={{ paid_on: early ? today : p.due, amount: p.payment }}
       fields={[
-        { key: 'paid_on', label: '实际还款日', type: 'date', required: true },
+        { key: 'paid_on', label: '实际还款日', type: 'date', required: true,
+          hint: early ? `还没到应还日 ${md(p.due)}，填真正还的那天；要到那天才扣的，等扣了再记` : undefined },
         { key: 'amount', label: '实际金额', type: 'money', required: true,
           hint: `计划 ${money(p.payment, loan.currency)}。少还的先抵利息；多还的算提前还本` },
         { key: 'principal', label: '其中本金', type: 'money',

@@ -125,12 +125,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                     <td>{r.due}</td>
                     <td className="num">{money(r.payment, r.currency)}</td>
                     <td>{r.confirmed ? <>已还 {money(r.paid, r.currency)}{r.short > 0 && <Tag kind="warn">少还 {money(r.short, r.currency)}</Tag>}</> : due(r)}</td>
-                    <td className="num">{!r.confirmed && (
+                    {/* 还没到应还日的「已还」要问真正哪天还的，不直接记 */}
+                    <td className="num">{!r.confirmed && (r.due <= s.today ? (
                       <>
                         <button className="btn small primary" onClick={() => act(() => quickPay(r.loan_id, r.period, reload))}>已还</button>{' '}
                         <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>金额不一样</button>
                       </>
-                    )}</td>
+                    ) : (
+                      <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>已还</button>
+                    ))}</td>
                   </tr>
                 ))}
                 {/* 每个交易日扣的一个计划一行：自动记，不用点「已扣」；没扣成的那天在「没扣的日子」里标 */}

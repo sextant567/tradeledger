@@ -456,7 +456,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def confirm_through(id: int, body: ConfirmThroughIn):
         c = conn()
         try:
-            until = body.until or (calc.today_bj().replace(day=1) - timedelta(days=1))
+            today = calc.today_bj()
+            until = min(body.until or (today.replace(day=1) - timedelta(days=1)), today)
             loan, s = _schedule(c, id)
             done = []
             for p in s["periods"]:
@@ -695,6 +696,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             if table in ("positions", "trades"):
                 check_holding(c, table, row)
+            if table == "loan_payments":
+                check_paid_on(row)
             return calc.plain(db.insert(c, table, row))
         finally:
             c.close()
@@ -716,6 +719,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                     row.update(dca_plan_id=before["dca_plan_id"], dca_due=before["dca_due"])
             if table in ("positions", "trades"):
                 check_holding(c, table, row, id)
+            if table == "loan_payments":
+                check_paid_on(row)
             if table != "dca_plans":
                 return calc.plain(db.update(c, table, id, row, version))
             # 每个交易日扣的：先按改以前的记到今天，改的金额、扣款账户从下一个交易日起算，已经记了的不变
@@ -807,8 +812,14 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
             raise db.Refused(f"卖的比 {row['on_date']} 那天有的多：那天{row['symbol']}有 {format(have.normalize(), 'f')} 股")
 
 
+def check_paid_on(row: dict) -> None:
+    """还款是已经发生的事。记成以后的日子，那天到了又从余额里减一次（在那以前填的余额里已经扣过了），剩余本金却马上就少了。"""
+    if row["paid_on"] > calc.today_bj().isoformat():
+        raise db.Refused(f"{row['paid_on']} 还没到：还款记真正还的那天，还了再记")
+
+
 def confirm_loan_payment(c, id: int, body: ConfirmLoanIn) -> dict:
-    """「已还」：按计划的金额和日期记一条；填了就按填的。"""
+    """「已还」：按计划的金额和日期记一条，还没到应还日的按今天；填了就按填的。"""
     return db.insert(c, "loan_payments", loan_payment_row(c, id, body))
 
 
@@ -819,10 +830,12 @@ def loan_payment_row(c, id: int, body: ConfirmLoanIn) -> dict:
         raise HTTPException(422, f"没有第 {body.period} 期")
     if p["confirmed"]:
         raise db.Conflict(f"第 {body.period} 期已经确认过了")
-    return to_row("loan_payments", {
-        "loan_id": id, "period": body.period, "paid_on": body.paid_on or p["due"],
+    row = to_row("loan_payments", {
+        "loan_id": id, "period": body.period, "paid_on": body.paid_on or min(calc.today_bj(), p["due"]),
         "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
         "recalc": body.recalc, "note": body.note, "principal": body.principal})
+    check_paid_on(row)
+    return row
 
 
 def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
@@ -951,7 +964,9 @@ def _write(c, kind: str, p: dict, replacing: bool) -> None:
     if kind in ("move", "income"):
         db.insert_in_tx(c, "moves", to_row("moves", p["row"]))
     elif kind == "prepay":
-        db.insert_in_tx(c, "loan_payments", to_row("loan_payments", {**p["row"], "kind": "prepay", "period": None}))
+        row = to_row("loan_payments", {**p["row"], "kind": "prepay", "period": None})
+        check_paid_on(row)
+        db.insert_in_tx(c, "loan_payments", row)
     elif kind in ("balances", "positions"):
         rows = [to_row(kind, r) for r in p.get("rows") or []]
         if not rows:

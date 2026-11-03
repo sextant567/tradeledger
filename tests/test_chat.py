@@ -315,6 +315,18 @@ def test_pay_loan_defaults_to_first_unconfirmed_period(tmp_path):
     assert db.get(conn, "loan_payments", ref["id"])["period"] == 4
 
 
+def test_pay_loan_early_counts_today_not_the_due_date(tmp_path):
+    """还没到应还日就还了：没说哪天的按今天；说的日子还没到的退回去，提前还款也一样。"""
+    conn, ids = make_data(tmp_path)
+    today = date(2026, 6, 3)  # 第 4 期应还 06-10
+    assert draft(conn, today, "pay_loan", loan=ids["loan"])["payload"]["paid_on"] == "2026-06-03"
+    assert draft(conn, today, "pay_loan", loan=ids["loan"], paid_on="2026-06-01")["payload"]["paid_on"] == "2026-06-01"
+    assert draft(conn, today, "pay_loan", loan=ids["loan"], paid_on="2026-06-10")["problems"] == [
+        "还款日 2026-06-10 还没到：还款记真正还的那天，还了再记"]
+    assert draft(conn, today, "prepay_loan", loan=ids["loan"], amount=1000, paid_on="2026-06-04")["problems"] == [
+        "日期 2026-06-04 还没到：还款记真正还的那天，还了再记"]
+
+
 def test_named_loan_or_plan_must_match_what_was_said(tmp_path):
     """话里点了名的贷款、定投计划，模型填成了另一个（「车贷还了」，它填成别的贷款）：写成问题退回去，让它改或者问。"""
     conn, ids = make_data(tmp_path)

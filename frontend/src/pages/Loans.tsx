@@ -199,15 +199,17 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
                   {p.short > 0 && <Tag kind="warn">少还 {money(p.short, l.currency)}</Tag>}
                   {p.extra > 0 && <Tag>多还 {money(p.extra, l.currency)}，算提前还本</Tag>}
                 </td>
-                {/* 到期了没确认的「已还」是蓝的，一直在；还没到期的、确认过的「删」指到那一行才出来 */}
+                {/* 到期了没确认的「已还」是蓝的，一直在；还没到期的（点了问真正哪天还的）、确认过的「删」指到那一行才出来 */}
                 <td className={'num' + (!p.confirmed && p.due <= s.today ? '' : ' on-hover')}>
                   {p.confirmed ? (
                     <button className="btn small" onClick={() => del(open, reload, 'loan_payments', { id: p.payment_id, version: p.payment_version })}>删</button>
-                  ) : (
+                  ) : p.due <= s.today ? (
                     <>
-                      <button className={'btn small' + (p.due <= s.today ? ' primary' : '')} onClick={() => act(() => quickPay(l.id, p.period, reload))}>已还</button>{' '}
+                      <button className="btn small primary" onClick={() => act(() => quickPay(l.id, p.period, reload))}>已还</button>{' '}
                       <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>金额不一样</button>
                     </>
+                  ) : (
+                    <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>已还</button>
                   )}
                 </td>
               </tr>
