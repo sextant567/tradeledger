@@ -1,5 +1,5 @@
 // 月历：周一到周五加一列周合计（journal_stats.calendar 排好的周），概览（每天平仓的盈亏）和每日盈亏（账户每天的涨跌）共用。
-// 格子颜色深浅按当天盈亏的大小；CPI、FOMC 那天角上标出来（tradeledger/journal/macro_events.py）；点有数的日子打开那天。
+// 格子赚的淡绿、亏的淡红、没数的灰，不分深浅；CPI、FOMC 那天角上标出来（tradeledger/journal/macro_events.py）；点有数的日子打开那天。
 // 隐私模式下格子里写百分比，周合计写那几天百分比的和
 
 import { useEffect, useMemo, useState } from "react";
@@ -60,12 +60,10 @@ export function MonthCalendar({ months, cells, events = [], onOpen, picked = nul
             ) : null;
             const top = <span className="cal-top"><span className="muted">{Number(day.slice(8))}</span>{badges}</span>;
             const about = [`${day} ${weekday(day)}`, ...found.map((e) => e.text)].join("；");
-            if (!d) return <div key={day} className="cal-day" title={about}>{top}</div>;
-            // 赚的绿、亏的红，深浅按当天盈亏的大小，边框再深一点，字都是深的
-            const hue = d.pnl > 0 ? "--up" : "--down";
-            const tint = d.pnl ? { background: `color-mix(in srgb, var(${hue}) ${Math.round(10 + (26 * Math.abs(d.pnl)) / month.max_abs)}%, var(--surface))`, borderColor: `color-mix(in srgb, var(${hue}) 42%, var(--surface))` } : undefined;
+            if (!d) return <div key={day} className="cal-day cal-none" title={about}>{top}</div>;
+            const tone = d.pnl > 0 ? "cal-win" : d.pnl < 0 ? "cal-loss" : "cal-none";
             return (
-              <div key={day} className={`cal-day has-trades${day === picked ? " picked" : ""}`} style={tint}
+              <div key={day} className={`cal-day has-trades ${tone}${day === picked ? " picked" : ""}`}
                 role="link" tabIndex={0} title={`${about}：${d.title ?? (hidden ? signed(d.pct, 2) : money(d.pnl))}，点击查看`}
                 onClick={() => onOpen(day)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(day); }}>
                 {top}

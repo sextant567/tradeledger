@@ -148,7 +148,7 @@ def test_calendar_lays_out_weekdays_with_week_totals():
     months = js.trade_stats(journal([trade("A-1", "2026-11-02", 10), trade("B-1", "2026-11-06", -4),
                                      trade("C-1", "2026-11-30", 5)]))["calendar"]
     nov = months[0]
-    assert (nov["month"], nov["pnl"], nov["days"], nov["green_days"], nov["max_abs"]) == ("2026-11", 11, 3, 2, 10)
+    assert (nov["month"], nov["pnl"], nov["days"], nov["green_days"]) == ("2026-11", 11, 3, 2)
     # 11 月 1 号是周日：从 2 号那周开始，月底那周 12 月的日子是空的
     assert nov["weeks"][0] == {"days": ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"], "pnl": 6, "count": 2}
     assert nov["weeks"][-1]["days"] == ["2026-11-30", None, None, None, None] and nov["weeks"][1]["pnl"] is None

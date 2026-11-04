@@ -219,7 +219,7 @@ function Risk({ period }: { period: AccountRange }) {
 
 function Drawdowns({ period }: { period: AccountRange }) {
   const underwater = useMemo(() => lineChart(period.underwater, {
-    color: "--down", label: "账户离前高的距离", tick: (v) => `${num(v, 0)}%`,
+    color: "--down", label: "账户离前高的距离", tick: (v) => `${num(v, 0)}%`, pnl: true,
     describe: (i) => [el("b", {}, period.underwater[i][0]), el("span", {}, `离前高 ${signed(period.underwater[i][1], 2)}`)],
   }), [period]);
   return (

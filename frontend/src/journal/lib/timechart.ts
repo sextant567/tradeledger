@@ -35,7 +35,8 @@ export type TimeSeries = {
   values: (number | null | undefined)[];
   color?: string;     // CSS 变量名（"--accent"）
   dashed?: boolean;   // 虚线、不标末端数值
-  area?: boolean;     // 线和 0 之间铺一层 10% 的底色
+  area?: boolean;     // 线和 0 之间铺一层渐变，离 0 越远越浓
+  pnl?: boolean;      // 面积是盈亏：0 上面铺涨色、下面铺跌色（线还是 color）
   columns?: boolean;  // 画成柱子，正数涨色、负数跌色（不看 color）
   // 柱子拆成两截（每日盈亏）：values 是向上的一截（赚的，涨色），split 是向下的一截（亏的，跌色），marks 在柱子上画一道
   // 短横线（净额）
@@ -142,6 +143,7 @@ export function timeChart({ days, series, label, legend, tick = (v) => compact(v
         crosshairMarkerVisible: !s.dashed, crosshairMarkerRadius: 4, crosshairMarkerBorderWidth: 2,
       };
       const handle: ISeriesApi<SeriesType> = s.columns ? chart.addCustomSeries(new Columns(), common)
+        // 不开 relativeGradient：曲线碰不到 0 时，它会把 0 和最低点之间涂成实心的一块
         : s.area ? chart.addSeries(BaselineSeries, { ...line, baseValue: { type: "price", price: 0 } })
         : chart.addSeries(LineSeries, line);
       handle.setData(days.map((time, i) => {
@@ -217,15 +219,18 @@ export function timeChart({ days, series, label, legend, tick = (v) => compact(v
     });
     for (const [s, handle] of drawn) {
       if (s.columns) {
-        handle.applyOptions({ upColor: t.up, downColor: t.down, hoverColor: css.getPropertyValue("--hover").trim(), markColor: t.text } as never);
+        handle.applyOptions({ upColor: t.up, downColor: t.down, hoverColor: css.getPropertyValue("--hover").trim(), markColor: t.text2 } as never);
         continue;
       }
       const color = css.getPropertyValue(s.color || "--accent").trim();
       const options: Record<string, string> = { color, crosshairMarkerBorderColor: t.surface, crosshairMarkerBackgroundColor: color };
-      if (s.area) Object.assign(options, {
-        topLineColor: color, bottomLineColor: color, topFillColor1: alpha(color, 0.1), topFillColor2: alpha(color, 0.1),
-        bottomFillColor1: alpha(color, 0.1), bottomFillColor2: alpha(color, 0.1),
-      });
+      if (s.area) {
+        const above = s.pnl ? t.up : color, below = s.pnl ? t.down : color, strong = s.pnl ? 0.45 : 0.2;
+        Object.assign(options, {
+          topLineColor: color, bottomLineColor: color, topFillColor1: alpha(above, strong), topFillColor2: alpha(above, 0.02),
+          bottomFillColor1: alpha(below, 0.02), bottomFillColor2: alpha(below, strong),
+        });
+      }
       handle.applyOptions(options as never);
     }
   }
@@ -233,7 +238,8 @@ export function timeChart({ days, series, label, legend, tick = (v) => compact(v
   return { node: box, destroy };
 }
 
-// 每日净盈亏的柱子（自定义序列）：最宽 24px，相邻留 2px 空隙；远离 0 轴的一端 4px 圆角，0 轴那端是直角。
+// 每日净盈亏的柱子（自定义序列）：最宽 24px，相邻留 2px 空隙（挤的时候缝跟着缩，柱子别太细）；远离 0 轴的一端 4px 圆角，0 轴那端是直角。
+// 净额的短横线在一格不到 6px 时不画：柱子太细，横线只是一串黑点，看不出是哪根柱子的净额，缩放开或指上去看读数。
 // active 是十字线所在的日期，那一格先垫一条浅色底
 class Columns implements ICustomSeriesPaneView<Time, Column, ColumnOptions>, ICustomSeriesPaneRenderer {
   private data: PaneRendererCustomData<Time, Column> | null = null;
@@ -263,7 +269,7 @@ class Columns implements ICustomSeriesPaneView<Time, Column, ColumnOptions>, ICu
     const zero = priceToCoordinate(0);
     if (!bars || !visibleRange || zero == null || !o || barSpacing == null) return;
     target.useBitmapCoordinateSpace(({ context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr, bitmapSize }) => {
-      const width = Math.max(1, Math.round(Math.min(24, barSpacing - 2) * hr)), base = Math.round(zero * vr);
+      const width = Math.max(1, Math.round(Math.min(24, barSpacing - Math.min(2, barSpacing / 4)) * hr)), base = Math.round(zero * vr);
       const visible = bars.slice(visibleRange.from, visibleRange.to);
       // bar.time 是序号，日期在原始数据里
       const hovered = visible.find((bar) => bar.originalData.time === o.active);
@@ -296,7 +302,7 @@ class Columns implements ICustomSeriesPaneView<Time, Column, ColumnOptions>, ICu
           ctx.fillStyle = color;
           ctx.fill();
         }
-        if (isNum(mark)) {  // 净额：比柱子两边各宽出一点的一道横线
+        if (isNum(mark) && barSpacing >= 6) {  // 净额：比柱子两边各宽出一点的一道横线
           const y = priceToCoordinate(mark);
           if (y == null) continue;
           const thick = Math.max(1, Math.round(2 * vr)), extra = Math.round(Math.min(3, barSpacing / 4) * hr);

@@ -230,7 +230,6 @@ export type TradeStats = {
     pnl: number;
     days: number;
     green_days: number;
-    max_abs: number;
     weeks: { days: (string | null)[]; pnl: number | null; count: number }[];
   }[];
   day_cards: { day: string; open_ids: string[] }[];

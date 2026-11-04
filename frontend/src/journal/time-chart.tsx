@@ -21,14 +21,14 @@ export function TimeChart({ options }: { options: TimeChartOptions }) {
 
 // 下面几个和老页面的同名函数一样，给出 TimeChart 的 options（调用的地方用 useMemo 包着，数据不变就不重画）
 
-/** 一条线，线和 0 之间铺一层浅色（累计净盈亏、回撤、离前高的距离）；纵轴一定包含 0。describe(i) 是第 i 个点的图例。
+/** 一条线，线和 0 之间铺一层渐变（累计净盈亏、回撤、离前高的距离），pnl 的 0 上面绿、下面红；纵轴一定包含 0。describe(i) 是第 i 个点的图例。
  * 同一天有几个点（以后的滚动统计按平仓日排）只画当天最后一个 */
-export function lineChart(points: [string, number][], { color = "--accent", label, describe, tick = moneyTick }: {
-  color?: string; label: string; describe: (i: number) => (Node | null)[]; tick?: TimeChartOptions["tick"];
+export function lineChart(points: [string, number][], { color = "--accent", label, describe, tick = moneyTick, pnl = false }: {
+  color?: string; label: string; describe: (i: number) => (Node | null)[]; tick?: TimeChartOptions["tick"]; pnl?: boolean;
 }): TimeChartOptions {
   const keep = points.map((_, i) => i).filter((i) => i === points.length - 1 || points[i + 1][0] !== points[i][0]);
   return {
-    days: keep.map((i) => points[i][0]), series: [{ name: label, color, area: true, values: keep.map((i) => points[i][1]) }],
+    days: keep.map((i) => points[i][0]), series: [{ name: label, color, area: true, pnl, values: keep.map((i) => points[i][1]) }],
     label, tick, zero: true, legend: (i) => describe(keep[i]),
   };
 }
