@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { el } from "./lib/dom";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
-import { Card, dayLabel, factor, Meter, money, Pnl, pnlNode, pctTick, Tile } from "./bits";
+import { Card, dayLabel, factor, Meter, money, Pnl, pnlNode, pctTick, Tile, WinGauge } from "./bits";
 import { type CalendarCell, MonthCalendar } from "./calendar";
 import { dailyBars, lineChart, TimeChart } from "./time-chart";
 import type { MacroEvent, TradeStats } from "./types";
@@ -18,7 +18,7 @@ export function OverviewTab({ stats, openDay, events = [] }: {
   const curve = useMemo(() => {
     if (!hidden) {
       return lineChart(stats.curve, {
-        label: "累计净盈亏曲线",
+        label: "累计净盈亏曲线", pnl: true,
         describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, "累计 "), pnlNode(stats.curve[i][1]),
           el("span", {}, " 当天 "), pnlNode(stats.days[i].pnl)],
       });
@@ -27,7 +27,7 @@ export function OverviewTab({ stats, openDay, events = [] }: {
     let total = 0;
     const points = stats.days.map((d) => [d.day, (total += d.nav ?? 0)] as [string, number]);
     return lineChart(points, {
-      label: "累计盈亏占净值曲线", tick: pctTick,
+      label: "累计盈亏占净值曲线", tick: pctTick, pnl: true,
       describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, `累计 ${signed(points[i][1], 2)} · 当天 ${signed(stats.days[i].nav, 2)}`)],
     });
   }, [stats, hidden]);
@@ -41,12 +41,10 @@ export function OverviewTab({ stats, openDay, events = [] }: {
         <div className="tiles kpi">
           <Tile label="净盈亏" value={hidden ? <span className={`num ${direction(s.nav, 2)}`}>{signed(s.nav, 2)}</span> : <Pnl value={s.net} />}
             note={hidden ? `${s.count} 笔交易，每笔占开仓时净值加起来` : `${s.count} 笔交易 · 手续费 ${money(s.fees)}`} />
-          <Tile label="交易胜率" value={rate(s.win_rate)} note={`盈利 ${s.wins} · 持平 ${s.flat} · 亏损 ${s.losses}`}
-            extra={<Meter parts={[[s.wins, "--up", "盈利"], [s.flat, "--neutral", "持平"], [s.losses, "--down", "亏损"]]} />} />
+          <Tile label="交易胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
           <Tile label="利润因子" value={factor(s.profit_factor)} note={`总盈利 ${money(s.gross_profit)} · 总亏损 ${money(-s.gross_loss)}`}
             extra={<Meter parts={[[s.gross_profit, "--up", "总盈利"], [s.gross_loss, "--down", "总亏损"]]} />} />
-          <Tile label="日胜率" value={rate(s.day_win_rate)} note={`盈利 ${s.green_days} 天 · 亏损 ${s.red_days} 天`}
-            extra={<Meter parts={[[s.green_days, "--up", "盈利天数"], [s.flat_days, "--neutral", "持平天数"], [s.red_days, "--down", "亏损天数"]]} />} />
+          <Tile label="日胜率" value={rate(s.day_win_rate)} extra={<WinGauge win={s.green_days} flat={s.flat_days} loss={s.red_days} unit="天" />} />
           <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
           <Tile label="每笔期望" value={isNum(s.nav_avg) ? signed(s.nav_avg, 3) : <Pnl value={s.expectancy} />}

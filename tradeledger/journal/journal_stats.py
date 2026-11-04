@@ -430,8 +430,7 @@ def calendar(days: list[dict], count=lambda d: len(d["trades"])) -> list[dict]:
                               "count": _sum(count(d) for d in traded)})
             monday = shift_day(monday, 7)
         out.append({"month": month, "pnl": _sum(d["pnl"] for d in in_month), "days": len(in_month),
-                    "green_days": len([d for d in in_month if d["pnl"] > 0]),
-                    "max_abs": max([abs(d["pnl"]) for d in in_month] + [1]), "weeks": weeks})
+                    "green_days": len([d for d in in_month if d["pnl"] > 0]), "weeks": weeks})
     return out
 
 

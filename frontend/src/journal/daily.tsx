@@ -6,7 +6,7 @@ import { Link } from "./router";
 import { el } from "./lib/dom";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
-import { Card, dayLabel, factor, Meter, money, moneyTick, pctTick, Tile } from "./bits";
+import { Card, dayLabel, factor, Meter, money, moneyTick, pctTick, Tile, WinGauge } from "./bits";
 import { type CalendarCell, MonthCalendar } from "./calendar";
 import { TimeChart } from "./time-chart";
 import { TradeTable } from "./trades";
@@ -89,8 +89,7 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
                   + (!hidden && Math.sign(s.compound) !== Math.sign(s.net) ? "（和金额方向相反：账户前后大小不同，同样的百分比金额不一样）" : "") + "；" : ""}
                 {hidden ? "" : `按平仓算 ${money(s.realized, 0)}`}
               </>} />
-            <Tile label="日胜率" value={rate(s.win_rate)} note={`盈利 ${s.green} 天 · 亏损 ${s.red} 天${s.flat ? ` · 持平 ${s.flat} 天` : ""}`}
-              extra={<Meter parts={[[s.green, "--up", "盈利天数"], [s.flat, "--neutral", "持平天数"], [s.red, "--down", "亏损天数"]]} />} />
+            <Tile label="日胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.green} flat={s.flat} loss={s.red} unit="天" />} />
             <Tile label="按天的利润因子" value={factor(s.profit_factor)}
               note={`盈利日合计 ${money(s.green_sum, 0)} · 亏损日合计 ${money(s.red_sum, 0)}`}
               extra={<Meter parts={[[s.green_sum, "--up", "盈利日合计"], [-s.red_sum, "--down", "亏损日合计"]]} />} />

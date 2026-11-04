@@ -7,8 +7,8 @@
   --border-strong: var(--line-strong);
   --hover: var(--surface-2);
   --raised: var(--surface);
-  --up: var(--up-2);
-  --down: var(--down-2);
+  --up: var(--up-soft);
+  --down: var(--down-soft);
   --up-text: var(--good);
   --down-text: var(--bad);
   --good-text: var(--good);
@@ -199,36 +199,55 @@
   & .meter { display: flex; gap: 2px; height: 6px; margin: 10px 0 4px; }
   & .meter i { min-width: 2px; border-radius: 3px; }
 
+  /* 胜率卡片：左边标题和数，右边半圆，下面一排几盈、几平、几亏。半圆和那一排都不撑卡片（窄的时候半圆变小、标签折行），
+     不然这张卡片一宽，一排六张就放不下，最后一张掉到下一排 */
+  & .tile:has(> .win-gauge) { display: grid; grid-template-columns: max-content minmax(0, 76px); justify-content: space-between; column-gap: 8px; align-content: start; }
+  & .tile:has(> .win-gauge) > :is(.label, .value) { grid-column: 1; }
+  & .win-gauge { grid-column: 2; grid-row: 1 / span 2; align-self: center; width: 100%; height: auto; }
+  & .win-counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; width: 0; min-width: 100%; margin-top: 10px; }
+  & .win-counts span { padding: 0 6px; border-radius: var(--r-sm); font-size: 12px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  & .win-counts .count-win { background: var(--good-bg); color: var(--good); }
+  & .win-counts .count-flat { background: var(--surface-2); color: var(--text-2); }
+  & .win-counts .count-loss { background: var(--red-bg); color: var(--bad); }
+
   & .score { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 14px; }
   & .score .value { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   & .score-rows { display: grid; grid-template-columns: auto auto minmax(60px, 1fr) 28px; gap: 10px 12px; align-items: center; font-size: 13px; }
   & .score-track { height: 6px; border-radius: 3px; background: var(--surface-3); }
   & .score-track i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 
-  /* 月历 */
+  /* 月历：赚的淡绿、亏的淡红、没数的灰，颜色固定、不分深浅；日期在右上，数靠右；周合计是白卡片 */
   & .cal-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr); gap: 6px; }
   & .cal-grid > .muted.small { padding-bottom: 2px; }
   & .cal-day {
-    display: flex; flex-direction: column; justify-content: space-between; gap: 2px; min-height: 68px; padding: 6px 8px; border: 1px solid var(--grid); border-radius: var(--r-md);
+    display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 2px; min-height: 68px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-md);
     font-size: 12px; font-variant-numeric: tabular-nums;
   }
   & .cal-day b { font-size: 13px; font-weight: 600; color: var(--text); }
   & .cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
   & .cal-head > span { margin-left: auto; }
-  & .cal-day.empty { border-color: transparent; }
-  & .cal-day.cal-week { border-color: transparent; background: var(--surface-2); }
+  & .cal-day.cal-none { background: var(--surface-2); }
+  & .cal-day.cal-win { border-color: var(--cal-up-line); background: var(--cal-up); }
+  & .cal-day.cal-loss { border-color: var(--cal-down-line); background: var(--cal-down); }
+  & .cal-day.cal-week { border-color: var(--line); background: var(--surface); }
   & .cal-day.cal-week b.up { color: var(--up-text); }
   & .cal-day.cal-week b.down { color: var(--down-text); }
   & .cal-day.has-trades { cursor: pointer; transition: border-color 0.12s; }
   & .cal-day.has-trades:hover, & .cal-day.has-trades:focus-visible { outline: 0; border-color: var(--accent); }
   & .cal-day.picked { outline: 1px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
-  & .cal-top { display: flex; justify-content: space-between; align-items: center; gap: 2px; }
-  & .cal-events { display: inline-flex; gap: 2px; }
+  /* 日期和事件标记放不下一行时，标记折到日期下面，不伸到隔壁格子 */
+  & .cal-top { display: flex; flex-flow: row-reverse wrap; justify-content: space-between; align-items: center; align-self: stretch; gap: 2px; }
+  & .cal-events { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; max-width: 100%; }
   & .cal-event { padding: 1px 3px; border-radius: 3px; background: var(--surface-3); color: var(--text-2); font-size: 10px; line-height: 1.2; }
-  /* 有数的格子底色深浅不一，小字用正文色才看得清 */
   & .cal-week .muted, & .cal-day .muted { color: var(--text-2); }
-  & .cal-day.has-trades .muted { color: var(--text); }
   & .cal-grid > .muted.small { color: var(--text-3); }
+  /* 手机上一格只有 50px 宽：缝、内边距、字都收一点，+98.8K 这样的数也放得下 */
+  @media (max-width: 480px) {
+    & .cal-grid { gap: 3px; }
+    & .cal-day { padding: 4px 3px; font-size: 10px; }
+    & .cal-day b { font-size: 11px; }
+    & .cal-event { padding: 0 2px; font-size: 9px; }
+  }
 
   /* 每日盈亏的某一天 */
   & h4.day-part { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
@@ -350,8 +369,9 @@
   & .w-auto { width: auto; }
 }
 
-/* K 线图（lib/kline.ts，Lightweight Charts）：均线用分类色，互相分得开，也避开涨跌的红绿 */
+/* K 线图（lib/kline.ts，Lightweight Charts）：影线细，涨跌用鲜艳的红绿（别的图用柔和的）；均线用分类色，互相分得开，也避开涨跌的红绿 */
 .kline {
+  --up: var(--up-2); --down: var(--down-2);
   --ma20: var(--series-4); --ma50: var(--series-1); --ma200: var(--series-5); --vwap: var(--series-7); --signal: var(--series-2);
   & .chart-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
   & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }

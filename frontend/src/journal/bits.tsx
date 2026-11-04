@@ -112,6 +112,40 @@ export function Meter({ parts }: { parts: [number, string, string][] }) {
   );
 }
 
+/** 胜率的半圆：盈、平、亏按个数占比，段与段之间留 2px 缝，两头是圆的；数写在下面的小标签里（平是 0 不写）。放在 Tile 的 extra */
+export function WinGauge({ win, flat, loss, unit }: { win: number; flat: number; loss: number; unit: "笔" | "天" }) {
+  const R = 34, STROKE = 8, CENTER = R + STROKE / 2, GAP = 2 / (Math.PI * R);  // GAP：2px 占半圈的多少
+  const total = win + flat + loss;
+  const parts: [number, string][] = total
+    ? ([[win, "--up"], [flat, "--neutral"], [loss, "--down"]] as [number, string][]).filter(([n]) => n > 0)
+    : [[1, "--surface-3"]];  // 一个都没有：只画灰的底
+  const room = 1 - GAP * (parts.length - 1), sum = total || 1;
+  const at = (share: number): [number, number] => {
+    const angle = Math.PI * (1 - share);
+    return [CENTER + R * Math.cos(angle), CENTER - R * Math.sin(angle)];
+  };
+  let from = 0;
+  const arcs = parts.map(([n, color]) => {
+    const to = from + (n / sum) * room;
+    const d = `M ${at(from).join(" ")} A ${R} ${R} 0 0 1 ${at(to).join(" ")}`;
+    from = to + GAP;
+    return <path key={color} d={d} stroke={`var(${color})`} />;
+  });
+  const caps: [number, string][] = [[0, parts[0][1]], [1, parts[parts.length - 1][1]]];
+  return <>
+    <svg className="win-gauge" viewBox={`0 0 ${2 * CENTER} ${CENTER + STROKE / 2}`} fill="none" strokeWidth={STROKE} role="img"
+      aria-label={`盈利 ${win} ${unit}，持平 ${flat} ${unit}，亏损 ${loss} ${unit}`}>
+      {arcs}
+      {caps.map(([share, color]) => <circle key={share} cx={at(share)[0]} cy={at(share)[1]} r={STROKE / 2} fill={`var(${color})`} stroke="none" />)}
+    </svg>
+    <div className="win-counts">
+      <span className="count-win" title={`盈利 ${win} ${unit}`}>{`盈 ${win}`}</span>
+      {flat ? <span className="count-flat" title={`持平 ${flat} ${unit}`}>{`平 ${flat}`}</span> : null}
+      <span className="count-loss" title={`亏损 ${loss} ${unit}`}>{`亏 ${loss}`}</span>
+    </div>
+  </>;
+}
+
 export function FlagCell({ t }: { t: Trade }) {
   const flags = flagsOf(t);
   if (!flags.length) return <span className="muted">—</span>;

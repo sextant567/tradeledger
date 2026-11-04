@@ -18,7 +18,7 @@ export function ReportsTab({ stats }: { stats: TradeStats }) {
   const day = (d: TradeStats["summary"]["best_day"]) => (d ? `${dayLabel(d.day)} · ${d.count} 笔` : "");
   const deepest = s.drawdown_pct_to ? `（${(s.drawdown_pct_from ?? "开头").slice(5)} → ${s.drawdown_pct_to.slice(5)}）` : "";
   const drawdown = useMemo(() => lineChart(stats.drawdown, {
-    color: "--down", label: "回撤曲线",
+    color: "--down", label: "回撤曲线", pnl: true,
     describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, "回撤 "), pnlNode(stats.drawdown[i][1]),
       el("span", {}, " 累计 "), pnlNode(stats.curve[i][1])],
   }), [stats]);
@@ -112,7 +112,7 @@ function Rolling({ stats }: { stats: TradeStats }) {
     return [
       lineChart(rolling.win_rate, { label: `滚动 ${rolling.n} 笔胜率`, describe: describe(rolling.win_rate, (x) => rate(x)), tick: (v) => `${num(v, 0)}%` }),
       lineChart(rolling.expectancy, { label: `滚动 ${rolling.n} 笔每笔平均占净值`, describe: describe(rolling.expectancy, (x) => signed(x, 3)),
-        tick: (v) => `${num(v, 2)}%` }),
+        tick: (v) => `${num(v, 2)}%`, pnl: true }),
     ];
   }, [rolling]);
   if (!rolling || !charts) return null;
