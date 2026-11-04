@@ -165,3 +165,120 @@ export function MonthBars(props: {
     </div>
   )
 }
+
+// 两条线比谁走得高（都从 1 起）：投资页的合起来和基准。一根轴，线 2px，指到哪个月写两边多少
+export function IndexLines(props: { points: { month: string; values: (number | null)[] }[]; series: { label: string; color: string }[]; label: string }) {
+  const { points, series } = props
+  const [ref, width] = useWidth()
+  const [hover, setHover] = useState<number | null>(null)
+  const H = 240
+  const m = { l: 48, r: 14, t: 10, b: 26 }
+  if (points.length < 2) return <div ref={ref} className="muted">还不够画图</div>
+  const all = points.flatMap((p) => p.values).filter((v): v is number => v !== null)
+  const ticks = niceTicks(Math.min(1, ...all), Math.max(1, ...all), 4)
+  const y0 = ticks[0]
+  const y1 = ticks[ticks.length - 1]
+  const x = (i: number) => m.l + ((width - m.l - m.r) * i) / (points.length - 1)
+  const y = (v: number) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0 || 1))
+  const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((width - m.l - m.r) / 64))))
+  const line = (k: number) => points.map((p, i) => (p.values[k] === null ? null : `${x(i)},${y(p.values[k] as number)}`)).filter(Boolean).join(' ')
+  const pct = (v: number) => `${v >= 1 ? '+' : ''}${((v - 1) * 100).toFixed(1)}%`
+  const onMove = (e: React.MouseEvent<SVGRectElement>) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    const i = Math.round(((e.clientX - box.left) / box.width) * (points.length - 1))
+    setHover(Math.max(0, Math.min(points.length - 1, i)))
+  }
+  return (
+    <div className="chart" ref={ref}>
+      <div className="legend">{series.map((s) => <span className="key" key={s.label}><span className="swatch" style={{ background: s.color }} />{s.label}</span>)}</div>
+      <svg width={width} height={H} role="img" aria-label={props.label}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 1 ? 'var(--line-strong)' : 'var(--grid)'} strokeWidth={1} />
+            <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{pct(t)}</text>
+          </g>
+        ))}
+        {points.map((p, i) => (i % every === 0 || i === points.length - 1) && (
+          <text key={p.month} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--text-3)">{p.month.slice(2)}</text>
+        ))}
+        {series.map((s, k) => <polyline key={s.label} points={line(k)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
+        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={m.t} y2={H - m.b} stroke="var(--line-strong)" strokeWidth={1} />}
+        {hover !== null && series.map((s, k) => points[hover].values[k] !== null && (
+          <circle key={s.label} cx={x(hover)} cy={y(points[hover].values[k] as number)} r={4} fill={s.color} stroke="var(--surface)" strokeWidth={2} />
+        ))}
+        <rect x={m.l} y={m.t} width={Math.max(0, width - m.l - m.r)} height={H - m.t - m.b} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
+      </svg>
+      {hover !== null && (
+        <div className="tip" style={tipAt(x(hover), width, 30)}>
+          <div style={{ marginBottom: 4, fontWeight: 600 }}>{points[hover].month}</div>
+          {series.map((s, k) => points[hover].values[k] !== null && (
+            <div className="row" key={s.label}><span>{s.label}</span><span>{pct(points[hover].values[k] as number)}</span></div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// 瀑布：从毛收益一步步减到净收益，再加上拆不开的到投资涨跌。合计的柱子从 0 起，别的柱子接着上一步
+export function Waterfall(props: { steps: { label: string; value: number; total?: boolean }[]; currency: string; label: string }) {
+  const { currency } = props
+  const steps = props.steps.filter((s) => s.total || s.value !== 0)
+  const [ref, width] = useWidth()
+  const [hover, setHover] = useState<number | null>(null)
+  const H = 240
+  const m = { l: 56, r: 10, t: 22, b: 40 }
+  if (!steps.length) return <div ref={ref} className="muted">还没有数</div>
+  let run = 0
+  const bars = steps.map((s) => {
+    const from = s.total ? 0 : run
+    const to = s.total ? s.value : run + s.value
+    run = to
+    return { ...s, from, to }
+  })
+  const ticks = niceTicks(Math.min(0, ...bars.flatMap((b) => [b.from, b.to])), Math.max(1, ...bars.flatMap((b) => [b.from, b.to])), 4)
+  const y0 = ticks[0]
+  const y1 = ticks[ticks.length - 1]
+  const y = (v: number) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0 || 1))
+  const slot = (width - m.l - m.r) / bars.length
+  const bw = Math.max(8, Math.min(36, slot * 0.55))
+  const cx = (i: number) => m.l + slot * (i + 0.5)
+  const fill = (b: (typeof bars)[number]) => (b.total ? 'var(--asset-2)' : b.value >= 0 ? 'var(--up-2)' : 'var(--down-2)')
+  // 窄的时候放不下每一根的字：图上只写合计那几根，每一步列在图下面（手机上也没有提示框）
+  const narrow = slot < 52
+  return (
+    <div className="chart" ref={ref}>
+      <svg width={width} height={H} role="img" aria-label={props.label}>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--line-strong)' : 'var(--grid)'} strokeWidth={1} />
+            <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
+          </g>
+        ))}
+        {bars.map((b, i) => (
+          <g key={b.label}>
+            {i < bars.length - 1 && <line x1={cx(i) + bw / 2} x2={cx(i + 1) - bw / 2} y1={y(b.to)} y2={y(b.to)} stroke="var(--line-strong)" strokeWidth={1} />}
+            <rect x={cx(i) - bw / 2} y={Math.min(y(b.from), y(b.to))} width={bw} height={Math.max(1, Math.abs(y(b.from) - y(b.to)))} rx={3} fill={fill(b)} />
+            {(!narrow || b.total) && <text x={cx(i)} y={Math.min(y(b.from), y(b.to)) - 6} textAnchor="middle" fontSize={11} fill="var(--text-2)">{compact(b.value)}</text>}
+            {(!narrow || b.total) && <text x={cx(i)} y={H - 22} textAnchor="middle" fontSize={11} fill="var(--text-3)">{b.label}</text>}
+            <rect x={cx(i) - slot / 2} y={m.t} width={slot} height={H - m.t - m.b} fill="transparent" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
+          </g>
+        ))}
+      </svg>
+      {hover !== null && (
+        <div className="tip" style={tipAt(cx(hover), width, 30)}>
+          <div className="row"><span>{bars[hover].label}</span><span>{money(bars[hover].value, currency, 0)}</span></div>
+        </div>
+      )}
+      {narrow && (
+        <table>
+          <tbody>
+            {bars.map((b) => (
+              <tr key={b.label} className={b.total ? 'total' : undefined}><td>{b.label}</td><td className="num">{money(b.value, currency, 0)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}

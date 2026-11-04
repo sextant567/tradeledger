@@ -1,8 +1,10 @@
 """资产类别、资产在哪、自然年汇总、一个账户一个月的明细（方案第 22 节）。数都是编的。"""
 import json
 from datetime import date
+from types import SimpleNamespace
 
 from tradeledger import assets, db, monthly
+from tradeledger.journal import fake_market, trade_context
 
 from .conftest import add, price, rate
 
@@ -172,3 +174,34 @@ def test_no_detail_for_an_account_with_nothing_that_month(conn):
     _, fund, _ = setup(conn)
     assert monthly.account_detail(db.load_all(conn), TODAY, "2026-10", 999, "CNY")["rows"] == []
     assert monthly.account_detail(db.load_all(conn), TODAY, "2026-10", fund, "JPY")["rows"] == []
+
+
+def test_hand_kept_codes_are_asked_as_they_are(conn, monkeypatch):
+    """账本手记的代码已经是 Yahoo 的写法：0700.HK 不能按嘉信的写法转成 0700-HK；ETF 没有所在国也算问过了，当天不再问。"""
+    fake_market.install(monkeypatch.setattr)
+    asked = []
+    real = fake_market._Ticker
+
+    def ticker(symbol):
+        asked.append(symbol)
+        return real(symbol)
+
+    monkeypatch.setattr(trade_context, "yf", SimpleNamespace(Ticker=ticker))
+    trade_context.symbol_profiles(conn, ["0700.HK", "SPY"], TODAY, yahoo_codes=True)
+    assert asked == ["0700.HK", "SPY"]
+    rows = {r["symbol"]: r for r in db.rows(conn, "SELECT symbol, type, country FROM symbol_profiles")}
+    assert rows["0700.HK"]["country"] == "China" and rows["SPY"]["country"] == ""
+    trade_context.symbol_profiles(conn, ["0700.HK", "SPY"], TODAY, yahoo_codes=True)
+    assert asked == ["0700.HK", "SPY"]
+
+
+def test_an_old_profile_keeps_its_type_when_asking_for_the_country_fails(conn, monkeypatch):
+    """第 19 版以前存的没有所在国：再问一次，被限流时 info 是空的，以前的类别、行业不能丢。"""
+    fake_market.install(monkeypatch.setattr)
+    conn.execute("INSERT INTO symbol_profiles (symbol, type, sector, name) VALUES ('AMD', 'EQUITY', 'Technology', 'AMD')")
+    conn.commit()
+    monkeypatch.setattr(trade_context, "yf", SimpleNamespace(Ticker=lambda s: SimpleNamespace(info={})))
+    trade_context.symbol_profiles(conn, ["AMD"], TODAY)
+    row = db.rows(conn, "SELECT type, sector, name, country, missing_on FROM symbol_profiles")[0]
+    assert (row["type"], row["sector"], row["country"]) == ("EQUITY", "Technology", None) and row["missing_on"] == TODAY.isoformat()
+

@@ -328,7 +328,11 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
                "realized": num(realized.get(d, 0.0) + fees.get(d, 0.0))}
         if row["moves"] or row["income"] or row["fees"] or row["realized"]:
             out.append(row)
-    return {"days": out}
+    # 还拿着的：代码 → 数量、成本（先进先出的批次），投资页的合并持仓用；基准（SPY，含分红）每天的价，「同样的出入金都买基准」用
+    held = [[t.symbol, sum(lot[0] for lot in t.lots), sum(lot[0] * lot[1] for lot in t.lots) * t.multiplier]
+            for t in match_trades(executions) if not t.closed]
+    series = equity.get("series") or []
+    return {"days": out, "open": held, "benchmark": [[r[0], r[7]] for r in series], "benchmark_name": equity.get("benchmark")}
 
 
 def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date, equity: dict,
@@ -367,7 +371,7 @@ def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
     记录要从开户起连续才算得对。以前读到的数比这次的第一天还早，说明这次没从开户导起，不换（只写明原因）。账本里还没有
     以前的数（新库）就没有日子可比，净值算成过负数的也算没从开户导起（开头的入金不在里面，现金少算了），同样不写：账本继续用原来的数。
 
-    汇款对入金（calc.polaris_check）还是从开始用账本那天算：那以前券商之间来回转的钱没记成流水，对不上是正常的。那一天记在
+    汇款对入金（transfers.py）还是从开始用账本那天算：那以前券商之间来回转的钱没记成流水，对不上是正常的。那一天记在
     settings 的 journal_check_from（以前读 Polaris 的第一天，没读过的是这次的最后一天），之前的来源写 history，不拿来对。"""
     acct = account_of(conn, account_id)
     series = equity.get("series") or []

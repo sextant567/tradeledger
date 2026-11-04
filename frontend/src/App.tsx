@@ -4,6 +4,7 @@ import { BASES, clockAt, curName, money, rate, ymd } from './fmt'
 import { ICONS, IconMoon, IconSun, Logo } from './icons'
 import { ConfirmDialog, Dialog } from './ui'
 import Overview from './pages/Overview'
+import Invest from './pages/Invest'
 import Loans from './pages/Loans'
 import Accounts from './pages/Accounts'
 import Moves from './pages/Moves'
@@ -23,7 +24,8 @@ const TABS: { path: string; label: string; title?: string; line?: boolean; end?:
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
-  { path: 'journal', label: '交易', title: '交易日志', line: true },
+  { path: 'invest', label: '投资', line: true },
+  { path: 'journal', label: '交易', title: '交易日志' },
   { path: 'chat', label: '对话', line: true },
   { path: 'settings', label: '设置', end: true },
 ]
@@ -180,6 +182,7 @@ export default function App() {
               {tab === 'accounts' && <Accounts {...props} />}
               {tab === 'moves' && <Moves {...props} />}
               {tab === 'rates' && <Rates {...props} />}
+              {tab === 'invest' && <Invest {...props} />}
               {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
               {tab === 'chat' && <Chat {...props} />}
               {tab === 'settings' && <Settings {...props} />}

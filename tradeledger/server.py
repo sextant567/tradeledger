@@ -22,12 +22,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import assets, calc, chat, clock, db, dca, holidays, institutions, market, monthly, transfers
+from . import assets, calc, chat, clock, db, dca, holidays, institutions, invest, market, monthly, transfers
 from .journal import api as journal_api, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "journal", "chat", "settings"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "invest", "journal", "chat", "settings"]
 # 汇率、价格一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -50,6 +50,7 @@ class AccountIn(BaseModel):
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
     closed_on: date | None = None
+    purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
     @model_validator(mode="before")
@@ -354,7 +355,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                                    **({"fetch_rates": fetch_rates} if fetch_rates else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
                 if not fetch_chart:  # 手记账户的代码也要类别和所在国（第 22 节）；取不到不影响别的，隔天再试
-                    trade_context.symbol_profiles(c, assets.held_symbols(db.load_all(c)), calc.today_bj())
+                    trade_context.symbol_profiles(c, assets.held_symbols(db.load_all(c)), calc.today_bj(), yahoo_codes=True)
                 now_wanted = wanted(c)
             finally:
                 c.close()
@@ -437,7 +438,19 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         c = conn()
         try:
             dca.sync(c, calc.today_bj())
-            return calc.plain(monthly.build_monthly(db.load_all(c), calc.today_bj(), base))
+            return calc.plain(monthly.strip_for_page(monthly.build_monthly(db.load_all(c), calc.today_bj(), base)))
+        finally:
+            c.close()
+
+    # 「投资」页签（第 22 节）：所有投资账户合起来
+    @app.get("/api/invest")
+    def invest_report(base: str = "CNY"):
+        if base not in BASES:
+            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+        c = conn()
+        try:
+            dca.sync(c, calc.today_bj())
+            return calc.plain(invest.build(db.load_all(c), calc.today_bj(), base))
         finally:
             c.close()
 

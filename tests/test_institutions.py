@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tradeledger import db, importer, institutions
-from tradeledger.server import AccountIn, create_app
+from tradeledger.server import AccountIn, create_app, to_row
 
 from .conftest import add, rate, summary
 
@@ -149,8 +149,9 @@ def test_upgrade_adds_futures_kind(tmp_path, monkeypatch):
     升级以后能加期货户；升级以前记的修改还能放回去。"""
     path = tmp_path / "v16.db"
     monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:16])
+    monkeypatch.setitem(db.COLUMNS, "accounts", [c for c in db.COLUMNS["accounts"] if c != "purpose"])  # 第 20 版才有用途
     old = db.connect(path)
-    a = add(old, "accounts", institution="hsbc_hk")
+    a = db.insert(old, "accounts", {k: v for k, v in to_row("accounts", {"institution": "hsbc_hk"}).items() if k != "purpose"})
     add(old, "balances", account_id=a["id"], currency="HKD", on_date="2026-10-01", amount="100")
     db.update(old, "accounts", a["id"], {c: a[c] for c in db.COLUMNS["accounts"]} | {"name": "某港银"}, a["version"])
     with pytest.raises(sqlite3.IntegrityError):  # 升级以前记不了期货
@@ -162,7 +163,7 @@ def test_upgrade_adds_futures_kind(tmp_path, monkeypatch):
 
     conn = db.connect(path)
     try:
-        assert db.rows(conn, "SELECT * FROM accounts ORDER BY id") == before
+        assert [{k: v for k, v in r.items() if k != "purpose"} for r in db.rows(conn, "SELECT * FROM accounts ORDER BY id")] == before
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.rows(conn, "SELECT account_id FROM balances") == [{"account_id": a["id"]}]
         f = add(conn, "accounts", institution="citic_fut")

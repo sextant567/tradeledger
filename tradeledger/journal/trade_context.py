@@ -404,12 +404,12 @@ def trade_bars(conn, trades: list[Trade], last_day: date) -> dict[str, pd.DataFr
     return bars
 
 
-def symbol_profiles(conn, symbols: list[str], today: date | None = None) -> dict[str, dict]:
-    """标的的行业和类别（个股 / ETF）：问一次 Yahoo，存在 symbol_profiles。被限流时 info 是空的、不报错：记下日期，当天不再问，
+def symbol_profiles(conn, symbols: list[str], today: date | None = None, yahoo_codes: bool = False) -> dict[str, dict]:
+    """标的的行业和类别（个股 / ETF）：问一次 Yahoo，存在 symbol_profiles。yahoo_codes 是代码已经是 Yahoo 的写法（账本手记的 0700.HK），不按嘉信的写法转。被限流时 info 是空的、不报错：记下日期，当天不再问，
     隔天再试。"""
     today = today or date.today()
     saved = store.profiles(conn)
-    tickers = renames.tickers(store.load_renames(conn), symbols)
+    tickers = {s: s for s in symbols} if yahoo_codes else renames.tickers(store.load_renames(conn), symbols)
     out, unknown = {}, []
     for symbol in symbols:
         entry = saved.get(tickers[symbol]) or {}

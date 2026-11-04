@@ -591,6 +591,8 @@ CREATE TABLE transfer_links (
   UNIQUE (account_id, flow_id)
 );
 """),
+    # 用途（第 22 节）：投资页里分开比定投和主动，空着的按有没有定投计划定
+    (20, "ALTER TABLE accounts ADD COLUMN purpose TEXT CHECK (purpose IS NULL OR purpose IN ('dca', 'active'))"),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
@@ -599,7 +601,7 @@ _OLD_LLM = {"glm": ("https://open.bigmodel.cn/api/paas/v4", "glm-5.3-flashx"),
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on", "purpose"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],

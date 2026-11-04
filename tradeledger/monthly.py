@@ -18,10 +18,12 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .assets import Tags, account_items
+from .assets import BALANCE_CLASS, Tags, account_items
 from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
                    add_months, arrival_day, cash_word, day, first_record_day, has_holdings, index, loan_schedule,
                    loan_start, month_end, month_key, move_kind, polaris_as_of, remaining_as_of)
+
+from .journal.journal import parse_option
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月底的余额还没填
@@ -199,6 +201,13 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
     return {"rows": sorted(out, key=lambda r: (str(r["date"] or ""), r["what"])), "currency": currency}
 
 
+def strip_for_page(report: dict) -> dict:
+    """「每月」页用不到每个月按标的的明细（投资页才用），不发给页面。"""
+    for m in report["months"]:
+        m.pop("invest_items", None)
+    return report
+
+
 def build_years(months: list[dict]) -> list[dict]:
     """自然年汇总（第 22 节）：每一块是那年每个月的合计，各按那个月底的汇率；年底的数是那年最后一个月的。"""
     out: dict[str, dict] = {}
@@ -294,6 +303,48 @@ class _Book:
             out["realized"] += D(d["realized"])
         return out
 
+    def invest_items(self, out: dict, acct: dict, cur: str, items, invest_res, hold_res, st0, st1, lo: date, hi: date, r1) -> None:
+        """这个月投资涨跌按标的拆开（收益归因）：key 是代码（期权是合约），group 是标的，class 是资产类别；
+        账户自己一块（余额没记的、导入账户的利息）key 是 a<账户编号>。加起来等于这个账户这种货币的投资涨跌。"""
+        aid = acct["id"]
+
+        def add(key: str, group: str, cls: str, value: Decimal) -> None:
+            if value:
+                got = out.setdefault(key, {"key": key, "group": group, "class": cls, "value": ZERO, "accounts": set()})
+                got["value"] += value * r1
+                got["accounts"].add(acct["name"])
+
+        if acct["method"] == "polaris":
+            left = invest_res
+            if items is not None and cur == "USD":
+                total: dict[str, Decimal] = defaultdict(lambda: ZERO)
+                for d in self.ledger.get(aid, []):
+                    if lo.isoformat() < d["date"] <= hi.isoformat():
+                        for symbol, pnl in d["moves"]:
+                            total[symbol] += D(pnl)
+                        for _kind, symbol, amount in d["income"]:
+                            if symbol:
+                                total[symbol] += D(amount)
+                for symbol, v in total.items():
+                    option = parse_option(symbol)
+                    add(symbol, option.underlying if option else symbol, self.tags.symbol_class(symbol), v)
+                    left -= v
+            add(f"a{aid}", acct["name"], "other" if items is None else "cash", left)  # 利息这些不属于哪一只，还有分的尾差
+            return
+        # 手记的：市值的变化加上买卖收付的钱，一只一只加起来就是股票那块
+        v0 = {p["symbol"]: p["value"] or ZERO for p in st0.get("positions") or [] if p["currency"] == cur}
+        v1 = {p["symbol"]: p["value"] or ZERO for p in st1.get("positions") or [] if p["currency"] == cur}
+        paid: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for t in self.ix["trades_by_account"].get(aid, []):
+            if t["currency"] == cur and lo < day(t["on_date"]) <= hi:
+                paid[t["symbol"]] += D(t["amount"]) if t["side"] == "sell" else -D(t["amount"])
+        left = invest_res
+        for symbol in sorted(set(v0) | set(v1) | set(paid)):
+            v = v1.get(symbol, ZERO) - v0.get(symbol, ZERO) + paid.get(symbol, ZERO)
+            add(symbol, symbol, self.tags.symbol_class(symbol), v)
+            left -= v
+        add(f"a{aid}", acct["name"], BALANCE_CLASS[acct["kind"]], left)
+
     def stock_realized(self, aid: int, st: dict, lo: date, hi: date) -> dict[str, Decimal]:
         """手记账户 (lo, hi] 这段卖出落袋多少，按币种；st 是 hi 那天的 account_state，成本算不出来的卖出不算。"""
         out: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -339,6 +390,8 @@ class _Book:
         by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
         by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
         income_items: dict[tuple, dict] = {}
+        items_out: dict[str, dict] = {}
+        range_base = range_flow = ZERO
 
         for aid, acct in self.accounts.items():
             sd = self.starts[aid]
@@ -405,6 +458,14 @@ class _Book:
                     detail["stock_unrealized"] += (hold_res - gain) * r1
                     detail["unrecorded"] += (invest_res - hold_res) * r1
                 comps["fx"] += q0 * (r1 - r0)
+                self.invest_items(items_out, acct, cur, items, invest_res, hold_res, st0, st1, ws, end, r1)
+                # 合起来的收益率（第 22 节）：银行只算股票那块，别的账户整个算；都按月底汇率，这块本来就不含汇率
+                if bank:
+                    range_base += (q0 - c0.get(cur, ZERO)) * r1
+                    range_flow -= trade * r1
+                else:
+                    range_base += q0 * r1
+                    range_flow += known * r1
                 spent_recorded += f["spent"] * r1
                 opening += f["opening"] * r1 + (q0 * r0 if new else ZERO)
                 net_prev += ZERO if new else q0 * r0
@@ -481,7 +542,8 @@ class _Book:
             "month": month_key(mstart), "from": pe, "to": end, "partial": end < me,
             "net_prev": net_prev, "opening": opening, "new_accounts": new_accounts, "net_start": net_prev + opening,
             "change": change, "net_end": net_end, "assets_end": assets_end, "debt_end": debt_end,
-            "components": comps, "invest_detail": detail, "spend_recorded": spent_recorded,
+            "components": comps, "invest_detail": detail, "invest_items": items_out, "range_base": range_base, "range_flow": range_flow,
+            "spend_recorded": spent_recorded,
             # 按说是 0：几块加起来和净资产的变化对不上的部分
             "unexplained": net_end - net_prev - opening - change,
             "by_region_end": dict(by_region), "by_account_end": dict(by_account), "by_class_end": dict(by_class),

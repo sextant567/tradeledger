@@ -37,12 +37,16 @@ class Tags:
         self.tags = {t["key"]: t for t in data.get("asset_tags") or []}
         self.snapshots = {(r["account_id"], r["day"]): r for r in data.get("journal_snapshots") or []}
 
+    def profile(self, symbol: str) -> dict:
+        """存的是 Yahoo 的写法：嘉信的 BRK.B 存成 BRK-B。"""
+        return self.profiles.get(symbol) or self.profiles.get(symbol.replace(".", "-")) or {}
+
     def symbol_class(self, symbol: str) -> str:
         if parse_option(symbol) is not None:
             return "option"
         if symbol in CASH_LIKE:
             return "cash"
-        if (self.profiles.get(symbol) or {}).get("type") == "ETF" or _is_listed_etf(symbol):
+        if self.profile(symbol).get("type") == "ETF" or _is_listed_etf(symbol):
             return "fund"
         return "stock"
 
@@ -53,7 +57,7 @@ class Tags:
             return self.tags[symbol]["region"]
         if symbol in CASH_LIKE:
             return acct["region"]
-        country = (self.profiles.get(symbol) or {}).get("country")
+        country = self.profile(symbol).get("country")
         return COUNTRY.get(country, "other") if country else "unknown"
 
     def balance_place(self, acct: dict, cls: str) -> str:
@@ -80,7 +84,8 @@ def account_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> li
         out.append(_item(f"a{acct['id']}", acct["name"], cls, tags.balance_place(acct, cls), cur, v, acct, cls in ("fund", "wealth")))
     for p in st["positions"]:
         if p.get("value") is not None:
-            out.append(_position_item(p["symbol"], p["currency"], p["value"], acct, tags))
+            out.append({**_position_item(p["symbol"], p["currency"], p["value"], acct, tags), "symbol": p["symbol"], "quantity": p["quantity"],
+                        "cost": p.get("cost")})
     return out
 
 
@@ -99,7 +104,8 @@ def _synced_items(acct: dict, ix: dict, tags: Tags, as_of: date) -> list[dict]:
     snap = tags.snapshots.get((acct["id"], read["day"])) if read.get("source") in ("journal", "history") else None
     if snap is None:  # 这天的净值不是交易日志算的，分不开
         return [_item(f"a{acct['id']}", acct["name"], "other", acct["region"], "USD", equity, acct, False)]
-    out = [_position_item(p["symbol"], "USD", D(p["value"] or 0), acct, tags) for p in json.loads(snap["positions"])]
+    out = [{**_position_item(p["symbol"], "USD", D(p["value"] or 0), acct, tags), "symbol": p["symbol"], "quantity": D(p["quantity"]), "cost": None}
+           for p in json.loads(snap["positions"])]
     cash = equity - sum((x["value"] for x in out), ZERO)  # 现金：净值减持仓，加起来一定等于净值
     out.append(_item(f"a{acct['id']}", acct["name"], "cash", acct["region"], "USD", cash, acct, False))
     return out
