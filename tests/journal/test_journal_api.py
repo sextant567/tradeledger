@@ -255,6 +255,55 @@ def test_a_partial_export_does_not_replace_what_the_ledger_has(client, conn, sch
     assert sync == {"synced": False, "first": "2025-03-03", "earliest": "2025-01-02"}
 
 
+def later_part_of_an_export(share: float) -> str:
+    """只有最近这一段的导出（新的在前）：开头的入金不在里面，现金少算，净值会算成负的。"""
+    export = json.loads(fake_market.schwab_export())
+    rows = export["BrokerageTransactions"]
+    keep = rows[:int(len(rows) * share)]
+    return json.dumps({**export, "FromDate": keep[-1]["Date"], "BrokerageTransactions": keep})
+
+
+@pytest.mark.parametrize("share", [0.1, 0.5, 0.95])
+def test_an_export_missing_the_opening_deposit_still_rebuilds_and_says_so(client, conn, schwab, monkeypatch, share):
+    """只传后半段的：以前重算会崩（净值算成负的，指数乘成负数，math domain error），提醒也出不来。现在算得完、每个页签都读得出来，
+    账本里的数不换，提醒要从开户起导出。"""
+    fake_market.install(monkeypatch.setattr)
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES "
+                 "('2025-03-01T00:00:00', '2025-01-02', '9000', '9000', 'history')")
+    conn.commit()
+    assert client.post("/api/journal/files", json={"account": schwab, "name": "later.json", "text": later_part_of_an_export(share)}).status_code == 200
+    last = client.get("/api/journal/job", params={"account": schwab}).json()["last"]
+    assert last["ok"], last.get("error")
+    assert last["result"]["sync"]["synced"] is False and last["result"]["sync"]["earliest"] == "2025-01-02"
+    assert [x["source"] for x in ledger_db.rows(conn, "SELECT source FROM polaris_reads")] == ["history"]
+
+    view = client.get("/api/journal/account", params={"account": schwab}).json()
+    assert min(view["series"]["equity"]) < 0  # 净值确实算成了负的
+    assert min(row[6] for row in store.load_journal(conn, schwab)["account"]["series"]) > 0  # 净值指数还是正数
+    for tab in (None, *journal_stats.PARTS):
+        params = {"account": schwab, **({"tab": tab} if tab else {})}
+        assert client.get("/api/journal/stats", params=params).status_code == 200, tab
+    assert client.get("/api/journal/stats", params={"account": schwab, "range": "ytd"}).status_code == 200  # 换了筛选是现算的
+    assert client.get("/api/journal/trades", params={"account": schwab}).status_code == 200
+
+
+def test_an_export_missing_the_opening_deposit_is_not_written_into_a_fresh_ledger(client, conn, schwab, monkeypatch):
+    """新库没有以前的日子可比：净值算成过负数的也算没从开户导起，不写进账本。后面传了全的照常写。"""
+    fake_market.install(monkeypatch.setattr)
+    later = client.post("/api/journal/files", json={"account": schwab, "name": "later.json", "text": later_part_of_an_export(0.5)}).json()
+    assert later["new"]
+    last = client.get("/api/journal/job", params={"account": schwab}).json()["last"]
+    assert last["ok"], last.get("error")
+    sync = last["result"]["sync"]
+    assert sync["synced"] is False and sync["negative"] >= sync["first"] and "earliest" not in sync
+    assert ledger_db.rows(conn, "SELECT * FROM polaris_reads") == []
+    assert ledger_db.setting(conn, pipeline.CHECK_FROM) is None
+
+    client.post("/api/journal/files", json={"account": schwab, "name": "all.json", "text": fake_market.schwab_export()})
+    assert client.get("/api/journal/job", params={"account": schwab}).json()["last"]["result"]["sync"]["synced"] is True
+    assert ledger_db.rows(conn, "SELECT * FROM polaris_reads")
+
+
 def test_the_deposit_check_starts_from_now_on_a_fresh_ledger(client, conn, schwab, monkeypatch):
     """没读过 Polaris 的新库：导入以前的入金都不拿来对流水。"""
     fake_market.install(monkeypatch.setattr)

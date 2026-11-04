@@ -16,6 +16,14 @@ def test_dietz_counts_flows_at_midday_and_opening_day_flows_at_the_open():
     assert pf.dietz(0.0, 0.0, 0.0) is None
 
 
+def test_dietz_has_no_return_once_the_capital_is_gone():
+    """亏到本钱没了：净值指数只能是正数，乘不过这一天。导出没从开户起时最常见（入金不在里面，净值算成负的）。"""
+    assert pf.dietz(100.0, 0.0, 1.0) == pytest.approx(-0.99)
+    assert pf.dietz(100.0, 0.0, 0.0) is None
+    assert pf.dietz(100.0, 0.0, -5000.0) is None
+    assert pf.dietz(-5000.0, 0.0, -4000.0) is None  # 前一天就是负的
+
+
 def test_mix_index_needs_a_price_on_the_first_day():
     days = [D("2026-10-12"), D("2026-10-13")]
     late = pd.Series([10.0], index=pd.DatetimeIndex(["2026-10-13"]))
@@ -51,6 +59,17 @@ def test_relative_recovers_a_known_beta_and_alpha():
     assert rel["up_capture"] == pytest.approx(expected) and rel["up_capture"] > 200
     assert pf.relative(account[:10], bench[:10], [0.0] * 10) is None  # 不到 20 天
     assert pf.relative([None] * 30, bench[:30], [0.0] * 30) is None
+
+
+def test_capture_has_no_value_when_a_day_lost_everything():
+    """几何平均遇到 -100% 及以下的一天没有定义：那一边的捕获没有数，别的照算，不能整个重算都崩（math domain error）。"""
+    bench = [0.01 * math.sin(i + 1) for i in range(60)]
+    account = [2 * b for b in bench]
+    down = next(i for i, b in enumerate(bench) if b < 0)
+    for lost in (-1.0, -3.0):
+        account[down] = lost
+        rel = pf.relative(account, bench, [0.0] * 60)
+        assert rel["down_capture"] is None and rel["up_capture"] == pytest.approx(200, rel=0.01)
 
 
 def test_sharpe_interval_and_drawdown():

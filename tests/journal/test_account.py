@@ -122,6 +122,26 @@ def test_account_history_equity_returns_and_benchmark():
     assert [r["shadow"] for r in rows] == [2000.0, 2020.0, 2040.0, 1500.0]
 
 
+def test_index_stays_positive_when_the_equity_goes_negative():
+    """入金少算了（导出没从开户起）净值会算成负的：指数不能跟着乘成负数或者 0，后面算收益、回撤都拿它当分母。"""
+    executions = [ex("2026-10-13", "NVDA", "buy", 10, 100.0, amount=-1000.0)]
+    flows = [flow("2026-10-12", "MoneyLink Transfer", 100.0)]
+    closes = {"NVDA": series({"2026-10-13": 100.0, "2026-10-14": 50.0, "2026-10-15": 60.0})}
+    benchmark = series({"2026-10-12": 500.0})
+    rows = account_history(executions, flows, DAYS, closes, benchmark)
+    assert [r["equity"] for r in rows] == [100.0, 100.0, -400.0, -300.0]
+    assert [r["index"] for r in rows] == [1.0, 1.0, 1.0, 1.0]  # 10-14 亏得比本钱还多，那天起算不出来
+
+
+def test_index_is_never_stored_as_zero():
+    """亏得只剩一点点：存 6 位小数也不存成 0。"""
+    executions = [ex("2026-10-12", "NVDA", "buy", 10, 100.0, amount=-1000.0)]
+    flows = [flow("2026-10-12", "MoneyLink Transfer", 1000.0)]
+    closes = {"NVDA": series({"2026-10-12": 100.0, "2026-10-13": 0.000001})}
+    rows = account_history(executions, flows, DAYS, closes, series({"2026-10-12": 500.0}))
+    assert rows[1]["equity"] == pytest.approx(0.0, abs=0.01) and rows[1]["index"] > 0
+
+
 def test_daily_moves_split_each_day_by_symbol_and_add_up_to_the_pnl():
     executions = [
         ex("2026-10-12", "NVDA", "buy", 10, 100.0, fees=1.0, amount=-1001.0),

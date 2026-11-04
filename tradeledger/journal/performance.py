@@ -32,9 +32,13 @@ Z95 = 1.959964
 
 def dietz(previous: float, flow: float, equity: float) -> float | None:
     """一天的收益（Modified Dietz）：前一天收盘净值 previous、当天出入金 flow（入金为正）、当天收盘净值 equity。
-    分母不是正数（账户还是空的）时是 None。"""
+    分母不是正数（账户还是空的）时是 None；亏到本钱没了（-100% 及以下）也是 None：净值指数只能是正数，乘不过这一天。
+    导出没从开户起时最常见：开头的入金不在里面，现金少算，净值算成负的。"""
     base = previous + (FLOW_WEIGHT if previous > 0 else 1.0) * flow
-    return (equity - previous - flow) / base if base > 0 else None
+    if base <= 0:
+        return None
+    change = (equity - previous - flow) / base
+    return change if change > -1 else None
 
 
 def mix_index(closes: dict[str, pd.Series], weights: dict[str, float], days: Sequence[date]) -> tuple[list[float] | None, list[str]]:
@@ -118,8 +122,9 @@ def _lag(n: int) -> int:
     return int(4 * (n / 100) ** (2 / 9))
 
 
-def _geo_mean(xs: Sequence[float]) -> float:
-    return math.exp(sum(math.log1p(x) for x in xs) / len(xs)) - 1
+def _geo_mean(xs: Sequence[float]) -> float | None:
+    """几何平均。有一天亏到 -100% 及以下时没有定义，是 None。"""
+    return math.exp(sum(math.log1p(x) for x in xs) / len(xs)) - 1 if all(x > -1 for x in xs) else None
 
 
 def sharpe(excess: Sequence[float]) -> dict | None:
@@ -161,8 +166,8 @@ def relative(account: Sequence[float | None], bench: Sequence[float | None], ris
     def capture(pairs: list[tuple[float, float]]) -> float | None:
         if not pairs:
             return None
-        base = _geo_mean([b for _, b in pairs])
-        return _geo_mean([a for a, _ in pairs]) / base * 100 if base else None
+        mean, base = _geo_mean([a for a, _ in pairs]), _geo_mean([b for _, b in pairs])
+        return mean / base * 100 if mean is not None and base else None
 
     return {
         "days": n, "beta": beta,
