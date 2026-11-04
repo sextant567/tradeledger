@@ -3,7 +3,7 @@
 # 改了代码以后再跑一次这个脚本（会重新打包页面、重启服务）
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LABEL=local.ledger
+LABEL=local.tradeledger
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 cd "$ROOT"

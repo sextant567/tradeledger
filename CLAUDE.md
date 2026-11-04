@@ -1,6 +1,6 @@
 # TradeLedger
 
-个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在 `data/ledger.db`（SQLite）。方案见 [docs/design.md](docs/design.md)。
+个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在 `data/tradeledger.db`（SQLite）。方案见 [docs/design.md](docs/design.md)。
 
 ## 规矩
 
@@ -19,7 +19,7 @@
 
 ## 怎么跑
 
-- 测试：`uv run pytest`（每个测试用临时库，不碰 `data/ledger.db`）
+- 测试：`uv run pytest`（每个测试用临时库，不碰 `data/tradeledger.db`）
 - 页面：`cd frontend && npm run build`，打包到 `frontend/dist`，由 `tradeledger/server.py` 在 8100 端口一起给出去；
   开发时 `npm run dev`（5173，接口转给 8100）
 - 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
@@ -35,4 +35,4 @@
   换的只换那一个会话（`chats` 的 `model`）；模型列表服务一天取一次。key 是用户自己填的，别在对话里要、别读出来（别查真库 settings 的 `llm`）；检查页面要下拉、要「试一下」的，
   在编的库的设置页填假 key，接口地址填本机的（连不上的 `http://127.0.0.1:9/v1`，或者本机起一个假的 `/models`），别往真的平台发
 - 比模型：`uv run python scripts/chat_eval.py [--model deepseek-v4.1-flash] [--reasoning low]`，21 句编的话一句一个新会话，
-  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/ledger/data/ledger.db`
+  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/tradeledger/data/tradeledger.db`

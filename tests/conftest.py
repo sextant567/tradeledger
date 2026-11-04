@@ -1,4 +1,4 @@
-"""测试里的数都是编的。每个测试一个临时库，不碰 data/ledger.db。"""
+"""测试里的数都是编的。每个测试一个临时库，不碰 data/tradeledger.db。"""
 
 from datetime import date, datetime
 from decimal import Decimal

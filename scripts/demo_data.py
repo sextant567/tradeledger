@@ -1,4 +1,4 @@
-"""造一个全是编的数的库，用来在浏览器里检查页面（不碰 data/ledger.db）。
+"""造一个全是编的数的库，用来在浏览器里检查页面（不碰 data/tradeledger.db）。
 
 用法：uv run python scripts/demo_data.py data/demo.db
 然后：TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1 uv run uvicorn tradeledger.server:app --host 127.0.0.1 --port 8100

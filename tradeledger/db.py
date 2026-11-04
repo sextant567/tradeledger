@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 BJ = ZoneInfo("Asia/Shanghai")
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_PATH = ROOT / "data" / "ledger.db"
+DEFAULT_PATH = ROOT / "data" / "tradeledger.db"
 
 # 按编号往后加，跑过的记在 schema_migrations 里，不改已经发出去的
 MIGRATIONS: list[tuple[int, str | Callable[[sqlite3.Connection], None]]] = [

@@ -3,7 +3,7 @@
 
 用法：uv run python scripts/chat_eval.py                    默认模型（接口地址、key、默认模型用真库设置页上填的）
       uv run python scripts/chat_eval.py --model deepseek-v4.1-flash --reasoning low
-      --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/ledger/data/ledger.db
+      --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/tradeledger/data/tradeledger.db
 """
 
 import argparse
@@ -121,7 +121,7 @@ def main() -> None:
         with contextlib.closing(sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)) as real:
             llm = chat.chosen(real, a.model)
     except sqlite3.Error:
-        raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/ledger/data/ledger.db")
+        raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/tradeledger/data/tradeledger.db")
     if a.reasoning:
         llm = dataclasses.replace(llm, reasoning=None if a.reasoning == "model" else a.reasoning)
     if llm.base is None or llm.key is None:

@@ -35,7 +35,7 @@
 - 不存完整账号、卡号、身份证号：一串 12 位以上的数字整条拒掉，账号只要后四位
 - 先用 --dry-run 看会写进去什么；不带 --dry-run 才写，全部成功或者一条都不写
 
-用法：uv run python -m tradeledger.importer inbox/checklist.json [--dry-run] [--db data/ledger.db]
+用法：uv run python -m tradeledger.importer inbox/checklist.json [--dry-run] [--db data/tradeledger.db]
 """
 
 from __future__ import annotations
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="第一次导入：把确认过的清单写进库")
     ap.add_argument("checklist")
     ap.add_argument("--dry-run", action="store_true", help="只检查，不写")
-    ap.add_argument("--db", default=None, help="库文件，默认 data/ledger.db")
+    ap.add_argument("--db", default=None, help="库文件，默认 data/tradeledger.db")
     args = ap.parse_args(argv)
     conn = db.connect(args.db)
     try:
