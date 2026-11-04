@@ -22,3 +22,12 @@ def test_no_line_break_inside_chinese_text():
             if CJK.fullmatch(a[-1]) and CJK.fullmatch(b[0]):
                 bad.append(f"{path.relative_to(SRC)}:{n + 1}: …{a.strip()[-12:]} ⏎ {b[:12]}…")
     assert not bad, "中文在这些地方分了行，页面上会多出一个空格：\n" + "\n".join(bad)
+
+
+def test_alert_levels_are_not_global_css_classes():
+    """提醒的级别直接当 <li> 的类名（pages/Overview.tsx）。样式里有同名的全局类，提醒整行就坏了：
+    11-04 给 ⓘ 按钮写的 .info 把 info 级别的提醒缩成一个小圆点，字全被裁掉。"""
+    css = (SRC / "styles.css").read_text(encoding="utf-8") + (SRC / "journal" / "journal.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    bad = [level for level in ("red", "warn", "info") if re.search(rf"(^|[\s,}}])\.{level}\b(?!-)", css, flags=re.M)]
+    assert not bad, f"这些提醒级别在样式里是全局类：{bad}"

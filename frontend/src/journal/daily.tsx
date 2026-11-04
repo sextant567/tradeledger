@@ -105,7 +105,7 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
                   <br />{"按占本钱："}{dayButton(bestPct)}{" · "}{dayButton(worstPct)}
                 </> : null}
               </>} />
-            <Tile label="最长连续" value={`盈利 ${s.green_streak} 天 / 亏损 ${s.red_streak} 天`}
+            <Tile label="最长连续盈利 / 亏损" value={`${s.green_streak} 天 / ${s.red_streak} 天`}
               note={s.current > 0 ? `到最近一天连续盈利 ${s.current} 天` : s.current < 0 ? `到最近一天连续亏损 ${-s.current} 天` : "最近一天持平"} />
           </div>
         </section>

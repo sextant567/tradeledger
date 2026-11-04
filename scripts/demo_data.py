@@ -22,6 +22,10 @@ CHECKLIST = {
         {"ref": "dbs", "institution": "dbs"},
         {"ref": "misc", "name": "某某理财", "region": "cn", "kind": "wealth", "method": "balance"},
         {"ref": "nf", "institution": "southern"},
+        # 下面几个是为了检查页面时什么样子都看得到：一个账户几种货币、很久没填的、期货户、关掉的（名字长一点）
+        {"ref": "icbc", "institution": "icbc", "last4": "0002"},
+        {"ref": "amp", "institution": "amp"},
+        {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -36,6 +40,11 @@ CHECKLIST = {
          "disbursed_on": "2026-10-22", "first_due": "2026-11-22", "method": "linear", "account": "cmb"},
         {"ref": "xyd", "name": "信用贷", "currency": "CNY", "principal": "20000", "annual_rate_pct": "4", "months": 12,
          "disbursed_on": "2026-09-20", "first_due": "2026-10-20", "method": "annuity", "confirmed_through": "2026-10-20"},
+        # 还清了的排最后；外币贷款多一列折本位币；连着好几期没确认的有一条红色的提醒
+        {"ref": "edu", "name": "教育贷", "currency": "CNY", "principal": "9000", "annual_rate_pct": "3", "months": 3,
+         "first_due": "2026-02-10", "method": "annuity", "confirmed_through": "2026-04-30"},
+        {"ref": "hkl", "name": "港币私人贷款", "currency": "HKD", "principal": "36000", "annual_rate_pct": "5.5", "months": 18,
+         "first_due": "2026-07-12", "method": "annuity", "account": "hsbc"},
     ],
     "loan_payments": [
         {"loan": "car", "kind": "prepay", "paid_on": "2026-06-20", "amount": "30000", "recalc": "shorten"},
@@ -58,6 +67,10 @@ CHECKLIST = {
         {"account": "dbs", "currency": "SGD", "on_date": "2026-10-01", "amount": "8000", "is_opening": True},
         {"account": "misc", "currency": "CNY", "on_date": "2026-10-01", "amount": "30000", "is_opening": True},
         {"account": "nf", "currency": "CNY", "on_date": "2026-10-09", "amount": "3200", "is_opening": True},
+        {"account": "icbc", "currency": "CNY", "on_date": "2026-06-30", "amount": "3000", "is_opening": True},
+        {"account": "icbc", "currency": "USD", "on_date": "2026-06-30", "amount": "1500", "is_opening": True},
+        {"account": "icbc", "currency": "HKD", "on_date": "2026-06-30", "amount": "8000", "is_opening": True},
+        {"account": "amp", "currency": "USD", "on_date": "2026-10-28", "amount": "6200", "is_opening": True},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
@@ -76,6 +89,8 @@ CHECKLIST = {
         # 每个交易日扣的：打开页面时自动记到今天（放假安排、上证指数的日线联网取）
         {"ref": "ndq", "account": "nf", "name": "纳斯达克", "amount": "200", "currency": "CNY", "from_account": "cmb",
          "freq": "daily", "skip_us_holidays": True, "start_on": "2026-10-12"},
+        {"ref": "gold", "account": "ant", "name": "黄金ETF", "amount": "500", "currency": "CNY", "from_account": "cmb",
+         "freq": "weekly", "day": 3, "start_on": "2026-09-02", "paused_on": "2026-09-15"},
     ],
     "moves": [
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",
@@ -98,6 +113,12 @@ CHECKLIST = {
          "fees": [{"kind": "汇出行", "currency": "CNY", "amount": "150"}]},
         {"on_date": "2026-10-21", "from_account": "hsbc", "from_currency": "HKD", "from_amount": "10000",
          "to_account": "schwab", "to_currency": "USD", "to_amount": "1270"},
+        # 贷的钱花出去了：内地的现金不够付 3 个月，有一条 info 的提醒
+        {"on_date": "2026-10-25", "from_account": "cmb", "from_currency": "CNY", "from_amount": "95000",
+         "to_account": None, "to_currency": "CNY", "to_amount": "95000", "note": "装修款"},
+        # 没填过美元余额的账户转出去美元：按流水算成负数，有一条提醒
+        {"on_date": "2026-10-26", "from_account": "dbs", "from_currency": "USD", "from_amount": "500",
+         "to_account": None, "to_currency": "USD", "to_amount": "500"},
     ],
 }
 

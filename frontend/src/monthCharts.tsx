@@ -1,6 +1,6 @@
 // 「每月」页签的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的每个月再画一道短横线
 import { useState } from 'react'
-import { niceTicks, useWidth } from './charts'
+import { niceTicks, tipAt, useWidth } from './charts'
 import { compact, money, num } from './fmt'
 
 // down：这一块是负数（往下）时用的颜色，不填和往上一样
@@ -140,7 +140,7 @@ export function MonthBars(props: {
         ))}
       </svg>
       {hp !== null && (
-        <div className="tip" style={{ left: Math.max(0, Math.min(cx(hp) + 14, width - 200)), top: 30 }}>
+        <div className="tip" style={tipAt(cx(hp), width, 30)}>
           <div style={{ marginBottom: 4, fontWeight: 600 }}>{months[hp]}{props.partialLast && hp === last ? '（到今天）' : ''}</div>
           {series.filter((s) => v(s.key, hp)).map((s) => (
             <div className="row" key={s.key}>

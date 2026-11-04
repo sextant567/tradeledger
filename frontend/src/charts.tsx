@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { compact, money, rate } from './fmt'
 
-// 资产按什么分都用青蓝一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
+// 资产按什么分都用靛紫一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
 // 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
 // --asset-3 是 10-29 加期货时插在券商和基金中间的一档，只有期货用，地区、币种还是原来那四个颜色
 export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 'var(--asset-2)', us: 'var(--asset-4)', sg: 'var(--asset-5)', other: 'var(--text-2)' }
@@ -10,6 +10,10 @@ export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--asset-1)', H
 export const KIND_ORDER = ['bank', 'broker', 'futures', 'fund', 'wealth', 'other']
 // 贷款用红色一家，按贷款页的先后一笔一个深浅，第 6 笔起用灰
 export const debtColor = (i: number) => (i < 5 ? `var(--debt-${i + 1})` : 'var(--text-3)')
+
+// 提示框放在指的地方旁边，右边放不下放左边，不盖住正在看的柱子和线
+export const tipAt = (x: number, width: number, top: number, gap = 14): React.CSSProperties =>
+  x + gap + 200 > width ? { right: Math.max(0, width - x + gap), top } : { left: x + gap, top }
 
 // 图按外面那个框的宽画。框换了（数还没到时是「还不够画图」，到了换成图）就改量新的，不然宽度卡在 800，窄窗口横着撑出去
 export function useWidth(): [React.RefCallback<HTMLDivElement>, number] {
@@ -82,8 +86,9 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
   const m = { l: 52, r: 16, t: 12, b: 28 }
   const iw = width - m.l - m.r
   const ih = H - m.t - m.b
-  if (!points.length) return <div ref={ref} className="muted">还没有数</div>
   const vals = points.flatMap((p) => [p.assets, p.debt, p.net])
+  // 还什么都没记（只有今天一个点、全是 0）：不画一张刻度是 0、0、1、1 的空图
+  if (vals.every((v) => v === 0)) return <div ref={ref} className="muted">还没有数</div>
   const ticks = niceTicks(Math.min(0, ...vals), Math.max(...vals, 1))
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
@@ -122,7 +127,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
             <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
           </g>
         ))}
-        {/* 资产那条线底下一层很淡的青色，到 0 线为止 */}
+        {/* 资产那条线底下一层很淡的底色，到 0 线为止 */}
         {nowIdx > 0 && <path d={`${path('assets', 0, nowIdx)}L${x(nowIdx).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z`} fill="url(#trend-wash)" />}
         {points.map((p, i) => (i === nowIdx || (i % every === 0 && Math.abs(x(i) - x(nowIdx)) > 36)) && (
           <text key={p.month} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill={i === nowIdx ? 'var(--text-2)' : 'var(--text-3)'}>
@@ -148,7 +153,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
       </svg>
       {hp && hover !== null && (
-        <div className="tip" style={{ left: Math.min(x(hover) + 12, width - 190), top: 40 }}>
+        <div className="tip" style={tipAt(x(hover), width, 40)}>
           <div style={{ marginBottom: 4, fontWeight: 600 }}>{hp.month}{hp.kind === 'future' ? '（按计划）' : hp.kind === 'now' ? '（现在）' : ''}</div>
           {SERIES.map((s) => (
             <div className="row" key={s.key}>
@@ -275,7 +280,7 @@ export function RateChart({ points, label, unit, span, mark }: { points: RatePoi
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onPointerLeave={() => setHover(null)} />
       </svg>
       {hp && hover !== null && (
-        <div className="tip" style={{ left: Math.min(x(ts[hover]) + 12, width - 190), top: 20 }}>
+        <div className="tip" style={tipAt(x(ts[hover]), width, 20)}>
           <div style={{ fontWeight: 600 }}>{hp.date}</div>
           <div className="row"><span>{label}</span><span>{rate(hp.rate)} {unit}</span></div>
         </div>

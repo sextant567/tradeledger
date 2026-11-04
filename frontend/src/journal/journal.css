@@ -67,21 +67,26 @@
   & .grid-cols.groups { grid-template-columns: repeat(auto-fit, minmax(min(600px, 100%), 1fr)); }
   & :is(.grid-cols, .grid-2) > * { min-width: 0; }
   & .tiles { margin: 0; }
+  & tr.clickable { scroll-margin-top: calc(var(--topbar-h) + 12px); }
 
   & .up { color: var(--up-text); }
   & .down { color: var(--down-text); }
   & .small { font-size: 12px; }
   & .num { white-space: nowrap; }
-  & .tile .value .num { font-family: inherit; }
+  & .tile .value .num { font-variant-numeric: inherit; }
 
   /* 表：这边靠右写 .r，td.num 只是等宽；按盈亏排的表头能点 */
   & .table-wrap { overflow-x: auto; scrollbar-width: thin; container-type: inline-size; }
-  & .card .table-wrap { margin-inline: -12px; }
+  & .card .table-wrap { margin-inline: calc(-1 * var(--cell-x)); }
   & table { font-variant-numeric: tabular-nums; }
   & th, & td { text-align: left; white-space: normal; }
   & td.r, & th.r { text-align: right; }
-  & td.r { font-family: var(--font-num); letter-spacing: -0.01em; }
-  & td.r .small { font-family: var(--font-ui); letter-spacing: 0; }
+  /* 第一列是名目：不折行，短词、日期不拆开；十个字以上的（.long-name）才折，也只在空格、标点处折。整行的说明和点开的内容除外 */
+  & tbody td:first-child:not(.row-note, .trade-detail) { white-space: nowrap; }
+  & tbody td.long-name:first-child { min-width: 9em; white-space: normal; }
+  /* 别的格子能折行，但词不拆开（「入金」不会变成「入 / 金」），只在空格、标点处折 */
+  & td:not(.row-note, .trade-detail) { word-break: keep-all; }
+  & td > b { white-space: nowrap; }
   & th { white-space: nowrap; }
   & tbody tr:last-child td { border-bottom: 0; }
   & tbody tr:hover > td { background: var(--hover); }
@@ -113,7 +118,7 @@
   /* 标签：和 .tag 一个样子 */
   & .badge {
     display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 20px; max-width: 100%; padding: 0 7px; border-radius: 5px; background: var(--surface-3); color: var(--text-2);
-    font-family: var(--font-ui); font-size: 12px; font-weight: 400; line-height: 20px; letter-spacing: 0; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums;
+    font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; vertical-align: middle; font-variant-numeric: tabular-nums;
   }
   & .badge.long { height: auto; min-height: 20px; padding-block: 2px; line-height: 16px; white-space: normal; }
   & .badge:is(.accent, .core, .open) { background: var(--accent-bg); color: var(--accent-text); }
@@ -130,7 +135,7 @@
   & .tabs > :is(button, a):hover { color: var(--text); }
   & .tabs > :is([aria-selected="true"], [aria-current="page"]) { color: var(--accent); font-weight: 500; }
   & .tabs > :is([aria-selected="true"], [aria-current="page"])::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent-line);
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent);
   }
   & .tabs.pills { flex-wrap: wrap; gap: 4px; box-shadow: none; overflow: visible; }
   & .tabs.pills > :is(button, a) { height: var(--h-sm); padding: 0 12px; border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; line-height: var(--h-sm); }
@@ -143,22 +148,23 @@
 
   & .stack { display: flex; flex-direction: column; gap: var(--gap); }
   & .chart-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-  & code { padding: 1px 5px; border-radius: 4px; background: var(--surface-2); font-family: var(--font-num); font-size: 12px; }
+  & code { padding: 1px 5px; border-radius: 4px; background: var(--surface-2); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 
   /* 筛选：一条，作用于下面所有的图表和表格；右边写算出来几笔 */
   & .filterbar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 var(--gap); padding: 10px 12px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 var(--gap); padding: 10px 12px;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card);
   }
   & .filterbar > .muted.small:last-child { margin-left: auto; }
+  & p:has(+ .filterbar) { margin-bottom: 12px; }
   & .filterbar .dates { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
   & .j-input {
     height: var(--h-sm); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--field); color: var(--text);
-    font-family: var(--font-num); font-size: 12px; transition: border-color 0.12s, box-shadow 0.12s;
+    font-size: 12px; font-variant-numeric: tabular-nums; transition: border-color 0.12s, box-shadow 0.12s;
   }
   & .j-input:hover:not(:focus) { border-color: var(--text-3); }
-  & .w-36 { width: 9rem; }
-  & .w-28 { width: 7.5rem; }
+  & .w-36 { width: 10.5rem; }
+  & .w-28 { width: 7rem; }
   & select:not(.inline) {
     appearance: none; height: var(--h-sm); max-width: 100%; padding: 0 26px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md);
     background: var(--field) var(--chevron) no-repeat right 8px center; color: var(--text); font-size: 12px; cursor: pointer;
@@ -171,7 +177,7 @@
   & .meter i { min-width: 2px; border-radius: 3px; }
 
   & .score { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 14px; }
-  & .score .value { font-family: var(--font-display); font-size: 34px; font-weight: 700; line-height: 1; }
+  & .score .value { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   & .score-rows { display: grid; grid-template-columns: auto auto minmax(60px, 1fr) 28px; gap: 10px 12px; align-items: center; font-size: 13px; }
   & .score-track { height: 6px; border-radius: 3px; background: var(--surface-3); }
   & .score-track i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
@@ -183,7 +189,7 @@
     display: flex; flex-direction: column; justify-content: space-between; gap: 2px; min-height: 68px; padding: 6px 8px; border: 1px solid var(--grid); border-radius: var(--r-md);
     font-size: 12px; font-variant-numeric: tabular-nums;
   }
-  & .cal-day b { font-family: var(--font-num); font-size: 12px; font-weight: 600; color: var(--text); }
+  & .cal-day b { font-size: 13px; font-weight: 600; color: var(--text); }
   & .cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
   & .cal-head > span { margin-left: auto; }
   & .cal-day.empty { border-color: transparent; }
@@ -196,7 +202,9 @@
   & .cal-top { display: flex; justify-content: space-between; align-items: center; gap: 2px; }
   & .cal-events { display: inline-flex; gap: 2px; }
   & .cal-event { padding: 1px 3px; border-radius: 3px; background: var(--surface-3); color: var(--text-2); font-size: 10px; line-height: 1.2; }
+  /* 有数的格子底色深浅不一，小字用正文色才看得清 */
   & .cal-week .muted, & .cal-day .muted { color: var(--text-2); }
+  & .cal-day.has-trades .muted { color: var(--text); }
   & .cal-grid > .muted.small { color: var(--text-3); }
 
   /* 每日盈亏的某一天 */
@@ -207,7 +215,7 @@
   & .move-list .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   & .move-list .name button { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; text-align: left; }
   & .move-list .name button:hover { text-decoration: underline; }
-  & .move-list .amount { display: block; flex: none; font-family: var(--font-num); font-variant-numeric: tabular-nums; text-align: right; }
+  & .move-list .amount { display: block; flex: none; font-variant-numeric: tabular-nums; text-align: right; }
   & .scope-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: var(--gap); }
   & .scope-row > .muted { flex: 1; min-width: 260px; }
   & .link-btn { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; }
@@ -215,9 +223,9 @@
   /* 小方块按钮（月历翻页）、再显示几天、翻页：和 .btn 一个样子 */
   & :is(.icon-btn, button.more, a.more, .pager button) {
     display: inline-flex; align-items: center; justify-content: center; height: var(--h-sm); border: 1px solid var(--line-strong); border-radius: var(--r-md);
-    background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 500; line-height: 1; cursor: pointer; transition: background 0.12s, border-color 0.12s;
+    background: var(--btn); color: var(--text); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.12s, border-color 0.12s;
   }
-  & :is(.icon-btn, button.more, a.more, .pager button):hover:not(:disabled) { background: var(--surface-3); border-color: var(--text-3); }
+  & :is(.icon-btn, button.more, a.more, .pager button):hover:not(:disabled) { background: var(--surface-2); }
   & :is(.icon-btn, .pager button):disabled { opacity: 0.45; cursor: default; }
   & .icon-btn { width: var(--h-sm); font-size: 16px; color: var(--text-2); }
   & button.more, & a.more { display: flex; margin: 16px auto 0; padding: 0 16px; }
@@ -231,8 +239,7 @@
   & .day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; width: 100%; padding: 12px var(--pad); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
   & .day-head:hover { background: var(--hover); }
   & .day-head .day-facts { flex: 1; min-width: 200px; }
-  & .day-head .day-pnl { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
-  & .day-head .day-pnl .num { font-family: inherit; }
+  & .day-head .day-pnl { font-size: 16px; font-weight: 700; }
   & .day-body { padding: 0 var(--pad) 16px; }
   & .day-body[hidden] { display: none; }
 
@@ -240,7 +247,9 @@
   & tr.thin td { opacity: 0.5; }
   & table.trades td { white-space: nowrap; vertical-align: middle; }
   & table.trades :is(th, td) { padding-inline: 8px; }
-  & table.trades tbody tr.clickable > td:first-child { font-family: var(--font-num); }
+  /* 列之间收窄的表，两头还是和卡片标题对齐 */
+  & :is(table.trades, table.groups) :is(th, td):first-child { padding-left: var(--cell-x); }
+  & :is(table.trades, table.groups) :is(th, td):last-child { padding-right: var(--cell-x); }
   & table.trades td.trade-detail { --surface: var(--bg-2); padding: 16px 20px; background: var(--bg-2); box-shadow: inset 2px 0 0 var(--accent); white-space: normal; }
   & table.trades tbody tr:hover > td.trade-detail { background: var(--bg-2); }
   & .trade-detail-grid { position: sticky; left: 20px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px; width: calc(100cqw - 40px); }
@@ -251,22 +260,20 @@
   & .controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 14px; }
 
   /* 横轴是日期的图（lib/timechart.ts），高度由 timechart.ts 设置 */
-  & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; }
-  & .chart-legend .num { font-family: var(--font-num); }
+  & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   & .chart-legend .key { display: inline-flex; align-items: center; gap: 5px; }
   & .chart-legend .key::before { content: ""; width: 12px; height: 0; border-top: 2px solid var(--key); }
   & .chart-legend .key.dashed::before { border-top: 2px dashed var(--text-2); }
-  & .timechart { font-family: var(--font-num); }
   & .timechart-canvas { position: relative; width: 100%; margin-top: 8px; }
   & .timechart-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  /* Recharts 按正文字体量刻度宽、决定隐掉哪几个，这里不能换等宽字，不然刻度叠在一起 */
   & .chart-box { margin-top: 8px; font-variant-numeric: tabular-nums; }
   & .chart-box .recharts-surface:focus { outline: none; }
 
   /* 分组表、对比、透视表 */
+  /* 半宽的卡片放不下时：长的分组名字折行，横条收窄，还不够才横着拖 */
   & table.groups td { white-space: nowrap; vertical-align: middle; }
-  & table.groups :is(th, td) { padding-inline: 6px; }
-  & table.groups .bar-cell { min-width: 70px; }
+  & table.groups :is(th, td) { padding-inline: 5px; }
+  & table.groups .bar-cell { min-width: 36px; }
   & table.pivot td, & table.pivot th { white-space: nowrap; }
   & table.pivot td.total { font-weight: 600; }
   & table.pivot td .small { font-weight: 400; }
@@ -275,7 +282,7 @@
   & .review-body { max-width: 48rem; margin-top: 12px; }
   & .review-body h4 { margin: 20px 0 8px; }
   & .review-headline { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.6; }
-  & .review-numbers { margin-top: 12px; }
+  & .review-numbers { --tile-min: 130px; margin-top: 12px; }
   & .review-point { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
   & .review-point + .review-point { margin-top: 8px; }
   & .review-point-head { display: flex; align-items: baseline; gap: 8px; }
@@ -323,14 +330,13 @@
 /* K 线图（lib/kline.ts，Lightweight Charts）：均线用分类色，互相分得开，也避开涨跌的红绿 */
 .kline {
   --ma20: var(--series-4); --ma50: var(--series-1); --ma200: var(--series-5); --vwap: var(--series-7); --signal: var(--series-2);
-  font-family: var(--font-num);
-  & .chart-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-family: var(--font-ui); }
-  & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; }
+  & .chart-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
   & .chart-legend .key { display: inline-flex; align-items: center; gap: 5px; }
   & .chart-legend .key::before { content: ""; width: 12px; height: 0; border-top: 2px solid var(--key); }
-  & .chart-note { margin-top: 8px; color: var(--muted); font-family: var(--font-ui); font-size: 12px; }
+  & .chart-note { margin-top: 8px; color: var(--muted); font-size: 12px; }
   & .kline-layers { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-  & .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: none; font-family: var(--font-ui); font-size: 12px; white-space: nowrap; }
+  & .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: none; font-size: 12px; white-space: nowrap; }
   & .kline-layers .chip { color: var(--muted); cursor: pointer; }
   & .kline-layers .chip:hover { border-color: var(--border-strong); color: var(--text-2); }
   & .kline-layers .chip[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
@@ -340,7 +346,7 @@
   & .kline-legend .key[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
   & .kline-note { color: var(--text); font-weight: 600; }
   & div.kline-note { margin-top: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  & .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  & .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   & .up { color: var(--up-text); }
   & .down { color: var(--down-text); }
   & .muted { color: var(--muted); }

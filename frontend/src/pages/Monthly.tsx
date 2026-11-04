@@ -197,7 +197,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
       )}
       {m.new_accounts.length > 0 && <div className="card-note">这个月开始记的：<Names items={m.new_accounts} />（开始那天的数是新记的，不算增长）</div>}
       <div className="scroll">
-        <table>
+        <table className="tight">
           <thead>
             <tr><th>账户</th><th className="num">月初</th>{cols.map((c) => <th key={c.label} className="num">{c.label}</th>)}
               <th className="num">应剩</th><th className="num">月底</th><th className="num">没记的</th><th>月底的数</th></tr>

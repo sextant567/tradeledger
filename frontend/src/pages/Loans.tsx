@@ -170,7 +170,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
         )}
       </div>
       {l.prepays.length > 0 && (
-        <table>
+        <div className="scroll"><table>
           <thead><tr><th>提前还款</th><th className="num">金额</th><th>之后怎么算</th><th className="num">之后剩</th><th /></tr></thead>
           <tbody>
             {l.prepays.map((p: any) => (
@@ -186,7 +186,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
       <div className="scroll">
         <table>

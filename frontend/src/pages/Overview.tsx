@@ -173,7 +173,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             )}
           </span>
         </h2>
-        <div className="scroll">
+        {s.by_currency.length === 0 ? <div className="muted">还没有账户</div> : <div className="scroll">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">占资产</th><th className="num">汇率变 1%</th></tr></thead>
             <tbody>
@@ -195,7 +195,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
               )}
             </tbody>
           </table>
-        </div>
+        </div>}
       </div>
       </div>
 

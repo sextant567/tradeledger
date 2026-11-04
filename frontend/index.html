@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TradeLedger</title>
     <link rel="icon" type="image/svg+xml" href="/src/favicon.svg" />
-    <!-- 深色是默认的；选过浅色的在第一屏画出来以前就套上，不闪一下 -->
+    <!-- 浅色是默认的；选过深色的在第一屏画出来以前就套上，不闪一下 -->
     <script>
       try {
-        if (localStorage.getItem('tradeledger.theme') === 'light') document.documentElement.dataset.theme = 'light'
+        if (localStorage.getItem('tradeledger.appearance') === 'dark') document.documentElement.dataset.theme = 'dark'
       } catch {}
     </script>
   </head>

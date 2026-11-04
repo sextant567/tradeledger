@@ -130,8 +130,9 @@ function Disposition({ d }: { d: BehaviorPart["disposition"] }) {
 /** 择时：开仓、每一笔加仓之后 5、20 个交易日按交易方向的涨跌，减同一只开仓前一年任意一天买入拿同样天数的平均（基线） */
 function Timing({ timing }: { timing: BehaviorPart["timing"] }) {
   if (!timing) return null;
+  // 数一行，区间和结论一行小字：写成一行的话半宽的卡片放不下
   const cell = (x: { count: number; avg: number | null; low: number | null; high: number | null; verdict?: string | null } | null) =>
-    !x || !x.count ? "—" : `${signed(x.avg, 2)}${isNum(x.low) ? `（${signed(x.low, 2)} ~ ${signed(x.high, 2)}，${x.verdict}）` : `（${x.count} 次，太少不给区间）`}`;
+    !x || !x.count ? "—" : <>{signed(x.avg, 2)}<div className="muted small">{isNum(x.low) ? `${signed(x.low, 2)} ~ ${signed(x.high, 2)}，${x.verdict}` : `${x.count} 次，太少不给区间`}</div></>;
   const rows: [string, Record<"5" | "20", Parameters<typeof cell>[0]>][] = [["开仓", timing.entry],
     ...(timing.exit ? [["卖出以后（正数是卖早了）", timing.exit] as [string, Record<"5" | "20", Parameters<typeof cell>[0]>]] : []),
     ...Object.entries(timing.adds).map(([kind, v]) => [`${kind}加仓`, v] as [string, Record<"5" | "20", Parameters<typeof cell>[0]>])];
@@ -143,7 +144,7 @@ function Timing({ timing }: { timing: BehaviorPart["timing"] }) {
           <thead><tr><th />{["5 个交易日", "20 个交易日"].map((h) => <th key={h} className="r">{h}</th>)}</tr></thead>
           <tbody>
             {rows.map(([name, v]) => (
-              <tr key={name}><td>{name}</td><td className="r num">{cell(v["5"])}</td><td className="r num">{cell(v["20"])}</td></tr>
+              <tr key={name}><td className={name.length > 10 ? "long-name" : undefined}>{name}</td><td className="r num">{cell(v["5"])}</td><td className="r num">{cell(v["20"])}</td></tr>
             ))}
           </tbody>
         </table>

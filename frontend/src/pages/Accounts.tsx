@@ -116,14 +116,14 @@ export default function Accounts(props: PageProps) {
                   }
                   const head = (
                     <>
-                      <td rowSpan={n}><span className="chev" />{a.name}{a.last4 && <span className="muted"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
+                      <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
                       <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
                       <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
                     </>
                   )
                   const updated = (
                     <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}{a.method === 'polaris' && a.updated_on && <span className="muted"> 同步</span>}
-                      {a.stale && <Tag kind="warn">{daysBetween(a.filled_on, s.today)} 天没填</Tag>}</td>
+                      {a.stale && <div><Tag kind="warn" solo>{daysBetween(a.filled_on, s.today)} 天没填</Tag></div>}</td>
                   )
                   return (
                     <Fragment key={a.id}>
@@ -328,12 +328,12 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
                   <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{num(p.quantity, 4)}</td>
                     <td className="num">{p.price === null ? <Tag kind="warn">取不到</Tag> : <>{money(p.price, p.currency, 3)}<div className="hint">{md(p.price_date)} 收盘</div></>}</td>
                     <td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td>
-                    <td className="num">{p.cost === null ? <span className="muted">—</span> : <>{money(p.cost, p.currency)}<div className="hint">每股 {money(p.avg_cost, p.currency, 3)}</div></>}</td>
+                    <td className="num">{p.cost === null ? <span className="muted">—</span> : <>{money(p.cost, p.currency)}<div className="hint"><span className="nw">每股 {money(p.avg_cost, p.currency, 3)}</span></div></>}</td>
                     <td className={'num ' + cls(p.gain)}>{p.gain === null ? <span className="muted">—</span> : <>{signed(p.gain, p.currency)}{p.gain_pct !== null && <div className="hint">{pct(p.gain_pct)}</div>}</>}</td></tr>
                 ))}
                 {cashRows.map((r: any) => (
                   <tr key={'c' + r.currency}><td colSpan={3}>{curName(r.currency)}{what}
-                    {r.flow !== 0 && <div className="hint">{r.flow_since ? `${md(r.flow_since)} 填的 + 之后的流水和买卖 ${signed(r.flow, r.currency)}` : `都是按流水和买卖算的 ${signed(r.flow, r.currency)}`}</div>}</td>
+                    {r.flow !== 0 && <div className="hint">{r.flow_since ? `${md(r.flow_since)} 填的 + 之后的流水和买卖 ` : '都是按流水和买卖算的 '}<span className="nw">{signed(r.flow, r.currency)}</span></div>}</td>
                     <td className="num">{money(r.cash, r.currency)}</td><td colSpan={2} /></tr>
                 ))}
                 {shownRows(a).map((r: any) => (
@@ -375,7 +375,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
               <tr key={b.id}><td className="date">{b.on_date}</td><td>{curName(b.currency)}</td><td className="num">{money(Number(b.amount), b.currency)}</td>
                 <td className="num">{b.check ? money(b.check.expected, b.currency) : <span className="muted">—</span>}</td>
                 <td className={'num ' + (b.check ? cls(b.check.diff) : '')}>{b.check ? (b.check.diff === 0 ? '对上了' : signed(b.check.diff, b.currency)) : ''}</td>
-                <td>{b.is_opening ? <Tag>期初{a.kind === 'bank' ? '' : `，投入 ${b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按那天的现值'}`}</Tag> : ''}</td>
+                <td>{b.is_opening && <><Tag solo>期初</Tag>{a.kind !== 'bank' && <div className="hint nw">投入 {b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按那天的现值'}</div>}</>}</td>
                 <td className="num"><button className="btn small" onClick={() => edit(open, reload, `改${what}`, 'balances', balanceFields(what), b, { account_id: a.id })}>改</button></td></tr>
             ))}</tbody>
           </table>
@@ -383,7 +383,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         </section>
       )}
 
-      <section>
+      <section className="wide">
         <h4>流水
           <Info>{a.method === 'polaris'
             ? '自动同步：现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
@@ -449,7 +449,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       <Fragment key={f.key}>
         <tr className={'click' + (isOpen ? ' open' : '')} onClick={toggle} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggle()}>
           <td><span className="chev" />{span(f.items.map((g) => g.on_date))}</td>
-          <td>定投 <span className="muted">{f.items.length} 天</span></td>
+          <td>定投 <span className="muted nw">{f.items.length} 天</span></td>
           <td>{other(f.items[0].m)}</td>
           <td className="num">{[...sums].map(([c, v]) => <div key={c} className={cls(v)}>{signed(v, c)}</div>)}</td>
           <td>{st.size === 1 ? FLOW_STATUS[ev[0].status](ev[0]) : [...st.values()].map(({ e, n }, i) => <div key={i}>{n} 天{FLOW_STATUS[e.status](e)}</div>)}</td>

@@ -61,9 +61,11 @@ export function MonthCalendar({ months, cells, events = [], onOpen, picked = nul
             const top = <span className="cal-top"><span className="muted">{Number(day.slice(8))}</span>{badges}</span>;
             const about = [`${day} ${weekday(day)}`, ...found.map((e) => e.text)].join("；");
             if (!d) return <div key={day} className="cal-day" title={about}>{top}</div>;
-            const tint = d.pnl ? `color-mix(in srgb, var(${d.pnl > 0 ? "--up" : "--down"}) ${Math.round(12 + (40 * Math.abs(d.pnl)) / month.max_abs)}%, var(--surface))` : undefined;
+            // 赚的绿、亏的红，深浅按当天盈亏的大小，边框再深一点，字都是深的
+            const hue = d.pnl > 0 ? "--up" : "--down";
+            const tint = d.pnl ? { background: `color-mix(in srgb, var(${hue}) ${Math.round(10 + (26 * Math.abs(d.pnl)) / month.max_abs)}%, var(--surface))`, borderColor: `color-mix(in srgb, var(${hue}) 42%, var(--surface))` } : undefined;
             return (
-              <div key={day} className={`cal-day has-trades${day === picked ? " picked" : ""}`} style={tint ? { background: tint } : undefined}
+              <div key={day} className={`cal-day has-trades${day === picked ? " picked" : ""}`} style={tint}
                 role="link" tabIndex={0} title={`${about}：${d.title ?? (hidden ? signed(d.pct, 2) : money(d.pnl))}，点击查看`}
                 onClick={() => onOpen(day)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(day); }}>
                 {top}

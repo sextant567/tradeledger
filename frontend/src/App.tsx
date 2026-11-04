@@ -49,21 +49,21 @@ function currentTab(): string {
   return TABS.some((t) => t.path === p) ? p : 'overview'
 }
 
-// 深色、浅色：只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
+// 浅色是默认的，深色只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
 function useTheme(): [boolean, () => void] {
-  const [light, setLight] = useState(() => document.documentElement.dataset.theme === 'light')
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
   const toggle = () => {
-    const next = !light
-    setLight(next)
-    if (next) document.documentElement.dataset.theme = 'light'
+    const next = !dark
+    setDark(next)
+    if (next) document.documentElement.dataset.theme = 'dark'
     else delete document.documentElement.dataset.theme
     try {
-      localStorage.setItem('tradeledger.theme', next ? 'light' : 'dark')
+      localStorage.setItem('tradeledger.appearance', next ? 'dark' : 'light')
     } catch {
       /* 存不了就只管这一次 */
     }
   }
-  return [light, toggle]
+  return [dark, toggle]
 }
 
 export default function App() {
@@ -73,7 +73,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [dlg, setDlg] = useState<ReactNode | null>(null)
   const [base, setBase] = useState(savedBase)
-  const [light, toggleTheme] = useTheme()
+  const [dark, toggleTheme] = useTheme()
 
   const reload = useCallback(async () => {
     try {
@@ -167,7 +167,7 @@ export default function App() {
             </span>
             <button className="btn" onClick={() => refresh(true)} disabled={refreshing}>{refreshing ? '取数中…' : '刷新汇率'}</button>
             <button className="btn" onClick={() => setDlg(<Changes onClose={() => setDlg(null)} reload={reload} />)}>修改记录</button>
-            <button className="btn icon" title={light ? '换成深色' : '换成浅色'} aria-label={light ? '换成深色' : '换成浅色'} onClick={toggleTheme}>{light ? <IconMoon /> : <IconSun />}</button>
+            <button className="btn icon" title={dark ? '换成浅色' : '换成深色'} aria-label={dark ? '换成浅色' : '换成深色'} onClick={toggleTheme}>{dark ? <IconSun /> : <IconMoon />}</button>
           </div>
         </header>
         <main className="page">

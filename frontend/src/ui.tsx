@@ -1,10 +1,11 @@
 import { Fragment, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from './api'
 import { ACCOUNT_KIND, CURRENCIES, curName, REGION } from './fmt'
 import { IconClose, IconInfo } from './icons'
 
 // 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面。
-// 弹出来的框用 fixed 定位、贴着窗口算位置，不被表的横向滚动框裁掉，也不把页面撑出横向滚动；页面一滚就收起
+// 弹出来的框直接挂在 body 上、用 fixed 定位贴着窗口算位置，不被表的横向滚动框裁掉，也不把页面撑出横向滚动；页面一滚就收起
 export function Info({ children }: { children: ReactNode }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
@@ -34,12 +35,12 @@ export function Info({ children }: { children: ReactNode }) {
   }, [at])
   return (
     <>
-      <button ref={btn} type="button" className="info" aria-label="怎么算的" aria-expanded={!!at}
+      <button ref={btn} type="button" className="info-btn" aria-label="怎么算的" aria-expanded={!!at}
         onPointerEnter={(e) => e.pointerType === 'mouse' && show()} onPointerLeave={(e) => e.pointerType === 'mouse' && hide()}
         onFocus={show} onBlur={hide} onClick={(e) => { e.stopPropagation(); if (!at) show() }}>
         <IconInfo />
       </button>
-      {at && <div ref={pop} className="info-pop" role="tooltip" style={at}>{children}</div>}
+      {at && createPortal(<div ref={pop} className="info-pop" role="tooltip" style={at}>{children}</div>, document.body)}
     </>
   )
 }

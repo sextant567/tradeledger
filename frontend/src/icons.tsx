@@ -26,18 +26,18 @@ export const IconMoon = () => <Icon size={16}><path d="M20 14.5A8.5 8.5 0 0 1 9.
 export const IconClose = () => <Icon size={16}><path d="m6 6 12 12M18 6 6 18" /></Icon>
 export const IconInfo = () => <Icon size={14}><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></Icon>
 
-// 左上角的标：三根 K 线往上走，放在深色的方块里，和浏览器标签页上的图标一个样子（favicon.svg）
+// 左上角的标：三根 K 线往上走，放在紫色的方块里，和浏览器标签页上的图标一个样子（favicon.svg）
 export function Logo() {
   return (
     <svg width="36" height="36" viewBox="0 0 32 32" role="img" aria-label="TradeLedger">
       <defs>
         <linearGradient id="logo-fill" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#32d3ee" />
-          <stop offset="1" stopColor="#1c83b9" />
+          <stop offset="0" stopColor="var(--logo-1)" />
+          <stop offset="1" stopColor="var(--logo-2)" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="8" fill="url(#logo-fill)" />
-      <g fill="#04222b">
+      <g fill="#ffffff">
         <rect x="7" y="16" width="4" height="7" rx="1" />
         <rect x="8.25" y="13.5" width="1.5" height="11.5" rx="0.75" />
         <rect x="14" y="11" width="4" height="9" rx="1" />

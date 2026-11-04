@@ -1,6 +1,6 @@
 // 「贷款」「账户」页签的图：以后每个月要还多少（按贷款叠起来）、每个账户值多少赚了多少
 import { useState } from 'react'
-import { KIND_COLOR, niceTicks, useWidth } from './charts'
+import { KIND_COLOR, niceTicks, tipAt, useWidth } from './charts'
 import { ACCOUNT_KIND, cls, compact, money, pct, signed } from './fmt'
 
 export type Stack = { key: string; label: string; color: string }
@@ -83,7 +83,7 @@ export function StackBars(props: {
         ))}
       </svg>
       {hp !== null && (
-        <div className="tip" style={{ left: Math.max(0, Math.min(cx(hp) + 14, width - 200)), top: 30 }}>
+        <div className="tip" style={tipAt(cx(hp), width, 30)}>
           <div style={{ marginBottom: 4, fontWeight: 600 }}>{keys[hp]}</div>
           {series.filter((s) => v(s.key, hp)).map((s) => (
             <div className="row" key={s.key}>
