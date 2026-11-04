@@ -128,7 +128,7 @@ export default function App() {
 
   const nav = useCallback((path: string) => {
     window.history.pushState(null, '', '/' + path)
-    setTab(path.split('#')[0])
+    window.dispatchEvent(new PopStateEvent('popstate')) // 这里和交易页（journal/router.ts）都听它：已经在交易页时再点侧栏，页面也跟着地址变
     window.scrollTo(0, 0)
   }, [])
 
