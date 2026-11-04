@@ -49,7 +49,7 @@ export function sameFlows(index: (number | null)[], flows: number[], start: numb
 export function AccountTab({ view, range, onRange }: { view: AccountView | null; range: string; onRange: (range: string) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
   if (!view) {
-    return <div className="card"><p className="muted">还没有账户数据：需要嘉信导出的交易历史里有出入金和成交记录。</p></div>;
+    return <div className="card"><p className="muted">还没有账户数据</p></div>;
   }
   const period = view.ranges[range] || view.ranges.all;
   const { last } = view;

@@ -1,8 +1,12 @@
 // 交易日志页取数：接口都带 account，一次看一个账户（tradeledger/journal/api.py）。取过的留着，切回来不用再取；重算完清掉。
+// 设置页的导入也用这里的（后台跑完了没有、清掉取过的）：这个文件不带图表库，设置页不是用到才加载的
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api as call } from '../api'
 import type { AccountView, JournalHead, JournalTrades, Review, TradeChart, TradeStats } from './types'
+
+export type JournalAccount = { id: number; name: string; broker: string; can_import: boolean; files: number; built_at: string | null }
+export type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; earliest?: string; negative?: string } } } | null }
 
 const withAccount = (path: string, account: number, query: Record<string, string> = {}) =>
   `${path}?${new URLSearchParams({ ...query, account: String(account) })}`
@@ -27,6 +31,11 @@ const changed = () => listeners.forEach((l) => l())
 export function clearCache() {
   cache.clear()
   changed()
+}
+
+/** 打开交易页时：上次没取到的不留着（没算好时取到的是「没有数据」，这期间可能算好了） */
+export function clearErrors() {
+  for (const [key, entry] of cache) if (entry.error) cache.delete(key)
 }
 
 function load(key: string, fn: () => Promise<unknown>) {
@@ -66,4 +75,41 @@ export function useQuery<T>({ queryKey, queryFn, enabled = true, placeholderData
     error: entry?.error ?? null,
     isPlaceholderData: !!stale && stale.key !== key,
   }
+}
+
+// ---------- 后台跑的（导入以后的重算、AI 复盘） ----------
+
+/** 问后台跑完了没有：跑着的时候隔两秒问一次；跑完了调 onFinished。poke 是刚排了任务，马上问 */
+export function useJob(account: number | null, onFinished: () => void): [Job | null, () => void] {
+  const [job, setJob] = useState<Job | null>(null)
+  const wasRunning = useRef(false)
+  const ask = useCallback(async () => {
+    if (account === null) return
+    const got = await call<Job>('GET', `/api/journal/job?account=${account}`)
+    setJob(got)
+    if (wasRunning.current && !got.running) onFinished()
+    wasRunning.current = !!got.running
+  }, [account, onFinished])
+  useEffect(() => { wasRunning.current = false; void ask() }, [ask])
+  useEffect(() => {
+    if (!job?.running) return
+    const t = setInterval(() => void ask(), 2000)
+    return () => clearInterval(t)
+  }, [job?.running, ask])
+  const poke = useCallback(() => { wasRunning.current = true; void ask() }, [ask])
+  return [job, poke]
+}
+
+/** 上次跑的结果里要告诉人的：没跑成；导出没从开户导起，净值没换 */
+export function jobNotice(job: Job | null): { tone: 'bad' | 'warn'; text: string } | null {
+  const last = job?.last
+  if (!last) return null
+  if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}没成：${last.error}` }
+  const sync = last.result?.sync
+  if (sync?.synced === false) {
+    return { tone: 'warn', text: sync.earliest
+      ? `这些导出从 ${sync.first} 才开始，账本里这个账户 ${sync.earliest} 就有数了，净值没换：要从开户起导出`
+      : `这些导出算出来 ${sync.negative} 的净值是负的，多半没从开户导起，净值没记进账本：要从开户起导出` }
+  }
+  return null
 }

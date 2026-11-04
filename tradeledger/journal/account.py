@@ -26,6 +26,7 @@ from .util import num
 # 出入金：钱从账户外面进来或出去，不算盈亏。MoneyLink 是绑定的银行账户，Journal 是嘉信账户之间的划转
 EXTERNAL_ACTIONS = re.compile(r"transfer|wire|moneylink|journal|deposit|withdraw|funds", re.IGNORECASE)
 FLOW_KINDS = ("deposit", "withdrawal", "dividend", "interest", "margin_interest", "tax", "other")
+INDEX_FLOOR = 1e-6  # 净值指数存 6 位小数，再小也不存成 0：后面算收益、回撤都拿它当分母
 
 
 @dataclass(frozen=True)
@@ -202,7 +203,7 @@ def account_history(
         rows.append({
             "date": day.isoformat(), "equity": num(equity), "cash": num(cash), "flow": num(flow),
             "net_deposits": num(net_deposits), "pnl": num(equity - previous_equity - flow),
-            "index": round(index, 6), "benchmark": num(bench, 4), "shadow": num(units * bench),
+            "index": max(round(index, 6), INDEX_FLOOR), "benchmark": num(bench, 4), "shadow": num(units * bench),
             "positions": positions, "moves": daily_moves(previous, positions, traded), "income": income,
         })
         previous = {p["symbol"]: p for p in positions}

@@ -342,7 +342,8 @@ def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
     """自动同步的那条（嘉信）：交易日志算出的逐日净值和累计入金写进 polaris_reads，账本别处照旧读那张表。同一种数只留一个来源：
     写的时候把以前从 Polaris 读到的删掉（手填的留着）。
 
-    记录要从开户起连续才算得对。以前读到的数比这次的第一天还早，说明这次没从开户导起，不换（只写明原因）：账本继续用原来的数。
+    记录要从开户起连续才算得对。以前读到的数比这次的第一天还早，说明这次没从开户导起，不换（只写明原因）。账本里还没有
+    以前的数（新库）就没有日子可比，净值算成过负数的也算没从开户导起（开头的入金不在里面，现金少算了），同样不写：账本继续用原来的数。
 
     汇款对入金（calc.polaris_check）还是从开始用账本那天算：那以前券商之间来回转的钱没记成流水，对不上是正常的。那一天记在
     settings 的 journal_check_from（以前读 Polaris 的第一天，没读过的是这次的最后一天），之前的来源写 history，不拿来对。"""
@@ -354,6 +355,9 @@ def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
     earliest = conn.execute("SELECT min(day) FROM polaris_reads WHERE source IN ('polaris', 'history')").fetchone()[0]
     if earliest and earliest < first:
         return {"synced": False, "first": first, "earliest": earliest}
+    negative = None if earliest else next((row[0] for row in series if row[1] < 0), None)
+    if negative:
+        return {"synced": False, "first": first, "negative": negative}
     stamp = db.now_bj().isoformat(timespec="seconds")
     check_from = db.setting(conn, CHECK_FROM)
     if not check_from:

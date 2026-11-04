@@ -118,7 +118,7 @@ def clean_base(text: str | None) -> str | None:
         return None
     u = urlsplit(t)
     if re.search(r"\s", t) or len(t) > 300 or u.query or u.fragment or not u.hostname or u.scheme not in ("http", "https"):
-        raise db.Refused("接口地址写得不对：照平台文档里兼容 OpenAI 的那个写，https:// 开头")
+        raise db.Refused("接口地址写得不对：要 https:// 开头，像 https://…/v1")
     if u.scheme == "http" and u.hostname not in LOCAL_HOSTS:
         raise db.Refused("接口地址要 https:// 开头（不然 key 是明着发出去的），只有本机的可以 http://")
     return t

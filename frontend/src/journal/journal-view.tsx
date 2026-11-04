@@ -24,6 +24,10 @@ export const TABS: [string, string][] = [["account", "账户"], ["overview", "�
 export const GROUPS: [string, string[]][] = [["账户", ["account"]], ["交易", ["trades", "days"]],
   ["分析", ["overview", "daily", "reports", "behavior", "execution", "context", "compare"]], ["复盘", ["playbook"]]];
 export const UNFILTERED = new Set(["account"]);  // 账户页签不受顶部筛选影响，也不用统计
+// 要逐日净值的页签：算不出净值的账户（期货要从结算单取，还没接）没有这两个
+const NEEDS_EQUITY = new Set(["account", "daily"]);
+/** 这个账户有没有这个页签。没有的不显示，地址写着它时打开默认页签（pages/Journal.tsx） */
+export const hasTab = (key: string, head: JournalHead) => head.has_account || !NEEDS_EQUITY.has(key);
 // 要交易明细的页签：每日盈亏列出某天涉及的交易，对比页签的散点图按交易画
 export const TRADE_TABS = new Set(["daily", "days", "trades", "behavior", "execution", "compare"]);
 export const DEFAULT_FILTERS: Filters = { range: "all", start: "", end: "", asset: "", direction: "", symbol: "" };
@@ -51,6 +55,7 @@ export type JournalViewProps = {
   onAccountRange: (range: string) => void;
   choice: CompareChoice;       // 对比、透视表选的维度
   onChoice: (patch: Partial<CompareChoice>) => void;
+  switcher?: ReactNode;        // 看哪个账户，页头最前面
   toolbar?: ReactNode;
   notices?: ReactNode;         // 后台任务出错这类，放在标题下面
 };
@@ -70,7 +75,8 @@ export function JournalView(props: JournalViewProps) {
   const openByEntry = stats?.day_cards.reduce((n, c) => n + c.open_ids.length, 0) ?? 0;
   const listedOpens = tab === "days" ? openByEntry : tab === "trades" ? stats?.open_ids.length ?? 0 : 0;  // 只有这两个页签列出持仓中的交易
   const known = TABS.some(([key]) => key === tab);
-  const group = GROUPS.find(([, tabs]) => tabs.includes(tab));
+  const groups = GROUPS.map(([name, tabs]): [string, string[]] => [name, tabs.filter((key) => hasTab(key, head))]).filter(([, tabs]) => tabs.length > 0);
+  const group = groups.find(([, tabs]) => tabs.includes(tab));
   const label = (key: string) => TABS.find(([k]) => k === key)?.[1] ?? key;
   const pending = <div className="card"><p className="muted">计算中…</p></div>;  // 换了页签，这个页签的统计还在算
   const loading = props.loadError
@@ -121,15 +127,16 @@ export function JournalView(props: JournalViewProps) {
   return (
     <div className="report journal">
       <header className="page-head">
-        <div className="meta">
-          {ex.count ? `共 ${ex.count} 笔成交（${ex.first} – ${ex.last}）· 数据截至 ${head.as_of}` : "还没有成交记录"}
+        <div className="j-head">
+          {props.switcher}
+          <span className="meta">{ex.count ? `共 ${ex.count} 笔成交（${ex.first} – ${ex.last}）· 数据截至 ${head.as_of}` : "还没有成交记录"}</span>
         </div>
         {props.toolbar}
       </header>
       {props.notices}
       {!ex.count ? null : <>
         <nav className="tabs journal-tabs" aria-label="交易日志页签">
-          {GROUPS.map(([label, tabs]) => (
+          {groups.map(([label, tabs]) => (
             <Link key={label} to={tabUrl(tabs[0])} aria-current={tabs.includes(tab) ? "page" : undefined}>{label}</Link>
           ))}
         </nav>

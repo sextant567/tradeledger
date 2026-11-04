@@ -576,7 +576,7 @@ export type JournalHead = {
   summary?: JournalSummary;
   notes?: { path?: string | null; setups?: Record<string, string>; warnings?: string[] };
   stats_saved: boolean;    // 不筛选时的统计是存好的；false 是现算的（10-22 以后的存档都是现算）
-  has_account: boolean;    // 有没有账户数据：没有时默认打开概览
+  has_account: boolean;    // 有没有账户数据：没有时没有账户、每日盈亏这两个页签，默认打开概览
   events?: MacroEvent[];   // 月历上标的 CPI、FOMC
 };
 
