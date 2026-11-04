@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import calc, db as ledger_db
+from tradeledger import calc, db as ledger_db, transfers
 from tradeledger.journal import fake_market, journal_stats, pipeline, store
 from tradeledger.journal.journal import Execution
 from tradeledger.server import create_app
@@ -312,7 +312,8 @@ def test_the_deposit_check_starts_from_now_on_a_fresh_ledger(client, conn, schwa
     client.post("/api/journal/files", json={"account": schwab, "name": "history.json", "text": EXPORT})
     last = pipeline.latest_read(conn)
     assert last["source"] == "journal" and ledger_db.setting(conn, pipeline.CHECK_FROM) == last["day"]
-    assert calc.polaris_check(ledger_db.rows(conn, "SELECT * FROM polaris_reads"), [], {schwab}) is None  # 只有一天，还没得对
+    # 导入以前的出入金都不拿来对：开始的那天以后才有
+    assert transfers.reconcile(ledger_db.load_all(conn))["open_flows"] == []
 
 
 def test_other_accounts_do_not_touch_the_ledger_reads(client, conn, monkeypatch):

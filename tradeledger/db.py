@@ -570,6 +570,27 @@ DROP TABLE polaris_reads;
 ALTER TABLE polaris_reads_new RENAME TO polaris_reads;
 DELETE FROM settings WHERE key IN ('polaris_url', 'polaris_error');
 """),
+    # 账本重构（11-04 定的，方案第 22 节）：资产在哪看标的，股票的发行人所在国从 Yahoo 取（'' 是问过了没有），ETF、基金、理财取不到真实分布，
+    # 手动标（key 是代码，或者 a<账户编号>）；汇到导入账户的流水和券商记录的入金一条对一条，手动配的存在这里
+    (19, """
+ALTER TABLE symbol_profiles ADD COLUMN country TEXT;
+CREATE TABLE asset_tags (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  region TEXT NOT NULL CHECK (region IN ('cn', 'hk', 'us', 'sg', 'other')),
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE transfer_links (
+  id INTEGER PRIMARY KEY,
+  move_id INTEGER REFERENCES moves(id),
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  flow_id TEXT NOT NULL,
+  other_account_id INTEGER REFERENCES accounts(id),
+  other_flow_id TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (account_id, flow_id)
+);
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
@@ -592,12 +613,15 @@ COLUMNS: dict[str, list[str]] = {
               "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
     "trade_notes": ["account_id", "trade_id", "setup", "stop", "target", "mistakes", "emotion", "note"],
     "setups": ["name", "rules", "hold_days", "stop", "risk_pct", "entry", "exit", "position"],
+    "asset_tags": ["key", "region"],
+    "transfer_links": ["move_id", "account_id", "flow_id", "other_account_id", "other_flow_id"],
 }
 
 # 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
 CHILDREN: dict[str, list[tuple[str, str]]] = {
     "loans": [("loan_payments", "loan_id")],
     "dca_plans": [("dca_skips", "plan_id")],
+    "moves": [("transfer_links", "move_id")],
 }
 
 
@@ -722,6 +746,14 @@ def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
     out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
+    # 资产类别、资产在哪（第 22 节）：嘉信的现金和持仓在快照里，股票的类别和所在国在 symbol_profiles
+    out["symbol_profiles"] = rows(conn, "SELECT symbol, type, name, country FROM symbol_profiles")
+    out["journal_snapshots"] = rows(conn, "SELECT account_id, day, cash, positions FROM account_snapshots")
+    # 汇款配对（第 22 节）：券商记录的资金流水
+    out["cash_flows"] = rows(conn, "SELECT account_id, id, flow_date, action, symbol, description, amount FROM cash_flows ORDER BY flow_date, id")
+    # 券商记录到哪天（汇款配对：比这新的流水还没导入，不算没对上）
+    out["journal_record_days"] = {r[0]: r[1] for r in conn.execute(
+        "SELECT account_id, max(d) FROM (SELECT account_id, flow_date d FROM cash_flows UNION ALL SELECT account_id, trade_date d FROM executions) GROUP BY account_id")}
     # 导入账户每天的明细，每月拆投资涨跌用（第 22 节）：只读账本要的这一份，不读整份交易日志
     out["journal_ledger"] = {r["account_id"]: json.loads(r["body"]) for r in
                              conn.execute("SELECT account_id, body FROM journal_cache WHERE part = 'ledger'")}
@@ -749,7 +781,7 @@ _LONG_DIGITS = re.compile(r"\d{12,}|\d{17}[Xx]")
 
 def check_sensitive(data: dict) -> None:
     for k, v in data.items():
-        if isinstance(v, str) and _LONG_DIGITS.search(re.sub(r"[\s-]", "", v)):
+        if k not in ("flow_id", "other_flow_id") and isinstance(v, str) and _LONG_DIGITS.search(re.sub(r"[\s-]", "", v)):  # 这两个是算出来的指纹
             raise Refused(f"「{k}」里有一串像完整卡号、账号或身份证号的数字，不存；账户只存名称和后四位")
     last4 = data.get("last4")
     if last4 is not None and len(str(last4)) > 4:

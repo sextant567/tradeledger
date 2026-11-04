@@ -168,6 +168,7 @@ def main(path: str, journal: bool = True) -> None:
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本
     fake_market.install()
     schwab = db.polaris_account(conn)["id"]
+    db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
     pipeline.add_file(conn, schwab, "编的导出.json", fake_market.schwab_export())
     print(pipeline.update_journal(conn, schwab))
     for name, rules in (("趋势回调", "回调到 MA20、缩量企稳以后买，止损放前低下面"), ("财报后漂移", "财报超预期、高开不补缺的，第二天买，拿 10 个交易日")):

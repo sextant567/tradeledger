@@ -258,19 +258,20 @@ def clear_journal(conn: sqlite3.Connection, account_id: int) -> None:
 
 def profiles(conn: sqlite3.Connection) -> dict[str, dict]:
     """Yahoo 代码 → {"type", "sector", "name", "missing", "earnings", "earnings_on"}。"""
-    return {r["symbol"]: {"type": r["type"], "sector": r["sector"], "name": r["name"], "missing": r["missing_on"],
+    return {r["symbol"]: {"type": r["type"], "sector": r["sector"], "name": r["name"], "missing": r["missing_on"], "country": r["country"],
                           "earnings": json.loads(r["earnings"] or "[]"), "earnings_on": r["earnings_on"]}
             for r in conn.execute("SELECT * FROM symbol_profiles")}
 
 
 def save_profile(conn: sqlite3.Connection, symbol: str, *, type: str | None = None, sector: str | None = None,  # noqa: A002
-                 name: str | None = None, missing: str | None = None) -> None:
+                 name: str | None = None, missing: str | None = None, country: str | None = None) -> None:
+    """取不到的（missing）只记哪天没取到，以前取到的类别、行业、所在国留着。"""
     with conn:
         conn.execute(
-            """INSERT INTO symbol_profiles (symbol, type, sector, name, missing_on) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT (symbol) DO UPDATE SET type = excluded.type, sector = excluded.sector, name = excluded.name,
-                   missing_on = excluded.missing_on""",
-            (symbol, type, sector, name, missing))
+            """INSERT INTO symbol_profiles (symbol, type, sector, name, missing_on, country) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (symbol) DO UPDATE SET type = COALESCE(excluded.type, type), sector = COALESCE(excluded.sector, sector),
+                   name = COALESCE(excluded.name, name), missing_on = excluded.missing_on, country = COALESCE(excluded.country, country)""",
+            (symbol, type, sector, name, missing, country))
 
 
 def save_earnings(conn: sqlite3.Connection, symbol: str, dates: list[dict], day: str) -> None:

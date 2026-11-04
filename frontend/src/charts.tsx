@@ -8,6 +8,9 @@ export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 
 export const KIND_COLOR: Record<string, string> = { bank: 'var(--asset-1)', broker: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', other: 'var(--text-2)' }
 export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--asset-1)', HKD: 'var(--asset-2)', USD: 'var(--asset-4)', SGD: 'var(--asset-5)' }
 export const KIND_ORDER = ['bank', 'broker', 'futures', 'fund', 'wealth', 'other']
+// 资产类别（第 22 节）：现金最显眼，往后越不好拿出来越淡；期权少见，用账户那一组的琥珀色分开；未知用灰
+export const CLASS_COLOR: Record<string, string> = { cash: 'var(--asset-1)', stock: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', option: 'var(--acct-2)', other: 'var(--text-3)' }
+export const PLACE_COLOR: Record<string, string> = { ...REGION_COLOR, unknown: 'var(--text-3)' }
 // 贷款用红色一家，按贷款页的先后一笔一个深浅，第 6 笔起用灰
 export const debtColor = (i: number) => (i < 5 ? `var(--debt-${i + 1})` : 'var(--text-3)')
 
@@ -44,9 +47,10 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
 
 export type Share = { key: string; label: string; value: number; color: string }
 
-// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 和负数的不画
+// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 的不写，负数的（卖出的期权）只写金额，不画
 export function ShareBar({ items, currency }: { items: Share[]; currency: string }) {
   const shown = items.filter((x) => x.value > 0.5)
+  const negative = items.filter((x) => x.value < -0.5)
   const total = shown.reduce((a, x) => a + x.value, 0)
   if (!total) return <div className="muted">还没有资产</div>
   const pctOf = (v: number) => (v / total) * 100
@@ -62,6 +66,13 @@ export function ShareBar({ items, currency }: { items: Share[]; currency: string
               <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
               <td className="num">{money(x.value, currency, 0)}</td>
               <td className="num muted">{pctOf(x.value) < 0.1 ? '<0.1' : pctOf(x.value).toFixed(1)}%</td>
+            </tr>
+          ))}
+          {negative.map((x) => (
+            <tr key={x.key}>
+              <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
+              <td className="num">{money(x.value, currency, 0)}</td>
+              <td className="num muted">—</td>
             </tr>
           ))}
         </tbody>

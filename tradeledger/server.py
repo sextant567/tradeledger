@@ -22,8 +22,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import calc, chat, clock, db, dca, holidays, institutions, market, monthly
-from .journal import api as journal_api
+from . import assets, calc, chat, clock, db, dca, holidays, institutions, market, monthly, transfers
+from .journal import api as journal_api, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
@@ -225,9 +225,24 @@ class MoveIn(BaseModel):
         return self
 
 
+class AssetTagIn(BaseModel):
+    key: str = Field(min_length=1, max_length=40)
+    region: Literal["cn", "hk", "us", "sg", "other"]
+
+
+class TransferLinkIn(BaseModel):
+    """手动配的：一条流水对一条入金（move_id），或者两个导入账户之间的两条（other_account_id、other_flow_id）。"""
+    move_id: int | None = None
+    account_id: int
+    flow_id: str = Field(min_length=1, max_length=40)
+    other_account_id: int | None = None
+    other_flow_id: str | None = None
+
+
 MODELS: dict[str, type[BaseModel]] = {
     "accounts": AccountIn, "loans": LoanIn, "loan_payments": LoanPaymentIn, "balances": BalanceIn,
     "positions": PositionIn, "trades": TradeIn, "dca_plans": DcaPlanIn, "moves": MoveIn,
+    "asset_tags": AssetTagIn, "transfer_links": TransferLinkIn,
 }
 
 
@@ -338,6 +353,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}),
                                    **({"fetch_rates": fetch_rates} if fetch_rates else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
+                if not fetch_chart:  # 手记账户的代码也要类别和所在国（第 22 节）；取不到不影响别的，隔天再试
+                    trade_context.symbol_profiles(c, assets.held_symbols(db.load_all(c)), calc.today_bj())
                 now_wanted = wanted(c)
             finally:
                 c.close()
@@ -407,7 +424,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             dca.sync(c, today)  # 每个交易日扣的定投记到今天
             data = db.load_all(c)
             s = calc.build_summary(data, today, db.now_bj(), base=base)
-            return calc.plain(monthly.add_to_summary(s, data, today))
+            s["assets"] = assets.breakdown(data, today, base)
+            return calc.plain(transfers.add_to_summary(monthly.add_to_summary(s, data, today), data))
         finally:
             c.close()
 
@@ -420,6 +438,19 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             dca.sync(c, calc.today_bj())
             return calc.plain(monthly.build_monthly(db.load_all(c), calc.today_bj(), base))
+        finally:
+            c.close()
+
+    # 「每月」页签点开一个账户：那个月的明细，每条写从哪来（第 22 节）
+    @app.get("/api/monthly/detail")
+    def monthly_detail(month: str, account: int, currency: str, base: str = "CNY"):
+        if base not in BASES:
+            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+        c = conn()
+        try:
+            saved = {(x["table"], x["id"]) for r in c.execute("SELECT saved FROM chat_drafts WHERE status = 'saved' AND saved IS NOT NULL")
+                     for x in json.loads(r["saved"]) if "table" in x and "id" in x}
+            return calc.plain(monthly.account_detail(db.load_all(c), calc.today_bj(), month, account, currency, base, saved))
         finally:
             c.close()
 

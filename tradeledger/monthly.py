@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
+from .assets import Tags, account_items
 from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
                    add_months, arrival_day, cash_word, day, first_record_day, has_holdings, index, loan_schedule,
                    loan_start, month_end, month_key, move_kind, polaris_as_of, remaining_as_of)
@@ -128,8 +129,104 @@ def build_monthly(data: dict, today: date, base: str = "CNY") -> dict:
         while m <= today:
             months.append(book.month(m))
             m = add_months(m, 1)
-    return {"today": today, "base": base, "months": months, "missing_rates": sorted(book.conv.missing),
+    return {"today": today, "base": base, "months": months, "years": build_years(months), "missing_rates": sorted(book.conv.missing),
             "accounts": [{k: a[k] for k in ("id", "name", "region", "kind", "method")} for a in book.accounts.values()]}
+
+
+def account_detail(data: dict, today: date, month: str, aid: int, currency: str, base: str = "CNY", chat_saved: set | None = None) -> dict:
+    """一个账户一种货币那个月的明细（第 22 节「数从哪来」）：每条写是什么、多少、从哪来（手填、对话、自动记、券商导出、倒算）。"""
+    book = _Book(data, today, base)
+    acct = book.accounts.get(aid)
+    y, m = month.split("-")
+    mstart = date(int(y), int(m), 1)
+    row = next((r for r in book.month(mstart)["accounts"] if r["account_id"] == aid and r["currency"] == currency), None)
+    if acct is None or row is None:
+        return {"rows": []}
+    lo, hi = row["from_day"], min(month_end(mstart), today)
+    names = {a["id"]: a["name"] for a in book.accounts.values()}
+    loans = {x["id"]: x["name"] for x in data["loans"]}
+    plans = {p["id"]: p for p in data["dca_plans"]}
+    chat_saved = chat_saved or set()
+
+    def source(table: str, r: dict | None) -> str:
+        if r is not None and (table, r["id"]) in chat_saved:
+            return "对话"
+        if table == "moves" and r is not None and r.get("dca_plan_id") and (plans.get(r["dca_plan_id"]) or {}).get("freq") == "daily":
+            return "自动记"
+        return "手填"
+
+    out = []
+    for e in book.events[aid]:
+        if e["date"] is None or e["currency"] != currency or not lo < e["date"] <= hi:
+            continue
+        if e["role"] == "loan":
+            what = ("放款 " if e["loan_kind"] == "disburse" else "还款 ") + loans.get(e["loan_id"], "")
+            src = "手填"
+        elif e["role"] == "trade":
+            what = f"{'买了' if e['side'] == 'buy' else '卖了'} {e['symbol']} {e['quantity']:f} 股"
+            src = source("trades", {"id": e["trade_id"]})
+        else:
+            mv = book.moves[e["move_id"]]
+            other = mv["from_account"] if e["role"] == "in" else mv["to_account"]
+            if e["role"] == "fee":
+                what = f"费用 {e['fee_kind']}"
+            elif other == aid:
+                what = "换汇"
+            elif other is None:
+                what = mv.get("income_name") or mv.get("note") or ("其他进来的" if e["role"] == "in" else "花出去")
+            else:
+                what = ("从 " if e["role"] == "in" else "到 ") + names.get(other, "")
+            src = source("moves", mv)
+        out.append({"date": e["date"], "what": what, "amount": e["amount"], "source": src})
+    if acct["method"] == "polaris":
+        total: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        extra: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        last = None
+        for d in book.ledger.get(aid, []):
+            if lo.isoformat() < d["date"] <= hi.isoformat():
+                last = d["date"]
+                for symbol, pnl in d["moves"]:
+                    total[symbol] += D(pnl)
+                for kind, _symbol, amount in d["income"]:
+                    extra[kind] += D(amount)
+        names_of = {"dividend": "股息", "interest": "利息", "other": "其他", "margin_interest": "融资利息", "tax": "预扣税"}
+        for symbol, v in sorted(total.items(), key=lambda kv: -abs(kv[1])):
+            out.append({"date": last, "what": f"{symbol} 的盈亏（含手续费）", "amount": v, "source": "券商导出"})
+        for kind, v in extra.items():
+            out.append({"date": last, "what": names_of.get(kind, kind), "amount": v, "source": "券商导出"})
+    elif row["residual"]:
+        out.append({"date": hi, "what": "没记的（月底的数减应剩）", "amount": row["residual"], "source": "倒算"})
+    return {"rows": sorted(out, key=lambda r: (str(r["date"] or ""), r["what"])), "currency": currency}
+
+
+def build_years(months: list[dict]) -> list[dict]:
+    """自然年汇总（第 22 节）：每一块是那年每个月的合计，各按那个月底的汇率；年底的数是那年最后一个月的。"""
+    out: dict[str, dict] = {}
+    for m in months:
+        y = out.setdefault(m["month"][:4], {"year": m["month"][:4], "net_prev": m["net_prev"], "opening": ZERO, "change": ZERO,
+                                            "components": {k: ZERO for k in COMPONENTS},
+                                            "invest_detail": {k: ZERO for k in m["invest_detail"]},
+                                            "income_items": {}, "accounts": {}})
+        y.update(net_end=m["net_end"], partial=m["partial"], to=m["to"], assets_end=m["assets_end"], debt_end=m["debt_end"])
+        y["opening"] += m["opening"]
+        y["change"] += m["change"]
+        for k, v in m["components"].items():
+            y["components"][k] += v
+        for k, v in m["invest_detail"].items():
+            y["invest_detail"][k] += v
+        for it in m["income_items"]:
+            got = y["income_items"].setdefault((it["name"], it["currency"]), {**it, "amount": ZERO, "base": ZERO})
+            got["amount"] += it["amount"]
+            got["base"] += it["base"]
+        for r in m["accounts"]:
+            got = y["accounts"].setdefault((r["account_id"], r["currency"]), {k: r[k] for k in ("account_id", "name", "currency")}
+                                           | {"residual_invest": ZERO, "invest_base": ZERO})
+            got["residual_invest"] += r["residual_invest"]
+            got["invest_base"] += r["invest_base"]
+    for y in out.values():
+        y["income_items"] = sorted(y["income_items"].values(), key=lambda x: -x["base"])
+        y["accounts"] = list(y["accounts"].values())
+    return list(out.values())
 
 
 class _Book:
@@ -146,6 +243,7 @@ class _Book:
         self.starts = {aid: start_day(a, ix) for aid, a in self.accounts.items()}
         self.pays = loan_payments(self.loans)
         self.ledger = {aid: body.get("days") or [] for aid, body in (data.get("journal_ledger") or {}).items()}
+        self.tags = Tags(data)
 
         # 每个账户的进出：流水，和从这个账户扣的还款（calc.account_flow_events 里 role 是 loan）
         self.events = {aid: account_flow_events(aid, ix) for aid in self.accounts}
@@ -239,6 +337,7 @@ class _Book:
         new_accounts, rows = [], []
         by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
         by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
+        by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
         income_items: dict[tuple, dict] = {}
 
         for aid, acct in self.accounts.items():
@@ -325,6 +424,8 @@ class _Book:
                              "residual_spend": spend_res, "residual_invest": invest_res,
                              "end_base": q1 * r1, "filled_on": max(fills, default=None),
                              "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
+            for it in account_items(acct, st1, ix, self.tags, end):
+                by_class[it["class"]] += it["value"] * self.rate(it["currency"], end)
             if new:
                 new_accounts.append(acct["name"])
 
@@ -336,6 +437,7 @@ class _Book:
             net_prev += t0.get(cur, ZERO) * r0
             assets_end += t1.get(cur, ZERO) * r1
             by_region["transit"] += t1.get(cur, ZERO) * r1
+            by_class["transit"] += t1.get(cur, ZERO) * r1
         for e in self.transit_ev:
             if pe < e["date"] <= end:
                 x = e["amount"] * self.rate(e["currency"], end)
@@ -382,7 +484,7 @@ class _Book:
             "components": comps, "invest_detail": detail, "spend_recorded": spent_recorded,
             # 按说是 0：几块加起来和净资产的变化对不上的部分
             "unexplained": net_end - net_prev - opening - change,
-            "by_region_end": dict(by_region), "by_account_end": dict(by_account),
+            "by_region_end": dict(by_region), "by_account_end": dict(by_account), "by_class_end": dict(by_class),
             "income_items": sorted(income_items.values(), key=lambda x: -x["base"]),
             "accounts": rows,
             "missing_fills": [] if end < me else missing_fills(ix, me),

@@ -1,14 +1,66 @@
 import { useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
-import { CURRENCY_COLOR, KIND_COLOR, KIND_ORDER, REGION_COLOR, Share, ShareBar, TrendChart } from '../charts'
+import { CLASS_COLOR, CURRENCY_COLOR, PLACE_COLOR, REGION_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
-import { ACCOUNT_KIND, cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
-import { Info, Tag } from '../ui'
+import { cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
+import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
+import { save } from '../api'
+import { Field, FormDialog, Info, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
+
+// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、攒的、投资、汇率、利息和路费累加，几块加起来正好是净资产
+const flow = (n: number) => ({ color: `var(--up-${n})`, down: `var(--down-${n})` })
+const SOURCES: BarSeries[] = [
+  { key: 'started', label: '最初记的', color: 'var(--text-3)' },
+  { key: 'saved', label: '攒的', ...flow(3) },
+  { key: 'invest', label: '投资', ...flow(1) },
+  { key: 'fx', label: '汇率', ...flow(2) },
+  { key: 'cost', label: '利息和路费', color: 'var(--debt-1)' },
+]
+const SOURCES_LEGEND: LegendRow[] = [
+  { label: '加', items: [{ color: 'var(--text-3)', label: '最初记的' }, { color: 'var(--up-3)', label: '攒的' }, { color: 'var(--up-1)', label: '投资' }, { color: 'var(--up-2)', label: '汇率' }] },
+  { label: '减', items: [{ color: 'var(--down-3)', label: '攒的' }, { color: 'var(--down-1)', label: '投资' }, { color: 'var(--down-2)', label: '汇率' }, { color: 'var(--debt-1)', label: '利息和路费' }] },
+]
+
+function sourcesOf(months: any[]) {
+  const values: Record<string, number[]> = { started: [], saved: [], invest: [], fx: [], cost: [] }
+  const sum = { started: months[0]?.net_prev ?? 0, saved: 0, invest: 0, fx: 0, cost: 0 }
+  for (const m of months) {
+    const c = m.components
+    sum.started += m.opening
+    sum.saved += c.income + c.other_in + c.spend
+    sum.invest += c.invest
+    sum.fx += c.fx
+    sum.cost += c.interest + c.costs
+    for (const k of Object.keys(values) as (keyof typeof sum)[]) values[k].push(sum[k])
+  }
+  return values
+}
+
+const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
+const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? '未知'
+
+// 标资产在哪：ETF、基金、理财取不到真实分布（股票是 Yahoo 给的发行人所在国，也能改）；没标的排在前面，空着的不存
+function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
+  const key = (i: number) => `t${i}`
+  const fields: Field[] = items.map((r, i) => ({ key: key(i), label: r.label, type: 'select', options: PLACE_OPTIONS, hint: r.tag ? undefined : `现在算${placeName(r.place)}` }))
+  open(
+    <FormDialog title="标资产在哪" submitLabel="存"
+      initial={Object.fromEntries(items.map((r, i) => [key(i), r.tag?.region ?? '']))}
+      fields={fields}
+      onSubmit={async (d: any) => {
+        for (const [i, r] of items.entries()) {
+          const v = d[key(i)]
+          if (v && v !== r.tag?.region) await save('asset_tags', r.tag ?? null, { key: r.key, region: v })
+        }
+      }}
+      onDone={reload} onClose={() => open(null)} />,
+  )
+}
 
 // 方案第 10 节：提醒、最上面一排、走势、这个月、按币种（主栏），资产构成、每月固定出去多少（侧栏）。
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）
@@ -17,22 +69,23 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const B = inBase(s)
   const name = curName(s.base)
   const [showFuture, setShowFuture] = useState(false)
-  const [by, setBy] = useState<'kind' | 'currency' | 'region'>('kind')
+  const [by, setBy] = useState<'class' | 'currency' | 'region' | 'place'>('class')
   const [err, setErr] = useState<string | null>(null)
   const act = (f: () => Promise<void>) => f().catch((e) => setErr(e.message))
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
   const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
   // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）
-  const [month, setMonth] = useState<any>(null)
+  const [months, setMonths] = useState<any[]>([])
   useEffect(() => {
-    api('GET', `/api/monthly?base=${s.base}`).then((r) => setMonth(r.months.find((m: any) => m.partial) ?? null), () => setMonth(null))
+    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => setMonths(r.months), () => setMonths([]))
   }, [s])
-  // 资产构成：按账户类型、币种、地区三种分法，合计都是资产合计（含在途）
-  const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--text-3)' }] : []
-  const kindSum = (k: string) => s.accounts.filter((a: any) => a.kind === k).reduce((x: number, a: any) => x + a.value_base, 0)
+  const month = months.find((m: any) => m.partial) ?? null
+  // 资产构成：按资产类别、币种、钱放在哪、资产在哪四种分法，合计都是资产合计（含在途）
+  const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--line-strong)' }] : []
   const shares: Record<typeof by, Share[]> = {
-    kind: [...KIND_ORDER.map((k) => ({ key: k, label: ACCOUNT_KIND[k], value: kindSum(k), color: KIND_COLOR[k] })), ...transit],
+    class: [...s.assets.by_class.map((c: any) => ({ key: c.key, label: c.label, value: c.value, color: CLASS_COLOR[c.key] })), ...transit],
+    place: [...s.assets.by_place.map((c: any) => ({ key: c.key, label: c.label, value: c.value, color: PLACE_COLOR[c.key] ?? 'var(--text-3)' })), ...transit],
     currency: s.by_currency.map((c: any) => ({ key: c.currency, label: curName(c.currency), value: c.assets_base, color: CURRENCY_COLOR[c.currency] ?? 'var(--text-2)' })),
     region: s.by_region.map((r: any) => ({ key: r.region, label: r.name, value: r.assets_base, color: REGION_COLOR[r.region] ?? 'var(--text-3)' })),
   }
@@ -112,6 +165,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </div>
         )}
       </div>
+
+      {months.length > 1 && (
+        <div className="card">
+          <h2><span className="t">净资产从哪来<Info>从开始记账累加到每个月底，几块加起来正好是净资产。攒的 = 收入 + 其他进来的 − 花销；利息和路费是贷款利息、换汇和汇款的费用、点差</Info></span></h2>
+          <MonthBars months={months.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(months)} legendRows={SOURCES_LEGEND}
+            net={months.map((m: any) => m.net_end)} netLabel="净资产" netPlain currency={s.base} partialLast={months[months.length - 1].partial}
+            label="每月底的净资产拆成最初记的、攒的、投资、汇率、利息和路费" />
+        </div>
+      )}
 
       <div className="card">
         <h2>这个月</h2>
@@ -203,18 +265,23 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <div className="card">
           <h2>
             <span className="t">资产构成
-              {by === 'kind' && <Info>按账户的类型分，券商账户里的现金算在券商，银行里买的股票算在银行</Info>}
+              {by === 'class' && <Info>按钱是什么分：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金</Info>}
               {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
+              {by === 'region' && <Info>按账户开在哪分：香港银行里的美股算香港</Info>}
+              {by === 'place' && <Info>看标的：股票看发行人所在国，期权看标的，现金跟账户走；ETF、基金、理财取不到真实分布，手动标，没标的写未知</Info>}
             </span>
             <span className="tools">
               <span className="seg" role="group" aria-label="怎么分">
-                {([['kind', '按类型'], ['currency', '按币种'], ['region', '按地区']] as const).map(([k, label]) => (
+                {([['class', '类别'], ['currency', '币种'], ['region', '钱放在哪'], ['place', '资产在哪']] as const).map(([k, label]) => (
                   <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>
                 ))}
               </span>
             </span>
           </h2>
           <ShareBar items={shares[by]} currency={s.base} />
+          {by === 'place' && s.assets.tag_items.length > 0 && (
+            <div style={{ marginTop: 8 }}><button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标资产在哪</button></div>
+          )}
           {s.schwab_share !== null && <div className="hint" style={{ marginTop: 8 }}>{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
         </div>
         <div className="card">

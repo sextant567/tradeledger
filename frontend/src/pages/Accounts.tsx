@@ -310,7 +310,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
           {s.polaris
             ? <>{whenBJ(s.polaris.fetched_at, s.today)} {s.polaris.source === 'journal' ? '从交易日志算的' : '以前从 Polaris 同步的'}：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
             : '净值从交易日志算，还没有数。'}
-          {s.polaris_check && !s.polaris_check.ok && <Tag kind="warn">和流水对不上，差 {money(s.polaris_check.diff, 'USD')}</Tag>}
+          {s.transfers.open_moves.some((x: any) => x.account_id === a.id) && <Tag kind="warn">有流水没对上入金，到「流水」里看</Tag>}
         </div>
       )}
 

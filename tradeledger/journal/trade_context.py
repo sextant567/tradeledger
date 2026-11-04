@@ -415,7 +415,8 @@ def symbol_profiles(conn, symbols: list[str], today: date | None = None) -> dict
         entry = saved.get(tickers[symbol]) or {}
         if entry.get("type"):
             out[symbol] = _profile(entry, YAHOO_GICS)
-        elif (entry.get("missing") or "") < today.isoformat():
+        # 以前存的没问过所在国（第 22 节），再问一次；类别、行业先用存着的
+        if (not entry.get("type") or entry.get("country") is None) and (entry.get("missing") or "") < today.isoformat():
             unknown.append(symbol)
     if unknown:
         log.info("交易日志：查询 %d 个标的的类别和行业…", len(unknown))
@@ -428,7 +429,7 @@ def symbol_profiles(conn, symbols: list[str], today: date | None = None) -> dict
             info = {}
         if info.get("quoteType"):
             row = {"type": info.get("quoteType"), "sector": info.get("sector"), "name": info.get("shortName")}
-            store.save_profile(conn, ticker, **row)
+            store.save_profile(conn, ticker, **row, country=info.get("country") or "")  # '' 是问过了，这只没有（ETF 多半没有）
             out[symbol] = _profile(row, YAHOO_GICS)
         else:  # 退市、改名，或者被限流时 info 是空的
             store.save_profile(conn, ticker, missing=today.isoformat())

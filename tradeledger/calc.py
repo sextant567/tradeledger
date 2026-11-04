@@ -1078,48 +1078,6 @@ def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_
             "states": states, "transit": transit, "missing": conv.missing}
 
 
-def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -> dict | None:
-    """汇到嘉信的流水和交易日志的累计入金对一下：日期差 3 天以内、差 1 美元以内算对上。
-
-    以第一次读到的累计入金为底，之后每次读到的数应该等于底 + 期间流水进嘉信的 − 从嘉信出去的。
-    开始用账本以前的数（history）不算：那时候券商之间来回转的钱没记成流水，对不上是正常的。
-    """
-    reads = [r for r in reads if r.get("source") != "history"]
-    if not polaris_ids or not reads:
-        return None
-    by_day: dict[str, dict] = {}
-    for r in sorted(reads, key=lambda r: (r["day"], r["id"])):
-        by_day[r["day"]] = r
-    series = [by_day[k] for k in sorted(by_day)]
-    if len(series) < 2:
-        return None
-
-    def net(d: date) -> Decimal:
-        total = ZERO
-        for m in moves:
-            if m.get("is_opening"):
-                continue
-            if m.get("to_account") in polaris_ids and m["to_currency"] == "USD" and m.get("from_account") not in polaris_ids:
-                arrived = dayn(m.get("arrived_on")) or day(m["on_date"])
-                if arrived <= d:
-                    total += D(m["to_amount"])
-            if m.get("from_account") in polaris_ids and m["from_currency"] == "USD" and m.get("to_account") not in polaris_ids:
-                if day(m["on_date"]) <= d:
-                    total -= D(m["from_amount"])
-        return total
-
-    first, last = series[0], series[-1]
-    base = D(first["deposits"]) - net(day(first["day"]))
-    ld = day(last["day"])
-    # 券商记入金的日子和到账日差 3 天以内都算：前后 3 天里任何一天的累计数对上就行
-    candidates = sorted({base + net(ld + timedelta(days=k)) for k in range(-3, 4)})
-    actual = D(last["deposits"])
-    nearest = min(candidates, key=lambda c: abs(actual - c))
-    ok = abs(actual - nearest) <= 1
-    return {"ok": ok, "day": ld, "actual": actual, "expected": nearest, "candidates": candidates,
-            "diff": actual - nearest}
-
-
 def account_first_date(aid: int, ix: dict) -> date | None:
     ds = [day(b["on_date"]) for b in ix["balances_by_account"].get(aid, [])]
     ds += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
@@ -1372,14 +1330,13 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                              "balances": balances, "flow_events": events, "trades": trades})
 
     # 嘉信入金对账
-    check = polaris_check(data["polaris_reads"], data["moves"], polaris_ids)
     polaris_latest = polaris_as_of(data["polaris_reads"], date.max) if data["polaris_reads"] else None
 
     # 走势和以后每个月
     trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base)
 
     # 提醒
-    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
+    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out,
                           monthly_out, cash, conv, cal)
 
     # 汇率页签：最上面是美元、港币对人民币现在的，图是这两个每天的（不跟着本位币变）；再下面是外汇交易中心报的全部现在的，
@@ -1400,7 +1357,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "market_refreshed_at": data["settings"].get("market_refreshed_at"),
         "market_error": data["settings"].get("market_error"),
         "polaris": polaris_latest,
-        "polaris_check": check,
         "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
@@ -1498,7 +1454,7 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
     return trend, future
 
 
-def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, accounts_out,
+def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out,
                  monthly_out, cash, conv, cal: TradingDays | None = None) -> list[dict]:
     """总览最上面的提醒。「这个月」那张表里已经有的（这个月要还、要扣的，以前过了日期没确认的）不再写一遍，
     在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
@@ -1544,10 +1500,6 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
             out.append({"level": "warn", "tab": "moves",
                         "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
                                 f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
-    if check and not check["ok"]:
-        out.append({"level": "warn", "text": f"嘉信入金对不上：交易日志截至 {check['day']:%m-%d} 累计入金 "
-                                             f"{money(check['actual'], 'USD')}，按流水应该是 {money(check['expected'], 'USD')}"
-                                             f"（差 {money(check['diff'], 'USD')}）"})
     # 账户的提醒带上 account_id，页面上点了直接打开那个账户
     for a in accounts_out:
         if a["stale"]:

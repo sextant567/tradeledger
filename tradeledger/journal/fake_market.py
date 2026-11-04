@@ -52,6 +52,8 @@ class _Ticker:
         self.symbol = symbol
         self.info = {"quoteType": "ETF" if symbol in ("SPY", "QQQ", "SMH", "SGOV", "VOO") else "EQUITY",
                      "sector": "Technology", "shortName": symbol}
+        if self.info["quoteType"] == "EQUITY":
+            self.info["country"] = {"0700.HK": "China", "0005.HK": "United Kingdom"}.get(symbol, "United States")
 
     def get_earnings_dates(self, limit: int = 8) -> pd.DataFrame:
         """一季一次，每只错开几天；都写成盘后。"""
@@ -145,6 +147,15 @@ def schwab_export(start: date = date(2025, 3, 3), end: date | None = None, seed:
     for m in range(10, len(days), 42):
         rows.append(_row(days[m], "Margin Interest", "", "编的融资利息", None, None, None, -round(rng.uniform(3, 20), 2)))
     rows.append(_row(days[len(days) // 2], "MoneyLink Transfer", "", "编的取钱", None, None, None, -8000.0))
+    # 还拿着的：合并持仓、资产类别才看得到（SGOV 是当现金用的短债 ETF）
+    for symbol, qty, back in (("AMD", 30, 40), ("SGOV", 100, 60), ("SPY", 12, 30)):
+        d = days[max(0, len(days) - back)]
+        px = round(float(bars(symbol).loc[pd.Timestamp(d), "Close"]), 2)
+        rows.append(_row(d, "Buy", symbol, f"{symbol} 编的", qty, px, None, -round(qty * px, 2)))
+    # 汇款配对：编的库里 10-14 到账的 $9,985 对得上这条，10-20 这条流水里没记（scripts/demo_data.py）
+    for d, amount in ((date(2026, 10, 14), 9985.0), (date(2026, 10, 20), 500.0)):
+        if start <= d <= end:
+            rows.append(_row(d, "Wire Funds Received", "", "编的电汇", None, None, None, amount))
     rows.sort(key=lambda r: tuple(reversed(r["Date"].split("/"))), reverse=True)  # 嘉信默认新的在前
     return json.dumps({"FromDate": start.strftime("%m/%d/%Y"), "ToDate": end.strftime("%m/%d/%Y"),
                        "TotalTransactionsAmount": "$0.00", "BrokerageTransactions": rows}, ensure_ascii=False)

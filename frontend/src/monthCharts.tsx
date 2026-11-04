@@ -21,6 +21,8 @@ export function MonthBars(props: {
   currency: string
   partialLast?: boolean
   label: string
+  // 净的那条线不是涨跌（累计图上是净资产）：头上不写加号、不分红绿
+  netPlain?: boolean
   // 点一个月：挑中的那个月底下铺一层底色
   picked?: number | null
   onPick?: (i: number) => void
@@ -68,7 +70,7 @@ export function MonthBars(props: {
       const n = shown[i]
       // 合计只写在有月份的那几个月上，和横轴对齐（净变化大的月份哪个月都要写）
       if (!n || (!net && !axisLabeled(i))) continue
-      const text = (net && n > 0 ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
+      const text = (net && n > 0 && !props.netPlain ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
       const w = [...text].reduce((a, c) => a + (c > '\u2000' ? 11 : 6.5), 0)
       const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
       const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
@@ -136,7 +138,7 @@ export function MonthBars(props: {
         ))}
         {netLabels.map((l) => (
           <text key={l.i} x={cx(l.i)} y={l.y} textAnchor="middle" fontSize={11} fontWeight={net ? 600 : 400}
-            fill={!net ? 'var(--text-2)' : net[l.i] > 0 ? 'var(--good)' : 'var(--bad)'}>{l.text}</text>
+            fill={!net || props.netPlain ? 'var(--text-2)' : net[l.i] > 0 ? 'var(--good)' : 'var(--bad)'}>{l.text}</text>
         ))}
         {months.map((mo, i) => (
           <rect key={mo} x={cx(i) - slot / 2} y={m.t} width={slot} height={ih} fill="transparent"

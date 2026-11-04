@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from tradeledger import calc, db, importer
+from tradeledger import calc, db, importer, transfers
 
 from .conftest import add, price, rate, summary
 
@@ -109,40 +109,79 @@ def test_in_transit_counts_as_asset_and_alerts(conn):
     assert any("没到账" in a["text"] for a in s["alerts"])
 
 
-def test_polaris_deposit_check(conn):
-    cmb = acct(conn, "招行", "cn", "bank", "balance")
-    schwab = db.polaris_account(conn)["id"]
-    polaris_read(conn, "2026-10-01", "45000", "40000")
-    add(conn, "moves", on_date="2026-10-11", from_account=cmb, from_currency="USD", from_amount="10000",
-        to_account=schwab, to_currency="USD", to_amount="9985", arrived_on="2026-10-14")
-    polaris_read(conn, "2026-10-16", "55000", "49985")
-    data = db.load_all(conn)
-    assert calc.polaris_check(data["polaris_reads"], data["moves"], {schwab})["ok"]
-    # 日期差 3 天以内也算对上：Polaris 10-12 就记了入金
-    conn.execute("UPDATE polaris_reads SET day = '2026-10-12' WHERE deposits = '49985'")
-    data = db.load_all(conn)
-    assert calc.polaris_check(data["polaris_reads"], data["moves"], {schwab})["ok"]
-    # 入金只涨了 $9,000：对不上
-    conn.execute("UPDATE polaris_reads SET deposits = '49000', day = '2026-10-16' WHERE deposits = '49985'")
+def flow(conn, account, day_, amount, action="Wire Funds", id_=None):
+    conn.execute("INSERT INTO cash_flows (account_id, id, flow_date, action, symbol, description, amount, source, imported_at) "
+                 "VALUES (?, ?, ?, ?, '', '', ?, 'x', '2026-10-30')", (account, id_ or f"{day_}-{amount}", day_, action, amount))
     conn.commit()
-    s = summary(conn)
-    assert not s["polaris_check"]["ok"]
-    assert any("嘉信入金对不上" in a["text"] for a in s["alerts"])
 
 
-def test_polaris_check_ignores_history(conn):
-    """从 Polaris 补过来的以前每天的数不拿来对：那时候券商之间来回转的钱没记成流水，对不上是正常的。"""
+def transfer_setup(conn):
     cmb = acct(conn, "招行", "cn", "bank", "balance")
     schwab = db.polaris_account(conn)["id"]
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'history')",
-                 ("2026-10-23T09:00:00+08:00", "2026-09-01", "12000", "10000"))
-    polaris_read(conn, "2026-10-01", "45000", "40000")
-    add(conn, "moves", on_date="2026-10-11", from_account=cmb, from_currency="USD", from_amount="10000",
-        to_account=schwab, to_currency="USD", to_amount="9985", arrived_on="2026-10-14")
-    polaris_read(conn, "2026-10-16", "55000", "49985")
-    data = db.load_all(conn)
-    check = calc.polaris_check(data["polaris_reads"], data["moves"], {schwab})
-    assert check["ok"] and check["expected"] == 49985
+    db.set_setting(conn, "journal_check_from", "2026-10-01")
+    return cmb, schwab
+
+
+def wire(conn, cmb, schwab, on, arrived, amount):
+    return add(conn, "moves", on_date=on, from_account=cmb, from_currency="USD", from_amount=amount,
+               to_account=schwab, to_currency="USD", to_amount=amount, arrived_on=arrived)
+
+
+def test_a_wire_is_paired_with_the_deposit_of_the_same_amount_on_the_nearest_day(conn):
+    cmb, schwab = transfer_setup(conn)
+    m = wire(conn, cmb, schwab, "2026-10-11", "2026-10-14", "9985")
+    flow(conn, schwab, "2026-10-12", "9985")
+    flow(conn, schwab, "2026-10-28", "9985")
+    r = transfers.reconcile(db.load_all(conn))
+    assert [(p["move_id"], p["flow_id"]) for p in r["pairs"]] == [(m["id"], "2026-10-12-9985")]
+    assert r["open_moves"] == []
+    assert [f["id"] for f in r["open_flows"]] == ["2026-10-28-9985"]  # 另一笔流水里没记
+
+
+def test_a_wire_with_no_matching_deposit_is_listed_and_alerted(conn):
+    cmb, schwab = transfer_setup(conn)
+    m = wire(conn, cmb, schwab, "2026-10-11", "2026-10-14", "9985")
+    flow(conn, schwab, "2026-10-16", "9000")  # 金额不一样：不猜，摆出来
+    r = transfers.reconcile(db.load_all(conn))
+    assert [x["move_id"] for x in r["open_moves"]] == [m["id"]]
+    assert [c["id"] for c in r["open_moves"][0]["candidates"]] == ["2026-10-16-9000"]
+    s = transfers.add_to_summary({"alerts": []}, db.load_all(conn))
+    assert "1 笔流水没对上" in s["alerts"][0]["text"] and "1 笔出入金流水里没记" in s["alerts"][0]["text"]
+    # 手动配上就不再列（金额不一样也行：人认的）
+    add(conn, "transfer_links", move_id=m["id"], account_id=schwab, flow_id="2026-10-16-9000")
+    r = transfers.reconcile(db.load_all(conn))
+    assert r["open_moves"] == [] and r["open_flows"] == [] and r["pairs"][0]["manual"]
+    assert transfers.add_to_summary({"alerts": []}, db.load_all(conn))["alerts"] == []
+
+
+def test_two_deposits_equally_near_are_left_for_a_person(conn):
+    cmb, schwab = transfer_setup(conn)
+    wire(conn, cmb, schwab, "2026-10-11", "2026-10-14", "5000")
+    flow(conn, schwab, "2026-10-12", "5000")
+    flow(conn, schwab, "2026-10-16", "5000")
+    r = transfers.reconcile(db.load_all(conn))
+    assert r["pairs"] == [] and len(r["open_moves"][0]["candidates"]) == 2
+
+
+def test_transfers_before_the_ledger_started_or_after_the_last_import_are_not_checked(conn):
+    cmb, schwab = transfer_setup(conn)
+    flow(conn, schwab, "2026-09-20", "7000")  # 开始用账本以前券商之间来回转的
+    wire(conn, cmb, schwab, "2026-09-15", "2026-09-18", "3000")
+    flow(conn, schwab, "2026-10-05", "100")
+    add(conn, "transfer_links", account_id=schwab, flow_id="2026-10-05-100")
+    wire(conn, cmb, schwab, "2026-10-11", "2026-10-14", "9985")  # 比导入的记录新：还没导入，不算没对上
+    wire(conn, cmb, schwab, "2026-10-01", None, "2000")  # 还在路上
+    r = transfers.reconcile(db.load_all(conn))
+    assert r["open_moves"] == [] and r["open_flows"] == []
+
+
+def test_a_transfer_between_two_imported_accounts_pairs_their_records(conn):
+    cmb, schwab = transfer_setup(conn)
+    other = acct(conn, "嘉信二号", "us", "broker", "balance")
+    flow(conn, schwab, "2026-10-12", "-2000", "Journal", "out")
+    flow(conn, other, "2026-10-12", "2000", "Journal", "in")
+    r = transfers.reconcile(db.load_all(conn))
+    assert r["open_flows"] == [] and r["pairs"][0]["other_flow_id"] == "in"
 
 
 def test_usd_hkd_pegged_group(conn):

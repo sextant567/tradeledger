@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { save } from '../api'
 import { edit, moveFields } from '../forms'
 import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed, span, todayBJ } from '../fmt'
-import { Info, Tag } from '../ui'
+import { FormDialog, Info, Tag } from '../ui'
 
 // 费用栏里每项的先后：按钱走的顺序，换汇的点差、汇出行收的、路上扣的、到了收款行扣的
 const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣', '到账多', '收款行', '其他']
@@ -30,8 +30,45 @@ export default function Moves({ s, reload, open }: PageProps) {
       setErr(e.message)
     }
   }
+  const openMoves: any[] = s.transfers.open_moves
+  const openFlows: any[] = s.transfers.open_flows
+  // 没配上的流水点「配一笔」：挑这个账户没配上的那些出入金（金额不一样也能配，人认的）
+  const pair = (x: any) => open(
+    <FormDialog title={`配一笔：${x.date} ${x.other} → ${x.account} ${money(Math.abs(x.amount), x.currency)}`} submitLabel="配上"
+      initial={{ flow: x.candidates[0]?.id ?? '' }}
+      fields={[{ key: 'flow', label: '券商记录的出入金', type: 'select', required: true,
+        options: x.candidates.map((f: any): [string, string] => [f.id, `${f.date} ${money(f.amount, x.currency)} ${f.description}`]) }]}
+      onSubmit={async (d: any) => { await save('transfer_links', null, { move_id: x.move_id, account_id: x.account_id, flow_id: d.flow }) }}
+      onDone={reload} onClose={() => open(null)} />,
+  )
   return (
     <div className="stack">
+      {(openMoves.length > 0 || openFlows.length > 0) && (
+        <div className="card">
+          <h2><span className="t">没对上的汇款<Info>汇到导入账户的流水和券商记录的出入金一条对一条：金额一样、日期最近的自动配上，配不上的、有两条一样近的列在这里。开始用账本以前的不对，比导入的记录新的等下次导入</Info></span></h2>
+          <div className="scroll"><table>
+            <thead><tr><th>日期</th><th>是什么</th><th className="num">多少</th><th /></tr></thead>
+            <tbody>
+              {openMoves.map((x) => (
+                <tr key={`m${x.move_id}-${x.account_id}`}>
+                  <td className="date">{x.date}</td>
+                  <td>{x.amount > 0 ? `${x.other} → ${x.account}` : `${x.account} → ${x.other}`}<span className="muted">（流水）</span></td>
+                  <td className="num">{money(x.amount, x.currency)}</td>
+                  <td className="num">{x.candidates.length > 0 ? <button className="btn small" onClick={() => pair(x)}>配一笔</button> : <span className="muted">券商记录里没有</span>}</td>
+                </tr>
+              ))}
+              {openFlows.map((f) => (
+                <tr key={`f${f.account_id}-${f.id}`}>
+                  <td className="date">{f.date}</td>
+                  <td>{f.account} {f.description}<span className="muted">（券商记录，流水里没记）</span></td>
+                  <td className="num">{money(f.amount, 'USD')}</td>
+                  <td className="num"><button className="btn small" onClick={add}>记一笔</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </div>
+      )}
       {transit.length > 0 && (
         <div className="card">
           <h2><span className="t">在途<Info>还没到账的按汇出的金额算进资产，净资产不会在路上少一块</Info></span></h2>
