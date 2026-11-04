@@ -209,7 +209,7 @@ def reviews(conn: sqlite3.Connection, account_id: int, limit: int | None = None)
 
 # ---------- 算好的交易日志 ----------
 
-SPLIT_PARTS = ("stats", "account_view", "bars")  # 只有某几个页签用的部分，各存一行，不用跟着整份一起读
+SPLIT_PARTS = ("stats", "account_view", "bars", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
 
 
 def save_journal(conn: sqlite3.Connection, account_id: int, data: dict) -> str:

@@ -73,7 +73,7 @@ export function moveFields(s: Summary): Field[] {
     { key: 'arrived_on', label: '到账日期', type: 'date', hint: '空着就是还在路上', show: remit },
     { key: 'fees', label: '另外付的费用', type: 'fees', hint: '收款行的从到账的账户扣，别的从付出的账户扣' },
     { key: 'income_name', label: '收入名目', suggest: incomeNames(s), placeholder: '工资、奖金……',
-      hint: '外面进来的是收入，每月对账按名目分开写；空着算「其他存入」', show: (v) => !v.from_account && !v.is_opening },
+      hint: '有名目的算收入，每月对账按名目分开写；空着的是其他进来的，不算收入', show: (v) => !v.from_account && !v.is_opening },
     { key: 'is_opening', label: '期初（以前换过的外币，记一条大概的：付了多少人民币、现在有多少外币）', type: 'check', full: true },
     { key: 'note', label: '备注', type: 'note' },
   ]

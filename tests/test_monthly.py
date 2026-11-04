@@ -58,8 +58,10 @@ def test_income_is_a_move_from_outside_with_a_name(tmp_path):
 
     r = j(client.get("/api/monthly"))
     oct_ = next(m for m in r["months"] if m["month"] == "2026-10")
-    assert [(i["name"], i["amount"]) for i in oct_["income_items"]] == [("工资", 19650), ("奖金", 5000), ("其他存入", 300)]
-    assert oct_["components"]["income"] == 24950
+    # 名目空着的不算收入，是其他进来的（第 22 节）
+    assert [(i["name"], i["amount"]) for i in oct_["income_items"]] == [("工资", 19650), ("奖金", 5000)]
+    assert oct_["components"]["income"] == 24650 and oct_["components"]["other_in"] == 300
+    assert next(a for a in oct_["accounts"] if a["name"] == "招行")["other_in"] == 300
     s = j(client.get("/api/summary"))
     assert "income" not in s["this_month"] and "income_plans" not in s
 
@@ -137,7 +139,7 @@ def test_bank_left_over_is_spending_and_fund_is_investment(conn):
     assert c["fill_row"]["amount"] == "55000"
     a = row(oct_, "蚂蚁")
     assert (a["internal"], a["residual"], a["residual_spend"], a["residual_invest"]) == (1000, 200, 0, 200)
-    assert oct_["components"] == {"income": 20000, "spend": -14000, "invest": 200, "fx": 0, "interest": 0, "costs": 0}
+    assert oct_["components"] == {"income": 20000, "other_in": 0, "spend": -14000, "invest": 200, "fx": 0, "interest": 0, "costs": 0}
     assert (oct_["net_prev"], oct_["net_end"], oct_["opening"]) == (60000, 66200, 0)
     assert oct_["income_items"] == [{"name": "工资", "currency": "CNY", "amount": 20000, "base": 20000}]
     assert oct_["missing_fills"] == []
@@ -357,4 +359,52 @@ def test_bank_with_stocks_splits_spending_and_investment(conn):
     assert (r["start"], r["trade"], r["expected"], r["end"], r["cash_end"]) == (50000, -25050, 50000, 46950, 20950)
     assert (r["residual"], r["residual_spend"], r["residual_invest"], r["has_holdings"]) == (-3050, -4000, 950, True)
     assert oct_["components"]["spend"] == -4000 and oct_["components"]["invest"] == 950
+    adds_up(oct_)
+
+
+def test_a_deposit_with_no_name_is_not_income_and_still_adds_up(conn):
+    """亲友转账、退款这些：不算收入，也不算花销少了，净资产拆分还是加起来正好等于变化。"""
+    cmb = bank(conn)
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "moves", on_date="2026-10-15", from_account=None, from_currency="CNY", from_amount="20000",
+        to_account=cmb["id"], to_currency="CNY", to_amount="20000", income_name="工资")
+    add(conn, "moves", on_date="2026-10-18", from_account=None, from_currency="CNY", from_amount="3000",
+        to_account=cmb["id"], to_currency="CNY", to_amount="3000")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-10-31", amount="60000")
+    oct_ = month(report(conn), "2026-10")
+    c = oct_["components"]
+    assert (c["income"], c["other_in"], c["spend"]) == (20000, 3000, -13000)
+    adds_up(oct_)
+    # 只记过名目空着的进账，不算记过收入，不提醒
+    data = db.load_all(conn)
+    data["moves"] = [m for m in data["moves"] if not m["income_name"]]
+    assert monthly.income_alerts(data, date(2026, 11, 3)) == []
+
+
+def test_invest_split_for_a_hand_kept_account(conn):
+    """手记的账户：买卖金额含佣金、股息不单独记，股票那块只分得出落袋和浮盈，余额那块是没记的；银行的余额那块不算投资。"""
+    hsbc = bank(conn, "汇丰", "hk")
+    futu = add(conn, "accounts", name="富途", region="hk", kind="broker", method="balance")
+    rate(conn, "2026-09-30", "HKD", "1")
+    rate(conn, "2026-10-31", "HKD", "1")
+    for aid in (hsbc["id"], futu["id"]):
+        add(conn, "balances", account_id=aid, currency="HKD", on_date="2026-09-30", amount="10000", is_opening=True)
+        add(conn, "positions", account_id=aid, on_date="2026-09-30", symbol="0700.HK", quantity="100", avg_cost="100")
+    for symbol_day, close in (("2026-09-30", "100"), ("2026-10-31", "120")):
+        conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, '0700.HK', 'HKD', ?)", (symbol_day, close))
+    conn.commit()
+    # 卖 50 股到手 5,500，转出成本 5,000，落袋 500
+    add(conn, "trades", account_id=futu["id"], on_date="2026-10-10", symbol="0700.HK", side="sell", quantity="50",
+        amount="5500", currency="HKD")
+    # 富途月底余额比应剩多 100（利息这些），汇丰少 300（花销）
+    add(conn, "balances", account_id=futu["id"], currency="HKD", on_date="2026-10-31", amount="15600")
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-31", amount="9700")
+    oct_ = month(report(conn), "2026-10")
+    d = oct_["invest_detail"]
+    # 汇丰 100 股涨 2,000；富途 50 股市值 6,000、卖了 5,500，比月初 10,000 多 1,500
+    assert d["stock"] == 3500 and d["stock_realized"] == 500 and d["stock_unrealized"] == 3000
+    assert d["unrecorded"] == 100  # 汇丰的 −300 是花销，不在这里
+    assert d["price"] == 0 and d["dividend"] == 0
+    assert d["stock"] + d["unrecorded"] == oct_["components"]["invest"]
+    assert oct_["components"]["spend"] == -300
     adds_up(oct_)

@@ -20,11 +20,16 @@ from decimal import Decimal
 
 from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
                    add_months, arrival_day, cash_word, day, first_record_day, has_holdings, index, loan_schedule,
-                   loan_start, month_end, month_key, move_kind, remaining_as_of)
+                   loan_start, month_end, month_key, move_kind, polaris_as_of, remaining_as_of)
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月底的余额还没填
-COMPONENTS = ["income", "spend", "invest", "fx", "interest", "costs"]
+COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
+# 投资涨跌拆开（第 22 节）：导入账户的几项（价格涨跌是减出来的）、手记账户的股票、没记的，加起来正好是投资涨跌。
+# price_* 是价格涨跌里的落袋和浮盈的变化，stock_* 是手记股票里的，是「其中」，不再加一次
+INVEST_FLOWS = ["dividend", "interest", "other", "fees", "margin_interest", "tax"]  # fees、margin_interest、tax 是负的
+INVEST_PARTS = ["price", *INVEST_FLOWS, "stock", "unrecorded"]
+INVEST_OF_WHICH = ["price_realized", "price_unrealized", "stock_realized", "stock_unrealized"]
 
 
 # ---------- 提醒 ----------
@@ -57,8 +62,8 @@ def fill_alerts(ix: dict, today: date) -> list[dict]:
 
 
 def is_income(m: dict) -> bool:
-    """外面进来的流水（工资、奖金……，记的是税后到手的）算收入；期初不算。"""
-    return m["from_account"] is None and m["to_account"] is not None and not m.get("is_opening")
+    """外面进来的、有名目的流水（工资、奖金……，记的是税后到手的）算收入；名目空着的是「其他进来的」（亲友转账、退款这些），期初不算。"""
+    return m["from_account"] is None and m["to_account"] is not None and not m.get("is_opening") and bool(m.get("income_name"))
 
 
 def income_alerts(data: dict, today: date) -> list[dict]:
@@ -70,7 +75,7 @@ def income_alerts(data: dict, today: date) -> list[dict]:
     names: dict[str, set[str]] = defaultdict(set)
     for m in data["moves"]:
         if is_income(m):
-            names[month_key(day(m["on_date"]))].add(m.get("income_name") or "其他存入")
+            names[month_key(day(m["on_date"]))].add(m["income_name"])
     if names[month_key(last)] or not names[month_key(before)]:
         return []
     had = "、".join(sorted(names[month_key(before)]))
@@ -140,6 +145,7 @@ class _Book:
         self.loans = [(l, loan_schedule(l, ix["payments_by_loan"].get(l["id"], []), today)) for l in data["loans"]]
         self.starts = {aid: start_day(a, ix) for aid, a in self.accounts.items()}
         self.pays = loan_payments(self.loans)
+        self.ledger = {aid: body.get("days") or [] for aid, body in (data.get("journal_ledger") or {}).items()}
 
         # 每个账户的进出：流水，和从这个账户扣的还款（calc.account_flow_events 里 role 是 loan）
         self.events = {aid: account_flow_events(aid, ix) for aid in self.accounts}
@@ -173,8 +179,33 @@ class _Book:
                 out[e["currency"]] += e["amount"]
         return out
 
+    def imported_items(self, aid: int, lo: date, hi: date) -> dict[str, Decimal] | None:
+        """导入账户 (lo, hi] 这段的收入、手续费、落袋（原币）。没有明细（上线后还没重算过）、那段的净值不是交易日志算的
+        （没从开户导全，sync_reads 没换）的拆不了，是 None。"""
+        days = self.ledger.get(aid)
+        read = polaris_as_of(self.ix["polaris_reads"], hi)
+        if not days or not read or read.get("source") not in ("journal", "history"):
+            return None
+        out = {k: ZERO for k in (*INVEST_FLOWS, "realized")}
+        for d in days:
+            if not lo.isoformat() < d["date"] <= hi.isoformat():
+                continue
+            for kind, _symbol, amount in d["income"]:
+                out[kind] += D(amount)
+            out["fees"] -= D(d["fees"])
+            out["realized"] += D(d["realized"])
+        return out
+
+    def stock_realized(self, aid: int, st: dict, lo: date, hi: date) -> dict[str, Decimal]:
+        """手记账户 (lo, hi] 这段卖出落袋多少，按币种；st 是 hi 那天的 account_state，成本算不出来的卖出不算。"""
+        out: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        for t in self.ix["trades_by_account"].get(aid, []):
+            if lo < day(t["on_date"]) <= hi and st["realized"].get(t["id"]) is not None:
+                out[t["currency"]] += st["realized"][t["id"]]
+        return out
+
     def classify(self, e: dict) -> str:
-        """一笔进出算哪一类：外面进来的是收入，到外面的是记了的花出去，还款，账户之间的是转进转出；
+        """一笔进出算哪一类：外面进来的有名目的是收入、名目空着的是其他进来的，到外面的是记了的花出去，还款，账户之间的是转进转出；
         对面的账户那天还没开始记的，钱是从没记的地方来、到没记的地方去，算「新记的」，不算增长。
         买卖股票是同一个账户里现金换股票（trade），只用来分开现金和持仓两块没记的。"""
         if e.get("role") == "loan":
@@ -187,7 +218,7 @@ class _Book:
         kind = move_kind(m, self.accounts)
         if e["role"] == "in":
             if m["from_account"] is None:
-                return "income"
+                return "income" if m.get("income_name") else "other_in"
             if kind == "remit":  # 对面是在途
                 return "internal"
             return "internal" if self.counted(m["from_account"], day(m["on_date"])) else "opening"
@@ -203,6 +234,7 @@ class _Book:
         me = month_end(mstart)
         end = min(me, self.today)
         comps = {k: ZERO for k in COMPONENTS}
+        detail = {k: ZERO for k in (*INVEST_PARTS, *INVEST_OF_WHICH)}
         spent_recorded = opening = net_prev = assets_end = ZERO
         new_accounts, rows = [], []
         by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -224,7 +256,7 @@ class _Book:
                 k = self.classify(e)
                 flows[e["currency"]][k] += e["amount"]
                 if k == "income":
-                    name = self.moves[e["move_id"]].get("income_name") or "其他存入"
+                    name = self.moves[e["move_id"]]["income_name"]
                     it = income_items.setdefault((name, e["currency"]), {"name": name, "currency": e["currency"],
                                                                         "amount": ZERO, "base": ZERO})
                     it["amount"] += e["amount"]
@@ -240,6 +272,8 @@ class _Book:
             holds = acct["method"] != "polaris" and has_holdings(aid, ix)
             c0, c1 = st0["cash"], st1["cash"]
             bals = ix["balances_by_account"].get(aid, [])
+            items = self.imported_items(aid, ws, end) if acct["method"] == "polaris" else None
+            stock_gain = self.stock_realized(aid, st1, ws, end) if holds else {}
             for cur in sorted(set(v0) | set(v1) | set(flows)):
                 q0, q1 = v0.get(cur, ZERO), v1.get(cur, ZERO)
                 f = flows[cur]
@@ -251,10 +285,26 @@ class _Book:
                 spend_res, invest_res = (cash_res, hold_res) if bank else (ZERO, residual)
                 r0, r1 = self.rate(cur, ws), self.rate(cur, end)
                 comps["income"] += f["income"] * r1
+                comps["other_in"] += f["other_in"] * r1
                 comps["costs"] += f["internal"] * r1
                 # 还贷和下面负债减少的本金、利息对消，剩下的是从没记的地方付的还款，算花销
                 comps["spend"] += (f["spent"] + f["loans"] + spend_res) * r1
                 comps["invest"] += invest_res * r1
+                if items is not None and cur == "USD":  # 价格涨跌是减出来的，几项加起来一定等于投资涨跌
+                    price = invest_res - sum((items[k] for k in INVEST_FLOWS), ZERO)
+                    for k in INVEST_FLOWS:
+                        detail[k] += items[k] * r1
+                    detail["price"] += price * r1
+                    detail["price_realized"] += items["realized"] * r1
+                    detail["price_unrealized"] += (price - items["realized"]) * r1
+                elif acct["method"] == "polaris":
+                    detail["unrecorded"] += invest_res * r1
+                else:  # 手记的：买卖金额含佣金、股息不单独记，股票那块拆不开，只分得出落袋和浮盈；余额那块是没记的
+                    gain = stock_gain.get(cur, ZERO)
+                    detail["stock"] += hold_res * r1
+                    detail["stock_realized"] += gain * r1
+                    detail["stock_unrealized"] += (hold_res - gain) * r1
+                    detail["unrecorded"] += (invest_res - hold_res) * r1
                 comps["fx"] += q0 * (r1 - r0)
                 spent_recorded += f["spent"] * r1
                 opening += f["opening"] * r1 + (q0 * r0 if new else ZERO)
@@ -268,7 +318,8 @@ class _Book:
                 rows.append({"account_id": aid, "name": acct["name"], "region": acct["region"], "kind": acct["kind"],
                              "method": acct["method"], "currency": cur, "new": new, "from_day": ws,
                              "has_holdings": holds, "cash_word": cash_word(acct, ix),
-                             "start": q0, "income": f["income"], "internal": f["internal"], "spent": f["spent"],
+                             "start": q0, "income": f["income"], "other_in": f["other_in"], "invest_base": invest_res * r1,
+                             "internal": f["internal"], "spent": f["spent"],
                              "loans": f["loans"], "opening": f["opening"], "trade": trade, "expected": q0 + known, "end": q1,
                              "cash_end": c1.get(cur, ZERO), "residual": residual,
                              "residual_spend": spend_res, "residual_invest": invest_res,
@@ -328,7 +379,7 @@ class _Book:
             "month": month_key(mstart), "from": pe, "to": end, "partial": end < me,
             "net_prev": net_prev, "opening": opening, "new_accounts": new_accounts, "net_start": net_prev + opening,
             "change": change, "net_end": net_end, "assets_end": assets_end, "debt_end": debt_end,
-            "components": comps, "spend_recorded": spent_recorded,
+            "components": comps, "invest_detail": detail, "spend_recorded": spent_recorded,
             # 按说是 0：几块加起来和净资产的变化对不上的部分
             "unexplained": net_end - net_prev - opening - change,
             "by_region_end": dict(by_region), "by_account_end": dict(by_account),

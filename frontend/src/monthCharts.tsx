@@ -21,6 +21,9 @@ export function MonthBars(props: {
   currency: string
   partialLast?: boolean
   label: string
+  // 点一个月：挑中的那个月底下铺一层底色
+  picked?: number | null
+  onPick?: (i: number) => void
 }) {
   const { months, series, values, net, currency } = props
   const [ref, width] = useWidth()
@@ -120,7 +123,8 @@ export function MonthBars(props: {
         {months.map((mo, i) => axisLabeled(i) && (
           <text key={mo} x={cx(i)} y={H - 8} textAnchor="middle" fontSize={11} fill={i === last ? 'var(--text-2)' : 'var(--text-3)'}>{name(i)}</text>
         ))}
-        {hp !== null && <rect x={cx(hp) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
+        {props.picked != null && props.picked >= 0 && <rect x={cx(props.picked) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
+        {hp !== null && hp !== props.picked && <rect x={cx(hp) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
         {bars}
         {/* 净变化是每个月各算各的，不连成线（连起来像是月和月之间也在变）；横线比柱子宽一点，底下垫一圈底色，压在柱子上也看得清。
             数的红绿和表里的数一样 */}
@@ -136,6 +140,7 @@ export function MonthBars(props: {
         ))}
         {months.map((mo, i) => (
           <rect key={mo} x={cx(i) - slot / 2} y={m.t} width={slot} height={ih} fill="transparent"
+            style={props.onPick ? { cursor: 'pointer' } : undefined} onClick={() => props.onPick?.(i)}
             onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
         ))}
       </svg>

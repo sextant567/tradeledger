@@ -208,7 +208,7 @@ class MoveIn(BaseModel):
     is_opening: bool = False
     dca_plan_id: int | None = None
     dca_due: date | None = None
-    # 外面进来的才有：工资、奖金……，每月对账按它分开写；空着的算「其他存入」
+    # 外面进来的才有：工资、奖金……，每月对账按它分开写；空着的不算收入，是「其他进来的」
     income_name: str | None = Field(default=None, max_length=30)
     note: str | None = None
 

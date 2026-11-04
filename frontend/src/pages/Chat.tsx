@@ -795,6 +795,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
       return [`${monthName(p.month)}的账${p.partial ? `（到 ${day(p.to)}）` : ''}`, (
         <dl className="draft-lines">
           <dt>收入</dt><dd>{b(n('income'))}{items.length > 0 && <span className="muted">（<Names items={items.map((i) => i.name)} />）</span>}</dd>
+          {n('other_in') !== 0 && <><dt>其他进来的</dt><dd>{b(n('other_in'))}</dd></>}
           <dt>花销</dt><dd>{b(-n('spend'))}</dd>
           <dt>投资涨跌</dt><dd>{signed(n('invest'), base, 0)}</dd>
           <dt>汇率涨跌</dt><dd>{signed(n('fx'), base, 0)}</dd>

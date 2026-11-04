@@ -128,10 +128,22 @@ def schwab_export(start: date = date(2025, 3, 3), end: date | None = None, seed:
         premium = round(rng.uniform(1.0, 4.0), 2)
         rows.append(_row(sold, "Sell to Open", code, "PUT 编的公司", 1, premium, 0.65, round(premium * 100 - 0.65, 2)))
         rows.append(_row(expiry, "Expired", code, "PUT 编的公司", 1, None, None, None))
-    for m in range(0, len(days), 63):  # 一季一次分红、一月一次利息
-        rows.append(_row(days[m], "Qualified Dividend", "SMH", "编的分红", None, None, None, round(rng.uniform(5, 40), 2)))
+    # 跨年分批卖：12 月卖一半、过了年卖完，落袋按卖的那天算
+    frame = bars("MU")
+    bought, half, rest = date(2025, 11, 17), date(2025, 12, 15), date(2026, 1, 12)
+    if end > rest:
+        at = lambda d: round(float(frame.loc[pd.Timestamp(d), "Close"]), 2)  # noqa: E731
+        rows.append(_row(bought, "Buy", "MU", "MU 编的公司", 40, at(bought), None, -round(40 * at(bought), 2)))
+        rows.append(_row(half, "Sell", "MU", "MU 编的公司", 20, at(half), 0.03, round(20 * at(half) - 0.03, 2)))
+        rows.append(_row(rest, "Sell", "MU", "MU 编的公司", 20, at(rest), 0.03, round(20 * at(rest) - 0.03, 2)))
+    for m in range(0, len(days), 63):  # 一季一次分红（预扣一成）、一月一次利息、两个月一次融资利息
+        dividend = round(rng.uniform(5, 40), 2)
+        rows.append(_row(days[m], "Qualified Dividend", "SMH", "编的分红", None, None, None, dividend))
+        rows.append(_row(days[m], "NRA Tax Adj", "SMH", "编的预扣税", None, None, None, -round(dividend * 0.1, 2)))
     for m in range(0, len(days), 21):
         rows.append(_row(days[m], "Credit Interest", "", "编的利息", None, None, None, round(rng.uniform(1, 9), 2)))
+    for m in range(10, len(days), 42):
+        rows.append(_row(days[m], "Margin Interest", "", "编的融资利息", None, None, None, -round(rng.uniform(3, 20), 2)))
     rows.append(_row(days[len(days) // 2], "MoneyLink Transfer", "", "编的取钱", None, None, None, -8000.0))
     rows.sort(key=lambda r: tuple(reversed(r["Date"].split("/"))), reverse=True)  # 嘉信默认新的在前
     return json.dumps({"FromDate": start.strftime("%m/%d/%Y"), "ToDate": end.strftime("%m/%d/%Y"),

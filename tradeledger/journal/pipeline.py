@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -306,7 +306,29 @@ def load_journal(conn, account_id: int) -> dict:
     policy = Policy()  # 第一版不做账户规矩的页面，违规的线都用默认值
     equity = account_data(conn, account_id, executions, flows, imported, policy)
     last_prices = {s: float(df["Close"].iloc[-1]) for s, df in prices.items()}
-    return journal_data(conn, account_id, executions, last_prices, today, equity, policy)
+    data = journal_data(conn, account_id, executions, last_prices, today, equity, policy)
+    return {**data, "ledger": ledger_part(executions, equity)}
+
+
+def ledger_part(executions: list[Execution], equity: dict) -> dict:
+    """账本的每月拆投资涨跌要的（方案第 22 节）：有事的那些天，各代码的盈亏和收入（account.py 的 daily）、手续费、落袋。
+    落袋按卖出那天记，卖一半记一半（Trade.realized_by_date），这里加回手续费，手续费单算。"""
+    fees: dict[str, float] = defaultdict(float)
+    for e in executions:
+        fees[e.trade_date.isoformat()] += e.fees
+    realized: dict[str, float] = defaultdict(float)
+    for t in match_trades(executions):
+        for day, value in t.realized_by_date.items():
+            realized[day.isoformat()] += value
+    daily = {row[0]: row for row in equity.get("daily") or []}
+    out = []
+    for d in sorted(set(daily) | set(realized) | set(fees)):
+        _, moves, income = daily.get(d, (d, [], []))
+        row = {"date": d, "moves": [m[:2] for m in moves], "income": income, "fees": num(fees.get(d, 0.0)),
+               "realized": num(realized.get(d, 0.0) + fees.get(d, 0.0))}
+        if row["moves"] or row["income"] or row["fees"] or row["realized"]:
+            out.append(row)
+    return {"days": out}
 
 
 def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date, equity: dict,

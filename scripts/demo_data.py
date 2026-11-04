@@ -11,6 +11,8 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
+import pandas as pd
+
 from tradeledger import db, importer
 from tradeledger.journal import fake_market, pipeline
 
@@ -106,6 +108,9 @@ CHECKLIST = {
          "to_account": "cmb", "to_currency": "CNY", "to_amount": "18230", "income_name": "工资"},
         {"on_date": "2026-10-15", "from_account": None, "from_currency": "CNY", "from_amount": "19640",
          "to_account": "cmb", "to_currency": "CNY", "to_amount": "19640", "income_name": "工资"},
+        # 名目空着的不算收入，是「其他进来的」（第 22 节）
+        {"on_date": "2026-10-18", "from_account": None, "from_currency": "CNY", "from_amount": "3000",
+         "to_account": "cmb", "to_currency": "CNY", "to_amount": "3000", "note": "朋友还的钱"},
         {"on_date": "2026-10-20", "from_account": None, "from_currency": "CNY", "from_amount": "6000",
          "to_account": "cmb", "to_currency": "CNY", "to_amount": "6000", "income_name": "奖金", "note": "三季度"},
         {"on_date": "2026-10-10", "from_account": "cmb", "from_currency": "CNY", "from_amount": "66800",
@@ -139,6 +144,25 @@ def main(path: str, journal: bool = True) -> None:
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
                 conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, 'CNY', ?, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
+        # 手记账户的股票：港股每周一个编的收盘价；汇丰港币里还买了美股（和嘉信有同一只），落袋、合并持仓才看得到
+        start = date(2026, 8, 31)
+        for k in range(0, (date.today() - start).days + 1, 7):
+            on = (start + timedelta(days=k)).isoformat()
+            for sym, level in (("0005.HK", 90), ("0700.HK", 385), ("2800.HK", 25.3)):
+                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, ?, 'HKD', ?)",
+                             (on, sym, str(round(level * (1 + 0.004 * k / 7 + 0.01 * math.sin(k / 11)), 2))))
+        amd = fake_market.bars("AMD")["Close"]
+        for k in range(0, (date.today() - start).days + 1):
+            d = start + timedelta(days=k)
+            if d.weekday() < 5:
+                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, 'AMD', 'USD', ?)",
+                             (d.isoformat(), str(round(float(amd.asof(pd.Timestamp(d))), 2))))
+        hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]
+        bought = date(2026, 9, 9)
+        cost = round(10 * float(amd.asof(pd.Timestamp(bought))) + 5, 2)
+        conn.execute("INSERT INTO balances (account_id, currency, on_date, amount, is_opening) VALUES (?, 'USD', '2026-09-01', '5000', 1)", (hsbc,))
+        conn.execute("INSERT INTO trades (account_id, on_date, symbol, side, quantity, amount, currency) VALUES (?, ?, 'AMD', 'buy', '10', ?, 'USD')",
+                     (hsbc, bought.isoformat(), str(cost)))
     if not journal:
         return
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本

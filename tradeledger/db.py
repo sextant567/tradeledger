@@ -722,6 +722,9 @@ def load_all(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
     out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
+    # 导入账户每天的明细，每月拆投资涨跌用（第 22 节）：只读账本要的这一份，不读整份交易日志
+    out["journal_ledger"] = {r["account_id"]: json.loads(r["body"]) for r in
+                             conn.execute("SELECT account_id, body FROM journal_cache WHERE part = 'ledger'")}
     # 对话的 key（settings 的 llm）只在调模型时读（chat.config），不跟着整页的数走
     out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings WHERE key != 'llm'")}
     return out
