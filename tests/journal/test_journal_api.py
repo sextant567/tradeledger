@@ -1,0 +1,371 @@
+"""交易日志的接口：按页签分开取、一次一个账户；从上传到页面要的数走一遍（行情是编的，不联网）。"""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tradeledger import calc, db as ledger_db
+from tradeledger.journal import fake_market, journal_stats, pipeline, store
+from tradeledger.server import create_app
+
+
+def trade(id_: str, exit_date: str, pnl: float, asset: str = "stock") -> dict:
+    symbol = id_.split("-")[0]
+    return {"id": id_, "symbol": symbol, "label": symbol, "underlying": symbol, "asset": asset, "direction": "long",
+            "entry_date": exit_date, "exit_date": exit_date, "days": 0, "pnl": pnl, "cost": 1000.0, "fees": 0.0,
+            "fills": [[exit_date, "buy", 10, 100.0], [exit_date, "sell", 10, 100.0 + pnl / 10]], "avg_entry": 100.0}
+
+
+# 交易日志的数据：没有算好的统计（现算）
+JOURNAL = {"as_of": "2026-10-21", "account_size": 10000,
+           "trades": [trade("AMD-2026-10-21", "2026-10-21", -50.0), trade("NVDA-2026-10-20", "2026-10-20", 200.0),
+                      trade("TSLA-2026-09-01", "2026-09-01", 30.0, asset="option")],
+           "open_trades": [{**trade("AAPL-2026-10-21", "2026-10-21", 0), "open": True}],
+           "bars": {"NVDA": [["2026-10-19", 1, 2, 0.5, 1.5], ["2026-10-20", 1, 2, 0.5, 1.5]]},
+           "account": {"as_of": "2026-10-21", "series": [["2026-10-20", 1000, 100, 1000, 1000, 0, 1.0, 100, 1000, 900, 0, 1, 4],
+                                                        ["2026-10-21", 1010, 100, 1000, 0, 10, 1.01, 101, 1010, 910, 0, 1, 4]]}}
+
+
+JSON = {"content-type": "application/json"}  # 改东西的请求都要是 JSON
+
+
+def client_for(tmp_path, **kw) -> TestClient:
+    return TestClient(create_app(tmp_path / "t.db", static_dir=None, **kw), base_url="http://127.0.0.1:8100")
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = ledger_db.connect(tmp_path / "t.db")
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def schwab(conn):
+    return ledger_db.polaris_account(conn)["id"]
+
+
+@pytest.fixture
+def client(tmp_path, conn):
+    return client_for(tmp_path)
+
+
+@pytest.fixture
+def loaded(conn, schwab):
+    """存好一份编的交易日志。"""
+    store.save_journal(conn, schwab, JOURNAL)
+    return schwab
+
+
+def test_the_head_and_each_tab_are_fetched_apart(client, loaded):
+    q = {"account": loaded}
+    head = client.get("/api/journal", params=q).json()
+    assert not {"trades", "open_trades", "bars", "account", "stats", "account_view", "positions", "reviews"} & head.keys()
+    assert head["as_of"] == "2026-10-21" and head["has_account"] and not head["stats_saved"]  # 没存统计：现算
+    stats = client.get("/api/journal/stats", params={**q, "tab": "overview"}).json()
+    assert stats["trade_ids"] == ["AMD-2026-10-21", "NVDA-2026-10-20", "TSLA-2026-09-01"] and stats["summary"]["net"] == 180
+    assert not set(journal_stats.PARTS) & stats.keys()  # 概览只要各页签共用的部分
+    assert client.get("/api/journal/account", params=q).json()["last"]["equity"] == 1010
+    trades = client.get("/api/journal/trades", params=q).json()
+    assert [t["id"] for t in trades["trades"]] == stats["trade_ids"]
+    assert [t["id"] for t in trades["open_trades"]] == ["AAPL-2026-10-21"]
+    assert client.get("/api/journal/reviews", params=q).json() == []
+
+
+def test_stats_follow_the_filters(client, loaded):
+    def stats(**params):
+        return client.get("/api/journal/stats", params={"account": loaded, **params})
+
+    assert stats(range="7").json()["trade_ids"] == ["AMD-2026-10-21", "NVDA-2026-10-20"]
+    stock = stats(asset="stock", symbol=" nvda ").json()
+    assert stock["trade_ids"] == ["NVDA-2026-10-20"] and stock["filters"]["symbol"] == "NVDA"
+    custom = stats(range="custom", start="2026-09-01", end="2026-09-30").json()
+    assert custom["trade_ids"] == ["TSLA-2026-09-01"] and custom["bounds"] == ["2026-09-01", "2026-09-30"]
+    assert stats(range="14").status_code == 422
+    assert stats(range="custom", start="9/1").status_code == 422
+    assert stats(asset="bond").status_code == 422
+
+
+def test_daily_tab_scope_and_the_events_in_the_head(client, conn, loaded):
+    q = {"account": loaded}
+    # 月历上的 CPI、FOMC：从账户第一天到数据日期那个月的月底
+    assert [(e["day"], e["kind"]) for e in client.get("/api/journal", params=q).json()["events"]] == [("2026-10-28", "FOMC")]
+    assert client.get("/api/journal/stats", params={**q, "tab": "daily"}).json()["daily"] == {"missing": True}
+    daily = [["2026-10-20", [], []], ["2026-10-21", [["NVDA", 10.0, 10.0, False]], []]]
+    store.save_journal(conn, loaded, {**JOURNAL, "account": {**JOURNAL["account"], "daily": daily, "core": ["VOO"]}})
+    found = client.get("/api/journal/stats", params={**q, "tab": "daily"}).json()["daily"]
+    assert [(d["day"], d["pnl"]) for d in found["days"]] == [("2026-10-21", 10.0)] and found["scope"] == "all"
+    assert client.get("/api/journal/stats", params={**q, "tab": "daily", "scope": "active"}).json()["daily"]["scope"] == "active"
+    assert client.get("/api/journal/stats", params={**q, "tab": "daily", "scope": "core"}).status_code == 422
+
+
+def test_stored_stats_are_returned_as_saved(client, conn, loaded):
+    q = {"account": loaded}
+    saved = journal_stats.attach(JOURNAL)
+    store.save_journal(conn, loaded, {**saved, "stats": {**saved["stats"], "insights": ["存好的"]},
+                                      "account_view": {**saved["account_view"], "saved": 1}})
+    assert client.get("/api/journal", params=q).json()["stats_saved"]
+    assert client.get("/api/journal/stats", params=q).json()["insights"] == ["存好的"]  # 不筛选：给存好的
+    assert client.get("/api/journal/stats", params={**q, "range": "7"}).json()["insights"] != ["存好的"]  # 筛选了：现算
+    reports_tab = client.get("/api/journal/stats", params={**q, "tab": "reports"}).json()
+    assert "reports" in reports_tab and "behavior" not in reports_tab  # 存好的也只给正在看的页签
+    assert client.get("/api/journal/account", params=q).json()["saved"] == 1
+    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == JOURNAL["bars"]["NVDA"]
+    # journal 那一行换了一次写的，拆出去的还是上一次的（不是同一次写的）：不用，现算
+    conn.execute("UPDATE journal_cache SET built_at = '2099-01-01T00:00:00+00:00' WHERE part = 'journal'")
+    conn.execute("UPDATE journal_cache SET body = json_set(body, '$.built_at', '2099-01-01T00:00:00+00:00') WHERE part = 'journal'")
+    conn.commit()
+    assert not client.get("/api/journal", params=q).json()["stats_saved"]
+    assert client.get("/api/journal/stats", params=q).json()["insights"] != ["存好的"]
+    assert client.get("/api/journal/account", params=q).json()["last"]["equity"] == 1010
+    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == []
+
+
+def test_trade_chart(client, loaded):
+    q = {"account": loaded}
+    chart = client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()
+    assert chart["bars"] == JOURNAL["bars"]["NVDA"] and chart["shade"] == {"from": "2026-10-20", "to": "2026-10-20"}
+    assert client.get("/api/journal/trades/AMD-2026-10-21/chart", params=q).json()["bars"] == []  # 没有标的的日线
+    assert client.get("/api/journal/trades/AAPL-2026-10-21/chart", params=q).json()["shade"] is None  # 持仓中的也能找到
+    assert client.get("/api/journal/trades/MSFT-2026-10-21/chart", params=q).status_code == 404
+
+
+def test_no_journal_yet(client, schwab):
+    assert client.get("/api/journal", params={"account": schwab}).status_code == 404
+    assert client.get("/api/journal", params={"account": 9999}).status_code == 404
+    assert client.get("/api/journal").status_code == 422  # 要说是哪个账户
+
+
+def test_stats_for_one_tab_and_the_chosen_comparison(client, conn, loaded):
+    q = {"account": loaded}
+    unfiltered = client.get("/api/journal/stats", params={**q, "tab": "behavior"}).json()
+    assert "behavior" in unfiltered and "reports" not in unfiltered  # 没存的现算，也只算正在看的页签
+    one = client.get("/api/journal/stats", params={**q, "range": "7", "tab": "reports"}).json()
+    assert "reports" in one and "behavior" not in one  # 筛选了：只算正在看的页签
+    assert "reports" not in client.get("/api/journal/stats", params={**q, "range": "7", "tab": "trades"}).json()
+    saved = journal_stats.attach(JOURNAL)
+    store.save_journal(conn, loaded, {**saved, "stats": {**saved["stats"], "insights": ["存好的"]}})
+    assert client.get("/api/journal/stats", params={**q, "tab": "compare"}).json()["insights"] == ["存好的"]  # 默认的维度：给存好的
+    chosen = client.get("/api/journal/stats", params={**q, "tab": "compare", "key": "asset", "a": "股票", "b": "期权", "rows": "ai"}).json()
+    assert chosen["insights"] != ["存好的"]  # 换了维度：现算
+    assert (chosen["compare"]["key"], chosen["compare"]["a"], chosen["compare"]["b"]) == ("asset", "股票", "期权")
+    assert chosen["compare"]["pivot"]["rows_key"] == "ai"
+    assert client.get("/api/journal/stats", params={**q, "tab": "compare", "key": "nope"}).status_code == 422
+
+
+# ---------- 从上传走一遍 ----------
+
+def row(day, action, symbol, quantity, price, amount, fees=""):
+    return {"Date": day, "Action": action, "Symbol": symbol, "Description": f"{symbol} 编的公司", "Quantity": quantity,
+            "Price": price, "Fees & Comm": fees, "Amount": amount}
+
+
+# 编的：入金、买 AMD、分两次卖、拿着 MU、一笔利息
+EXPORT = json.dumps({"FromDate": "03/03/2025", "ToDate": "03/28/2025", "BrokerageTransactions": [
+    row("03/25/2025", "Buy", "MU", "10", "$100.00", "-$1,000.00"),
+    row("03/20/2025", "Sell", "AMD", "5", "$130.00", "$649.95", "$0.05"),
+    row("03/12/2025", "Credit Interest", "", "", "", "$2.50"),
+    row("03/10/2025", "Sell", "AMD", "5", "$125.00", "$624.95", "$0.05"),
+    row("03/05/2025", "Buy", "AMD", "10", "$120.00", "-$1,200.00"),
+    row("03/03/2025", "MoneyLink Transfer", "", "", "", "$10,000.00"),
+]})
+
+
+@pytest.fixture
+def uploaded(client, conn, schwab, monkeypatch):
+    """走接口传一份编的导出（后台任务当场跑完），行情是编的。"""
+    fake_market.install(monkeypatch.setattr)
+    r = client.post("/api/journal/files", json={"account": schwab, "name": "history.json", "text": EXPORT})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_uploading_an_export_builds_the_journal(client, conn, schwab, uploaded):
+    assert (uploaded["added"], uploaded["flows_added"], uploaded["new"]) == (4, 2, True)
+    q = {"account": schwab}
+    job = client.get("/api/journal/job", params=q).json()
+    assert job["running"] is None and job["last"]["ok"] and job["last"]["kind"] == "rebuild"
+    head = client.get("/api/journal", params=q).json()
+    assert head["stats_saved"] and head["has_account"]
+    trades = client.get("/api/journal/trades", params=q).json()
+    assert [t["id"] for t in trades["trades"]] == ["AMD-2025-03-05"]
+    assert trades["trades"][0]["pnl"] == pytest.approx(74.9)  # 649.95 + 624.95 − 1200
+    assert [t["id"] for t in trades["open_trades"]] == ["MU-2025-03-25"]
+    stats = client.get("/api/journal/stats", params=q).json()
+    assert stats["summary"]["count"] == 1 and stats["summary"]["net"] == pytest.approx(74.9)
+    view = client.get("/api/journal/account", params=q).json()
+    assert view["last"]["deposits"] == 10000 and view["series"]["day"][0] == "2025-03-03"
+    chart = client.get("/api/journal/trades/AMD-2025-03-05/chart", params=q).json()
+    assert chart["bars"] and chart["shade"] == {"from": "2025-03-05", "to": "2025-03-20"}
+    for tab in journal_stats.PARTS:
+        assert tab in client.get("/api/journal/stats", params={**q, "tab": tab}).json()
+    assert client.get("/api/journal/files", params=q).json()[0]["executions"] == 4
+    assert [a["built_at"] is not None for a in client.get("/api/journal/accounts").json()] == [True]
+
+
+def test_dimensions_without_data_are_not_listed(client, schwab, uploaded):
+    """第一版没有下单前检查、名单、AI 观点：对比里不列这几个维度，别的都在。"""
+    compare = client.get("/api/journal/stats", params={"account": schwab, "tab": "compare"}).json()["compare"]
+    keys = [k for k, _ in compare["dimensions"]]
+    assert not {"check", "lists", "prep", "source", "ai"} & set(keys)
+    assert {"scaling", "entry", "sector", "hold"} <= set(keys)
+
+
+def test_a_daily_pnl_splits_into_positions_and_adds_up(client, schwab, uploaded):
+    """每日统计按账户逐日的口径：一天的盈亏 = 各仓位当天的盈亏 + 分红利息，等于净值的变化减入金。"""
+    daily = client.get("/api/journal/stats", params={"account": schwab, "tab": "daily"}).json()["daily"]
+    view = client.get("/api/journal/account", params={"account": schwab}).json()
+    series = view["series"]
+    pnl = {d: p for d, p in zip(series["day"], series["pnl"])}
+    days = daily["days"]
+    assert days and all(d["pnl"] == pytest.approx(pnl[d["day"]], abs=0.02) for d in days)
+
+
+def test_schwab_equity_comes_from_the_journal_and_replaces_old_reads(tmp_path, client, conn, schwab, monkeypatch):
+    """嘉信的净值和累计入金从交易日志算：写进 polaris_reads（来源 journal），以前从 Polaris 读到的删掉，手填的留着，账本照旧读这张表。"""
+    fake_market.install(monkeypatch.setattr)
+    insert = "INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2025-03-20T00:00:00', ?, ?, ?, ?)"
+    conn.execute(insert, ("2025-03-04", "9000", "9000", "history"))
+    conn.execute(insert, ("2025-03-20", "9500", "9000", "polaris"))
+    conn.execute(insert, ("2025-03-21", "1", "1", "manual"))
+    conn.commit()
+    r = client.post("/api/journal/files", json={"account": schwab, "name": "history.json", "text": EXPORT})
+    assert r.status_code == 200
+    sources = {x["source"] for x in ledger_db.rows(conn, "SELECT source FROM polaris_reads")}
+    assert sources == {"history", "journal", "manual"}  # 开始用账本（第一次读 Polaris）以前的写 history，不拿来对入金
+    assert ledger_db.setting(conn, pipeline.CHECK_FROM) == "2025-03-20"
+    assert not ledger_db.rows(conn, "SELECT 1 FROM polaris_reads WHERE source = 'journal' AND day < '2025-03-20'")
+    view = client.get("/api/journal/account", params={"account": schwab}).json()
+    latest = pipeline.latest_read(conn)
+    assert float(latest["equity"]) == pytest.approx(view["last"]["equity"]) and float(latest["deposits"]) == 10000
+    s = calc.build_summary(ledger_db.load_all(conn), calc.today_bj(), ledger_db.now_bj(), base="USD")
+    assert s["polaris"]["source"] == "journal"
+    assert float(s["polaris"]["equity"]) == pytest.approx(view["last"]["equity"])
+
+
+def test_a_partial_export_does_not_replace_what_the_ledger_has(client, conn, schwab, monkeypatch):
+    """记录要从开户起连续才算得对：以前读到的比这次的第一天还早，说明没从开户导起，不换，写明原因。"""
+    fake_market.install(monkeypatch.setattr)
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES "
+                 "('2025-03-01T00:00:00', '2025-01-02', '9000', '9000', 'history')")
+    conn.commit()
+    client.post("/api/journal/files", json={"account": schwab, "name": "history.json", "text": EXPORT})
+    assert [x["source"] for x in ledger_db.rows(conn, "SELECT source FROM polaris_reads")] == ["history"]
+    sync = client.get("/api/journal/job", params={"account": schwab}).json()["last"]["result"]["sync"]
+    assert sync == {"synced": False, "first": "2025-03-03", "earliest": "2025-01-02"}
+
+
+def test_the_deposit_check_starts_from_now_on_a_fresh_ledger(client, conn, schwab, monkeypatch):
+    """没读过 Polaris 的新库：导入以前的入金都不拿来对流水。"""
+    fake_market.install(monkeypatch.setattr)
+    client.post("/api/journal/files", json={"account": schwab, "name": "history.json", "text": EXPORT})
+    last = pipeline.latest_read(conn)
+    assert last["source"] == "journal" and ledger_db.setting(conn, pipeline.CHECK_FROM) == last["day"]
+    assert calc.polaris_check(ledger_db.rows(conn, "SELECT * FROM polaris_reads"), [], {schwab}) is None  # 只有一天，还没得对
+
+
+def test_other_accounts_do_not_touch_the_ledger_reads(client, conn, monkeypatch):
+    fake_market.install(monkeypatch.setattr)
+    other = ledger_db.insert(conn, "accounts", {"name": "嘉信二号", "institution": "schwab", "region": "us", "kind": "broker",
+                                                "method": "balance"})["id"]
+    client.post("/api/journal/files", json={"account": other, "name": "history.json", "text": EXPORT})
+    assert ledger_db.rows(conn, "SELECT * FROM polaris_reads") == []
+    assert client.get("/api/journal", params={"account": other}).status_code == 200
+
+
+def test_upload_is_refused_for_other_formats_and_amp(client, conn, schwab):
+    r = client.post("/api/journal/files", json={"account": schwab, "name": "x.csv", "text": "a,b\n1,2\n"})
+    assert r.status_code == 422 and "不是嘉信" in r.json()["detail"]
+    amp = ledger_db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures",
+                                              "method": "balance"})["id"]
+    r = client.post("/api/journal/files", json={"account": amp, "name": "a.csv", "text": "a,b\n"})
+    assert r.status_code == 422 and "还不能导入" in r.json()["detail"]
+
+
+def test_deleting_the_last_file_clears_the_journal(client, conn, schwab, uploaded):
+    q = {"account": schwab}
+    [f] = client.get("/api/journal/files", params=q).json()
+    assert client.delete(f"/api/journal/files/{f['id']}", params=q, headers=JSON).status_code == 200
+    assert client.get("/api/journal", params=q).status_code == 404
+    assert client.delete(f"/api/journal/files/{f['id']}", params=q, headers=JSON).status_code == 404
+
+
+def test_writing_a_note_feeds_r_and_the_tags(client, conn, schwab, uploaded):
+    """写了止损才有 R，按首笔仓位的初始风险算；存完自动重算。笔记有修改记录、能放回去。"""
+    q = {"account": schwab}
+    before = client.get("/api/journal/trades", params=q).json()["trades"][0]
+    assert "r" not in before  # 没写止损没有 R
+    assert client.put("/api/journal/setups/趋势回调", json={"rules": "回调到均线买"}).status_code == 200
+    r = client.put("/api/journal/notes/AMD-2025-03-05", json={**q, "setup": "趋势回调", "stop": "110", "note": "按计划", "mistakes": ["卖早了"]})
+    assert r.status_code == 200, r.text
+    after = client.get("/api/journal/trades", params=q).json()["trades"][0]
+    assert after["r"] == pytest.approx(74.9 / (10 * 10), abs=0.01)  # 风险 = 10 股 × (120 − 110)
+    assert after["note"]["setup"] == "趋势回调" and after["note"]["text"] == "按计划"
+    form = client.get("/api/journal/notes", params=q).json()
+    assert form["notes"]["AMD-2025-03-05"]["stop"] == 110 and form["notes"]["AMD-2025-03-05"]["mistakes"] == ["卖早了"]
+    assert [s["name"] for s in form["setups"]] == ["趋势回调"]
+    # 全删了就没有这一行
+    client.put("/api/journal/notes/AMD-2025-03-05", json=q)
+    assert client.get("/api/journal/notes", params=q).json()["notes"] == {}
+    # 放回去
+    change = next(c for c in client.get("/api/changes").json() if c["tbl"] == "trade_notes" and c["op"] == "delete")
+    assert client.post(f"/api/changes/{change['id']}/revert", json={}).status_code == 200
+    assert "AMD-2025-03-05" in client.get("/api/journal/notes", params=q).json()["notes"]
+    assert client.put("/api/journal/notes/X", json={**q, "stop": "不是数"}).status_code == 422
+
+
+def test_renaming_a_setup_follows_into_the_notes(client, conn, schwab, uploaded):
+    q = {"account": schwab}
+    client.put("/api/journal/setups/旧名字", json={"rules": "一条"})
+    client.put("/api/journal/notes/AMD-2025-03-05", json={**q, "setup": "旧名字"})
+    assert client.put("/api/journal/setups/新名字", json={"rules": "两条", "previous": "旧名字", "hold_days": 5}).status_code == 200
+    form = client.get("/api/journal/notes", params=q).json()
+    assert form["notes"]["AMD-2025-03-05"]["setup"] == "新名字"
+    assert [(s["name"], s["rules"], s["hold_days"]) for s in form["setups"]] == [("新名字", "两条", 5)]
+    client.put("/api/journal/setups/别的", json={})
+    assert client.put("/api/journal/setups/别的", json={"previous": "新名字"}).status_code == 422  # 重名
+    assert client.delete("/api/journal/setups/别的", headers=JSON).status_code == 200
+    assert client.delete("/api/journal/setups/别的", headers=JSON).status_code == 404
+
+
+REVIEW = {"headline": "只有一笔", "summary": "", "went_well": [], "rules": [], "watch": [],
+          "problems": [{"title": "样本太少", "evidence": ["1 笔"], "impact": -999.0, "trades": ["AMD"]}]}
+
+
+def test_ai_review_only_goes_out_when_asked_and_is_stored(tmp_path, conn, schwab, monkeypatch):
+    fake_market.install(monkeypatch.setattr)
+    asked = []
+
+    def ask(payload):
+        asked.append(payload)
+        return json.loads(json.dumps(REVIEW))
+
+    client = client_for(tmp_path, ask_review=ask)
+    q = {"account": schwab}
+    client.post("/api/journal/files", json={**q, "name": "history.json", "text": EXPORT})
+    assert asked == []  # 导入、重算都不发
+    r = client.post("/api/journal/reviews", json={**q, "start": "2025-03-01", "end": "2025-03-28"})
+    assert r.status_code == 200 and client.get("/api/journal/job", params=q).json()["last"]["ok"]
+    assert asked[0]["stats"]["count"] == 1 and asked[0]["period"] == {"from": "2025-03-01", "to": "2025-03-28"}
+    [saved] = client.get("/api/journal/reviews", params=q).json()
+    assert saved["review"]["headline"] == "只有一笔" and "input" not in saved
+    assert saved["review"]["problems"][0]["impact"] is None  # 不是输入里的数，不显示
+    # 这段时间没有平仓的：说一声，不发
+    client.post("/api/journal/reviews", json={**q, "start": "2020-01-01", "end": "2020-01-31"})
+    last = client.get("/api/journal/job", params=q).json()["last"]
+    assert not last["ok"] and "没有平仓" in last["error"] and len(asked) == 1
+
+
+def test_ai_review_needs_the_model_set_up(client, schwab):
+    r = client.post("/api/journal/reviews", json={"account": schwab})
+    assert r.status_code == 422 and "设置" in r.json()["detail"]
+
+
+def test_due_accounts_after_the_close(conn, schwab):
+    assert pipeline.due_accounts(conn) == []  # 没导入过
+    pipeline.add_file(conn, schwab, "h.json", EXPORT)
+    assert pipeline.due_accounts(conn) == [schwab]  # 还没算过
+    store.save_journal(conn, schwab, {"as_of": "2999-01-01"})
+    assert pipeline.due_accounts(conn) == []
+    store.save_journal(conn, schwab, {"as_of": "2020-01-01"})
+    assert pipeline.due_accounts(conn) == [schwab]

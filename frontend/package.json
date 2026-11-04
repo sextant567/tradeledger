@@ -1,5 +1,5 @@
 {
-  "name": "ledger-frontend",
+  "name": "tradeledger-frontend",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,8 +9,10 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
+    "lightweight-charts": "5.2.1",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "recharts": "3.10.1"
   },
   "devDependencies": {
     "@types/react": "18.3.12",

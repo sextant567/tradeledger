@@ -8,8 +8,8 @@ from typing import get_args
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import db, importer, institutions
-from ledger.server import AccountIn, create_app
+from tradeledger import db, importer, institutions
+from tradeledger.server import AccountIn, create_app
 
 from .conftest import add, rate, summary
 

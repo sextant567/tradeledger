@@ -1,4 +1,4 @@
-"""汇率只从外汇交易中心取、价格缺天补（方案第 9 节）；Polaris 没开时用上次的数（第 2 节）。"""
+"""汇率只从外汇交易中心取、价格缺天补（方案第 9 节）数（第 2 节）。"""
 
 import sqlite3
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ledger import calc, db, market, polaris
+from tradeledger import calc, db, market
 
 from .conftest import add, fake_rates, rate, summary
 
@@ -251,50 +251,3 @@ def test_rates_upgrade_drops_other_pairs(tmp_path):
         conn.close()
 
 
-def test_polaris_down_uses_last(conn):
-    ok = polaris.refresh(conn, fetch=lambda: {"day": "2026-10-23", "equity": "50000", "deposits": "40000"})
-    assert ok["ok"] and ok["latest"]["equity"] == "50000"
-
-    def down():
-        raise ConnectionError("连不上 127.0.0.1:8000")
-
-    r = polaris.refresh(conn, fetch=down)
-    assert not r["ok"] and r["latest"]["day"] == "2026-10-23"
-    assert "用上次的数" in db.setting(conn, "polaris_error")
-    s = summary(conn)
-    assert s["polaris"]["day"] == "2026-10-23" and s["polaris_error"]
-    # 同样的数再取一次只改取的时间，不多存一行
-    polaris.refresh(conn, fetch=lambda: {"day": "2026-10-23", "equity": "50000", "deposits": "40000"})
-    assert len(db.rows(conn, "SELECT * FROM polaris_reads")) == 1
-    assert db.setting(conn, "polaris_error") is None
-
-
-def test_polaris_history_follows_polaris(conn):
-    """Polaris 返回里以前每天的数存成 history：没有的补上，变了的跟着改；那天已经有取到的最新数就不动。"""
-    hist = [{"day": "2026-10-21", "equity": "48000", "deposits": "40000"},
-            {"day": "2026-10-22", "equity": "49000", "deposits": "40000"},
-            {"day": "bad", "equity": "?", "deposits": "40000"},  # 格式不对的那天不要，别的照存
-            {"day": "2026-10-23", "equity": "50000", "deposits": "40000"}]
-    got = lambda last, h: (lambda: {"day": last, "equity": "50000", "deposits": "40000", "history": h})
-    assert polaris.refresh(conn, fetch=got("2026-10-23", hist))["ok"]
-    stored = lambda: [(r["day"], r["equity"], r["source"]) for r in
-                      db.rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")]
-    assert stored() == [("2026-10-21", "48000", "history"), ("2026-10-22", "49000", "history"),
-                        ("2026-10-23", "50000", "polaris")]
-    # 再取一次一样的不多存；Polaris 改了以前的数就跟着改
-    hist[0] = {"day": "2026-10-21", "equity": "47000", "deposits": "40000"}
-    polaris.refresh(conn, fetch=got("2026-10-23", hist))
-    assert stored()[0] == ("2026-10-21", "47000", "history") and len(stored()) == 3
-    # 第二天 10-23 也成了历史，那天已经有取到的最新数，不再补一条
-    polaris.refresh(conn, fetch=got("2026-10-24", hist))
-    assert [s for _, _, s in stored()] == ["history", "history", "polaris", "polaris"]
-    assert polaris.latest(conn)["day"] == "2026-10-24"
-
-
-def test_polaris_not_called_when_sync_closed(conn):
-    """自动同步的那条填了关掉的日期就不再去读 Polaris。"""
-    conn.execute("UPDATE accounts SET closed_on = '2026-10-01' WHERE method = 'polaris'")
-    conn.commit()
-    called = []
-    r = polaris.refresh(conn, fetch=lambda: called.append(1))
-    assert r["skipped"] and called == []

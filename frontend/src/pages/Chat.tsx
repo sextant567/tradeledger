@@ -22,7 +22,7 @@ const chatInHash = () => {
   const m = /^#c(\d+)$/.exec(window.location.hash)
   if (m) return Number(m[1])
   try {
-    const last = Number(sessionStorage.getItem('ledger.chat'))
+    const last = Number(sessionStorage.getItem('tradeledger.chat'))
     return last > 0 ? last : null
   } catch {
     return null
@@ -31,8 +31,8 @@ const chatInHash = () => {
 
 function remember(id: number | null) {
   try {
-    if (id) sessionStorage.setItem('ledger.chat', String(id))
-    else sessionStorage.removeItem('ledger.chat')
+    if (id) sessionStorage.setItem('tradeledger.chat', String(id))
+    else sessionStorage.removeItem('tradeledger.chat')
   } catch {
     /* 存不了就算了，回来是新对话 */
   }

@@ -3,8 +3,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import clock
-from ledger.server import create_app
+from tradeledger import clock
+from tradeledger.server import create_app
 
 
 def reply(sent: bytes, t2: float, t3: float, first: int = 0x24, stratum: int = 1) -> bytes:

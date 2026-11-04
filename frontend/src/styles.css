@@ -126,7 +126,7 @@ header.top { display: flex; align-items: flex-start; justify-content: space-betw
 header.top h1 {
   position: relative; display: inline-block; margin: 0 0 4px; padding-bottom: 5px;
   font-family: "Iowan Old Style", Palatino, Georgia, serif; font-size: 22px; font-weight: 700; line-height: 1.15;
-  letter-spacing: 0.16em; text-transform: uppercase;
+  letter-spacing: 0.16em;
 }
 /* 双线只画到最后一个字母（字距在字母后面也留了一截） */
 header.top h1::after { content: ''; position: absolute; left: 0; right: 0.16em; bottom: 0; border-bottom: 3px double var(--text); }

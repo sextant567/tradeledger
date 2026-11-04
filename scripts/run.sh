@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d frontend/dist ] || (cd frontend && npm run build)
-exec uv run uvicorn ledger.server:app --host 127.0.0.1 --port "${LEDGER_PORT:-8100}"
+exec uv run uvicorn tradeledger.server:app --host 127.0.0.1 --port "${TRADELEDGER_PORT:-8100}"

@@ -1,0 +1,374 @@
+"""交易日志的接口（方案第 21 节）：页面从这里取 JSON，只负责显示。都带 account（账户编号），一次看一个账户。
+
+按页签分开取：/api/journal 只给页头要的几项，账户、交易明细、AI 复盘、统计各一个接口，页面看哪个页签取哪几份。
+统计都在 Python 里算（journal_stats.py）：不带筛选直接给存好的；带了筛选，或者对比、透视表换了维度，用同一个函数现算，不存。
+
+导入、重算、AI 复盘都排队在后台跑（Jobs，同一时间只跑一个），页面问 /api/journal/job 看跑完了没有。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .. import chat, db
+from . import journal_stats, pipeline, review, store
+
+log = logging.getLogger(__name__)
+
+# 页头用不着、各页签另取的部分；account 是原始账户数据，账户页签看算好的 account_view
+SEPARATE = ("trades", "open_trades", "positions", "put_risk", "reviews", "account", *store.SPLIT_PARTS)
+
+
+# ---------- 后台任务 ----------
+
+class Jobs:
+    """排队跑：同一时间只跑一个，同一个账户排着的重算不重复排。background 是 False 时当场跑完（测试）。"""
+
+    RETRY_SECONDS = 3600  # 后台自动重算：一个账户一小时最多试一次（Yahoo 还没出当天的日线时不用一直试）
+
+    def __init__(self, open_conn: Callable, background: bool):
+        self.open_conn, self.background = open_conn, background
+        self.lock = threading.Lock()
+        self.queue: deque[tuple[str, int, Callable]] = deque()
+        self.draining = False
+        self.current: dict | None = None
+        self.last: dict[int, dict] = {}  # 账户 → 上一次跑完的
+        self.tried: dict[int, float] = {}
+
+    def add(self, kind: str, account_id: int, work: Callable) -> None:
+        with self.lock:
+            if kind != "rebuild" or not any(k == kind and a == account_id for k, a, _ in self.queue):
+                self.queue.append((kind, account_id, work))
+            if self.draining:
+                return
+            self.draining = True
+        if self.background:
+            threading.Thread(target=self._drain, name="tradeledger-journal", daemon=True).start()
+        else:
+            self._drain()
+
+    def rebuild(self, account_id: int) -> None:
+        self.add("rebuild", account_id, lambda c: pipeline.update_journal(c, account_id))
+
+    def _drain(self) -> None:
+        while True:
+            with self.lock:
+                if not self.queue:
+                    self.current, self.draining = None, False
+                    return
+                kind, account_id, work = self.queue.popleft()
+                self.current = {"kind": kind, "account_id": account_id}
+            try:
+                conn = self.open_conn()
+                try:
+                    done = {"kind": kind, "ok": True, "result": work(conn)}
+                finally:
+                    conn.close()
+            except Exception as e:  # noqa: BLE001  接着跑排着的，出错的写在页面上
+                log.exception("交易日志的后台任务出错：%s", kind)
+                done = {"kind": kind, "ok": False, "error": str(e) or type(e).__name__}
+            done["finished_at"] = db.now_bj().isoformat(timespec="seconds")
+            self.last[account_id] = done
+
+    def view(self, account_id: int) -> dict:
+        with self.lock:
+            mine = [k for k, a, _ in self.queue if a == account_id]
+            running = self.current["kind"] if self.current and self.current["account_id"] == account_id else None
+            return {"running": running or (mine[0] if mine else None), "last": self.last.get(account_id)}
+
+    def tick(self) -> None:
+        """每个美股交易日收盘后重算一次（server 的后台循环隔几分钟调一次）：没有新成交时净值也跟着行情变。"""
+        conn = self.open_conn()
+        try:
+            due = pipeline.due_accounts(conn)
+        finally:
+            conn.close()
+        now = time.monotonic()
+        for account_id in due:
+            if now - self.tried.get(account_id, -self.RETRY_SECONDS) >= self.RETRY_SECONDS:
+                self.tried[account_id] = now
+                self.rebuild(account_id)
+
+
+# ---------- 读 ----------
+
+@dataclass(frozen=True)
+class Journal:
+    """一个账户的一份交易日志。saved 取存好的 stats、account_view、bars，没存（或者不是同一次写的）时是 None。"""
+    data: dict
+    saved: Callable[[str], Any]
+
+
+def head(journal: Journal) -> dict:
+    """页头和各页签都要的几项：数据日期、成交笔数、提醒、笔记的设置……（去掉 SEPARATE）。stats_saved 说不筛选时的统计是
+    存好的还是现算的，has_account 说有没有账户数据（没有时默认打开概览），events 是月历上标的 CPI、FOMC。"""
+    data = journal.data
+    return {k: v for k, v in data.items() if k not in SEPARATE} | {
+        "stats_saved": journal.saved("stats") is not None,
+        "has_account": bool((data.get("account") or {}).get("series")),
+        "events": journal_stats.events_for(data),
+    }
+
+
+def stats_for(journal: Journal, chosen: journal_stats.Filters, tab: str | None, picked: journal_stats.Choice,
+              scope: str = "all") -> dict:
+    """不筛选（对比和透视表也是默认的维度，每日盈亏看全部仓位）时给存好的，否则现算；都只带 tab 这个页签的那一项（不是
+    PARTS 里的页签，比如概览、每日复盘、交易记录，只要各页签共用的部分）。"""
+    parts = (tab,) if tab in journal_stats.PARTS else ()
+    default = (chosen == journal_stats.Filters() and (tab != "compare" or picked == journal_stats.Choice())
+               and (tab != "daily" or scope == "all"))
+    saved = journal.saved("stats") if default else None
+    if saved and all(part in saved for part in parts):
+        return {k: v for k, v in saved.items() if k not in journal_stats.PARTS or k in parts}
+    return journal_stats.trade_stats(journal.data, chosen, parts, picked, scope)
+
+
+# ---------- 写的时候带的字段 ----------
+
+class FileIn(BaseModel):
+    account: int
+    name: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=64_000_000)
+
+
+class AccountRef(BaseModel):
+    account: int
+
+
+class NoteIn(BaseModel):
+    account: int
+    setup: str | None = Field(default=None, max_length=60)
+    stop: Decimal | None = Field(default=None, gt=0)
+    target: Decimal | None = Field(default=None, gt=0)
+    mistakes: list[str] = Field(default_factory=list, max_length=20)
+    emotion: str | None = Field(default=None, max_length=60)
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class SetupIn(BaseModel):
+    rules: str | None = Field(default=None, max_length=4000)
+    hold_days: int | None = Field(default=None, gt=0, le=2000)
+    stop: str | None = Field(default=None, max_length=30)
+    risk_pct: Decimal | None = Field(default=None, gt=0, le=100)
+    entry: str | None = Field(default=None, max_length=500)
+    exit: str | None = Field(default=None, max_length=500)
+    previous: str | None = None  # 改名时原来的名字：写了原来名字的笔记跟着改
+
+
+class ReviewIn(BaseModel):
+    account: int
+    start: date | None = None
+    end: date | None = None
+
+
+def _setups(c) -> list[dict]:
+    return list(store.load_setups(c)[1].values())
+
+
+def _note_row(r: dict) -> dict:
+    return {"setup": r["setup"], "stop": float(r["stop"]) if r["stop"] else None, "target": float(r["target"]) if r["target"] else None,
+            "mistakes": json.loads(r["mistakes"] or "[]"), "emotion": r["emotion"], "note": r["note"]}
+
+
+def save_note(c, trade_id: str, body: NoteIn) -> None:
+    """一笔交易一行；全空的删掉。走 db.py 的增改删，有修改记录、能放回去。"""
+    mistakes = [m.strip() for m in body.mistakes if m.strip()]
+    values = {"setup": (body.setup or "").strip() or None, "stop": str(body.stop) if body.stop is not None else None,
+              "target": str(body.target) if body.target is not None else None,
+              "mistakes": json.dumps(mistakes, ensure_ascii=False) if mistakes else None,
+              "emotion": (body.emotion or "").strip() or None, "note": (body.note or "").strip() or None}
+    row = c.execute("SELECT * FROM trade_notes WHERE account_id = ? AND trade_id = ?", (body.account, trade_id)).fetchone()
+    empty = not any(values.values())
+    if row is None:
+        if not empty:
+            db.insert(c, "trade_notes", {"account_id": body.account, "trade_id": trade_id, **values})
+    elif empty:
+        db.delete(c, "trade_notes", row["id"])
+    else:
+        db.update(c, "trade_notes", row["id"], {"account_id": body.account, "trade_id": trade_id, **values}, row["version"])
+
+
+def save_setup(c, name: str, body: SetupIn) -> None:
+    """改名时写了旧名字的笔记跟着改，一起成、一起不成。"""
+    name = name.strip()
+    if not name:
+        raise db.Refused("策略要有名字")
+    values = {"rules": (body.rules or "").strip() or None, "hold_days": body.hold_days, "stop": (body.stop or "").strip() or None,
+              "risk_pct": str(body.risk_pct) if body.risk_pct is not None else None,
+              "entry": (body.entry or "").strip() or None, "exit": (body.exit or "").strip() or None}
+    previous = (body.previous or name).strip()
+    row = c.execute("SELECT * FROM setups WHERE name = ?", (previous,)).fetchone()
+    with c:
+        if row is None:
+            if c.execute("SELECT 1 FROM setups WHERE name = ?", (name,)).fetchone():
+                raise db.Refused(f"已经有叫「{name}」的策略了")
+            last = c.execute("SELECT COALESCE(MAX(position), 0) FROM setups").fetchone()[0]
+            db.insert_in_tx(c, "setups", {"name": name, **values, "position": last + 1})
+            return
+        if name != previous and c.execute("SELECT 1 FROM setups WHERE name = ?", (name,)).fetchone():
+            raise db.Refused(f"已经有叫「{name}」的策略了")
+        db.update_in_tx(c, "setups", row["id"], {"name": name, **values, "position": row["position"]}, row["version"])
+        if name != previous:
+            for n in db.rows(c, "SELECT * FROM trade_notes WHERE setup = ?", (previous,)):
+                db.update_in_tx(c, "trade_notes", n["id"], {**{k: n[k] for k in db.COLUMNS["trade_notes"]}, "setup": name}, n["version"])
+
+
+# ---------- 接口 ----------
+
+def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: Callable | None = None) -> Jobs:
+    """挂到网站上（server.create_app）。ask_review 是 AI 复盘问模型的（测试换成编好的）。"""
+    jobs = Jobs(open_conn, background)
+
+    def conn():
+        c = open_conn()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    def _has_account(c, account_id: int) -> None:
+        pipeline.account_of(c, account_id)
+
+    def latest(account: int, c=Depends(conn)) -> Journal:
+        _has_account(c, account)
+        data = store.load_journal(c, account)
+        if data is None:
+            raise HTTPException(404, "这个账户还没有交易日志的数据，先导入一份导出")
+        built = data.get("built_at")
+        return Journal(data, lambda key: data[key] if key in data else store.load_part(c, account, key, built))
+
+    def filters(range: Literal[journal_stats.RANGES] = "all",  # noqa: A002  和页面上的叫法一样
+                start: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"), end: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
+                asset: Literal["", "stock", "option"] = "", direction: Literal["", "long", "short"] = "",
+                symbol: str = Query("", max_length=20)) -> journal_stats.Filters:
+        return journal_stats.Filters(range=range, start=start, end=end, asset=asset, direction=direction,
+                                     symbol=symbol.strip().upper())
+
+    def choice(key: str = "", a: str = "", b: str = "", rows: str = "hold", cols: str = "scaling") -> journal_stats.Choice:
+        """对比、透视表选的维度。"""
+        try:
+            return journal_stats.Choice(key=key, a=a, b=b, rows=rows, cols=cols)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/journal/accounts")
+    def journal_accounts(c=Depends(conn)):
+        """能看交易日志的账户。"""
+        return pipeline.journal_accounts(c)
+
+    @app.get("/api/journal/job")
+    def journal_job(account: int):
+        return jobs.view(account)
+
+    @app.get("/api/journal/files")
+    def journal_files(account: int, c=Depends(conn)):
+        _has_account(c, account)
+        return pipeline.file_rows(c, account)
+
+    @app.post("/api/journal/files")
+    def journal_upload(body: FileIn, c=Depends(conn)):
+        """传一份导出：去掉账号存下、导入，再排一次重算（要取行情）。不是这家的格式不存。"""
+        got = pipeline.add_file(c, body.account, body.name, body.text)
+        jobs.rebuild(body.account)
+        return {k: v for k, v in got.items() if k != "coverage"}
+
+    @app.delete("/api/journal/files/{file_id}")
+    def journal_delete_file(file_id: int, account: int, c=Depends(conn)):
+        got = pipeline.delete_file(c, account, file_id)
+        if got["files"]:
+            jobs.rebuild(account)
+        return {k: v for k, v in got.items() if k != "coverage"}
+
+    @app.post("/api/journal/rebuild")
+    def journal_rebuild(body: AccountRef, c=Depends(conn)):
+        _has_account(c, body.account)
+        jobs.rebuild(body.account)
+        return jobs.view(body.account)
+
+    @app.get("/api/journal", response_model=dict[str, Any])
+    def journal_head(journal: Journal = Depends(latest)):
+        """页头要的几项；各页签的数据另取。"""
+        return head(journal)
+
+    @app.get("/api/journal/stats", response_model=dict[str, Any])
+    def journal_stats_view(tab: str | None = None, chosen: journal_stats.Filters = Depends(filters),
+                           picked: journal_stats.Choice = Depends(choice),
+                           scope: Literal[journal_stats.SCOPES] = "all", journal: Journal = Depends(latest)):
+        """统计（journal_stats.trade_stats）：tab 是正在看的页签，只带它的那一项；scope 是每日盈亏的仓位范围。"""
+        return stats_for(journal, chosen, tab, picked, scope)
+
+    @app.get("/api/journal/account", response_model=dict[str, Any] | None)
+    def journal_account(journal: Journal = Depends(latest)):
+        """账户页签的数字（journal_stats.account_view）；还没有账户数据时是 null。"""
+        view = journal.saved("account_view")
+        return view if view is not None else journal_stats.account_view(journal.data.get("account") or {})
+
+    @app.get("/api/journal/trades", response_model=dict[str, Any])
+    def journal_trades(journal: Journal = Depends(latest)):
+        """交易明细：已平仓的和持仓中的。哪些算进来由统计的 trade_ids、open_ids 定。"""
+        return {"trades": journal.data.get("trades") or [], "open_trades": journal.data.get("open_trades") or []}
+
+    @app.get("/api/journal/reviews", response_model=list[dict[str, Any]])
+    def journal_reviews(journal: Journal = Depends(latest)):
+        """AI 复盘（策略与复盘页签）。"""
+        return journal.data.get("reviews") or []
+
+    @app.post("/api/journal/reviews")
+    def journal_review(body: ReviewIn, c=Depends(conn)):
+        """AI 复盘：排队跑，点了才发，发的是这段时间每笔交易的代码、盈亏、标签和笔记（设置页上填的接口地址）。"""
+        _has_account(c, body.account)
+        llm = chat.chosen(c)
+        if ask_review is None and not (llm.base and llm.key and llm.model):
+            raise db.Refused("模型还没填好，去「设置」页签填接口地址和 key、挑默认模型")
+        ask = ask_review or (lambda payload: review.ask_review(payload, llm))
+        jobs.add("review", body.account, lambda conn_: pipeline.trade_review(conn_, body.account, ask, llm.model, body.start, body.end))
+        return jobs.view(body.account)
+
+    @app.get("/api/journal/trades/{trade_id}/chart", response_model=dict[str, Any])
+    def journal_trade_chart(trade_id: str, journal: Journal = Depends(latest)):
+        """单笔交易展开时的 K 线（journal_stats.trade_chart）。"""
+        chart = journal_stats.trade_chart({**journal.data, "bars": journal.saved("bars") or {}}, trade_id)
+        if chart is None:
+            raise HTTPException(404, f"交易日志里没有 {trade_id} 这笔交易")
+        return chart
+
+    @app.get("/api/journal/notes")
+    def journal_notes(account: int, c=Depends(conn)):
+        """笔记的表单：交易策略和写过的笔记。"""
+        _has_account(c, account)
+        rows = db.rows(c, "SELECT * FROM trade_notes WHERE account_id = ?", (account,))
+        return {"setups": _setups(c), "notes": {r["trade_id"]: _note_row(r) for r in rows}}
+
+    @app.put("/api/journal/notes/{trade_id}")
+    def journal_save_note(trade_id: str, body: NoteIn, c=Depends(conn)):
+        """存完排一次重算：止损、策略会改 R 和标签。"""
+        _has_account(c, body.account)
+        save_note(c, trade_id, body)
+        jobs.rebuild(body.account)
+        return {"ok": True}
+
+    @app.put("/api/journal/setups/{name}")
+    def journal_save_setup(name: str, body: SetupIn, c=Depends(conn)):
+        save_setup(c, name, body)
+        return _setups(c)
+
+    @app.delete("/api/journal/setups/{name}")
+    def journal_delete_setup(name: str, c=Depends(conn)):
+        row = c.execute("SELECT id FROM setups WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            raise db.NotFound(f"没有叫「{name}」的策略")
+        db.delete(c, "setups", row["id"])
+        return _setups(c)
+
+    return jobs

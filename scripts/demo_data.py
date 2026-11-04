@@ -1,7 +1,7 @@
 """造一个全是编的数的库，用来在浏览器里检查页面（不碰 data/ledger.db）。
 
 用法：uv run python scripts/demo_data.py data/demo.db
-然后：LEDGER_DB=data/demo.db LEDGER_POLARIS_URL=off uv run uvicorn ledger.server:app --host 127.0.0.1 --port 8100
+然后：TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1 uv run uvicorn tradeledger.server:app --host 127.0.0.1 --port 8100
 用完删掉 data/demo.db。
 """
 
@@ -10,7 +10,8 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-from ledger import db, importer
+from tradeledger import db, importer
+from tradeledger.journal import fake_market, pipeline
 
 CHECKLIST = {
     "accounts": [
@@ -108,11 +109,6 @@ def main(path: str) -> None:
     conn = db.connect(p)
     print(importer.run(conn, CHECKLIST))
     with conn:
-        # 美股那天收盘是北京时间第二天早上，取到的时间写在那以后
-        for day, fetched, equity, deposits in [("2026-09-01", "2026-09-02T05:12:00+08:00", "45000", "40000"),
-                                               ("2026-10-23", "2026-10-24T05:12:00+08:00", "50600", "49985")]:
-            conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
-                         (fetched, day, equity, deposits))
         # 以前每天的汇率（编的，当作 10-28 以前从 Yahoo 取的收盘价）；外汇交易中心只给现在的，服务起来再取今天的
         first = date(2025, 1, 1)
         for k in range((date(2026, 10, 27) - first).days + 1):
@@ -120,6 +116,13 @@ def main(path: str) -> None:
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
                 conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, 'CNY', ?, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
+    # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本
+    fake_market.install()
+    schwab = db.polaris_account(conn)["id"]
+    pipeline.add_file(conn, schwab, "编的导出.json", fake_market.schwab_export())
+    print(pipeline.update_journal(conn, schwab))
+    for name, rules in (("趋势回调", "回调到 MA20、缩量企稳以后买，止损放前低下面"), ("财报后漂移", "财报超预期、高开不补缺的，第二天买，拿 10 个交易日")):
+        db.insert(conn, "setups", {"name": name, "rules": rules, "position": 0})
 
 
 if __name__ == "__main__":

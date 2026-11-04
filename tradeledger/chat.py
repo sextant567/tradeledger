@@ -43,7 +43,7 @@ RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问�
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
 
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
-SYNC_NOTE = "自动同步（从 Polaris 读净值和入金，不填余额、不记持仓和买卖；汇款到这里照常记流水）"
+SYNC_NOTE = "自动同步（净值和入金从交易日志算，不填余额、不记持仓和买卖；汇款到这里照常记流水）"
 FREQ_DAYS = "一二三四五六日"
 FEE_KINDS = ["汇出行", "电报费", "中转行", "收款行", "其他"]
 DCA_ACTIONS = {"pause": "暂停", "resume": "恢复", "stop": "停掉", "amount": "改金额"}
@@ -263,15 +263,17 @@ def _json_setting(c, key: str):
         return None
 
 
-def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None) -> dict:
+def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None,
+              tool_choice: str | dict = "auto", max_tokens: int = MAX_TOKENS, timeout: float = TIMEOUT) -> dict:
     """调一次对话补全，返回模型那条消息（content、tool_calls）。只照 OpenAI 的写法发，不管接的是哪家。
-    挑了想多想少的带上 reasoning_effort；模型不认（回 400 说到它）的去掉再发一次，按模型自己的来。"""
-    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": MAX_TOKENS}
+    挑了想多想少的带上 reasoning_effort；模型不认（回 400 说到它）的去掉再发一次，按模型自己的来。
+    tool_choice、max_tokens、timeout：AI 复盘要指定调哪个工具、写得长、等得久；对话都用默认的。"""
+    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": tool_choice, "max_tokens": max_tokens}
     if llm.reasoning:
         body["reasoning_effort"] = llm.reasoning
-    r = _post(llm, body, transport)
+    r = _post(llm, body, transport, timeout)
     if llm.reasoning and r.status_code == 400 and re.search(r"reasoning", r.text, re.I):
-        r = _post(llm, {k: v for k, v in body.items() if k != "reasoning_effort"}, transport)
+        r = _post(llm, {k: v for k, v in body.items() if k != "reasoning_effort"}, transport, timeout)
     if r.status_code != 200:
         raise LLMError(_explain(r, llm))
     try:
@@ -289,12 +291,12 @@ def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: http
     return message
 
 
-def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None) -> httpx.Response:
+def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None, timeout: float = TIMEOUT) -> httpx.Response:
     try:
-        with httpx.Client(timeout=TIMEOUT, transport=transport) as h:
+        with httpx.Client(timeout=timeout, transport=transport) as h:
             return h.post(llm.url, json=body, headers={"Authorization": f"Bearer {llm.key}"})
     except httpx.TimeoutException:
-        raise LLMError(f"模型 {TIMEOUT} 秒都没回，再发一次试试")
+        raise LLMError(f"模型 {timeout:g} 秒都没回，再发一次试试")
     except httpx.HTTPError:
         raise LLMError("连不上模型的接口地址，看看有没有联网")
 
@@ -852,7 +854,7 @@ def _balances(x: _Fill, a: dict):
         aid, cur = x.account(it.get("account"), "账户"), x.currency(it.get("currency"), "币种")
         acc = x.accounts.get(aid)
         if acc and acc["method"] == "polaris":
-            x.bad(f"{acc['name']}从 Polaris 自动同步，不用填余额")
+            x.bad(f"{acc['name']}从交易日志自动同步，不用填余额")
         if (aid, cur) in seen:
             x.bad(f"{acc['name'] if acc else aid}的{calc.CURRENCY_NAMES.get(cur, cur)}填了两次")
         seen.add((aid, cur))
@@ -961,11 +963,11 @@ def _dca_skip(x: _Fill, a: dict):
 
 
 def _holding_account(x: _Fill, v) -> int | None:
-    """记持仓、买卖的账户：任何账户都行，自动同步的那条除外（它的净值从 Polaris 读）。"""
+    """记持仓、买卖的账户：任何账户都行，自动同步的那条除外（它的净值从交易日志算）。"""
     aid = x.account(v, "账户")
     acc = x.accounts.get(aid)
     if acc and acc["method"] == "polaris":
-        x.bad(f"{acc['name']}从 Polaris 自动同步净值，不记持仓、买卖")
+        x.bad(f"{acc['name']}从交易日志自动同步净值，不记持仓、买卖")
     return aid
 
 
@@ -1118,7 +1120,7 @@ def _close(x: _Fill, a: dict):
     if acc is None:
         return "close_account", {}, {}
     if acc["method"] == "polaris":
-        x.bad(f"{acc['name']}从 Polaris 自动同步，不用关")
+        x.bad(f"{acc['name']}从交易日志自动同步，不用关")
     on = x.day(a.get("on_date"), "哪天关的", x.today)
     # 关掉以后这个账户的钱不再算进资产：还有钱的在卡片上写出来（只给用户看）
     left = []

@@ -1,12 +1,12 @@
-"""设置页（方案第 20 节）：对话用的一个接口地址、一个 key（不分是哪家的）、默认模型，Polaris 的地址，都存在库里。
+"""设置页（方案第 20 节）：对话用的一个接口地址、一个 key（不分是哪家的）、默认模型，都存在库里。
 key 填了以后不再整个给页面；以前智谱、千问云分开存的升级成一个。key 都是编的，不联网。"""
 
 import json
 
 from fastapi.testclient import TestClient
 
-from ledger import chat, db, polaris
-from ledger.server import create_app
+from tradeledger import chat, db
+from tradeledger.server import create_app
 
 KEY = "sk-made-up-0000000000-WXYZ"  # 编的
 MODELS = [{"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "text-embedding-v4"}]
@@ -158,40 +158,3 @@ def test_old_per_platform_settings_become_one(tmp_path):
     assert old("fresh") == {"llm": None, "chat_model": None, "chat_models": None}
 
 
-def test_polaris_address_on_settings_page(tmp_path, monkeypatch):
-    """Polaris 的地址：没改过读默认的；改了读改的；不读的嘉信用上次读到的数，标题下面不再挂着读不到。存完点「试一下」马上读一次。"""
-    read = []
-
-    def fake(u):
-        read.append(u)
-        if "8001" in u:
-            raise ConnectionError("连不上")
-        return {"day": "2026-10-23", "equity": "50000", "deposits": "40000", "history": []}
-
-    monkeypatch.setattr(polaris, "fetch_account", fake)
-    monkeypatch.setattr(polaris, "DEFAULT_URL", "http://127.0.0.1:8000/api/journal/account")
-    c = client(tmp_path)
-    p = ok(c.get("/api/settings"))["polaris"]
-    assert p == {"url": "http://127.0.0.1:8000/api/journal/account", "default": "http://127.0.0.1:8000/api/journal/account",
-                 "custom": False, "read_at": None, "error": None, "closed": False}
-    p = ok(c.post("/api/settings/polaris/check", json={}))["polaris"]
-    assert read == ["http://127.0.0.1:8000/api/journal/account"] and p["read_at"] and p["error"] is None
-
-    p = ok(c.put("/api/settings/polaris", json={"url": "http://127.0.0.1:8001/api/journal/account"}))["polaris"]
-    assert p["url"] == "http://127.0.0.1:8001/api/journal/account" and p["custom"]
-    p = ok(c.post("/api/settings/polaris/check", json={}))["polaris"]
-    assert read[-1].startswith("http://127.0.0.1:8001") and "用上次的数" in p["error"]
-    assert ok(c.get("/api/summary"))["polaris_error"]
-
-    p = ok(c.put("/api/settings/polaris", json={"off": True}))["polaris"]
-    assert p["url"] is None
-    p = ok(c.post("/api/settings/polaris/check", json={}))["polaris"]
-    assert len(read) == 2 and p["error"] is None and ok(c.get("/api/summary"))["polaris_error"] is None
-
-    # 空着、写回默认的都是用默认的
-    for u in ("", "http://127.0.0.1:8000/api/journal/account"):
-        p = ok(c.put("/api/settings/polaris", json={"url": u}))["polaris"]
-        assert p["url"] == "http://127.0.0.1:8000/api/journal/account" and not p["custom"]
-    for u in ("127.0.0.1:8000", "file:///etc/passwd", "http://127.0.0.1:8000/a b"):
-        r = c.put("/api/settings/polaris", json={"url": u})
-        assert r.status_code == 422 and "写得不对" in r.json()["detail"], u

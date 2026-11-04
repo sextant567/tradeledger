@@ -6,9 +6,9 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import db, monthly
-from ledger.calc import index
-from ledger.server import create_app
+from tradeledger import db, monthly
+from tradeledger.calc import index
+from tradeledger.server import create_app
 
 from .conftest import add, d, rate
 

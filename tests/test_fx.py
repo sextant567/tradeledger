@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from ledger import calc, db
+from tradeledger import calc, db
 
 from .conftest import add, d, rate, summary
 

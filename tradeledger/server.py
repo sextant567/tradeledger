@@ -22,12 +22,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import calc, chat, clock, db, dca, holidays, institutions, market, monthly, polaris
+from . import calc, chat, clock, db, dca, holidays, institutions, market, monthly
+from .journal import api as journal_api
 
-PORT = int(os.environ.get("LEDGER_PORT", "8100"))
+PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "chat", "settings"]
-# 汇率、价格、嘉信一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "journal", "chat", "settings"]
+# 汇率、价格一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
 TICK_SECONDS = 300
@@ -293,11 +294,6 @@ class LlmSettingIn(BaseModel):
     key: str | None = None  # 空着是清掉；不换 key 的不带这一项
 
 
-class PolarisSettingIn(BaseModel):
-    url: str | None = None  # 空着用默认的
-    off: bool = False  # 不读：嘉信用上次读到的数
-
-
 class DraftSaveIn(BaseModel):
     payload: dict | None = None  # 页面上「改一下」改过的；空着按草稿存
 
@@ -305,9 +301,13 @@ class DraftSaveIn(BaseModel):
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
-               fetch_chart=None, fetch_polaris=None, ask_clock=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None) -> FastAPI:
-    """auto_refresh：起来以后在后台每小时取一次汇率、价格、嘉信、放假安排，一天取一次模型列表（常驻的服务开着，测试不开）。
+               fetch_chart=None, ask_clock=None, fetch_holidays=None,
+               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, ask_review=None,
+               journal_background: bool | None = None) -> FastAPI:
+    """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
+    （常驻的服务开着，测试不开）。
+    journal_background：交易日志的导入、重算、AI 复盘放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。ask_review：AI 复盘问模型用的
+    （测试换成编好的）。
     fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
     在设置页上填、存在库里。
@@ -332,17 +332,16 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             c = conn()
             try:
                 if prev and not force and wanted(c) == last_refresh["wanted"]:
-                    failed = prev["market"]["errors"] or prev["polaris"].get("error") or prev["holidays"]["errors"]
+                    failed = prev["market"]["errors"] or prev["holidays"]["errors"]
                     if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
                         return {**prev, "cached": True}
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}),
                                    **({"fetch_rates": fetch_rates} if fetch_rates else {}))
-                p = polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
                 now_wanted = wanted(c)
             finally:
                 c.close()
-            result = calc.plain({"market": m, "polaris": {k: v for k, v in p.items() if k != "latest"}, "holidays": h})
+            result = calc.plain({"market": m, "holidays": h})
             last_refresh.update(t=time.time(), result=result, wanted=now_wanted)
             return result
 
@@ -355,7 +354,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     def loop():
         while not stop.is_set():
-            for job in (do_refresh, refresh_models):
+            for job in (do_refresh, refresh_models, jobs.tick):
                 try:
                     job()
                 except Exception:  # 库一时打不开、没联网之类的，下一轮再试，线程不停
@@ -365,11 +364,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     @asynccontextmanager
     async def lifespan(_):
         if auto_refresh:
-            threading.Thread(target=loop, name="ledger-refresh", daemon=True).start()
+            threading.Thread(target=loop, name="tradeledger-refresh", daemon=True).start()
         yield
         stop.set()
 
-    app = FastAPI(title="ledger", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(title="TradeLedger", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
 
@@ -597,10 +596,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # ---------- 设置（方案第 20 节）：对话用的模型（接口地址、key、默认模型）、Polaris 的地址，存在库里 settings ----------
+    # ---------- 设置（方案第 20 节）：对话用的模型（接口地址、key、默认模型），存在库里 settings ----------
 
     def settings(c) -> dict:
-        return {"llm": chat.llm_view(c), "polaris": polaris.view(c)}
+        return {"llm": chat.llm_view(c)}
 
     @app.get("/api/settings")
     def settings_get():
@@ -650,25 +649,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    @app.put("/api/settings/polaris")
-    def settings_polaris(body: PolarisSettingIn):
-        c = conn()
-        try:
-            polaris.save_url(c, body.url, body.off)
-            return settings(c)
-        finally:
-            c.close()
-
-    # 试一下：马上读一次（和每小时取汇率那次不同时读）
-    @app.post("/api/settings/polaris/check")
-    def settings_polaris_check():
-        c = conn()
-        try:
-            with refresh_lock:
-                polaris.refresh(c, **({"fetch": fetch_polaris} if fetch_polaris else {}))
-            return settings(c)
-        finally:
-            c.close()
+    # 交易日志（方案第 21 节）：放在通用的增改删前面，具体的路径先匹配
+    jobs = journal_api.add_routes(app, conn, auto_refresh if journal_background is None else journal_background, ask_review)
 
     @app.get("/api/changes")
     def changes(limit: int = 200):
@@ -771,6 +753,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 raise HTTPException(404)
             return FileResponse(index)
 
+        # 交易日志的页签也在地址里（/journal/behavior、/journal/daily/<日期>）
+        @app.get("/journal/{rest:path}")
+        def journal_page(rest: str):
+            return FileResponse(index)
+
     return app
 
 
@@ -794,7 +781,7 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
     if a is None:
         raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
     if a["method"] == "polaris":
-        raise db.Refused(f"{a['name']}从 Polaris 自动同步净值，不记持仓、买卖")
+        raise db.Refused(f"{a['name']}从交易日志自动同步净值，不记持仓、买卖")
     if a["kind"] == "futures":
         raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")
     if table != "trades":
@@ -1090,10 +1077,15 @@ def _parse(model: type[BaseModel], body: dict) -> BaseModel:
         raise HTTPException(422, "；".join(_err(x) for x in e.errors()))
 
 
+if os.environ.get("TRADELEDGER_FAKE_MARKET"):  # 检查页面：交易日志的行情也用编的，不联网
+    from .journal import fake_market
+
+    fake_market.install()
+
 app = create_app(auto_refresh=True)
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("ledger.server:app", host="127.0.0.1", port=PORT)
+    uvicorn.run("tradeledger.server:app", host="127.0.0.1", port=PORT)

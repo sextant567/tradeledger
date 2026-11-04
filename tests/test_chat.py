@@ -9,8 +9,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import calc, chat, db
-from ledger.server import create_app, to_row
+from tradeledger import calc, chat, db
+from tradeledger.server import create_app, to_row
 
 from .conftest import add, price
 
@@ -310,7 +310,7 @@ def test_pay_loan_defaults_to_first_unconfirmed_period(tmp_path):
     assert d["info"]["due"] == "2026-06-10" and d["payload"]["amount"] == d["info"]["planned"]
     assert draft(conn, today, "pay_loan", loan=ids["loan"], period=2)["problems"] == ["装修贷第 2 期已经确认过了"]
     assert draft(conn, today, "pay_loan", loan=ids["loan"], period=9)["problems"] == ["装修贷没有第 9 期"]
-    from ledger.server import _save_draft
+    from tradeledger.server import _save_draft
     [ref] = _save_draft(conn, "pay_loan", d["payload"])
     assert db.get(conn, "loan_payments", ref["id"])["period"] == 4
 
@@ -349,7 +349,7 @@ def test_dca_confirm_and_skip(tmp_path):
     assert d["problems"] == [] and d["payload"] == {"plan_id": ids["monthly"], "due": "2026-10-08", "amount": "800"}
     assert draft(conn, today, "confirm_dca", plan=ids["monthly"], due="2026-10-09")["problems"] == ["2026-10-09 不是某指数基金扣款的日子"]
     assert "自动记" in draft(conn, today, "confirm_dca", plan=ids["daily"])["problems"][0]
-    from ledger.server import _save_draft
+    from tradeledger.server import _save_draft
     _save_draft(conn, "dca", d["payload"])
     assert draft(conn, today, "confirm_dca", plan=ids["monthly"])["payload"]["due"] == "2026-09-08"
     s = draft(conn, today, "skip_dca", plan=ids["daily"], day="2026-10-23")
@@ -837,7 +837,7 @@ def test_prepay_all_pays_off_what_is_left(tmp_path):
     assert row["principal"] == row["amount"] == d["info"]["left"] and calc.D(row["principal"]) > 0
     assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True, amount=1000)["problems"] == \
         ["说的是全部还清，可金额比剩的本金少；问用户是不是只还了一部分"]
-    from ledger.server import _save_draft
+    from tradeledger.server import _save_draft
     _save_draft(conn, "prepay", {"row": {**row, "amount": str(calc.D(row["principal"]) + calc.D("35.20"))}})
     s = calc.loan_schedule(db.get(conn, "loans", ids["loan"]), db.rows(conn, "SELECT * FROM loan_payments"), today)
     assert s["settled"] and s["prepays"][0]["interest"] == calc.D("35.20")

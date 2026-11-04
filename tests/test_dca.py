@@ -4,8 +4,8 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-from ledger.calc import dca_dues
-from ledger.server import create_app
+from tradeledger.calc import dca_dues
+from tradeledger.server import create_app
 
 from .conftest import summary
 
@@ -45,7 +45,7 @@ def test_confirm_records_move_and_adds_invested(tmp_path):
     assert client.post(f"/api/dca_plans/{plan['id']}/confirm", json={"due": "2026-09-08"}).status_code == 409
     assert client.post(f"/api/dca_plans/{plan['id']}/confirm", json={"due": "2026-09-09"}).status_code == 422
 
-    from ledger import db
+    from tradeledger import db
     s = summary(db.connect(db_file))
     a = next(a for a in s["accounts"] if a["id"] == ant["id"])
     assert a["rows"][0]["invested"] == 1000
@@ -63,8 +63,8 @@ import sqlite3
 
 import pytest
 
-from ledger import calc, db, dca, holidays
-from ledger.calc import TradingDays
+from tradeledger import calc, db, dca, holidays
+from tradeledger.calc import TradingDays
 
 from .conftest import add, price
 

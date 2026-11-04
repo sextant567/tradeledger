@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import Decimal
 
-from ledger import calc, db
+from tradeledger import calc, db
 
 from .conftest import add, price, rate, summary
 

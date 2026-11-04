@@ -2,14 +2,14 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "ledger-demo",
+      "name": "tradeledger-demo",
       "runtimeExecutable": "/usr/bin/env",
       "runtimeArgs": [
-        "LEDGER_DB=data/demo.db",
-        "LEDGER_POLARIS_URL=off",
-        "LEDGER_PORT=8101",
+        "TRADELEDGER_DB=data/demo.db",
+        "TRADELEDGER_FAKE_MARKET=1",
+        "TRADELEDGER_PORT=8101",
         ".venv/bin/uvicorn",
-        "ledger.server:app",
+        "tradeledger.server:app",
         "--host",
         "127.0.0.1",
         "--port",

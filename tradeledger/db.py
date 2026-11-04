@@ -174,7 +174,7 @@ CREATE TABLE changes (
   at TEXT NOT NULL
 );
 """),
-    # 账户加「机构」（ledger/institutions.py 里的代号）、地区加新加坡。SQLite 改不了 CHECK，只能重建这张表
+    # 账户加「机构」（tradeledger/institutions.py 里的代号）、地区加新加坡。SQLite 改不了 CHECK，只能重建这张表
     (2, """
 CREATE TABLE accounts_new (
   id INTEGER PRIMARY KEY,
@@ -434,6 +434,142 @@ INSERT INTO accounts_new (id, name, institution, region, kind, method, last4, no
 DROP TABLE accounts;
 ALTER TABLE accounts_new RENAME TO accounts;
 """),
+    # 交易日志（11-03 定的，方案第 21 节）：从 Polaris 搬过来，成交、流水、快照、笔记都按账户分开。金额、数量照规矩按字符串存，
+    # 日线是行情不是账，按 REAL 存。嘉信的净值以后从交易日志算（读数的来源加 journal），不再读 Polaris（第 2 节）
+    (18, """
+CREATE TABLE journal_files (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  name TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  content TEXT NOT NULL,
+  uploaded_at TEXT NOT NULL,
+  UNIQUE (account_id, sha256)
+);
+CREATE TABLE executions (
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  id TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL,
+  quantity TEXT NOT NULL,
+  price TEXT NOT NULL,
+  fees TEXT NOT NULL,
+  amount TEXT,
+  action TEXT NOT NULL,
+  description TEXT,
+  multiplier TEXT NOT NULL DEFAULT '1',
+  source TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, id)
+);
+CREATE INDEX executions_day ON executions (account_id, trade_date);
+CREATE TABLE cash_flows (
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  id TEXT NOT NULL,
+  flow_date TEXT NOT NULL,
+  action TEXT NOT NULL,
+  symbol TEXT,
+  description TEXT,
+  amount TEXT NOT NULL,
+  source TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, id)
+);
+CREATE TABLE account_snapshots (
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  day TEXT NOT NULL,
+  equity REAL NOT NULL,
+  cash REAL NOT NULL,
+  net_deposits REAL NOT NULL,
+  positions TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, day)
+);
+CREATE TABLE trade_notes (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  trade_id TEXT NOT NULL,
+  setup TEXT,
+  stop TEXT,
+  target TEXT,
+  mistakes TEXT,
+  emotion TEXT,
+  note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (account_id, trade_id)
+);
+CREATE TABLE setups (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  rules TEXT,
+  hold_days INTEGER,
+  stop TEXT,
+  risk_pct TEXT,
+  entry TEXT,
+  exit TEXT,
+  position INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE trade_reviews (
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  period_end TEXT NOT NULL,
+  period_start TEXT NOT NULL,
+  model TEXT,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, period_end)
+);
+CREATE TABLE symbol_renames (
+  old TEXT PRIMARY KEY,
+  new TEXT NOT NULL,
+  effective TEXT,
+  name TEXT,
+  source TEXT,
+  added TEXT
+);
+CREATE TABLE symbol_profiles (
+  symbol TEXT PRIMARY KEY,
+  type TEXT,
+  sector TEXT,
+  name TEXT,
+  missing_on TEXT,
+  earnings TEXT,
+  earnings_on TEXT
+);
+CREATE TABLE journal_bars (
+  symbol TEXT NOT NULL,
+  day TEXT NOT NULL,
+  open REAL NOT NULL,
+  high REAL NOT NULL,
+  low REAL NOT NULL,
+  close REAL NOT NULL,
+  volume REAL NOT NULL,
+  split REAL NOT NULL DEFAULT 1,
+  PRIMARY KEY (symbol, day)
+) WITHOUT ROWID;
+CREATE TABLE journal_cache (
+  account_id INTEGER NOT NULL REFERENCES accounts(id),
+  part TEXT NOT NULL,
+  built_at TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY (account_id, part)
+);
+CREATE TABLE polaris_reads_new (
+  id INTEGER PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  day TEXT NOT NULL,
+  equity TEXT NOT NULL,
+  deposits TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'polaris' CHECK (source IN ('polaris', 'history', 'manual', 'journal'))
+);
+INSERT INTO polaris_reads_new (id, fetched_at, day, equity, deposits, source)
+  SELECT id, fetched_at, day, equity, deposits, source FROM polaris_reads;
+DROP TABLE polaris_reads;
+ALTER TABLE polaris_reads_new RENAME TO polaris_reads;
+DELETE FROM settings WHERE key IN ('polaris_url', 'polaris_error');
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
@@ -454,6 +590,8 @@ COLUMNS: dict[str, list[str]] = {
     "dca_skips": ["plan_id", "due", "note"],
     "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
               "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
+    "trade_notes": ["account_id", "trade_id", "setup", "stop", "target", "mistakes", "emotion", "note"],
+    "setups": ["name", "rules", "hold_days", "stop", "risk_pct", "entry", "exit", "position"],
 }
 
 # 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
@@ -480,7 +618,7 @@ def now_bj() -> datetime:
 
 
 def db_path() -> Path:
-    return Path(os.environ.get("LEDGER_DB", DEFAULT_PATH))
+    return Path(os.environ.get("TRADELEDGER_DB", DEFAULT_PATH))
 
 
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
@@ -573,7 +711,7 @@ def get(conn: sqlite3.Connection, table: str, id: int) -> dict | None:
 
 
 def polaris_account(conn: sqlite3.Connection) -> dict:
-    """自动同步（读 Polaris）的嘉信那条：第 5 版升级建的，固定一条。"""
+    """自动同步（净值从交易日志算）的嘉信那条：第 5 版升级建的，固定一条。"""
     return rows(conn, "SELECT * FROM accounts WHERE method = 'polaris'")[0]
 
 

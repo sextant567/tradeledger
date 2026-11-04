@@ -12,6 +12,7 @@ inbox/
 *.xls
 *.xlsx
 *.csv
+!tradeledger/journal/etfs.csv
 截屏*
 Screenshot*
 

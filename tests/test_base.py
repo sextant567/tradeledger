@@ -8,8 +8,8 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from ledger import calc, db, server
-from ledger.server import create_app
+from tradeledger import calc, db, server
+from tradeledger.server import create_app
 
 from .conftest import add, fake_rates, rate, summary
 
@@ -155,7 +155,7 @@ def make_client(tmp_path, fetch, rates=None, **kw):
     add(c, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="1000")
     c.close()
     app = create_app(path, static_dir=None, fetch_chart=fetch, fetch_rates=rates or fake_rates(),
-                     fetch_polaris=lambda: {"day": "2026-10-23", "equity": "1000", "deposits": "1000"}, **kw)
+                     **kw)
     return TestClient(app, base_url="http://127.0.0.1:8100")
 
 

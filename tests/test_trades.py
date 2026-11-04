@@ -7,8 +7,8 @@ from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
-from ledger import db
-from ledger.server import create_app
+from tradeledger import db
+from tradeledger.server import create_app
 
 from .conftest import add, price, rate, summary
 

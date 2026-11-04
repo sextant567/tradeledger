@@ -1,6 +1,6 @@
-import { ReactNode, useCallback, useEffect, useState } from 'react'
+import { lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
 import { api, Summary } from './api'
-import { BASES, clockAt, curName, md, money, rate, syncName, ymd } from './fmt'
+import { BASES, clockAt, curName, money, rate, ymd } from './fmt'
 import { ConfirmDialog, Dialog } from './ui'
 import Overview from './pages/Overview'
 import Loans from './pages/Loans'
@@ -11,6 +11,9 @@ import Monthly from './pages/Monthly'
 import Chat from './pages/Chat'
 import Settings from './pages/Settings'
 
+// 交易日志带图表库，大，用到才加载
+const Journal = lazy(() => import('./pages/Journal'))
+
 const TABS = [
   { path: 'overview', label: '总览' },
   { path: 'monthly', label: '每月' },
@@ -18,6 +21,7 @@ const TABS = [
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
+  { path: 'journal', label: '交易' },
   { path: 'chat', label: '对话' },
   { path: 'settings', label: '设置' },
 ]
@@ -31,7 +35,7 @@ export type PageProps = { s: Summary; reload: () => Promise<void>; open: (el: Re
 // 本位币记在这个浏览器里（只是看的偏好，不进库）
 function savedBase(): string {
   try {
-    const b = localStorage.getItem('ledger.base')
+    const b = localStorage.getItem('tradeledger.base')
     return b && BASES.includes(b) ? b : 'CNY'
   } catch {
     return 'CNY'
@@ -39,7 +43,7 @@ function savedBase(): string {
 }
 
 function currentTab(): string {
-  const p = window.location.pathname.replace(/^\//, '')
+  const p = window.location.pathname.split('/')[1] ?? '' // 交易日志的页签也在地址里（/journal/behavior）
   return TABS.some((t) => t.path === p) ? p : 'overview'
 }
 
@@ -63,7 +67,7 @@ export default function App() {
   function pickBase(b: string) {
     setBase(b)
     try {
-      localStorage.setItem('ledger.base', b)
+      localStorage.setItem('tradeledger.base', b)
     } catch {
       /* 存不了就只管这一次 */
     }
@@ -118,7 +122,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <div>
-          <h1>ledger</h1>
+          <h1>TradeLedger</h1>
           {s && <Status s={s} refreshing={refreshing} />}
         </div>
         <div className="tools">
@@ -144,6 +148,7 @@ export default function App() {
           {tab === 'accounts' && <Accounts {...props} />}
           {tab === 'moves' && <Moves {...props} />}
           {tab === 'rates' && <Rates {...props} />}
+          {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
           {tab === 'chat' && <Chat {...props} />}
           {tab === 'settings' && <Settings {...props} />}
         </>
@@ -153,17 +158,16 @@ export default function App() {
   )
 }
 
-// 标题下面只在出了岔子时写一行：缺汇率，嘉信取不到。现在的汇率在「汇率」页签最上面，不在每个页签的标题下面都写一遍；
+// 标题下面只在出了岔子时写一行：缺汇率。现在的汇率在「汇率」页签最上面，不在每个页签的标题下面都写一遍；
 // 汇率、价格这一次没取全不写（10-25 定的）：用的是上次的，差不了多少。汇率旧了几天的，汇率页签那张卡片上写是哪天的；
 // 持仓的价格是哪天的写在账户的持仓表里，一次都没取到的在提醒里写。
 // 缺汇率在「取数中」的时候不写：多半是新加的货币，取完就有了；取完还缺才写（10-26 定的）
 function Status({ s, refreshing }: { s: Summary; refreshing: boolean }) {
   const missing: string[] = refreshing ? [] : s.missing_rates ?? []
-  if (!s.polaris_error && !missing.length) return null
+  if (!missing.length) return null
   return (
     <div className="status">
       {missing.length > 0 && <span className="tag red">缺{missing.map(curName).join('、')}的汇率，先按 0 算</span>}
-      {s.polaris_error && <span className="tag warn" title={s.polaris_error}>Polaris 取不到，{syncName(s)}用的是{s.polaris ? `美股 ${md(s.polaris.day)} 收盘` : '上次'}的数</span>}
     </div>
   )
 }
@@ -203,7 +207,7 @@ function Clock() {
 
 const TABLE_NAMES: Record<string, string> = {
   accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', trades: '买卖',
-  dca_plans: '定投计划', moves: '流水', rates: '汇率',
+  dca_plans: '定投计划', moves: '流水', rates: '汇率', trade_notes: '交易笔记', setups: '交易策略',
 }
 const OP = { insert: '加', update: '改', delete: '删' } as Record<string, string>
 
@@ -215,6 +219,7 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
   const desc = (c: any) => {
     const r = c.after ?? c.before ?? {}
     if (r.name) return r.name
+    if (c.tbl === 'trade_notes') return r.trade_id
     const when = r.on_date || r.paid_on ? ` · ${ymd(r.on_date ?? r.paid_on)}` : ''
     if (c.tbl === 'moves') return `${money(Number(r.from_amount), r.from_currency)} → ${money(Number(r.to_amount), r.to_currency)}${when}`
     if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还 ') + r.amount + when

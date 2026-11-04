@@ -1,0 +1,138 @@
+"""编的行情和编的嘉信导出：只给测试和检查页面（scripts/demo_data.py）用，不联网。代号有真的（SPY、AMD），价格都是编的。"""
+from __future__ import annotations
+
+import json
+import random
+import zlib
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+from . import market, pipeline, renames, trade_context
+
+START = "2024-01-02"
+LEVELS = {"^VIX": 18.0, "^IRX": 4.4}  # 指数按这个水平上下走
+
+
+def bars(symbol: str, end: date | None = None) -> pd.DataFrame:
+    """一只的编的日线：同一个代码每次都一样，从 START 到 end（默认今天）每个工作日一根。"""
+    index = pd.bdate_range(START, end or date.today())
+    rng = np.random.default_rng(zlib.crc32(symbol.encode()))
+    moves = rng.normal(0.0006, 0.016, len(index))
+    base = LEVELS.get(symbol, 40.0 + zlib.crc32(symbol.encode()) % 160)
+    close = base * np.exp(np.cumsum(moves)) if symbol not in LEVELS else base + np.cumsum(moves) * 4 % 6
+    spread = close * rng.uniform(0.005, 0.02, len(index))
+    open_ = close * (1 + rng.normal(0, 0.004, len(index)))
+    high = np.maximum(open_, close) + spread / 2
+    low = np.minimum(open_, close) - spread / 2
+    return pd.DataFrame({"Open": open_, "High": high, "Low": low, "Close": close,
+                         "Volume": rng.integers(500_000, 5_000_000, len(index)).astype(float), "Split": 1.0}, index=index)
+
+
+def fetch_prices(symbols: list[str], *, period: str | None = None, start: date | None = None, as_traded: bool = False,
+                 fill_empty: bool = True) -> dict[str, pd.DataFrame]:
+    """和 market.fetch_prices 一样的样子；期权的代码没有行情（Yahoo 过期就删）。"""
+    out = {}
+    for symbol in symbols:
+        if pipeline.parse_option(symbol) is not None:
+            continue
+        df = bars(symbol)
+        if start is not None:
+            df = df[df.index >= pd.Timestamp(start)]
+        elif period == "1mo":
+            df = df.tail(22)
+        out[symbol] = df if as_traded else df.drop(columns=["Split"])
+    return out
+
+
+class _Ticker:
+    def __init__(self, symbol: str):
+        self.symbol = symbol
+        self.info = {"quoteType": "ETF" if symbol in ("SPY", "QQQ", "SMH", "SGOV", "VOO") else "EQUITY",
+                     "sector": "Technology", "shortName": symbol}
+
+    def get_earnings_dates(self, limit: int = 8) -> pd.DataFrame:
+        """一季一次，每只错开几天；都写成盘后。"""
+        offset = zlib.crc32(self.symbol.encode()) % 40
+        days = [pd.Timestamp("2025-01-20") + pd.Timedelta(days=offset + 91 * i) for i in range(limit)]
+        return pd.DataFrame(index=pd.DatetimeIndex([d.replace(hour=16) for d in days]))
+
+
+def install(setattr_=setattr) -> None:
+    """把取行情的都换成编的。测试传 monkeypatch.setattr（测完换回去），scripts/demo_data.py 直接换。"""
+    setattr_(market, "fetch_prices", fetch_prices)
+    setattr_(pipeline, "fetch_prices", fetch_prices)
+    setattr_(trade_context, "fetch_prices", fetch_prices)
+    setattr_(renames, "fetch_prices", fetch_prices)
+    setattr_(renames, "fetch_symbol_changes", lambda: [])
+    setattr_(renames, "search_yahoo", lambda query: [])
+    setattr_(trade_context, "yf", SimpleNamespace(Ticker=_Ticker))
+    setattr_(trade_context, "PAUSE", 0)
+
+
+def _row(day: date, action: str, symbol: str, description: str, quantity, price, fees, amount) -> dict:
+    money = lambda x: "" if x is None else (f"-${abs(x):,.2f}" if x < 0 else f"${x:,.2f}")  # noqa: E731
+    return {"Date": day.strftime("%m/%d/%Y"), "Action": action, "Symbol": symbol, "Description": description,
+            "Quantity": "" if quantity is None else f"{quantity:g}", "Price": money(price), "Fees & Comm": money(fees),
+            "Amount": money(amount)}
+
+
+def schwab_export(start: date = date(2025, 3, 3), end: date | None = None, seed: int = 7, trades: int = 90) -> str:
+    """编一份嘉信的 JSON 导出：先入金，之后一笔笔股票波段（有加仓、分批卖、做 T），几笔卖出看跌、分红、利息、一次取钱。"""
+    end = end or date.today() - timedelta(days=1)
+    rng = random.Random(seed)
+    symbols = ["AMD", "NVDA", "MU", "AVGO", "CRDO", "TSLA", "META", "SMH", "SOXL", "QQQ", "PLTR", "ANET"]
+    days = [d.date() for d in pd.bdate_range(start, end)]
+    rows: list[dict] = [_row(days[0], "MoneyLink Transfer", "", "编的入金", None, None, None, 60000.0)]
+    cash_in_day = days[1:]
+    for _ in range(trades):
+        symbol = rng.choice(symbols)
+        i = rng.randrange(0, max(1, len(cash_in_day) - 25))
+        hold = rng.choice([0, 1, 2, 3, 5, 8, 13, 21])
+        frame = bars(symbol)
+        open_day, close_day = cash_in_day[i], cash_in_day[min(i + hold, len(cash_in_day) - 1)]
+        if pd.Timestamp(open_day) not in frame.index or pd.Timestamp(close_day) not in frame.index:
+            continue
+        px = lambda d: round(float(frame.loc[pd.Timestamp(d), "Close"]) * (1 + rng.uniform(-0.004, 0.004)), 2)  # noqa: E731
+        qty = rng.choice([5, 10, 15, 20, 30, 50])
+        name = f"{symbol} 编的公司"
+        p0 = px(open_day)
+        rows.append(_row(open_day, "Buy", symbol, name, qty, p0, None, -round(qty * p0, 2)))
+        added = 0
+        if hold >= 3 and rng.random() < 0.3:  # 中途加一次仓
+            d = cash_in_day[i + rng.randrange(1, hold)]
+            if pd.Timestamp(d) in frame.index:
+                added = rng.choice([5, 10])
+                p = px(d)
+                rows.append(_row(d, "Buy", symbol, name, added, p, None, -round(added * p, 2)))
+        total = qty + added
+        if hold >= 5 and rng.random() < 0.4:  # 分两次卖
+            d = cash_in_day[i + rng.randrange(1, hold)]
+            if pd.Timestamp(d) in frame.index:
+                part = total // 2
+                p = px(d)
+                rows.append(_row(d, "Sell", symbol, name, part, p, 0.02, round(part * p - 0.02, 2)))
+                total -= part
+        p1 = px(close_day)
+        rows.append(_row(close_day, "Sell", symbol, name, total, p1, 0.05, round(total * p1 - 0.05, 2)))
+    # 卖出看跌：到期作废、平仓各几笔
+    for k in range(4):
+        i = rng.randrange(0, max(1, len(cash_in_day) - 40))
+        sold = cash_in_day[i]
+        expiry = sold + timedelta(days=(4 - sold.weekday()) % 7 + 21)
+        if expiry >= end:
+            continue
+        code = f"AMD {expiry:%m/%d/%Y} {100 + 10 * k:.2f} P"
+        premium = round(rng.uniform(1.0, 4.0), 2)
+        rows.append(_row(sold, "Sell to Open", code, "PUT 编的公司", 1, premium, 0.65, round(premium * 100 - 0.65, 2)))
+        rows.append(_row(expiry, "Expired", code, "PUT 编的公司", 1, None, None, None))
+    for m in range(0, len(days), 63):  # 一季一次分红、一月一次利息
+        rows.append(_row(days[m], "Qualified Dividend", "SMH", "编的分红", None, None, None, round(rng.uniform(5, 40), 2)))
+    for m in range(0, len(days), 21):
+        rows.append(_row(days[m], "Credit Interest", "", "编的利息", None, None, None, round(rng.uniform(1, 9), 2)))
+    rows.append(_row(days[len(days) // 2], "MoneyLink Transfer", "", "编的取钱", None, None, None, -8000.0))
+    rows.sort(key=lambda r: tuple(reversed(r["Date"].split("/"))), reverse=True)  # 嘉信默认新的在前
+    return json.dumps({"FromDate": start.strftime("%m/%d/%Y"), "ToDate": end.strftime("%m/%d/%Y"),
+                       "TotalTransactionsAmount": "$0.00", "BrokerageTransactions": rows}, ensure_ascii=False)

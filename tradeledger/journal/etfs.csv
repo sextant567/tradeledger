@@ -1,0 +1,405 @@
+symbol,category,target,leverage,bucket,cash_like,name
+DGRO,美股指数,DGRO,1,大盘指数,false,iShares Core Dividend Growth ETF
+DIA,美股指数,DIA,1,大盘指数,false,State Street SPDR Dow Jones Industrial Average ETF Trust
+IJH,美股指数,IJH,1,大盘指数,false,iShares Core S&P Mid-Cap ETF
+IJR,美股指数,IJR,1,大盘指数,false,iShares Core S&P Small-Cap ETF
+ITOT,美股指数,ITOT,1,大盘指数,false,iShares Core S&P Total U.S. Stock Market ETF
+IVV,美股指数,IVV,1,大盘指数,false,iShares Core S&P 500 ETF
+IWB,美股指数,IWB,1,大盘指数,false,iShares Russell 1000 ETF
+IWD,美股指数,IWD,1,大盘指数,false,iShares Russell 1000 Value ETF
+IWF,美股指数,IWF,1,大盘指数,false,iShares Russell 1000 Growth ETF
+IWM,美股指数,IWM,1,大盘指数,false,iShares Russell 2000 ETF
+MAGS,美股指数,MAGS,1,大盘指数,false,Roundhill Magnificent Seven ETF
+MDY,美股指数,MDY,1,大盘指数,false,State Street SPDR S&P MIDCAP 400 ETF Trust
+MGK,美股指数,MGK,1,大盘指数,false,Vanguard Morningstar Mega Cap Growth ETF
+MTUM,美股指数,MTUM,1,大盘指数,false,iShares MSCI USA Momentum Factor ETF
+OEF,美股指数,OEF,1,大盘指数,false,iShares S&P 100 ETF
+QQQ,美股指数,QQQ,1,大盘指数,false,Invesco QQQ Trust
+QQQM,美股指数,QQQM,1,大盘指数,false,Invesco NASDAQ 100 ETF
+QUAL,美股指数,QUAL,1,大盘指数,false,iShares MSCI USA Quality Factor ETF
+RSP,美股指数,RSP,1,大盘指数,false,Invesco S&P 500 Equal Weight ETF
+SCHB,美股指数,SCHB,1,大盘指数,false,Schwab U.S. Broad Market ETF
+SCHD,美股指数,SCHD,1,大盘指数,false,Schwab U.S. Dividend Equity ETF
+SCHG,美股指数,SCHG,1,大盘指数,false,Schwab U.S. Large-Cap Growth ETF
+SCHX,美股指数,SCHX,1,大盘指数,false,Schwab U.S. Large-Cap ETF
+SPHB,美股指数,SPHB,1,大盘指数,false,Invesco S&P 500 High Beta ETF
+SPLV,美股指数,SPLV,1,大盘指数,false,Invesco S&P 500 Low Volatility ETF
+SPY,美股指数,SPY,1,大盘指数,false,State Street SPDR S&P 500 ETF Trust
+SPYG,美股指数,SPYG,1,大盘指数,false,State Street SPDR Portfolio S&P 500 Growth ETF
+SPYM,美股指数,SPYM,1,大盘指数,false,State Street SPDR Portfolio S&P 500 ETF
+SPYV,美股指数,SPYV,1,大盘指数,false,State Street SPDR Portfolio S&P 500 Value ETF
+USMV,美股指数,USMV,1,大盘指数,false,iShares MSCI USA Min Vol Factor ETF
+VB,美股指数,VB,1,大盘指数,false,Vanguard Morningstar Small-Cap ETF
+VIG,美股指数,VIG,1,大盘指数,false,Vanguard Dividend Appreciation Index Fund ETF Shares
+VO,美股指数,VO,1,大盘指数,false,Vanguard Morningstar Mid-Cap ETF
+VOO,美股指数,VOO,1,大盘指数,false,Vanguard S&P 500 ETF
+VTI,美股指数,VTI,1,大盘指数,false,Vanguard Morningstar Total Stock Market ETF
+VTV,美股指数,VTV,1,大盘指数,false,Vanguard Morningstar Value ETF
+VUG,美股指数,VUG,1,大盘指数,false,Vanguard Morningstar Growth ETF
+VYM,美股指数,VYM,1,大盘指数,false,Vanguard High Dividend Yield Index Fund ETF Shares
+UDOW,美股指数,DIA,3,,false,ProShares UltraPro Dow30
+DDM,美股指数,DIA,2,,false,ProShares Ultra Dow30
+DOG,美股指数,DIA,-1,,false,ProShares Short Dow30
+DXD,美股指数,DIA,-2,,false,ProShares UltraShort Dow30
+SDOW,美股指数,DIA,-3,,false,ProShares UltraPro Short Dow30
+SAA,美股指数,IJR,2,,false,ProShares Ultra SmallCap600
+SDD,美股指数,IJR,-2,,false,ProShares UltraShort SmallCap600
+TNA,美股指数,IWM,3,,false,Direxion Daily Small Cap Bull 3X Shares
+URTY,美股指数,IWM,3,,false,ProShares UltraPro Russell2000
+UWM,美股指数,IWM,2,,false,ProShares Ultra Russell2000
+RWM,美股指数,IWM,-1,,false,ProShares Short Russell2000
+TWM,美股指数,IWM,-2,,false,ProShares UltraShort Russell2000
+SRTY,美股指数,IWM,-3,,false,ProShares UltraPro Short Russell2000
+TZA,美股指数,IWM,-3,,false,Direxion Daily Small Cap Bear 3X Shares
+MAGX,美股指数,MAGS,2,,false,Roundhill Daily 2X Long Magnificent Seven ETF
+QQQU,美股指数,MAGS,2,,false,Direxion Daily Magnificent 7 Bull 2X Shares
+QQQD,美股指数,MAGS,-1,,false,Direxion Daily Magnificent 7 Bear 1X Shares
+MIDU,美股指数,MDY,3,,false,Direxion Daily Mid Cap Bull 3X Shares
+UMDD,美股指数,MDY,3,,false,ProShares UltraPro MidCap400
+MVV,美股指数,MDY,2,,false,ProShares Ultra MidCap400
+MZZ,美股指数,MDY,-2,,false,ProShares UltraShort MidCap400
+SMDD,美股指数,MDY,-3,,false,ProShares UltraPro Short MidCap400
+BULZ,美股指数,QQQ,3,,false,MicroSectors Solactive FANG Innovation 3X Leveraged ETNs
+FNGU,美股指数,QQQ,3,,false,MicroSectors FANG+ 3X Leveraged
+TQQQ,美股指数,QQQ,3,,false,ProShares UltraPro QQQ
+FNGG,美股指数,QQQ,2,,false,Direxion Daily NYSE FANG+ Bull 2X Shares
+QLD,美股指数,QQQ,2,,false,ProShares Ultra QQQ
+PSQ,美股指数,QQQ,-1,,false,ProShares Short QQQ
+QID,美股指数,QQQ,-2,,false,ProShares UltraShort QQQ
+FNGD,美股指数,QQQ,-3,,false,MicroSectors FANG+ Index -3X Inverse Leveraged ETN
+SQQQ,美股指数,QQQ,-3,,false,ProShares UltraPro Short QQQ
+HIBL,美股指数,SPHB,3,,false,Direxion Daily S&P 500 High Beta Bull 3X Shares
+SPXL,美股指数,SPY,3,,false,Direxion Daily S&P500 Bull 3X Shares
+UPRO,美股指数,SPY,3,,false,ProShares UltraPro S&P500
+SPUU,美股指数,SPY,2,,false,Direxion Daily S&P 500 Bull 2X Shares
+SSO,美股指数,SPY,2,,false,ProShares Ultra S&P500
+SH,美股指数,SPY,-1,,false,ProShares Short S&P500
+SDS,美股指数,SPY,-2,,false,ProShares UltraShort S&P500
+SPXS,美股指数,SPY,-3,,false,Direxion Daily S&P 500 Bear 3X Shares
+SPXU,美股指数,SPY,-3,,false,ProShares UltraPro Short S&P500
+ACWI,海外指数,ACWI,1,海外,false,iShares MSCI ACWI ETF
+ASHR,海外指数,ASHR,1,海外,false,Xtrackers Harvest CSI 300 China A-Shares ETF
+EEM,海外指数,EEM,1,海外,false,iShares MSCI Emerging Markets ETF
+EFA,海外指数,EFA,1,海外,false,iShares MSCI EAFE ETF
+EWA,海外指数,EWA,1,海外,false,iShares MSCI Australia ETF
+EWC,海外指数,EWC,1,海外,false,iShares MSCI Canada ETF
+EWG,海外指数,EWG,1,海外,false,iShares MSCI Germany ETF
+EWJ,海外指数,EWJ,1,海外,false,iShares MSCI Japan ETF
+EWT,海外指数,EWT,1,海外,false,iShares MSCI Taiwan ETF
+EWU,海外指数,EWU,1,海外,false,iShares MSCI United Kingdom ETF
+EWW,海外指数,EWW,1,海外,false,iShares MSCI Mexico ETF
+EWY,海外指数,EWY,1,海外,false,iShares MSCI South Korea ETF
+EWZ,海外指数,EWZ,1,海外,false,iShares MSCI Brazil ETF
+EZU,海外指数,EZU,1,海外,false,iShares MSCI Eurozone ETF
+FXI,海外指数,FXI,1,海外,false,iShares China Large-Cap ETF
+IEFA,海外指数,IEFA,1,海外,false,iShares Core MSCI EAFE ETF
+IEMG,海外指数,IEMG,1,海外,false,iShares Core MSCI Emerging Markets ETF
+INDA,海外指数,INDA,1,海外,false,iShares MSCI India ETF
+KWEB,海外指数,KWEB,1,海外,false,KraneShares CSI China Internet ETF
+MCHI,海外指数,MCHI,1,海外,false,iShares MSCI China ETF
+VEA,海外指数,VEA,1,海外,false,Vanguard FTSE Developed Markets Index Fund ETF Shares
+VGK,海外指数,VGK,1,海外,false,Vanguard FTSE Europe ETF
+VT,海外指数,VT,1,海外,false,Vanguard Total World Stock Index Fund ETF Shares
+VWO,海外指数,VWO,1,海外,false,Vanguard FTSE Emerging Markets Index Fund ETF Shares
+VXUS,海外指数,VXUS,1,海外,false,Vanguard Total International Stock Index Fund ETF Shares
+CHAU,海外指数,ASHR,2,,false,Direxion Daily CSI 300 China A Share Bull 2X Shares
+EDC,海外指数,EEM,3,,false,Direxion Daily MSCI Emerging Markets Bull 3X Shares
+EET,海外指数,EEM,2,,false,ProShares Ultra MSCI Emerging Markets
+EEV,海外指数,EEM,-2,,false,ProShares UltraShort MSCI Emerging Markets
+EDZ,海外指数,EEM,-3,,false,Direxion Daily MSCI Emerging Markets Bear 3X Shares
+MEXX,海外指数,EWW,3,,false,Direxion Daily MSCI Mexico Bull 3X Shares
+KORU,海外指数,EWY,3,,false,Direxion Daily South Korea Bull 3X Shares
+BRZU,海外指数,EWZ,2,,false,Direxion Daily MSCI Brazil Bull 2X Shares
+YINN,海外指数,FXI,3,,false,Direxion Daily FTSE China Bull 3X Shares
+XPP,海外指数,FXI,2,,false,ProShares Ultra FTSE China 50
+FXP,海外指数,FXI,-2,,false,ProShares UltraShort FTSE China 50
+YANG,海外指数,FXI,-3,,false,Direxion Daily FTSE China Bear 3X Shares
+INDL,海外指数,INDA,2,,false,Direxion Daily MSCI India Bull 2x Shares
+CWEB,海外指数,KWEB,2,,false,Direxion Daily CSI China Internet Bull 2X Shares
+EURL,海外指数,VGK,3,,false,Direxion Daily FTSE Europe Bull 3X Shares
+FDN,行业,FDN,1,,false,First Trust Dow Jones Internet Index Fund
+VPU,行业,VPU,1,公用事业,false,Vanguard Utilities Index Fund ETF Shares
+XLU,行业,XLU,1,公用事业,false,State Street Utilities Select Sector SPDR ETF
+IBB,行业,IBB,1,医疗保健,false,iShares Biotechnology ETF
+IHI,行业,IHI,1,医疗保健,false,iShares U.S. Medical Devices ETF
+VHT,行业,VHT,1,医疗保健,false,Vanguard Health Care Index Fund ETF Shares
+XBI,行业,XBI,1,医疗保健,false,State Street SPDR S&P Biotech ETF
+XLV,行业,XLV,1,医疗保健,false,State Street Health Care Select Sector SPDR ETF
+SMH,行业,SMH,1,半导体,false,VanEck Semiconductor ETF
+SOXQ,行业,SOXQ,1,半导体,false,Invesco PHLX Semiconductor ETF
+SOXX,行业,SOXX,1,半导体,false,iShares Semiconductor ETF
+XSD,行业,XSD,1,半导体,false,State Street SPDR S&P Semiconductor ETF
+COPX,行业,COPX,1,原材料,false,Global X Copper Miners ETF
+GDX,行业,GDX,1,原材料,false,VanEck Gold Miners ETF
+GDXJ,行业,GDXJ,1,原材料,false,VanEck Junior Gold Miners ETF
+SIL,行业,SIL,1,原材料,false,Global X Silver Miners ETF
+VAW,行业,VAW,1,原材料,false,Vanguard Materials Index Fund ETF Shares
+XLB,行业,XLB,1,原材料,false,State Street Materials Select Sector SPDR ETF
+XME,行业,XME,1,原材料,false,State Street SPDR S&P Metals & Mining ETF
+ITB,行业,ITB,1,可选消费,false,iShares U.S. Home Construction ETF
+VCR,行业,VCR,1,可选消费,false,Vanguard Consumer Discretionary Index Fund ETF Shares
+XHB,行业,XHB,1,可选消费,false,State Street SPDR S&P Homebuilders ETF
+XLY,行业,XLY,1,可选消费,false,State Street Consumer Discretionary Select Sector SPDR ETF
+XRT,行业,XRT,1,可选消费,false,State Street SPDR S&P Retail ETF
+ITA,行业,ITA,1,工业,false,iShares U.S. Aerospace & Defense ETF
+IYT,行业,IYT,1,工业,false,iShares Transportation Average ETF
+JETS,行业,JETS,1,工业,false,U.S. Global Jets ETF
+PAVE,行业,PAVE,1,工业,false,Global X U.S. Infrastructure Development ETF
+VIS,行业,VIS,1,工业,false,Vanguard Industrials Index Fund ETF Shares
+XAR,行业,XAR,1,工业,false,State Street SPDR S&P Aerospace & Defense ETF
+XLI,行业,XLI,1,工业,false,State Street Industrial Select Sector SPDR ETF
+VDC,行业,VDC,1,必需消费,false,Vanguard Consumer Staples Index Fund ETF Shares
+XLP,行业,XLP,1,必需消费,false,State Street Consumer Staples Select Sector SPDR ETF
+IYR,行业,IYR,1,房地产,false,iShares U.S. Real Estate ETF
+SCHH,行业,SCHH,1,房地产,false,Schwab U.S. REIT ETF
+VNQ,行业,VNQ,1,房地产,false,Vanguard Real Estate Index Fund ETF Shares
+XLRE,行业,XLRE,1,房地产,false,State Street Real Estate Select Sector SPDR ETF
+IGV,行业,IGV,1,科技,false,iShares Expanded Tech-Software Sector ETF
+VGT,行业,VGT,1,科技,false,Vanguard Information Technology Index Fund ETF Shares
+XLK,行业,XLK,1,科技,false,State Street Technology Select Sector SPDR ETF
+OIH,行业,OIH,1,能源,false,VanEck Oil Services ETF
+VDE,行业,VDE,1,能源,false,Vanguard Energy Index Fund ETF Shares
+XLE,行业,XLE,1,能源,false,State Street Energy Select Sector SPDR ETF
+XOP,行业,XOP,1,能源,false,State Street SPDR S&P Oil & Gas Exploration & Production ETF
+VOX,行业,VOX,1,通信服务,false,Vanguard Communication Services Index Fund ETF Shares
+XLC,行业,XLC,1,通信服务,false,State Street Communication Services Select Sector SPDR ETF
+KBE,行业,KBE,1,金融,false,State Street SPDR S&P Bank ETF
+KRE,行业,KRE,1,金融,false,State Street SPDR S&P Regional Banking ETF
+VFH,行业,VFH,1,金融,false,Vanguard Financials Index Fund ETF Shares
+XLF,行业,XLF,1,金融,false,State Street Financial Select Sector SPDR ETF
+WEBL,行业,FDN,3,,false,Direxion Daily Dow Jones Internet Bull 3X Shares
+WEBS,行业,FDN,-3,,false,Direxion Daily Dow Jones Internet Bear 3X Shares
+NUGT,行业,GDX,2,,false,Direxion Daily Gold Miners Index Bull 2X Shares
+DUST,行业,GDX,-2,,false,Direxion Daily Gold Miners Index Bear 2X Shares
+JNUG,行业,GDXJ,2,,false,Direxion Daily Junior Gold Miners Index Bull 2X Shares
+JDST,行业,GDXJ,-2,,false,Direxion Daily Junior Gold Miners Index Bear 2X Shares
+BIB,行业,IBB,2,,false,ProShares Ultra Nasdaq Biotechnology
+BIS,行业,IBB,-2,,false,ProShares UltraShort Nasdaq Biotechnology
+DFEN,行业,ITA,3,,false,Direxion Daily Aerospace & Defense Bull 3X Shares
+NAIL,行业,ITB,3,,false,Direxion Daily Homebuilders & Supplies Bull 3X Shares
+TPOR,行业,IYT,3,,false,Direxion Daily Transportation Bull 3X Shares
+DPST,行业,KRE,3,,false,Direxion Daily Regional Banks Bull 3X Shares
+USD,行业,SMH,2,,false,ProShares Ultra Semiconductors
+SOXL,行业,SOXX,3,,false,Direxion Daily Semiconductor Bull 3X Shares
+SSG,行业,SOXX,-2,,false,ProShares UltraShort Semiconductors
+SOXS,行业,SOXX,-3,,false,Direxion Daily Semiconductor Bear 3X Shares
+LABU,行业,XBI,3,,false,Direxion Daily S&P Biotech Bull 3X Shares
+LABD,行业,XBI,-3,,false,Direxion Daily S&P Biotech Bear 3X Shares
+UYM,行业,XLB,2,,false,ProShares Ultra Materials
+SMN,行业,XLB,-2,,false,ProShares UltraShort Materials
+LTL,行业,XLC,2,,false,ProShares Ultra Communication Services
+DIG,行业,XLE,2,,false,ProShares Ultra Energy
+ERX,行业,XLE,2,,false,Direxion Daily Energy Bull 2X Shares
+DUG,行业,XLE,-2,,false,ProShares UltraShort Energy ETF
+ERY,行业,XLE,-2,,false,Direxion Daily Energy Bear 2X Shares
+FAS,行业,XLF,3,,false,Direxion Daily Financial Bull 3X Shares
+UYG,行业,XLF,2,,false,ProShares Ultra Financials
+SKF,行业,XLF,-2,,false,ProShares UltraShort Financials
+FAZ,行业,XLF,-3,,false,Direxion Daily Financial Bear 3X Shares
+DUSL,行业,XLI,3,,false,Direxion Daily Industrials Bull 3X Shares
+UXI,行业,XLI,2,,false,ProShares Ultra Industrials
+TECL,行业,XLK,3,,false,Direxion Daily Technology Bull 3X Shares
+ROM,行业,XLK,2,,false,ProShares Ultra Technology
+REW,行业,XLK,-2,,false,ProShares UltraShort Technology
+TECS,行业,XLK,-3,,false,Direxion Daily Technology Bear 3X Shares
+UGE,行业,XLP,2,,false,ProShares Ultra Consumer Staples
+DRN,行业,XLRE,3,,false,Direxion Daily Real Estate Bull 3X Shares
+URE,行业,XLRE,2,,false,ProShares Ultra Real Estate
+SRS,行业,XLRE,-2,,false,ProShares UltraShort Real Estate
+DRV,行业,XLRE,-3,,false,Direxion Daily Real Estate Bear 3X Shares
+UTSL,行业,XLU,3,,false,Direxion Daily Utilities Bull 3X Shares
+UPW,行业,XLU,2,,false,ProShares Ultra Utilities
+SDP,行业,XLU,-2,,false,ProShares UltraShort Utilities
+CURE,行业,XLV,3,,false,Direxion Daily Healthcare Bull 3X Shares
+RXL,行业,XLV,2,,false,ProShares Ultra Health Care
+UCC,行业,XLY,2,,false,ProShares Ultra Consumer Discretionary
+GUSH,行业,XOP,2,,false,Direxion Daily S&P Oil & Gas Exp. & Prod. Bull 2X Shares
+DRIP,行业,XOP,-2,,false,Direxion Daily S&P Oil & Gas Exp. & Prod. Bear 2X Shares
+RETL,行业,XRT,3,,false,Direxion Daily Retail Bull 3X Shares
+ARKK,主题,ARKK,1,,false,ARK Innovation ETF
+ARKW,主题,ARKW,1,,false,ARK Next Generation Technology ETF
+ARKX,主题,ARKX,1,,false,ARK Space & Defense Innovation ETF
+BLOK,主题,BLOK,1,,false,Amplify Blockchain Technology ETF
+BOTZ,主题,BOTZ,1,,false,Global X Robotics & Artificial Intelligence ETF
+DRIV,主题,DRIV,1,,false,Global X Autonomous & Electric Vehicles ETF
+GRID,主题,GRID,1,,false,First Trust NASDAQ Clean Edge Smart Grid Infrastructure Index Fund
+ICLN,主题,ICLN,1,,false,iShares Global Clean Energy ETF
+LIT,主题,LIT,1,,false,Global X Lithium & Battery Tech ETF
+MSOS,主题,MSOS,1,,false,AdvisorShares Pure US Cannabis ETF
+NASA,主题,NASA,1,,false,Tema Space Innovators ETF
+NLR,主题,NLR,1,,false,VanEck Uranium and Nuclear ETF
+PBW,主题,PBW,1,,false,Invesco WilderHill Clean Energy ETF
+ROBO,主题,ROBO,1,,false,Robo Global Robotics and Automation Index ETF
+TAN,主题,TAN,1,,false,Invesco Solar ETF
+ARKG,主题,ARKG,1,医疗保健,false,ARK Genomic Revolution ETF
+REMX,主题,REMX,1,原材料,false,VanEck Rare Earth and Strategic Metals ETF
+UFO,主题,UFO,1,工业,false,Procure Space ETF
+AIQ,主题,AIQ,1,科技,false,Global X Artificial Intelligence & Technology ETF
+CIBR,主题,CIBR,1,科技,false,First Trust NASDAQ Cybersecurity ETF
+CLOU,主题,CLOU,1,科技,false,Global X Cloud Computing ETF
+HACK,主题,HACK,1,科技,false,Amplify Cybersecurity ETF
+QTUM,主题,QTUM,1,科技,false,Defiance Quantum ETF
+SKYY,主题,SKYY,1,科技,false,First Trust Cloud Computing ETF
+WCLD,主题,WCLD,1,科技,false,WisdomTree Cloud Computing Fund
+URA,主题,URA,1,能源,false,Global X Uranium ETF
+URNM,主题,URNM,1,能源,false,Sprott Uranium Miners ETF
+AGG,债券,AGG,1,债券,false,iShares Core U.S. Aggregate Bond ETF
+BND,债券,BND,1,债券,false,Vanguard Total Bond Market Index Fund ETF Shares
+BNDX,债券,BNDX,1,债券,false,Vanguard Total International Bond Index Fund ETF Shares
+EDV,债券,EDV,1,债券,false,Vanguard Extended Duration Treasury Index Fund ETF Shares
+EMB,债券,EMB,1,债券,false,iShares J.P. Morgan USD Emerging Markets Bond ETF
+FLOT,债券,FLOT,1,债券,false,iShares Floating Rate Bond ETF
+GOVT,债券,GOVT,1,债券,false,iShares U.S. Treasury Bond ETF
+HYG,债券,HYG,1,债券,false,iShares iBoxx $ High Yield Corporate Bond ETF
+IEF,债券,IEF,1,债券,false,iShares 7-10 Year Treasury Bond ETF
+IEI,债券,IEI,1,债券,false,iShares 3-7 Year Treasury Bond ETF
+JNK,债券,JNK,1,债券,false,State Street SPDR Bloomberg High Yield Bond ETF
+JPST,债券,JPST,1,债券,false,JPMorgan Ultra-Short Income ETF
+LQD,债券,LQD,1,债券,false,iShares iBoxx $ Investment Grade Corporate Bond ETF
+MBB,债券,MBB,1,债券,false,iShares MBS ETF
+MINT,债券,MINT,1,债券,false,PIMCO Enhanced Short Maturity Active Exchange-Traded Fund
+MUB,债券,MUB,1,债券,false,iShares National Muni Bond ETF
+SCHO,债券,SCHO,1,债券,false,Schwab Short-Term U.S. Treasury ETF
+SCHP,债券,SCHP,1,债券,false,Schwab U.S. TIPS ETF
+SCHR,债券,SCHR,1,债券,false,Schwab Intermediate-Term U.S. Treasury ETF
+SHY,债券,SHY,1,债券,false,iShares 1-3 Year Treasury Bond ETF
+TIP,债券,TIP,1,债券,false,iShares TIPS Bond ETF
+TLH,债券,TLH,1,债券,false,iShares 10-20 Year Treasury Bond ETF
+TLT,债券,TLT,1,债券,false,iShares 20+ Year Treasury Bond ETF
+VCIT,债券,VCIT,1,债券,false,Vanguard Intermediate-Term Corporate Bond Index Fund ETF Shares
+VCSH,债券,VCSH,1,债券,false,Vanguard Short-Term Corporate Bond Index Fund ETF Shares
+VGIT,债券,VGIT,1,债券,false,Vanguard Intermediate-Term Treasury Index Fund ETF Shares
+VGLT,债券,VGLT,1,债券,false,Vanguard Long-Term Treasury Index Fund ETF Shares
+VGSH,债券,VGSH,1,债券,false,Vanguard Short-Term Treasury Index Fund ETF Shares
+ZROZ,债券,ZROZ,1,债券,false,PIMCO 25+ Year Zero Coupon U.S. Treasury Index Exchange-Traded Fund
+TYD,债券,IEF,3,,false,Direxion Daily 7-10 Year Treasury Bull 3X Shares
+UST,债券,IEF,2,,false,ProShares Ultra 7-10 Year Treasury
+PST,债券,IEF,-2,,false,ProShares UltraShort 7-10 Year Treasury
+TYO,债券,IEF,-3,,false,Direxion Daily 7-10 Year Treasury Bear 3X Shares
+TMF,债券,TLT,3,,false,Direxion Daily 20+ Year Treasury Bull 3X Shares
+UBT,债券,TLT,2,,false,ProShares Ultra 20+ Year Treasury
+TBF,债券,TLT,-1,,false,ProShares Short 20+ Year Treasury
+TBT,债券,TLT,-2,,false,ProShares UltraShort 20+ Year Treasury
+TMV,债券,TLT,-3,,false,Direxion Daily 20+ Year Treasury Bear 3X Shares
+TTT,债券,TLT,-3,,false,ProShares UltraPro Short 20+ Year Treasury
+BIL,现金类,BIL,1,现金类,true,State Street SPDR Bloomberg 1-3 Month T-Bill ETF
+BILS,现金类,BILS,1,现金类,true,State Street SPDR Bloomberg 3-12 Month T-Bill ETF
+BOXX,现金类,BOXX,1,现金类,true,Alpha Architect 1-3 Month Box ETF
+CLIP,现金类,CLIP,1,现金类,true,Global X 1-3 Month T-Bill ETF
+GBIL,现金类,GBIL,1,现金类,true,Goldman Sachs Access Treasury 0-1 Year ETF
+SGOV,现金类,SGOV,1,现金类,true,iShares 0-3 Month Treasury Bond ETF
+SHV,现金类,SHV,1,现金类,true,iShares 0–1 Year Treasury Bond ETF
+TBIL,现金类,TBIL,1,现金类,true,F/m US Treasury 3 Month Bill Fund - ETF Class Shares
+TFLO,现金类,TFLO,1,现金类,true,iShares Treasury Floating Rate Bond ETF
+USFR,现金类,USFR,1,现金类,true,WisdomTree Floating Rate Treasury Fund
+XBIL,现金类,XBIL,1,现金类,true,F/m US Treasury 6 Month Bill ETF
+BNO,商品,BNO,1,商品,false,"United States Brent Oil Fund, LP"
+CPER,商品,CPER,1,商品,false,"United States Copper Index Fund, LP"
+DBA,商品,DBA,1,商品,false,Invesco DB Agriculture Fund
+DBC,商品,DBC,1,商品,false,Invesco DB Commodity Index Tracking Fund
+GLD,商品,GLD,1,商品,false,SPDR Gold Shares
+GLDM,商品,GLDM,1,商品,false,SPDR Gold MiniShares
+GSG,商品,GSG,1,商品,false,iShares S&P GSCI Commodity-Indexed Trust
+IAU,商品,IAU,1,商品,false,iShares Gold Trust
+PALL,商品,PALL,1,商品,false,abrdn Physical Palladium Shares ETF
+PDBC,商品,PDBC,1,商品,false,Invesco Optimum Yield Diversified Commodity Strategy No K-1 ETF
+PPLT,商品,PPLT,1,商品,false,abrdn Physical Platinum Shares ETF
+SIVR,商品,SIVR,1,商品,false,abrdn Physical Silver Shares ETF
+SLV,商品,SLV,1,商品,false,iShares Silver Trust
+UNG,商品,UNG,1,商品,false,"United States Natural Gas Fund, LP"
+USO,商品,USO,1,商品,false,"United States Oil Fund, LP"
+SHNY,商品,GLD,3,,false,MicroSectors Gold 3X Leveraged ETN
+UGL,商品,GLD,2,,false,ProShares Ultra Gold
+GLL,商品,GLD,-2,,false,ProShares UltraShort Gold
+AGQ,商品,SLV,2,,false,ProShares Ultra Silver
+ZSL,商品,SLV,-2,,false,ProShares UltraShort Silver
+BOIL,商品,UNG,2,,false,ProShares Ultra Bloomberg Natural Gas
+KOLD,商品,UNG,-2,,false,ProShares UltraShort Bloomberg Natural Gas
+UCO,商品,USO,2,,false,ProShares Ultra Bloomberg Crude Oil
+SCO,商品,USO,-2,,false,ProShares UltraShort Bloomberg Crude Oil
+FXE,外汇,FXE,1,外汇,false,Invesco CurrencyShares Euro Currency Trust
+FXY,外汇,FXY,1,外汇,false,Invesco CurrencyShares Japanese Yen Trust
+UUP,外汇,UUP,1,外汇,false,Invesco DB US Dollar Index Bullish Fund
+VIXM,波动率,VIXM,1,波动率,false,ProShares VIX Mid-Term Futures ETF
+VIXY,波动率,VIXY,1,波动率,false,ProShares VIX Short-Term Futures ETF
+VXX,波动率,VXX,1,波动率,false,iPath Series B S&P 500 VIX Short-Term Futures ETN
+UVIX,波动率,VIXY,2,,false,2x Long VIX Futures ETF
+UVXY,波动率,VIXY,1.5,,false,ProShares Ultra VIX Short-Term Futures ETF
+SVXY,波动率,VIXY,-0.5,,false,ProShares Short VIX Short-Term Futures ETF
+SVIX,波动率,VIXY,-1,,false,-1x Short VIX Futures ETF
+ARKB,加密,ARKB,1,加密,false,ARK 21Shares Bitcoin ETF
+BITB,加密,BITB,1,加密,false,Bitwise Bitcoin ETF
+BITO,加密,BITO,1,加密,false,ProShares Bitcoin ETF
+ETHA,加密,ETHA,1,加密,false,iShares Ethereum Trust ETF
+ETHE,加密,ETHE,1,加密,false,Grayscale Ethereum Staking ETF
+FBTC,加密,FBTC,1,加密,false,Fidelity Wise Origin Bitcoin Fund
+FETH,加密,FETH,1,加密,false,Fidelity Ethereum Fund
+GBTC,加密,GBTC,1,加密,false,Grayscale Bitcoin Trust ETF
+IBIT,加密,IBIT,1,加密,false,iShares Bitcoin Trust ETF
+ETHT,加密,ETHA,2,,false,Proshares Ultra Ether ETF
+ETHU,加密,ETHA,2,,false,2x Ether ETF
+ETHD,加密,ETHA,-2,,false,Proshares UltraShort Ether ETF
+BITU,加密,IBIT,2,,false,Proshares Ultra Bitcoin ETF
+BITX,加密,IBIT,2,,false,2x Bitcoin Strategy ETF
+BTCL,加密,IBIT,2,,false,T-Rex 2X Long Bitcoin Daily Target ETF
+BTCZ,加密,IBIT,-2,,false,T-Rex 2X Inverse Bitcoin Daily Target ETF
+SBIT,加密,IBIT,-2,,false,ProShares UltraShort Bitcoin ETF
+AAPB,个股杠杆,AAPL,2,,false,GraniteShares 2x Long AAPL Daily ETF
+AAPU,个股杠杆,AAPL,2,,false,Direxion Daily AAPL Bull 2X Shares
+AAPD,个股杠杆,AAPL,-1,,false,Direxion Daily AAPL Bear 1X Shares
+AMDL,个股杠杆,AMD,2,,false,GraniteShares 2x Long AMD Daily ETF
+AMUU,个股杠杆,AMD,2,,false,Direxion Daily AMD Bull 2X Shares
+DAMD,个股杠杆,AMD,-2,,false,Defiance Daily Target 2X Short AMD ETF
+AMZU,个股杠杆,AMZN,2,,false,Direxion Daily AMZN Bull 2X Shares
+AMZZ,个股杠杆,AMZN,2,,false,GraniteShares 2x Long AMZN Daily ETF
+AMZD,个股杠杆,AMZN,-1,,false,Direxion Daily AMZN Bear 1X Shares
+ARMG,个股杠杆,ARM,2,,false,Leverage Shares 2X Long ARM Daily ETF
+AVGX,个股杠杆,AVGO,2,,false,Defiance Daily Target 2X Long AVGO ETF
+AVL,个股杠杆,AVGO,2,,false,Direxion Daily AVGO Bull 2X Shares
+AVS,个股杠杆,AVGO,-1,,false,Direxion Daily AVGO Bear 1X Shares
+BRKU,个股杠杆,BRK-B,2,,false,Direxion Daily BRKB Bull 2X Shares
+BRKD,个股杠杆,BRK-B,-1,,false,Direxion Daily BRKB Bear 1X ETF
+CONL,个股杠杆,COIN,2,,false,GraniteShares 2x Long COIN Daily ETF
+GGLL,个股杠杆,GOOGL,2,,false,Direxion Daily GOOGL Bull 2X Shares
+GGLS,个股杠杆,GOOGL,-1,,false,Direxion Daily GOOGL Bear 1X Shares
+HOOX,个股杠杆,HOOD,2,,false,Defiance Daily Target 2X Long HOOD ETF
+IONX,个股杠杆,IONQ,2,,false,Defiance Daily Target 2X Long IONQ ETF
+ELIL,个股杠杆,LLY,2,,false,Direxion Daily LLY Bull 2X Shares
+LLYX,个股杠杆,LLY,2,,false,Defiance Daily Target 2X Long LLY ETF
+FBL,个股杠杆,META,2,,false,GraniteShares 2x Long META Daily ETF
+METU,个股杠杆,META,2,,false,Direxion Daily META Bull 2X ETF
+METD,个股杠杆,META,-1,,false,Direxion Daily META Bear 1X ETF
+MSFL,个股杠杆,MSFT,2,,false,GraniteShares 2x Long MSFT Daily ETF
+MSFU,个股杠杆,MSFT,2,,false,Direxion Daily MSFT Bull 2X Shares
+MSFD,个股杠杆,MSFT,-1,,false,Direxion Daily MSFT Bear 1X Shares
+MSTU,个股杠杆,MSTR,2,,false,T-Rex 2X Long MSTR Daily Target ETF
+MSTX,个股杠杆,MSTR,2,,false,Defiance Daily Target 2X Long MSTR ETF
+MSTZ,个股杠杆,MSTR,-2,,false,T-Rex 2X Inverse MSTR Daily Target ETF
+MUU,个股杠杆,MU,2,,false,Direxion Daily MU Bull 2X Shares
+MUD,个股杠杆,MU,-1,,false,Direxion Daily MU Bear 1X Shares
+NFXL,个股杠杆,NFLX,2,,false,Direxion Daily NFLX Bull 2X Shares
+NVDL,个股杠杆,NVDA,2,,false,GraniteShares 2x Long NVDA Daily ETF
+NVDU,个股杠杆,NVDA,2,,false,Direxion Daily Nvda Bull 2X Shares
+NVDX,个股杠杆,NVDA,2,,false,T-Rex 2X Long NVIDIA Daily Target ETF
+NVDD,个股杠杆,NVDA,-1,,false,Direxion Daily NVDA Bear 1X Shares
+NVD,个股杠杆,NVDA,-2,,false,Graniteshares 2x Short NVDA Daily ETF
+NVDQ,个股杠杆,NVDA,-2,,false,T-Rex 2X Inverse NVIDIA Daily Target ETF
+ORCX,个股杠杆,ORCL,2,,false,Defiance Daily Target 2X Long ORCL ETF
+PLTU,个股杠杆,PLTR,2,,false,Direxion Daily PLTR Bull 2X Shares
+PTIR,个股杠杆,PLTR,2,,false,GraniteShares 2x Long PLTR Daily ETF
+PLTD,个股杠杆,PLTR,-1,,false,Direxion Daily PLTR Bear 1X Shares
+QBTX,个股杠杆,QBTS,2,,false,Tradr 2X Long QBTS Daily ETF
+RGTX,个股杠杆,RGTI,2,,false,Defiance Daily Target 2X Long RGTI ETF
+RKLX,个股杠杆,RKLB,2,,false,Defiance Daily Target 2X Long RKLB ETF
+RKLZ,个股杠杆,RKLB,-2,,false,Defiance Daily Target 2X Short RKLB ETF
+SMCX,个股杠杆,SMCI,2,,false,Defiance Daily Target 2X Long SMCI ETF
+SNXX,个股杠杆,SNDK,2,,false,Tradr 2X Long Sndk Daily ETF
+TSLL,个股杠杆,TSLA,2,,false,Direxion Daily TSLA Bull 2X Shares
+TSLR,个股杠杆,TSLA,2,,false,Graniteshares 2x Long TSLA Daily ETF
+TSLT,个股杠杆,TSLA,2,,false,T-Rex 2X Long Tesla Daily Target ETF
+TSLS,个股杠杆,TSLA,-1,,false,Direxion Daily TSLA Bear 1X Shares
+TSDD,个股杠杆,TSLA,-2,,false,Graniteshares 2x Short TSLA Daily ETF
+TSLQ,个股杠杆,TSLA,-2,,false,Tradr 2X Short TSLA Daily ETF
+TSLZ,个股杠杆,TSLA,-2,,false,T-Rex 2X Inverse Tesla Daily Target ETF
+TSMX,个股杠杆,TSM,2,,false,Direxion Daily TSM Bull 2X Shares
+TSMZ,个股杠杆,TSM,-1,,false,Direxion Daily TSM Bear 1X Shares

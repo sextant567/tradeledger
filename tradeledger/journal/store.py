@@ -1,0 +1,388 @@
+"""交易日志存库（方案第 21 节）：成交、资金流水、账户快照、改代码记录、行业和财报日、日线，都在 data/ledger.db。
+
+成交、流水、快照按账户分开（account_id）。成交和流水的金额、数量照账本的规矩按字符串存（Decimal 的写法），读出来转成
+浮点数，交易日志的计算都是浮点数。日线是行情不是账，按浮点数存（REAL）。
+笔记和交易策略走 db.py 的增改删（trade_notes、setups，带版本、记修改记录），这里只读。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import time
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+
+from .. import db
+from . import market
+from .account import CashFlow
+from .journal import Execution
+from .market import SPLIT_COLUMN
+from .notes import parse_setup
+from .renames import Rename
+
+log = logging.getLogger(__name__)
+
+
+def _now() -> str:
+    return db.now_bj().isoformat(timespec="seconds")
+
+
+def _dumps(data) -> str:
+    return json.dumps(data, ensure_ascii=False, default=str)
+
+
+def _text(x: float | None) -> str | None:
+    return None if x is None else repr(float(x))
+
+
+# ---------- 成交和资金流水 ----------
+
+def save_executions(conn: sqlite3.Connection, account_id: int, executions: list[Execution], ids: list[str], source: str) -> int:
+    """存进库，已经有的跳过（id 是成交的指纹，journal.execution_ids）。返回新增了几笔。"""
+    stamp, added = _now(), 0
+    with conn:
+        for e, id_ in zip(executions, ids):
+            added += conn.execute(
+                """INSERT INTO executions (account_id, id, trade_date, sequence, symbol, side, quantity, price, fees, amount,
+                                           action, description, multiplier, source, imported_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                (account_id, id_, e.trade_date.isoformat(), e.sequence, e.symbol, e.side, _text(e.quantity), _text(e.price),
+                 _text(e.fees), _text(e.amount), e.action, e.description, _text(e.multiplier), source, stamp)).rowcount
+    return added
+
+
+def executions(conn: sqlite3.Connection, account_id: int) -> list[Execution]:
+    rows = conn.execute("SELECT * FROM executions WHERE account_id = ? ORDER BY trade_date, sequence", (account_id,))
+    return [Execution(date.fromisoformat(r["trade_date"]), r["symbol"], r["side"], float(r["quantity"]), float(r["price"]),
+                      float(r["fees"]), None if r["amount"] is None else float(r["amount"]), r["action"],
+                      r["description"] or "", r["sequence"], float(r["multiplier"])) for r in rows]
+
+
+def save_cash_flows(conn: sqlite3.Connection, account_id: int, flows: list[CashFlow], ids: list[str], source: str) -> int:
+    stamp, added = _now(), 0
+    with conn:
+        for f, id_ in zip(flows, ids):
+            added += conn.execute(
+                """INSERT INTO cash_flows (account_id, id, flow_date, action, symbol, description, amount, source, imported_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                (account_id, id_, f.flow_date.isoformat(), f.action, f.symbol, f.description, _text(f.amount), source, stamp)).rowcount
+    return added
+
+
+def cash_flows(conn: sqlite3.Connection, account_id: int) -> list[CashFlow]:
+    rows = conn.execute("SELECT * FROM cash_flows WHERE account_id = ? ORDER BY flow_date, rowid", (account_id,))
+    return [CashFlow(date.fromisoformat(r["flow_date"]), r["action"], float(r["amount"]), r["symbol"] or "", r["description"] or "")
+            for r in rows]
+
+
+def clear_records(conn: sqlite3.Connection, account_id: int) -> None:
+    """删掉一份导出以后重新导入用：成交和流水都是从上传的文件来的，能重新解析出来。"""
+    with conn:
+        conn.execute("DELETE FROM executions WHERE account_id = ?", (account_id,))
+        conn.execute("DELETE FROM cash_flows WHERE account_id = ?", (account_id,))
+
+
+# ---------- 上传的文件 ----------
+
+def add_file(conn: sqlite3.Connection, account_id: int, name: str, sha: str, content: str) -> bool:
+    """存一份（content 已经去掉账号那几行）。一模一样的已经有了返回 False。"""
+    with conn:
+        return conn.execute(
+            "INSERT INTO journal_files (account_id, name, sha256, content, uploaded_at) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT DO NOTHING", (account_id, name, sha, content, _now())).rowcount > 0
+
+
+def files(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+    return db.rows(conn, "SELECT * FROM journal_files WHERE account_id = ? ORDER BY id", (account_id,))
+
+
+def delete_file(conn: sqlite3.Connection, account_id: int, file_id: int) -> bool:
+    with conn:
+        return conn.execute("DELETE FROM journal_files WHERE id = ? AND account_id = ?", (file_id, account_id)).rowcount > 0
+
+
+# ---------- 账户快照 ----------
+
+def snapshots(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+    """每个交易日一行：{"date", "equity", "cash", "net_deposits", "positions"}，按日期。"""
+    rows = conn.execute("SELECT * FROM account_snapshots WHERE account_id = ? ORDER BY day", (account_id,))
+    return [{"date": r["day"], "equity": r["equity"], "cash": r["cash"], "net_deposits": r["net_deposits"],
+             "positions": json.loads(r["positions"])} for r in rows]
+
+
+def save_snapshots(conn: sqlite3.Connection, account_id: int, history: list[dict]) -> int:
+    """account.account_history 的每一天存一行（没变的不改写），history 里没有的日子删掉（开户第一条记录变了才会有）。
+    返回改了几天。"""
+    stamp, changed = _now(), 0
+    days = [row["date"] for row in history]
+    with conn:
+        have = {r["day"]: (r["equity"], r["cash"], r["net_deposits"], r["positions"])
+                for r in conn.execute("SELECT * FROM account_snapshots WHERE account_id = ?", (account_id,))}
+        for row in history:
+            values = (row["equity"], row["cash"], row["net_deposits"], _dumps(row["positions"]))
+            if have.get(row["date"]) != values:
+                conn.execute(
+                    """INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (account_id, day) DO UPDATE SET equity = excluded.equity, cash = excluded.cash,
+                           net_deposits = excluded.net_deposits, positions = excluded.positions, updated_at = excluded.updated_at""",
+                    (account_id, row["date"], *values, stamp))
+                changed += 1
+        for day in set(have) - set(days):
+            conn.execute("DELETE FROM account_snapshots WHERE account_id = ? AND day = ?", (account_id, day))
+            changed += 1
+    return changed
+
+
+# ---------- 改过代码的股票 ----------
+
+def load_renames(conn: sqlite3.Connection) -> dict[str, Rename]:
+    return {r["old"]: Rename(r["old"], r["new"], date.fromisoformat(r["effective"]) if r["effective"] else None,
+                             r["name"] or "", r["source"] or "")
+            for r in conn.execute("SELECT * FROM symbol_renames")}
+
+
+def add_renames(conn: sqlite3.Connection, found: list[Rename], today: date) -> list[Rename]:
+    """自动找到的记进去，已经有的不动。返回真记下的。"""
+    added = []
+    with conn:
+        for r in found:
+            cur = conn.execute(
+                "INSERT INTO symbol_renames (old, new, effective, name, source, added) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT DO NOTHING",
+                (r.old, r.new, r.effective.isoformat() if r.effective else None, r.name, r.source, today.isoformat()))
+            if cur.rowcount:
+                added.append(r)
+    return added
+
+
+# ---------- 笔记和交易策略（读） ----------
+
+def load_notes(conn: sqlite3.Connection, account_id: int) -> dict:
+    """{"trades": {编号: 写过的字段}, "setups": {名字: 规则}, "playbook": {名字: 整理好的字段}}，build_journal 要的样子。"""
+    trades = {}
+    for r in conn.execute("SELECT * FROM trade_notes WHERE account_id = ?", (account_id,)):
+        note = {k: r[k] for k in ("setup", "stop", "target", "emotion", "note") if r[k] not in (None, "")}
+        for k in ("stop", "target"):
+            if k in note:
+                note[k] = float(note[k])
+        mistakes = json.loads(r["mistakes"] or "[]")
+        if mistakes:
+            note["mistakes"] = mistakes
+        trades[r["trade_id"]] = note
+    setups, playbook = load_setups(conn)
+    return {"path": None, "setups": setups, "playbook": playbook, "trades": trades, "errors": []}
+
+
+def load_setups(conn: sqlite3.Connection) -> tuple[dict, dict]:
+    """交易策略：({名字: 规则}, {名字: 整理好的字段})。"""
+    setups, playbook = {}, {}
+    for r in conn.execute("SELECT * FROM setups ORDER BY position, id"):
+        raw = {k: r[k] for k in ("rules", "hold_days", "stop", "risk_pct", "entry", "exit") if r[k] not in (None, "")}
+        if "risk_pct" in raw:
+            raw["risk_pct"] = float(raw["risk_pct"])
+        spec, _ = parse_setup(r["name"], raw)
+        setups[r["name"]] = spec["rules"]
+        playbook[r["name"]] = spec
+    return setups, playbook
+
+
+# ---------- AI 复盘 ----------
+
+def save_review(conn: sqlite3.Connection, account_id: int, doc: dict) -> None:
+    with conn:
+        conn.execute(
+            """INSERT INTO trade_reviews (account_id, period_end, period_start, model, body, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (account_id, period_end) DO UPDATE SET period_start = excluded.period_start, model = excluded.model,
+                   body = excluded.body, updated_at = excluded.updated_at""",
+            (account_id, doc["period"]["to"], doc["period"]["from"], doc.get("model"), _dumps(doc), _now()))
+
+
+def reviews(conn: sqlite3.Connection, account_id: int, limit: int | None = None) -> list[dict]:
+    """复盘的整份（含输入），新的在前。"""
+    rows = conn.execute("SELECT body FROM trade_reviews WHERE account_id = ? ORDER BY period_end DESC LIMIT ?",
+                        (account_id, -1 if limit is None else limit))
+    return [json.loads(r["body"]) for r in rows]
+
+
+# ---------- 算好的交易日志 ----------
+
+SPLIT_PARTS = ("stats", "account_view", "bars")  # 只有某几个页签用的部分，各存一行，不用跟着整份一起读
+
+
+def save_journal(conn: sqlite3.Connection, account_id: int, data: dict) -> str:
+    """整体重写，只留最新的一份。几行记着同一个 built_at，接口据此认出是同一次写的（对不上就现算）。返回 built_at。"""
+    built = datetime.now().astimezone().isoformat(timespec="seconds")
+    with conn:
+        for key in SPLIT_PARTS:
+            if key in data:
+                _put_part(conn, account_id, key, built, data[key])
+        _put_part(conn, account_id, "journal", built, {k: v for k, v in data.items() if k not in SPLIT_PARTS} | {"built_at": built})
+    return built
+
+
+def _put_part(conn: sqlite3.Connection, account_id: int, part: str, built: str, body) -> None:
+    conn.execute(
+        """INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, ?, ?, ?)
+           ON CONFLICT (account_id, part) DO UPDATE SET built_at = excluded.built_at, body = excluded.body""",
+        (account_id, part, built, _dumps(body)))
+
+
+def load_journal(conn: sqlite3.Connection, account_id: int) -> dict | None:
+    r = conn.execute("SELECT body FROM journal_cache WHERE account_id = ? AND part = 'journal'", (account_id,)).fetchone()
+    return json.loads(r["body"]) if r else None
+
+
+def load_part(conn: sqlite3.Connection, account_id: int, part: str, built: str | None):
+    """拆出去存的一部分：和 journal 同一次写的才用（built 是 journal 的 built_at），否则是 None。"""
+    r = conn.execute("SELECT built_at, body FROM journal_cache WHERE account_id = ? AND part = ?", (account_id, part)).fetchone()
+    return json.loads(r["body"]) if r and built and r["built_at"] == built else None
+
+
+def update_journal_body(conn: sqlite3.Connection, account_id: int, data: dict) -> None:
+    """只改 journal 那一行（AI 复盘存完放进去），built_at 不变，拆出去的几份还算同一次写的。"""
+    with conn:
+        conn.execute("UPDATE journal_cache SET body = ? WHERE account_id = ? AND part = 'journal'",
+                     (_dumps(data), account_id))
+
+
+def clear_journal(conn: sqlite3.Connection, account_id: int) -> None:
+    with conn:
+        conn.execute("DELETE FROM journal_cache WHERE account_id = ?", (account_id,))
+        conn.execute("DELETE FROM account_snapshots WHERE account_id = ?", (account_id,))
+
+
+# ---------- 行业和财报日 ----------
+
+def profiles(conn: sqlite3.Connection) -> dict[str, dict]:
+    """Yahoo 代码 → {"type", "sector", "name", "missing", "earnings", "earnings_on"}。"""
+    return {r["symbol"]: {"type": r["type"], "sector": r["sector"], "name": r["name"], "missing": r["missing_on"],
+                          "earnings": json.loads(r["earnings"] or "[]"), "earnings_on": r["earnings_on"]}
+            for r in conn.execute("SELECT * FROM symbol_profiles")}
+
+
+def save_profile(conn: sqlite3.Connection, symbol: str, *, type: str | None = None, sector: str | None = None,  # noqa: A002
+                 name: str | None = None, missing: str | None = None) -> None:
+    with conn:
+        conn.execute(
+            """INSERT INTO symbol_profiles (symbol, type, sector, name, missing_on) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (symbol) DO UPDATE SET type = excluded.type, sector = excluded.sector, name = excluded.name,
+                   missing_on = excluded.missing_on""",
+            (symbol, type, sector, name, missing))
+
+
+def save_earnings(conn: sqlite3.Connection, symbol: str, dates: list[dict], day: str) -> None:
+    with conn:
+        conn.execute(
+            """INSERT INTO symbol_profiles (symbol, earnings, earnings_on) VALUES (?, ?, ?)
+               ON CONFLICT (symbol) DO UPDATE SET earnings = excluded.earnings, earnings_on = excluded.earnings_on""",
+            (symbol, _dumps(dates), day))
+
+
+# ---------- 实际成交价日线 ----------
+
+BARS_MISSING = "journal_bars_missing"  # settings 里：取过没取到的 {代码: 哪天取的}
+
+
+class BarCache:
+    """实际成交价日线（journal_bars）：账户估值、进出场和环境、拆股调整共用。第一次下载完整历史，之后只拉最近几天接上。
+
+    分红不影响实际成交价，拆股有 Split 列；新旧数据重叠的几天对不上时（Yahoo 回头改过历史），重新下载这只的全部历史。
+    已经不交易的代码不删：Yahoo 往往会删掉退市的历史，期权过期就没有了。
+    """
+
+    OVERLAP_DAYS = 10  # 增量更新时往回多拉几天，用来核对
+    TOLERANCE = 5e-4   # 重叠日的收盘价相差超过 0.05%，说明改过历史
+    STALE_DAYS = 30    # 比最新的缓存落后一个月以上，直接重新下载
+    BATCH = 50
+    PAUSE = 5.0        # 没拿到的隔多少秒再试
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def fetch(self, symbols: list[str], **window) -> dict[str, pd.DataFrame]:
+        return market.fetch_prices(symbols, as_traded=True, **window)
+
+    def load(self, symbol: str) -> pd.DataFrame | None:
+        rows = self.conn.execute("SELECT day, open, high, low, close, volume, split FROM journal_bars WHERE symbol = ? ORDER BY day",
+                                 (symbol,)).fetchall()
+        if not rows:
+            return None
+        return pd.DataFrame([tuple(r)[1:] for r in rows], index=pd.DatetimeIndex([r[0] for r in rows]),
+                            columns=["Open", "High", "Low", "Close", "Volume", SPLIT_COLUMN], dtype=float)
+
+    def save(self, symbol: str, df: pd.DataFrame) -> None:
+        splits = df[SPLIT_COLUMN] if SPLIT_COLUMN in df else pd.Series(1.0, index=df.index)
+        rows = [(symbol, d.date().isoformat(), float(o), float(h), float(l), float(c), float(v), float(s))
+                for d, o, h, l, c, v, s in zip(df.index, df["Open"], df["High"], df["Low"], df["Close"], df["Volume"], splits)]
+        with self.conn:
+            self.conn.execute("DELETE FROM journal_bars WHERE symbol = ?", (symbol,))
+            self.conn.executemany("INSERT INTO journal_bars (symbol, day, open, high, low, close, volume, split) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+    def missing(self) -> dict[str, str]:
+        return json.loads(db.setting(self.conn, BARS_MISSING) or "{}")
+
+    def save_missing(self, missing: dict[str, str]) -> None:
+        db.set_setting(self.conn, BARS_MISSING, _dumps(missing))
+
+    def update(self, symbols: list[str], period: str = "2y") -> dict[str, pd.DataFrame]:
+        """更新并返回这些代码的日线。这次没拿到但缓存里有的，用缓存（记警告）。"""
+        cached = {s: df for s in symbols if (df := self.load(s)) is not None and len(df)}
+        newest = max((df.index[-1] for df in cached.values()), default=None)
+        incremental = [s for s, df in cached.items() if newest - df.index[-1] <= timedelta(days=self.STALE_DAYS)]
+        full = [s for s in symbols if s not in incremental]
+        readjusted: list[str] = []
+        result: dict[str, pd.DataFrame] = {}
+        if incremental:
+            start = min(cached[s].index[-1] for s in incremental) - timedelta(days=self.OVERLAP_DAYS)
+            recent = self._fetch(incremental, start=start.date())
+            for s in incremental:
+                new = recent.get(s)
+                if new is None:
+                    result[s] = cached[s]
+                elif _readjusted(cached[s], new, self.TOLERANCE):
+                    readjusted.append(s)
+                else:
+                    merged = pd.concat([cached[s][cached[s].index < new.index[0]], new])
+                    self.save(s, merged)
+                    result[s] = merged
+        if readjusted:
+            start = min(cached[s].index[0] for s in readjusted)  # 从缓存的第一天开始重下，比 period 更早的历史不会丢
+            self._store(readjusted, self._fetch(readjusted, start=start.date()), cached, result)
+        if full:
+            self._store(full, self._fetch(full, period=period), cached, result)
+        log.info("日线：增量更新 %d 只，改过历史的重下 %d 只，完整下载 %d 只",
+                 len(incremental) - len(readjusted), len(readjusted), len(full))
+        return result
+
+    def _store(self, symbols: list[str], got: dict[str, pd.DataFrame], cached: dict, result: dict) -> None:
+        for s in symbols:
+            if s in got:
+                self.save(s, got[s])
+                result[s] = got[s]
+            elif s in cached:
+                result[s] = cached[s]
+
+    def _fetch(self, symbols: list[str], **window) -> dict[str, pd.DataFrame]:
+        """分批下载，没拿到的隔一会儿再试两次（Yahoo 经常限流或个别批次超时）。"""
+        got: dict[str, pd.DataFrame] = {}
+        for i in range(0, len(symbols), self.BATCH):
+            chunk = symbols[i:i + self.BATCH]
+            for attempt in range(3):
+                got.update(self.fetch(chunk, **window))
+                chunk = [s for s in chunk if s not in got]
+                if not chunk or attempt == 2:
+                    break
+                time.sleep(self.PAUSE * (attempt + 1))
+        return got
+
+
+def _readjusted(old: pd.DataFrame, new: pd.DataFrame, tolerance: float) -> bool:
+    common = old.index.intersection(new.index)
+    if not len(common):
+        return True  # 没有重叠的日子，无法核对，当作需要重新下载
+    ratio = new.loc[common, "Close"] / old.loc[common, "Close"]
+    return bool(((ratio - 1).abs() > tolerance).any())

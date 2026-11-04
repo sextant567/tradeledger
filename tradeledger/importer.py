@@ -23,7 +23,7 @@
                           "to_account": "cmb", "to_currency": "CNY", "to_amount": "18000", "income_name": "工资"}]
     }
 
-- 账户写 institution（ledger/institutions.py 里的代号）的，没写的名称、地区、类型按机构填；清单里没有的机构不写 institution，三项自己写
+- 账户写 institution（tradeledger/institutions.py 里的代号）的，没写的名称、地区、类型按机构填；清单里没有的机构不写 institution，三项自己写
 - 自动同步的嘉信建库就有，不用加，别的条目直接用 "schwab" 指它；记法不用写（10-28 起不分，任何账户都能有余额和持仓）
 - 持仓（positions）是那天一共多少股，avg_cost 是 App 上每股的平均成本（不写按那天的收盘价算）；买卖（trades）的 amount
   买的写一共付了多少（含佣金这些），卖的写扣完费用到手多少。港股代码写 00700.HK、0700.HK 都行
@@ -35,7 +35,7 @@
 - 不存完整账号、卡号、身份证号：一串 12 位以上的数字整条拒掉，账号只要后四位
 - 先用 --dry-run 看会写进去什么；不带 --dry-run 才写，全部成功或者一条都不写
 
-用法：uv run python -m ledger.importer inbox/checklist.json [--dry-run] [--db data/ledger.db]
+用法：uv run python -m tradeledger.importer inbox/checklist.json [--dry-run] [--db data/ledger.db]
 """
 
 from __future__ import annotations

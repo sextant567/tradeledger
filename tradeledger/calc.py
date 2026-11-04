@@ -1079,10 +1079,10 @@ def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_
 
 
 def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -> dict | None:
-    """汇到嘉信的流水和 Polaris 的累计入金对一下：日期差 3 天以内、差 1 美元以内算对上。
+    """汇到嘉信的流水和交易日志的累计入金对一下：日期差 3 天以内、差 1 美元以内算对上。
 
     以第一次读到的累计入金为底，之后每次读到的数应该等于底 + 期间流水进嘉信的 − 从嘉信出去的。
-    从 Polaris 补过来的以前每天的数（history）不算：那时候券商之间来回转的钱没记成流水，对不上是正常的。
+    开始用账本以前的数（history）不算：那时候券商之间来回转的钱没记成流水，对不上是正常的。
     """
     reads = [r for r in reads if r.get("source") != "history"]
     if not polaris_ids or not reads:
@@ -1111,7 +1111,7 @@ def polaris_check(reads: list[dict], moves: list[dict], polaris_ids: set[int]) -
     first, last = series[0], series[-1]
     base = D(first["deposits"]) - net(day(first["day"]))
     ld = day(last["day"])
-    # Polaris 记入金的日子和到账日差 3 天以内都算：前后 3 天里任何一天的累计数对上就行
+    # 券商记入金的日子和到账日差 3 天以内都算：前后 3 天里任何一天的累计数对上就行
     candidates = sorted({base + net(ld + timedelta(days=k)) for k in range(-3, 4)})
     actual = D(last["deposits"])
     nearest = min(candidates, key=lambda c: abs(actual - c))
@@ -1349,7 +1349,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         filled = st.get("filled_on")
         stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and filled is not None
                  and (today - filled).days > STALE_BALANCE_DAYS)
-        # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看 Polaris，不跟流水。买卖单独列
+        # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
         if a["method"] == "polaris":
             events = [{**e, "status": "transit" if e["date"] is None else "polaris", "since": None}
                       for e in account_flow_events(a["id"], ix)]
@@ -1399,7 +1399,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "rates_now": rates_now, "rates_market": rates_market,
         "market_refreshed_at": data["settings"].get("market_refreshed_at"),
         "market_error": data["settings"].get("market_error"),
-        "polaris": polaris_latest, "polaris_error": data["settings"].get("polaris_error"),
+        "polaris": polaris_latest,
         "polaris_check": check,
         "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
                 "month_due": month_due, "month_paid": month_paid,
@@ -1545,7 +1545,7 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, check, a
                         "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
                                 f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
     if check and not check["ok"]:
-        out.append({"level": "warn", "text": f"嘉信入金对不上：Polaris 截至 {check['day']:%m-%d} 累计入金 "
+        out.append({"level": "warn", "text": f"嘉信入金对不上：交易日志截至 {check['day']:%m-%d} 累计入金 "
                                              f"{money(check['actual'], 'USD')}，按流水应该是 {money(check['expected'], 'USD')}"
                                              f"（差 {money(check['diff'], 'USD')}）"})
     # 账户的提醒带上 account_id，页面上点了直接打开那个账户

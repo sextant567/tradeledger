@@ -295,7 +295,7 @@ export function DateInput({ value, onChange, required }: { value: string; onChan
   )
 }
 
-// 常用机构清单（ledger/institutions.py，写在代码里，不在库里）：打开页面以后只取一次
+// 常用机构清单（tradeledger/institutions.py，写在代码里，不在库里）：打开页面以后只取一次
 export type Institution = {
   id: string; short: string; name: string; en: string; region: string; kind: string; method: string
   currencies: string[]; aliases: string[]; place: string | null

@@ -20,8 +20,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import demo_data
-from ledger import chat, db
-from ledger.server import save_draft, to_row
+from tradeledger import chat, db
+from tradeledger.server import save_draft, to_row
 
 TODAY = date(2026, 10, 28)  # 周三，「昨天」「上周五」都照这天算
 

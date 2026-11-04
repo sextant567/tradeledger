@@ -213,7 +213,7 @@ export default function Accounts(props: PageProps) {
 function emptyText(a: any): string {
   if (a.closed) return `关掉了（${a.closed_on}）`
   if (a.rows.length) return '都是 0'
-  if (a.method === 'polaris') return '还没取到 Polaris 的数'
+  if (a.method === 'polaris') return '还没有交易日志的数'
   return a.kind === 'broker' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
 }
 
@@ -222,7 +222,7 @@ const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
   in_fill: (e) => <span className="muted">在 {md(e.since)} 填的数里</span>,
   transit: () => <Tag kind="warn">在途，到账以后算</Tag>,
   later: () => <span className="muted">还没到那天</span>,
-  polaris: () => <span className="muted">看 Polaris 的入金</span>,
+  polaris: () => <span className="muted">看交易日志的入金</span>,
 }
 
 // 贷款进出这个账户的：借的钱放款那天进来，确认过的还款出去
@@ -302,13 +302,12 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       </div>
       {(inst || a.note) && <div className="muted">{inst && `${inst.name} · ${inst.en}`}{inst && a.note && ' · '}{a.note}</div>}
 
-      {/* 自动同步那条建库就有，删不了、记法改不了；Polaris 记的换了账户，点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里） */}
+      {/* 自动同步那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里） */}
       {a.method === 'polaris' && (
         <div className="muted">
           {s.polaris
-            ? <>{whenBJ(s.polaris.fetched_at, s.today)} 从 Polaris 同步过：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
-            : '从 Polaris 自动同步，还没取到数。'}
-          Polaris 记的换了账户，点「改账户」换名称和机构，以前的数还算在这一条上
+            ? <>{whenBJ(s.polaris.fetched_at, s.today)} {s.polaris.source === 'journal' ? '从交易日志算的' : '以前从 Polaris 同步的'}：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
+            : '净值从交易日志算，还没有数。'}
           {s.polaris_check && !s.polaris_check.ok && <Tag kind="warn">和流水对不上，差 {money(s.polaris_check.diff, 'USD')}</Tag>}
         </div>
       )}
@@ -400,7 +399,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         )}
         {folded.length > FIRST && <button className="btn link" onClick={() => setAllMoves(!allMoves)}>{allMoves ? '收起' : `全部 ${folded.length} 条`}</button>}
         <div className="hint">{a.method === 'polaris'
-          ? '自动同步：现值和投入是 Polaris 的净值、累计入金；流水只用来对入金'
+          ? '自动同步：现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
           : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</div>
       </section>
 

@@ -5,8 +5,8 @@ import sqlite3
 from datetime import date
 from decimal import Decimal
 
-from ledger import db
-from ledger.calc import due_date, loan_schedule, loan_status, remaining_as_of
+from tradeledger import db
+from tradeledger.calc import due_date, loan_schedule, loan_status, remaining_as_of
 
 LOAN = {"id": 1, "principal": "100000", "annual_rate_pct": "3.6", "months": 12, "first_due": "2026-01-15",
         "contract_payment": None}

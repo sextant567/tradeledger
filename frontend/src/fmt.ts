@@ -69,7 +69,7 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 // 账户还没有余额时，填余额先给的币种（挑了机构的先用机构常用的）
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', futures: '期货', fund: '基金', wealth: '理财 / 保险', other: '其他' }
-// 自动同步（读 Polaris）的那条账户叫什么：现在是嘉信，换了账户在「自动同步」里改了名称就跟着变
+// 自动同步（净值从交易日志算）的那条账户叫什么：现在是嘉信，换了账户在「自动同步」里改了名称就跟着变
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
 export const INTEREST_BASIS: Record<string, string> = { monthly: '按月计息', daily: '按天计息' }
