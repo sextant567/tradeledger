@@ -2,13 +2,13 @@
 // 筛选（range、start、end、asset、direction、symbol）、对比页签选的维度（compare、a、b、rows、cols、metric）和散点图的两项（sx、sy）、
 // 每日盈亏的仓位范围（scope）、看哪个账户（account）都记在地址里，刷新还在。
 // 数据和统计都从 tradeledger/journal/api.py 取，按页签分开：页头一份，正在看的页签要哪几份再取哪几份，取过的留着。不筛选时后端给存好的；
-// 换了筛选、对比的维度或者仓位范围，后端按它现算。导入、重算、AI 复盘在后台跑，这里隔两秒问一次跑完了没有。
+// 换了筛选、对比的维度或者仓位范围，后端按它现算。重算、AI 复盘在后台跑，这里隔两秒问一次跑完了没有。
+// 导入在设置页（pages/Settings.tsx）。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api as call } from '../api'
 import type { PageProps } from '../App'
-import { Dialog } from '../ui'
-import { api, clearCache, keepPreviousData, useQuery } from '../journal/client'
+import { api, clearCache, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
 import { type CompareChoice, DEFAULT_CHOICE, SCATTER_KEYS } from '../journal/compare'
 import { JournalContext, type JournalContextValue } from '../journal/context'
 import { DEFAULT_FILTERS, JournalView, TRADE_TABS, UNFILTERED } from '../journal/journal-view'
@@ -17,9 +17,6 @@ import { useNavigate, useParams, useSearchParams } from '../journal/router'
 import type { Filters } from '../journal/types'
 import { Alert } from '../journal/ui'
 import '../journal/journal.css'
-
-type JournalAccount = { id: number; name: string; broker: string; can_import: boolean; files: number; built_at: string | null }
-type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; earliest?: string } } } | null }
 
 const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
 // 地址里的参数名 → 对比的选择；metric 只是透视表换个指标显示，sx、sy 是散点图的两项，都不用重算
@@ -41,28 +38,7 @@ function changed(filters: Filters): Record<string, string> {
   return Object.fromEntries(FILTER_KEYS.filter((k) => filters[k] !== DEFAULT_FILTERS[k]).map((k) => [k, filters[k]]))
 }
 
-/** 问后台跑完了没有：跑着的时候隔两秒问一次；跑完了清掉取过的，整页重新取。poke 是刚排了任务，马上问 */
-function useJob(account: number | null, onFinished: () => void): [Job | null, () => void] {
-  const [job, setJob] = useState<Job | null>(null)
-  const wasRunning = useRef(false)
-  const ask = useCallback(async () => {
-    if (account === null) return
-    const got = await call<Job>('GET', `/api/journal/job?account=${account}`)
-    setJob(got)
-    if (wasRunning.current && !got.running) onFinished()
-    wasRunning.current = !!got.running
-  }, [account, onFinished])
-  useEffect(() => { wasRunning.current = false; void ask() }, [ask])
-  useEffect(() => {
-    if (!job?.running) return
-    const t = setInterval(() => void ask(), 2000)
-    return () => clearInterval(t)
-  }, [job?.running, ask])
-  const poke = useCallback(() => { wasRunning.current = true; void ask() }, [ask])
-  return [job, poke]
-}
-
-export default function Journal({ open, reload }: PageProps) {
+export default function Journal({ open, reload, go }: PageProps) {
   const { tab: rawTab, focus } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -98,12 +74,12 @@ export default function Journal({ open, reload }: PageProps) {
   return (
     <JournalContext.Provider value={context}>
       <Loaded key={current.id} account={current} accounts={accounts} job={job} rawTab={rawTab} focus={focus} params={params} setParams={setParams}
-        navigate={navigate} open={context.open} poke={poke} />
+        navigate={navigate} go={go} poke={poke} />
     </JournalContext.Provider>
   )
 }
 
-function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navigate, open, poke }: {
+function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navigate, go, poke }: {
   account: JournalAccount
   accounts: JournalAccount[]
   job: Job | null
@@ -112,7 +88,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   params: URLSearchParams
   setParams: (next: URLSearchParams | Record<string, string>, options?: { replace?: boolean }) => void
   navigate: (url: string, options?: { replace?: boolean }) => void
-  open: PageProps['open']
+  go: PageProps['go']
   poke: () => void
 }) {
   const id = account.id
@@ -173,7 +149,6 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     }
     setParams(next, { replace: true })
   }
-  const importDialog = () => open(<ImportDialog account={account} poke={poke} onClose={() => open(null)} />)
 
   const running = job?.running
   const toolbar = (
@@ -186,21 +161,13 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
       )}
       {/* 隐私模式：金额显示成 •••，能换成百分比的换成百分比；记在这台电脑的浏览器里 */}
       <button className={'btn' + (privacy ? ' primary' : '')} aria-pressed={privacy} onClick={() => setPrivacy(!privacy)}>隐私</button>
-      <button className="btn" onClick={importDialog}>导入</button>
       {head.data && !!account.files && (
         <button className="btn" disabled={!!running} onClick={() => call('POST', '/api/journal/rebuild', { account: id }).then(poke)}>重算</button>
       )}
     </div>
   )
-  const last = job?.last
-  const notices = (
-    <>
-      {last && !last.ok && <Alert tone="bad">{last.kind === 'review' ? 'AI 复盘' : '重算'}没成：{last.error}</Alert>}
-      {last?.ok && last.result?.sync?.synced === false && (
-        <Alert tone="warn">这些导出从 {last.result.sync.first} 才开始，账本里这个账户 {last.result.sync.earliest} 就有数了，净值没换：要从开户起导出</Alert>
-      )}
-    </>
-  )
+  const notice = jobNotice(job)
+  const notices = notice && <Alert tone={notice.tone}>{notice.text}</Alert>
 
   if (!head.data) {
     return (
@@ -209,7 +176,9 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
         {notices}
         <div className="card">
           {head.error
-            ? (account.can_import ? <span className="muted">{`${account.name}还没有交易记录`}</span> : <span className="muted">{`${account.name}的导出还不能导入`}</span>)
+            ? (account.can_import
+              ? <div className="tools"><span className="muted">{`${account.name}还没有交易记录`}</span><button className="btn small" onClick={() => go('settings')}>去设置页导入</button></div>
+              : <span className="muted">{`${account.name}的导出还不能导入`}</span>)
             : <span className="muted">读数中…</span>}
         </div>
       </div>
@@ -221,79 +190,5 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
       tab={tab} focus={tab === 'days' || tab === 'daily' ? focus ?? null : null} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
       pickDay={pickDay} scope={scope} onScope={onScope} notices={notices}
       accountRange={accountRange} onAccountRange={setAccountRange} choice={choice} onChoice={onChoice} toolbar={toolbar} />
-  )
-}
-
-type FileRow = { id: number; name: string; uploaded_at: string; from: string | null; to: string | null; executions: number | null; cash_flows: number | null }
-
-/** 传券商的导出（可以一次几份，时间范围重叠也没关系），下面是传过的 */
-function ImportDialog({ account, poke, onClose }: { account: JournalAccount; poke: () => void; onClose: () => void }) {
-  const input = useRef<HTMLInputElement>(null)
-  const [rows, setRows] = useState<FileRow[] | null>(null)
-  const [results, setResults] = useState<{ name: string; ok: boolean; text: string }[]>([])
-  const [busy, setBusy] = useState(false)
-  const load = useCallback(() => call<FileRow[]>('GET', `/api/journal/files?account=${account.id}`).then(setRows), [account.id])
-  useEffect(() => { void load() }, [load])
-
-  async function send(files: FileList | null) {
-    if (!files?.length) return
-    setBusy(true)
-    const out: typeof results = []
-    for (const file of Array.from(files)) {
-      try {
-        const got = await call<{ new: boolean; executions: number; cash_flows: number; added: number; flows_added: number }>(
-          'POST', '/api/journal/files', { account: account.id, name: file.name, text: await file.text() })
-        out.push({ name: file.name, ok: true, text: got.new ? `${got.executions} 笔成交、${got.cash_flows} 条资金流水，新增 ${got.added} 笔、${got.flows_added} 条` : '传过了' })
-      } catch (e: any) {
-        out.push({ name: file.name, ok: false, text: e.message })
-      }
-    }
-    setResults(out)
-    setBusy(false)
-    if (input.current) input.current.value = ''
-    await load()
-    poke()
-  }
-
-  async function remove(row: FileRow) {
-    await call('DELETE', `/api/journal/files/${row.id}?account=${account.id}`)
-    await load()
-    clearCache()
-    poke()
-  }
-
-  return (
-    <Dialog title={`导入${account.name}的交易记录`} wide onClose={onClose}>
-      {account.can_import ? (
-        <>
-          <div className="j-tools" style={{ marginBottom: 12 }}>
-            <input ref={input} type="file" accept=".json,.csv" multiple hidden onChange={(e) => void send(e.target.files)} />
-            <button className="btn primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '选文件'}</button>
-            <span className="muted">{account.broker}网站交易历史导出的 JSON 或 CSV</span>
-          </div>
-          {results.map((r) => <div key={r.name} className={r.ok ? '' : 'error'} style={{ marginBottom: 6 }}>{r.name}：{r.text}</div>)}
-        </>
-      ) : <div className="muted" style={{ marginBottom: 12 }}>{account.name}的导出还不能导入</div>}
-      {rows && rows.length > 0 && (
-        <div className="scroll">
-          <table>
-            <thead><tr><th>文件</th><th>起止</th><th className="num">成交</th><th className="num">流水</th><th>传的时间</th><th /></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>{r.name}</td>
-                  <td className="nw">{r.from ? `${r.from} – ${r.to}` : '—'}</td>
-                  <td className="num">{r.executions ?? '—'}</td>
-                  <td className="num">{r.cash_flows ?? '—'}</td>
-                  <td className="muted nw">{r.uploaded_at.slice(0, 16).replace('T', ' ')}</td>
-                  <td className="num"><button className="btn small danger" onClick={() => void remove(r)}>删</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="actions"><button className="btn" onClick={onClose}>关</button></div>
-    </Dialog>
   )
 }

@@ -26,7 +26,7 @@
 - 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
 - 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`，再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
-- 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「交易」页签「导入」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
+- 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
   Polaris 文档和研究里有真实盈亏，要参考时别抄进来。AMP 的导出还没人看过，解析没做
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m tradeledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`
 - 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的一个接口地址和 key（兼容 OpenAI

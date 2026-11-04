@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
 import { whenBJ } from '../fmt'
+import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { ModelPick, type Models } from '../modelPick'
-import { ConfirmDialog, FormDialog } from '../ui'
+import { ConfirmDialog, Info } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Data = { llm: Llm }
@@ -11,14 +12,31 @@ type Data = { llm: Llm }
 // 想多想少：发 OpenAI 的 reasoning_effort，按模型自己的不发
 const THINK: [Llm['reasoning'], string][] = [[null, '按模型自己的'], ['low', '少想'], ['high', '多想']]
 
-// 方案第 20 节：对话用的模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少），都存在库里。
+// 方案第 20 节：两块。模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；导入交易记录（第 21 节）
+export default function Settings({ s, open, reload }: PageProps) {
+  return (
+    <div className="settings stack">
+      <ModelCard s={s} open={open} />
+      <ImportCard reload={reload} />
+    </div>
+  )
+}
+
 // key 填了以后不再整个给页面，只写最后 4 位；存完自动「试一下」（取一次模型列表），填得对不对马上知道
-export default function Settings({ s, open }: PageProps) {
+function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   const [data, setData] = useState<Data | null>(null)
+  const [base, setBase] = useState('')
+  const [key, setKey] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const [trying, setTrying] = useState(false)
 
-  useEffect(() => { api<Data>('GET', '/api/settings').then(setData, (e) => setErr(e.message)) }, [])
+  const got = useCallback((next: Data) => {
+    setData(next)
+    setBase(next.llm.base ?? '')
+  }, [])
+
+  useEffect(() => { api<Data>('GET', '/api/settings').then(got, (e) => setErr(e.message)) }, [got])
 
   const tryIt = useCallback(async () => {
     setTrying(true)
@@ -32,27 +50,20 @@ export default function Settings({ s, open }: PageProps) {
     }
   }, [])
 
-  if (!data) return err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>
-  const when = (t: string) => whenBJ(t, s.today)
-
-  function editLlm(p: Llm) {
-    open(
-      <FormDialog title="对话用的模型：接口地址和 key" initial={{ base: p.base ?? '' }}
-        fields={[
-          { key: 'base', label: '接口地址', full: true, required: true, placeholder: 'https://…/v1',
-            hint: '平台文档里兼容 OpenAI 的那个，贴整个 …/chat/completions 的也行' },
-          { key: 'key', label: 'key', type: 'secret', full: true, required: !p.has_key,
-            placeholder: p.has_key ? '不换就空着' : '从平台的控制台复制过来',
-            hint: '只存在这台电脑的库里，存了以后页面上只写最后 4 位；换了网站要重新填' },
-        ]}
-        onSubmit={async (d) => {
-          const next = await api<Data>('PUT', '/api/settings/llm', d.key ? d : { base: d.base })
-          setData(next)
-          if (next.llm.ready) void tryIt()
-        }}
-        onClose={() => open(null)}
-        side={p.has_key && <button type="button" className="btn danger" onClick={clearKey}>清掉 key</button>} />,
-    )
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setSaving(true)
+    setErr(null)
+    try {
+      const next = await api<Data>('PUT', '/api/settings/llm', key ? { base, key } : { base })
+      got(next)
+      setKey('')
+      if (next.llm.ready) void tryIt()
+    } catch (x: any) {
+      setErr(x.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   function clearKey() {
@@ -72,54 +83,175 @@ export default function Settings({ s, open }: PageProps) {
     }
   }
 
-  const llm = data.llm
+  const when = (t: string) => whenBJ(t, s.today)
+  const llm = data?.llm
   return (
-    <div className="settings">
-      {err && <div className="error" style={{ marginBottom: 16 }}>{err}</div>}
-      <div className="card">
-        <h2>
-          对话用的模型
-          <span className="tools">
-            {llm.ready && <button className="btn small" disabled={trying} onClick={() => tryIt()}>试一下</button>}
-            <button className="btn small" onClick={() => editLlm(llm)}>{llm.base || llm.has_key ? '改' : '填'}</button>
-          </span>
-        </h2>
-        <div className="legend">「对话」页签把你说的话、账户和贷款的名称发给这个接口地址，兼容 OpenAI 的都行；「交易」页签点了 AI 复盘才发那段时间的交易和笔记</div>
-        <dl className="kv">
-          <dt>接口地址</dt>
-          <dd>{llm.base ? <span className="url">{llm.base}</span> : <span className="muted">没填</span>}</dd>
-          <dt>key</dt>
-          <dd>{llm.has_key ? (llm.key_tail ? `已填，最后 4 位是 ${llm.key_tail}` : '已填') : <span className="muted">没填</span>}</dd>
+    <div className="card">
+      <h2>
+        <span className="t">模型<Info>「对话」页签把你说的话、账户和贷款的名称发给这个接口；「交易」页签点了 AI 复盘才发那段时间的交易和笔记</Info></span>
+      </h2>
+      {!llm ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
+        <>
+          <form className="form" autoComplete="off" onSubmit={save}>
+            <label>
+              <span>接口地址</span>
+              <input value={base} onChange={(e) => setBase(e.target.value)} required placeholder="https://…/v1" spellCheck={false} />
+            </label>
+            <label>
+              <span>API Key</span>
+              <input type="password" value={key} onChange={(e) => setKey(e.target.value)} required={!llm.has_key} autoComplete="new-password" spellCheck={false}
+                placeholder={llm.has_key ? (llm.key_tail ? `已填，最后 4 位是 ${llm.key_tail}，不换就空着` : '已填，不换就空着') : ''} />
+            </label>
+            <div className="full settings-save">
+              <button type="submit" className="btn primary" disabled={saving || (!key && base.trim() === (llm.base ?? ''))}>存</button>
+              {llm.ready && <button type="button" className="btn" disabled={trying} onClick={() => void tryIt()}>试一下</button>}
+              {llm.has_key && <button type="button" className="btn danger" onClick={clearKey}>清掉 key</button>}
+              {llm.ready && (
+                trying ? <span className="muted">正在试…</span>
+                  : llm.error ? <span className="neg">{llm.error}{llm.tried_at && <span className="muted nw">（{when(llm.tried_at)}）</span>}</span>
+                  : llm.fetched_at ? <span>能用：{when(llm.fetched_at)} 取到 {llm.models.length} 个模型</span>
+                  : <span className="muted">还没试过</span>
+              )}
+            </div>
+            {err && <div className="error full">{err}</div>}
+          </form>
           {llm.ready && (
-            <>
-              <dt>能不能用</dt>
-              <dd>
-                {trying ? <span className="muted">正在试…</span>
-                  : llm.error ? <><span className="neg">{llm.error}</span>{llm.tried_at && <span className="muted nw">（{when(llm.tried_at)}）</span>}</>
-                  : llm.fetched_at ? `能用：${when(llm.fetched_at)} 取到 ${llm.models.length} 个模型`
-                  : <span className="muted">还没试过</span>}
-              </dd>
+            <dl className="kv settings-more">
               <dt>默认模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
-                {llm.default && llm.fetched_at && !llm.models.includes(llm.default)
-                  ? <span className="neg">取到的模型里没有它，换一个</span>
-                  : <span className="muted">新开的对话用它，对话页的输入框里能给一个对话换别的</span>}
+                {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">取到的模型里没有它，换一个</span>}
               </dd>
               <dt className="seg-row">思考</dt>
               <dd className="kv-pick">
                 <span className="seg" role="group" aria-label="思考">
                   {THINK.map(([v, label]) => (
-                    <button key={label} className={v === llm.reasoning ? 'on' : ''} aria-pressed={v === llm.reasoning}
+                    <button key={label} type="button" className={v === llm.reasoning ? 'on' : ''} aria-pressed={v === llm.reasoning}
                       onClick={() => v !== llm.reasoning && put('/api/settings/llm/reasoning', { value: v })}>{label}</button>
                   ))}
                 </span>
-                <span className="muted">少想快一些，多想慢一些；模型不认的按它自己的</span>
               </dd>
+            </dl>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+// 导入：能看交易日志的账户一个一块（方案第 21 节），传券商的导出（可以一次几份，时间范围重叠也没关系），下面是传过的
+function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
+  const [accounts, setAccounts] = useState<JournalAccount[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => { api<JournalAccount[]>('GET', '/api/journal/accounts').then(setAccounts, (e) => setErr(e.message)) }, [])
+  return (
+    <div className="card">
+      <h2>导入交易记录</h2>
+      {err ? <div className="error">{err}</div>
+        : !accounts ? <div className="muted">读数中…</div>
+        : !accounts.length ? <div className="muted">账户里还没有能导入交易记录的券商</div>
+        : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
+    </div>
+  )
+}
+
+type FileRow = { id: number; name: string; uploaded_at: string; from: string | null; to: string | null; executions: number | null; cash_flows: number | null }
+
+function ImportAccount({ account, reload }: { account: JournalAccount; reload: PageProps['reload'] }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [rows, setRows] = useState<FileRow[] | null>(null)
+  const [results, setResults] = useState<{ name: string; ok: boolean; text: string }[]>([])
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = useCallback(() => api<FileRow[]>('GET', `/api/journal/files?account=${account.id}`).then(setRows, (e) => setErr(e.message)), [account.id])
+  useEffect(() => { void load() }, [load])
+
+  // 重算完了：交易页取过的都不算了，嘉信的净值跟着变
+  const finished = useCallback(() => {
+    clearCache()
+    void reload()
+  }, [reload])
+  const [job, poke] = useJob(account.id, finished)
+  const changed = () => {
+    clearCache() // 重算完以前走开了的，回到交易页也不拿改之前的数
+    poke()
+  }
+
+  async function send(files: FileList | null) {
+    if (!files?.length) return
+    setBusy(true)
+    setErr(null)
+    const out: typeof results = []
+    for (const file of Array.from(files)) {
+      try {
+        const got = await api<{ new: boolean; executions: number; cash_flows: number; added: number; flows_added: number }>(
+          'POST', '/api/journal/files', { account: account.id, name: file.name, text: await file.text() })
+        out.push({ name: file.name, ok: true, text: got.new ? `${got.executions} 笔成交、${got.cash_flows} 条资金流水，新增 ${got.added} 笔、${got.flows_added} 条` : '传过了' })
+      } catch (e: any) {
+        out.push({ name: file.name, ok: false, text: e.message })
+      }
+    }
+    setResults(out)
+    setBusy(false)
+    if (input.current) input.current.value = ''
+    await load()
+    changed()
+  }
+
+  async function remove(row: FileRow) {
+    setErr(null)
+    try {
+      await api('DELETE', `/api/journal/files/${row.id}?account=${account.id}`)
+    } catch (e: any) {
+      setErr(e.message)
+      return
+    }
+    await load()
+    changed()
+  }
+
+  // AI 复盘没成的写在交易页，和导入没关系
+  const notice = job?.last?.kind === 'review' ? null : jobNotice(job)
+  return (
+    <section className="import-account">
+      <div className="import-head">
+        <span className="t">
+          <b>{account.name}</b>
+          <span className="muted">{account.can_import ? `${account.broker}网站交易历史导出的 JSON 或 CSV` : '导出还不能导入'}</span>
+        </span>
+        <span className="tools">
+          {job?.running && <span className="muted">{job.running === 'review' ? 'AI 复盘写着…' : '正在算…'}</span>}
+          {account.can_import && (
+            <>
+              <input ref={input} type="file" accept=".json,.csv" multiple hidden onChange={(e) => void send(e.target.files)} />
+              <button className="btn small primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '选文件'}</button>
             </>
           )}
-        </dl>
+        </span>
       </div>
-    </div>
+      {results.map((r) => <div key={r.name} className={r.ok ? 'import-result' : 'error'}>{r.name}：{r.text}</div>)}
+      {err && <div className="error">{err}</div>}
+      {notice && <div className={notice.tone === 'bad' ? 'error' : 'warn-box'}>{notice.text}</div>}
+      {rows && rows.length > 0 && (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>文件</th><th>起止</th><th className="num">成交</th><th className="num">流水</th><th>传的时间</th><th /></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="file">{r.name}</td>
+                  <td className="nw">{r.from ? `${r.from} – ${r.to}` : '—'}</td>
+                  <td className="num">{r.executions ?? '—'}</td>
+                  <td className="num">{r.cash_flows ?? '—'}</td>
+                  <td className="muted nw">{r.uploaded_at.slice(0, 16).replace('T', ' ')}</td>
+                  <td className="num"><button className="btn small danger" onClick={() => void remove(r)}>删</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }
