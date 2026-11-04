@@ -5,7 +5,7 @@ import { StackBars } from '../assetCharts'
 import { debtColor } from '../charts'
 import { del, edit, loanFields, payDialog, prepayDialog, quickPay } from '../forms'
 import { curName, inBase, INTEREST_BASIS, LOAN_METHOD, md, money } from '../fmt'
-import { ConfirmDialog, Tag } from '../ui'
+import { ConfirmDialog, Info, Tag } from '../ui'
 
 const nextMonth = (k: string) => {
   const [y, m] = k.split('-').map(Number)
@@ -43,7 +43,13 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
   const foreign = active.some((l) => l.currency !== s.base)
   return (
     <div className="card">
-      <h2>{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}
+      <h2>
+        <span className="t">{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}
+          <Info>
+            {show === 'pay' ? '按还款计划算，先息后本到期那个月连本金一起还，特别高的那根截断了、头上写着一共多少' : '按计划每期按时还，每个月底还剩多少本金'}
+            {foreign ? `；外币贷款按现在的汇率折${curName(s.base)}` : ''}
+          </Info>
+        </span>
         <span className="tools">
           <span className="seg" role="group" aria-label="看什么">
             <button className={show === 'pay' ? 'on' : ''} aria-pressed={show === 'pay'} onClick={() => setShow('pay')}>要还多少</button>
@@ -54,10 +60,6 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
       <StackBars keys={keys} names={names} series={series} values={show === 'pay' ? pay : left} currency={s.base}
         totalLabel={show === 'pay' ? `这个${unit}一共还` : '还剩合计'} clip={show === 'pay'}
         label={show === 'pay' ? `以后每个${unit}各笔贷款要还多少` : `每${unit}底各笔贷款还剩多少本金`} />
-      <div className="hint">
-        {show === 'pay' ? '按还款计划算，先息后本到期那个月连本金一起还，特别高的那根截断了、头上写着一共多少' : '按计划每期按时还，每个月底还剩多少本金'}
-        {foreign ? `；外币贷款按现在的汇率折${curName(s.base)}` : ''}
-      </div>
     </div>
   )
 }
@@ -106,7 +108,7 @@ export default function Loans({ s, reload, open }: PageProps) {
                         <td>{LOAN_METHOD[l.method]}</td>
                         <td className="num">{l.next && !l.settled ? <><span className="muted">{md(l.next.due)}</span> {money(l.next.payment, l.currency)}</> : '—'}</td>
                         <td className="num">{l.confirmed_count} / {l.total_periods}</td>
-                        <td>{l.payoff_due ? l.payoff_due.slice(0, 7) : '—'}</td>
+                        <td className="date">{l.payoff_due ? l.payoff_due.slice(0, 7) : '—'}</td>
                       </tr>
                       {openId === l.id && (
                         <tr className="detail"><td colSpan={foreign ? 8 : 7}><LoanDetail l={l} acc={acc} reload={reload} open={open} s={s} setErr={setErr} /></td></tr>
@@ -136,8 +138,8 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
   const late = l.schedule.filter((p: any) => !p.confirmed && p.due <= lastMonthEnd)
   const act = (f: () => Promise<void>) => f().catch((e: any) => setErr(e.message))
   return (
-    <div>
-      <div className="tools" style={{ marginBottom: 10 }}>
+    <div className="detail-body">
+      <div className="tools">
         <button className="btn" onClick={() => prepayDialog(open, reload, l)}>记提前还款</button>
         {late.length > 0 && (
           <button className="btn" onClick={() => open(
@@ -148,22 +150,27 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
         )}
         {/* 计息空着的是加这一项以前的贷款，按月 */}
         <button className="btn" onClick={() => edit(open, reload, `改 ${l.name}`, 'loans', loanFields(s), { ...l, interest_basis: l.interest_basis || 'monthly' })}>改这笔贷款</button>
-        {/* 一项一项不折断，窄的时候在两项之间换行 */}
-        <span className="muted">
-          {[`借 ${money(Number(l.principal), l.currency)}`, l.disbursed_on && `${l.disbursed_on} 放款`, `${l.months} 期`,
-            `第一期 ${l.first_due}`, l.matures_on && `${l.matures_on} 到期`, INTEREST_BASIS[l.interest_basis || 'monthly'],
-            l.account_id && `从${acc[l.account_id]}扣`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
-            `利息合计 ${money(l.interest_total, l.currency)}`]
-            .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
-        </span>
       </div>
-      {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
-        <div className="hint" style={{ marginBottom: 8 }}>
-          要是每期都按时还，现在该剩 {money(l.planned_remaining, l.currency)}；差在第 {l.behind.map((b: any) => b.period).join('、')} 期
-        </div>
-      )}
+      <div className="hint">
+        {/* 一项一项不折断，窄的时候在两项之间换行 */}
+        {[`借 ${money(Number(l.principal), l.currency)}`, l.disbursed_on && `${l.disbursed_on} 放款`, `${l.months} 期`,
+          `第一期 ${l.first_due}`, l.matures_on && `${l.matures_on} 到期`, INTEREST_BASIS[l.interest_basis || 'monthly'],
+          l.account_id && `从${acc[l.account_id]}扣`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
+          `利息合计 ${money(l.interest_total, l.currency)}`]
+          .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
+        {' '}
+        <Info>
+          {l.interest_basis === 'daily'
+            ? '利息按天算：剩余本金 × 年利率 ÷ 360 × 这一期的天数，算到分。'
+            : '利息按月利率算到分，最后一期把尾差一起还掉。' + (l.disbursed_on || l.matures_on ? '第一期从放款日起、最后一期到到期日不是正好一个月的，按实际天数算。' : '')}
+          {'和银行的计划对不上时，在「改这笔贷款」里看看放款日、到期日和计息填对了没有。'}
+        </Info>
+        {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
+          <div>要是每期都按时还，现在该剩 {money(l.planned_remaining, l.currency)}；差在第 {l.behind.map((b: any) => b.period).join('、')} 期</div>
+        )}
+      </div>
       {l.prepays.length > 0 && (
-        <table style={{ marginBottom: 12 }}>
+        <table>
           <thead><tr><th>提前还款</th><th className="num">金额</th><th>之后怎么算</th><th className="num">之后剩</th><th /></tr></thead>
           <tbody>
             {l.prepays.map((p: any) => (
@@ -188,7 +195,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
             {l.schedule.map((p: any) => (
               <tr key={p.period} className={p.confirmed ? '' : p.due < s.today ? '' : 'dim'}>
                 <td>{p.period}</td>
-                <td>{p.due}</td>
+                <td className="date">{p.due}</td>
                 <td className="num">{money(p.payment, l.currency)}</td>
                 <td className="num">{money(p.interest, l.currency)}</td>
                 <td className="num">{money(p.principal, l.currency)}</td>
@@ -216,12 +223,6 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
             ))}
           </tbody>
         </table>
-      </div>
-      <div className="hint" style={{ marginTop: 8 }}>
-        {l.interest_basis === 'daily'
-          ? '利息按天算：剩余本金 × 年利率 ÷ 360 × 这一期的天数，算到分。'
-          : '利息按月利率算到分，最后一期把尾差一起还掉。' + (l.disbursed_on || l.matures_on ? '第一期从放款日起、最后一期到到期日不是正好一个月的，按实际天数算。' : '')}
-        {'和银行的计划对不上时，在「改这笔贷款」里看看放款日、到期日和计息填对了没有。'}
       </div>
     </div>
   )

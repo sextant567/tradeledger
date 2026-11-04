@@ -4,13 +4,13 @@ import { api } from '../api'
 import { CURRENCY_COLOR, KIND_COLOR, KIND_ORDER, REGION_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
 import { ACCOUNT_KIND, cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
-import { Tag } from '../ui'
+import { Info, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
 
-// 方案第 10 节：提醒、最上面一排、走势、这个月、按币种和地区、每月固定出去多少。
+// 方案第 10 节：提醒、最上面一排、走势、这个月、按币种（主栏），资产构成、每月固定出去多少（侧栏）。
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）
 export default function Overview({ s, reload, open, go }: PageProps) {
   const t = s.top
@@ -57,12 +57,11 @@ export default function Overview({ s, reload, open, go }: PageProps) {
 
       <div className="tiles">
         <div className="tile hero">
-          <div className="label">净资产</div>
+          <div className="label">净资产<Info>资产 − 负债，全部折{name}</Info></div>
           <div className="value">{B(t.net_worth)}</div>
           <div className="note">
-            {month && <><span className="nw">比上月底 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>，</>}
-            {month?.opening ? <><span className="nw">另外新记的 {B(month.opening)}</span>，</> : null}
-            <span className="nw">资产 − 负债，</span><span className="nw">全部折{name}</span>
+            {month && <span className="nw">比上月底 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>}
+            {month?.opening ? <>，<span className="nw">另外新记的 {B(month.opening)}</span></> : null}
           </div>
         </div>
         {/* 负债占资产的百分之几（负债率）：越低越稳 */}
@@ -79,27 +78,32 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
         {/* 大数字写还没换回本位币的外币按现在的汇率赚亏多少；今年换回来已经实现的，大多数时候是 0，写在下面 */}
         <div className="tile">
-          <div className="label">汇兑盈亏</div>
+          <div className="label">汇兑盈亏<Info>手里的外币按现在的汇率算，赚亏多少</Info></div>
           <div className={'value ' + cls(t.fx_unrealized)}>{signed(t.fx_unrealized, s.base, 0)}</div>
-          <div className="note"><span className="nw">手里的外币按现在的汇率算</span>
-            {t.fx_realized_year ? <>；<span className="nw">今年换回{name}的 {signed(t.fx_realized_year, s.base, 0)}</span></> : null}</div>
+          {t.fx_realized_year ? <div className="note"><span className="nw">今年换回{name}的 {signed(t.fx_realized_year, s.base, 0)}</span></div> : null}
         </div>
       </div>
 
+      {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
+
+      {/* 左边一栏走势、这个月、按币种，右边一栏资产构成、每月固定出去多少；窄了排成一列 */}
+      <div className="split">
+      <div className="stack">
       {/* 走势默认只画到现在；点「以后每个月」才把以后那段虚线和下面的表一起展开（10-26 定的） */}
       <div className="card">
-        <h2>走势
+        <h2>
+          <span className="t">走势<Info>{showFuture ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）' : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天'}</Info></span>
           <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
         </h2>
         <TrendChart points={showFuture ? s.trend : s.trend.filter((p: any) => p.kind !== 'future')} currency={s.base} />
         {showFuture && (
-          <div className="scroll" style={{ marginTop: 12 }}>
+          <div className="scroll" style={{ marginTop: 14 }}>
             <table>
               <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月底的负债</th></tr></thead>
               <tbody>
                 {s.future.map((r: any) => (
                   <tr key={r.month}>
-                    <td>{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
+                    <td className="date">{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
                     <td className="num">{B(r.loan_payments + r.dca)}</td><td className="num">{B(r.debt_end)}</td>
                   </tr>
                 ))}
@@ -108,8 +112,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </div>
         )}
       </div>
-
-      {err && <div className="error" style={{ marginBottom: 16 }}>{err}</div>}
 
       <div className="card">
         <h2>这个月</h2>
@@ -122,7 +124,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                 {s.this_month.loans.map((r: any) => (
                   <tr key={`l${r.loan_id}-${r.period}`}>
                     <td>{r.name} <span className="muted">第 {r.period} 期</span></td>
-                    <td>{r.due}</td>
+                    <td className="date">{r.due}</td>
                     <td className="num">{money(r.payment, r.currency)}</td>
                     <td>{r.confirmed ? <>已还 {money(r.paid, r.currency)}{r.short > 0 && <Tag kind="warn">少还 {money(r.short, r.currency)}</Tag>}</> : due(r)}</td>
                     {/* 还没到应还日的「已还」要问真正哪天还的，不直接记 */}
@@ -148,7 +150,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                 ) : (
                   <tr key={`d${r.plan_id}-${r.due}`}>
                     <td>定投 {r.name}</td>
-                    <td>{r.due}</td>
+                    <td className="date">{r.due}</td>
                     <td className="num">{money(r.amount, r.currency)}</td>
                     <td>{r.confirmed ? '已扣' : due(r)}</td>
                     <td className="num">{!r.confirmed && <button className="btn small primary" onClick={() => act(() => quickDca(r.plan_id, r.due, reload))}>已扣</button>}</td>
@@ -161,7 +163,16 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       </div>
 
       <div className="card">
-        <h2>按币种</h2>
+        <h2>
+          <span className="t">按币种
+            {(s.usd_hkd || s.base === 'USD' || s.base === 'HKD') && (
+              <Info>
+                {s.usd_hkd && `港币和美元挂钩，算汇率风险时合在一起看：美元、港币对${name}一起跌 5%，净资产少约 ${B(s.usd_hkd.per_5pct)}。`}
+                {(s.base === 'USD' || s.base === 'HKD') && `港币和美元挂钩（1 美元在 7.75 到 7.85 港币之间），按${name}看时${s.base === 'USD' ? '港币' : '美元'}那一行几乎不随汇率变。`}
+              </Info>
+            )}
+          </span>
+        </h2>
         <div className="scroll">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">占资产</th><th className="num">汇率变 1%</th></tr></thead>
@@ -185,21 +196,16 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             </tbody>
           </table>
         </div>
-        {s.usd_hkd && (
-          <div className="hint" style={{ marginTop: 8 }}>
-            港币和美元挂钩，算汇率风险时合在一起看：美元、港币对{name}一起跌 5%，净资产少约 {B(s.usd_hkd.per_5pct)}。
-          </div>
-        )}
-        {(s.base === 'USD' || s.base === 'HKD') && (
-          <div className="hint" style={{ marginTop: 8 }}>
-            港币和美元挂钩（1 美元在 7.75 到 7.85 港币之间），按{name}看时{s.base === 'USD' ? '港币' : '美元'}那一行几乎不随汇率变。
-          </div>
-        )}
+      </div>
       </div>
 
-      <div className="grid2">
+      <div className="stack">
         <div className="card">
-          <h2>资产构成
+          <h2>
+            <span className="t">资产构成
+              {by === 'kind' && <Info>按账户的类型分，券商账户里的现金算在券商，银行里买的股票算在银行</Info>}
+              {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
+            </span>
             <span className="tools">
               <span className="seg" role="group" aria-label="怎么分">
                 {([['kind', '按类型'], ['currency', '按币种'], ['region', '按地区']] as const).map(([k, label]) => (
@@ -209,14 +215,10 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             </span>
           </h2>
           <ShareBar items={shares[by]} currency={s.base} />
-          <div className="hint" style={{ marginTop: 8 }}>
-            {by === 'kind' && '按账户的类型分，券商账户里的现金算在券商，银行里买的股票算在银行。'}
-            {by === 'currency' && '每种货币的资产，不扣贷款；汇率风险看下面的「按币种」。'}
-            {s.schwab_share !== null && `${syncName(s)}占资产合计 ${pct(s.schwab_share)}`}
-          </div>
+          {s.schwab_share !== null && <div className="hint" style={{ marginTop: 8 }}>{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
         </div>
         <div className="card">
-          <h2>每月固定出去多少</h2>
+          <h2><span className="t">每月固定出去多少<Info>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</Info></span></h2>
           <table>
             <tbody>
               <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
@@ -226,8 +228,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
               <tr><td>现金够付几个月</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
             </tbody>
           </table>
-          <div className="hint" style={{ marginTop: 8 }}>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</div>
         </div>
+      </div>
       </div>
 
     </div>

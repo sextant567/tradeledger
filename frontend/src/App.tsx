@@ -1,6 +1,7 @@
-import { lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
+import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
 import { api, Summary } from './api'
 import { BASES, clockAt, curName, money, rate, ymd } from './fmt'
+import { ICONS, IconMoon, IconSun, Logo } from './icons'
 import { ConfirmDialog, Dialog } from './ui'
 import Overview from './pages/Overview'
 import Loans from './pages/Loans'
@@ -14,16 +15,17 @@ import Settings from './pages/Settings'
 // 交易日志带图表库，大，用到才加载
 const Journal = lazy(() => import('./pages/Journal'))
 
-const TABS = [
+// 左边一列导航，分三段：账本、交易、对话；设置贴在最下面。title 是页头上写的（不写就是 label）
+const TABS: { path: string; label: string; title?: string; line?: boolean; end?: boolean }[] = [
   { path: 'overview', label: '总览' },
   { path: 'monthly', label: '每月' },
   { path: 'loans', label: '贷款' },
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
-  { path: 'journal', label: '交易' },
-  { path: 'chat', label: '对话' },
-  { path: 'settings', label: '设置' },
+  { path: 'journal', label: '交易', title: '交易日志', line: true },
+  { path: 'chat', label: '对话', line: true },
+  { path: 'settings', label: '设置', end: true },
 ]
 // 汇率、价格服务器在后台一小时取一次；开着页面每 10 分钟重读一次库里的数
 const RELOAD_MS = 10 * 60 * 1000
@@ -47,6 +49,23 @@ function currentTab(): string {
   return TABS.some((t) => t.path === p) ? p : 'overview'
 }
 
+// 深色、浅色：只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
+function useTheme(): [boolean, () => void] {
+  const [light, setLight] = useState(() => document.documentElement.dataset.theme === 'light')
+  const toggle = () => {
+    const next = !light
+    setLight(next)
+    if (next) document.documentElement.dataset.theme = 'light'
+    else delete document.documentElement.dataset.theme
+    try {
+      localStorage.setItem('tradeledger.theme', next ? 'light' : 'dark')
+    } catch {
+      /* 存不了就只管这一次 */
+    }
+  }
+  return [light, toggle]
+}
+
 export default function App() {
   const [tab, setTab] = useState(currentTab)
   const [s, setS] = useState<Summary | null>(null)
@@ -54,6 +73,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [dlg, setDlg] = useState<ReactNode | null>(null)
   const [base, setBase] = useState(savedBase)
+  const [light, toggleTheme] = useTheme()
 
   const reload = useCallback(async () => {
     try {
@@ -99,9 +119,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开页面时问一次
 
-  // 窄屏页签一行放不下、横着拖：换了页签把它拖到中间看得见的地方（只横着拖页签那一行，不动整页）
+  // 窄屏导航横着一行放不下、横着拖：换了页签把它拖到中间看得见的地方（只横着拖导航那一行，不动整页）
   useEffect(() => {
-    const bar = document.querySelector('nav.tabs')
+    const bar = document.querySelector('nav.rail')
     const on = bar?.querySelector<HTMLElement>('a.on')
     if (bar && on) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2
   }, [tab])
@@ -118,41 +138,55 @@ export default function App() {
   }
 
   const props: PageProps | null = s ? { s, reload, open: setDlg, go: nav } : null
+  const current = TABS.find((t) => t.path === tab)
   return (
-    <div className="app">
-      <header className="top">
-        <div>
-          <h1>TradeLedger</h1>
-          {s && <Status s={s} refreshing={refreshing} />}
-        </div>
-        <div className="tools">
-          <Clock />
-          <span className="seg" role="group" aria-label="本位币" title="汇总、折算用哪种货币">
-            {BASES.map((b) => <button key={b} className={b === base ? 'on' : ''} aria-pressed={b === base} onClick={() => pickBase(b)}>{curName(b)}</button>)}
-          </span>
-          <button className="btn" onClick={() => refresh(true)} disabled={refreshing}>{refreshing ? '取数中…' : '刷新汇率'}</button>
-          <button className="btn" onClick={() => setDlg(<Changes onClose={() => setDlg(null)} reload={reload} />)}>修改记录</button>
-        </div>
-      </header>
-      <nav className="tabs">
+    <div className="shell">
+      <nav className="rail" aria-label="页签">
+        <a className="logo" href="/overview" title="TradeLedger" onClick={(e) => go('overview', e)}><Logo /></a>
         {TABS.map((t) => (
-          <a key={t.path} href={'/' + t.path} className={tab === t.path ? 'on' : ''} onClick={(e) => go(t.path, e)}>{t.label}</a>
+          <Fragment key={t.path}>
+            {t.line && <hr />}
+            <a href={'/' + t.path} className={'item' + (tab === t.path ? ' on' : '') + (t.end ? ' end' : '')} aria-current={tab === t.path ? 'page' : undefined} onClick={(e) => go(t.path, e)}>
+              {ICONS[t.path]}
+              <span>{t.label}</span>
+            </a>
+          </Fragment>
         ))}
       </nav>
-      {err && <div className="error" style={{ marginBottom: 16 }}>{err}</div>}
-      {!props ? <div className="muted">读数中…</div> : (
-        <>
-          {tab === 'overview' && <Overview {...props} />}
-          {tab === 'monthly' && <Monthly {...props} />}
-          {tab === 'loans' && <Loans {...props} />}
-          {tab === 'accounts' && <Accounts {...props} />}
-          {tab === 'moves' && <Moves {...props} />}
-          {tab === 'rates' && <Rates {...props} />}
-          {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
-          {tab === 'chat' && <Chat {...props} />}
-          {tab === 'settings' && <Settings {...props} />}
-        </>
-      )}
+      <div className="main">
+        <header className="topbar">
+          <div className="crumb">
+            <span className="brand">TradeLedger</span>
+            <h1>{current?.title ?? current?.label}</h1>
+            {s && <Status s={s} refreshing={refreshing} />}
+          </div>
+          <div className="tools">
+            <Clock />
+            <span className="seg" role="group" aria-label="本位币" title="汇总、折算用哪种货币">
+              {BASES.map((b) => <button key={b} className={b === base ? 'on' : ''} aria-pressed={b === base} onClick={() => pickBase(b)}>{curName(b)}</button>)}
+            </span>
+            <button className="btn" onClick={() => refresh(true)} disabled={refreshing}>{refreshing ? '取数中…' : '刷新汇率'}</button>
+            <button className="btn" onClick={() => setDlg(<Changes onClose={() => setDlg(null)} reload={reload} />)}>修改记录</button>
+            <button className="btn icon" title={light ? '换成深色' : '换成浅色'} aria-label={light ? '换成深色' : '换成浅色'} onClick={toggleTheme}>{light ? <IconMoon /> : <IconSun />}</button>
+          </div>
+        </header>
+        <main className="page">
+          {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
+          {!props ? <div className="muted">读数中…</div> : (
+            <>
+              {tab === 'overview' && <Overview {...props} />}
+              {tab === 'monthly' && <Monthly {...props} />}
+              {tab === 'loans' && <Loans {...props} />}
+              {tab === 'accounts' && <Accounts {...props} />}
+              {tab === 'moves' && <Moves {...props} />}
+              {tab === 'rates' && <Rates {...props} />}
+              {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
+              {tab === 'chat' && <Chat {...props} />}
+              {tab === 'settings' && <Settings {...props} />}
+            </>
+          )}
+        </main>
+      </div>
       {dlg}
     </div>
   )
@@ -200,7 +234,7 @@ function Clock() {
   const et = clockAt(now, 'America/New_York')
   return (
     <span className="clock" title={`美东 ${et.day} ${et.time}`}>
-      <span className="muted">北京</span> {bj.day} <b>{bj.time}</b>
+      北京 {bj.day} <b>{bj.time}</b>
     </span>
   )
 }
@@ -230,7 +264,7 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
   }
   return (
     <Dialog title="修改记录" wide onClose={onClose}>
-      <div className="hint" style={{ marginBottom: 8 }}>每改一行记一条。「放回去」：加的删掉、改的改回去、删的加回来（放回去本身也记一条）</div>
+      <div className="hint" style={{ marginBottom: 'var(--pad)' }}>每改一行记一条。「放回去」：加的删掉、改的改回去、删的加回来（放回去本身也记一条）</div>
       <div className="scroll" style={{ maxHeight: '60vh' }}>
         <table>
           <thead><tr><th>时间</th><th>哪张表</th><th>操作</th><th>哪一条</th><th /></tr></thead>

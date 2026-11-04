@@ -5,7 +5,7 @@ import { AccountBars } from '../assetCharts'
 import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
-import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Tag, useInstitutions } from '../ui'
+import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Tag, useInstitutions } from '../ui'
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
 const hashId = () => {
@@ -86,16 +86,13 @@ export default function Accounts(props: PageProps) {
     <div className="stack">
       {s.accounts.length > 0 && (
         <div className="card">
-          <h2>各账户值多少、赚了多少</h2>
+          <h2><span className="t">各账户值多少、赚了多少<Info>折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率</Info></span></h2>
           <div className="legend">
             {kinds.map((k) => <span className="key" key={k}><span className="sq" style={{ background: KIND_COLOR[k], marginRight: 0 }} />{ACCOUNT_KIND[k]}</span>)}
             <span className="key"><span className="sq" style={{ background: 'var(--up-2)', marginRight: 0 }} />赚的</span>
             <span className="key"><span className="sq lost" style={{ marginRight: 0 }} />亏掉的</span>
           </div>
           <AccountBars accounts={s.accounts} base={s.base} />
-          <div className="hint" style={{ marginTop: 8 }}>
-            折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率
-          </div>
         </div>
       )}
       <div className="card">
@@ -194,7 +191,7 @@ export default function Accounts(props: PageProps) {
                     : `${FREQ[p.freq]} ${p.freq === 'monthly' ? `${p.day} 号` : WEEKDAY[p.day]}`}</td>
                   <td className="num">{money(Number(p.amount), p.currency)}</td>
                   <td className="num">{p.freq === 'monthly' ? money(p.monthly_amount, p.currency) : `约 ${money(p.monthly_amount, p.currency, 0)}`}</td>
-                  <td>{p.next_due ? md(p.next_due) : '—'}</td>
+                  <td className="date">{p.next_due ? md(p.next_due) : '—'}</td>
                   <td>{p.freq === 'daily' ? `${p.done_count} 天` : p.done_count}</td>
                   <td className="num">
                     {p.freq === 'daily' && <><button className="btn small" onClick={() => dcaDaysDialog(open, reload, p)}>没扣的日子</button>{' '}</>}
@@ -322,7 +319,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       {/* 有股票的（银行里的也一样）：现值 = 持仓的市值 + 现金；每只写成本和赚了多少（方案第 5 节「股票」） */}
       {a.has_holdings && (
         <section>
-          <h4>现值怎么来的</h4>
+          <h4>现值怎么来的<Info>成本 = 买的时候一共付了多少（含佣金、印花税这些），卖了按比例减掉；改持仓没填平均成本的按那天的收盘价算（以前赚的不算）</Info></h4>
           {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">股票都卖了，{what}也是 0</div> : (
             <div className="scroll"><table className="mini">
               <thead><tr><th>持仓</th><th className="num">股数</th><th className="num">价格</th><th className="num">市值</th><th className="num">成本</th><th className="num">赚了</th></tr></thead>
@@ -345,19 +342,18 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
               </tbody>
             </table></div>
           )}
-          <div className="hint">成本 = 买的时候一共付了多少（含佣金、印花税这些），卖了按比例减掉；改持仓没填平均成本的按那天的收盘价算（以前赚的不算）</div>
         </section>
       )}
 
       {a.trades.length > 0 && (
         <section>
-          <h4>买卖</h4>
+          <h4>买卖<Info>买的钱从{what}里减、卖的加进去，和流水一样；落袋 = 卖了到手的 − 卖掉那几股的成本</Info></h4>
           <div className="scroll"><table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th className="num">这个账户</th><th className="num">落袋</th><th>算进{what}了没有</th><th /></tr></thead>
             <tbody>{trades.map((t: any) => {
               const cash = t.side === 'buy' ? -Number(t.amount) : Number(t.amount)
               return (
-                <tr key={t.id}><td>{t.on_date}</td>
+                <tr key={t.id}><td className="date">{t.on_date}</td>
                   <td>{t.side === 'buy' ? '买' : '卖'} <span className="nw">{t.symbol}</span> <span className="nw">{num(Number(t.quantity), 4)} 股</span></td>
                   <td className={'num ' + cls(cash)}>{signed(cash, t.currency)}</td>
                   <td className={'num ' + cls(t.realized)}>{t.realized == null ? '' : signed(t.realized, t.currency)}</td>
@@ -367,17 +363,16 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
             })}</tbody>
           </table></div>
           {a.trades.length > FIRST && <button className="btn link" onClick={() => setAllTrades(!allTrades)}>{allTrades ? '收起' : `全部 ${a.trades.length} 条`}</button>}
-          <div className="hint">买的钱从{what}里减、卖的加进去，和流水一样；落袋 = 卖了到手的 − 卖掉那几股的成本</div>
         </section>
       )}
 
       {a.balances.length > 0 && (
         <section>
-          <h4>{what}记录</h4>
+          <h4>{what}记录<Info>按流水算的 = 上次填的 + 之间的流水{a.has_holdings ? '和买卖' : ''}；差的是利息、收益、工资、花销这些没记流水的，也可能是漏记了一笔流水</Info></h4>
           <table className="mini">
             <thead><tr><th>日期</th><th>币种</th><th className="num">填的</th><th className="num">按流水算的</th><th className="num">差</th><th /><th /></tr></thead>
             <tbody>{bals.map((b: any) => (
-              <tr key={b.id}><td>{b.on_date}</td><td>{curName(b.currency)}</td><td className="num">{money(Number(b.amount), b.currency)}</td>
+              <tr key={b.id}><td className="date">{b.on_date}</td><td>{curName(b.currency)}</td><td className="num">{money(Number(b.amount), b.currency)}</td>
                 <td className="num">{b.check ? money(b.check.expected, b.currency) : <span className="muted">—</span>}</td>
                 <td className={'num ' + (b.check ? cls(b.check.diff) : '')}>{b.check ? (b.check.diff === 0 ? '对上了' : signed(b.check.diff, b.currency)) : ''}</td>
                 <td>{b.is_opening ? <Tag>期初{a.kind === 'bank' ? '' : `，投入 ${b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按那天的现值'}`}</Tag> : ''}</td>
@@ -385,12 +380,15 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
             ))}</tbody>
           </table>
           {a.balances.length > FIRST && <button className="btn link" onClick={() => setAllBals(!allBals)}>{allBals ? '收起' : `全部 ${a.balances.length} 条`}</button>}
-          <div className="hint">按流水算的 = 上次填的 + 之间的流水{a.has_holdings ? '和买卖' : ''}；差的是利息、收益、工资、花销这些没记流水的，也可能是漏记了一笔流水</div>
         </section>
       )}
 
       <section>
-        <h4>流水</h4>
+        <h4>流水
+          <Info>{a.method === 'polaris'
+            ? '自动同步：现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
+            : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</Info>
+        </h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (
           <table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th>对方</th><th className="num">这个账户</th><th>算进现值了没有</th><th /></tr></thead>
@@ -398,9 +396,6 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
           </table>
         )}
         {folded.length > FIRST && <button className="btn link" onClick={() => setAllMoves(!allMoves)}>{allMoves ? '收起' : `全部 ${folded.length} 条`}</button>}
-        <div className="hint">{a.method === 'polaris'
-          ? '自动同步：现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
-          : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</div>
       </section>
 
       {(plans.length > 0 || loans.length > 0) && (
@@ -424,7 +419,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   function moveRow({ key, on_date, m, ev }: Row, sub = false) {
     return (
       <tr key={key} className={sub ? 'sub' : undefined}>
-        <td>{on_date}</td>
+        <td className="date">{on_date}</td>
         <td>{m ? moveKind(m) : LOAN_FLOW[ev[0].loan_kind] ?? '还款'}</td>
         <td>{m ? other(m) : `${loanById[ev[0].loan_id]?.name ?? '贷款'}${ev[0].period ? ` 第 ${ev[0].period} 期` : ''}`}</td>
         <td className="num">{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => (

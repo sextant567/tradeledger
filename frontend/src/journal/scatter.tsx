@@ -131,7 +131,7 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
     : `区间不含 0：这批交易里${low > 0 ? "一项大另一项也偏大" : "一项大另一项反而偏小"}`;
   return (
     <div className="card">
-      <h3 style={{ marginBottom: 8 }}>散点图：任选两项</h3>
+      <h3>散点图：任选两项</h3>
       <div className="controls-row">
         <span className="muted small">横轴</span>{select(x.key, "横轴", (key) => onChange({ sx: key }))}
         <span className="muted small">纵轴</span>{select(y.key, "纵轴", (key) => onChange({ sy: key }))}

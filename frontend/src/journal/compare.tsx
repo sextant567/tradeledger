@@ -41,7 +41,7 @@ export function CompareTab({ stats, trades, systemStart, choice, onChoice }: {
     <div>
       <section>
         <div className="card">
-          <h3 style={{ marginBottom: 8 }}>两组对比</h3>
+          <h3>两组对比</h3>
           <div className="controls-row">
             <div className="seg" role="group" aria-label="常用对比">
               {presets.map(([key, a, b, text]) => (
@@ -136,7 +136,7 @@ function Pivot({ compare, metric, onChoice }: { compare: ComparePart; metric: st
   );
   return (
     <div className="card">
-      <h3 style={{ marginBottom: 8 }}>透视表</h3>
+      <h3>透视表</h3>
       <div className="controls-row">
         <span className="muted small">行</span>{select(p.rows_key, compare.dimensions, "行的维度", (rows) => onChoice({ rows }))}
         <span className="muted small">列</span>{select(p.cols_key, compare.dimensions, "列的维度", (cols) => onChoice({ cols }))}

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { compact, money, rate } from './fmt'
 
-// 资产按什么分都用蓝色一家（styles.css 的 --asset-1..5，从深到浅），同一个东西在哪张图上都是同一个颜色：
-// 地区按离家远近、类型按钱好不好拿出来（银行最深），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
+// 资产按什么分都用青蓝一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
+// 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
 // --asset-3 是 10-29 加期货时插在券商和基金中间的一档，只有期货用，地区、币种还是原来那四个颜色
 export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 'var(--asset-2)', us: 'var(--asset-4)', sg: 'var(--asset-5)', other: 'var(--text-2)' }
 export const KIND_COLOR: Record<string, string> = { bank: 'var(--asset-1)', broker: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', other: 'var(--text-2)' }
@@ -108,17 +108,22 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         {SERIES.map((s) => (
           <span className="key" key={s.key}><span className="swatch" style={{ background: s.color }} />{s.label}</span>
         ))}
-        <span className="muted">{points.some((p) => p.kind === 'future')
-          ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）'
-          : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天'}</span>
       </div>
       <svg width={width} height={H} role="img" aria-label="负债、资产、净资产的走势">
+        <defs>
+          <linearGradient id="trend-wash" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--asset-2)" stopOpacity="0.16" />
+            <stop offset="1" stopColor="var(--asset-2)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke="var(--grid)" strokeWidth={t === 0 ? 1.5 : 1} />
+            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--line-strong)' : 'var(--grid)'} />
             <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
           </g>
         ))}
+        {/* 资产那条线底下一层很淡的青色，到 0 线为止 */}
+        {nowIdx > 0 && <path d={`${path('assets', 0, nowIdx)}L${x(nowIdx).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z`} fill="url(#trend-wash)" />}
         {points.map((p, i) => (i === nowIdx || (i % every === 0 && Math.abs(x(i) - x(nowIdx)) > 36)) && (
           <text key={p.month} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill={i === nowIdx ? 'var(--text-2)' : 'var(--text-3)'}>
             {i === nowIdx ? '现在' : p.month.slice(2)}
@@ -143,13 +148,12 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
       </svg>
       {hp && hover !== null && (
-        <div className="tip" style={{ left: Math.min(x(hover) + 12, width - 170), top: 40 }}>
+        <div className="tip" style={{ left: Math.min(x(hover) + 12, width - 190), top: 40 }}>
           <div style={{ marginBottom: 4, fontWeight: 600 }}>{hp.month}{hp.kind === 'future' ? '（按计划）' : hp.kind === 'now' ? '（现在）' : ''}</div>
           {SERIES.map((s) => (
             <div className="row" key={s.key}>
               <span><span className="swatch" style={{ background: s.color, display: 'inline-block', width: 10, height: 2, marginRight: 6, verticalAlign: 'middle' }} />{s.label}</span>
               <span>{money((hp as any)[s.key], currency, 0)}</span>
-
             </div>
           ))}
         </div>
@@ -237,6 +241,13 @@ export function RateChart({ points, label, unit, span, mark }: { points: RatePoi
   return (
     <div className="chart" ref={ref}>
       <svg ref={svg} width={width} height={H} role="img" aria-label={`${label}合多少${unit}`}>
+        <defs>
+          <linearGradient id="rate-wash" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--accent)" stopOpacity="0.16" />
+            <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+          </linearGradient>
+          <clipPath id="rate-plot"><rect x={m.l} y={m.t} width={iw} height={ih} /></clipPath>
+        </defs>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
@@ -252,18 +263,19 @@ export function RateChart({ points, label, unit, span, mark }: { points: RatePoi
             <text x={width - m.r} y={y(mark.value) - 6} textAnchor="end" fontSize={11} fill="var(--text-2)" stroke="var(--surface)" strokeWidth={3} paintOrder="stroke">{mark.label}</text>
           </g>
         )}
-        <path d={d} fill="none" stroke="var(--series-1)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        <path d={`${d}L${x(ts[ts.length - 1]).toFixed(1)},${m.t + ih}L${x(ts[0]).toFixed(1)},${m.t + ih}Z`} fill="url(#rate-wash)" clipPath="url(#rate-plot)" />
+        <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         {hp && hover !== null && (
           <g>
             <line x1={x(ts[hover])} x2={x(ts[hover])} y1={m.t} y2={m.t + ih} stroke="var(--text-3)" />
-            <circle cx={x(ts[hover])} cy={y(hp.rate)} r={4} fill="var(--series-1)" stroke="var(--surface)" strokeWidth={2} />
+            <circle cx={x(ts[hover])} cy={y(hp.rate)} r={4} fill="var(--accent)" stroke="var(--surface)" strokeWidth={2} />
           </g>
         )}
         <rect x={m.l} y={m.t} width={iw} height={ih} fill="transparent" style={{ cursor: pannable ? 'grab' : undefined, touchAction: 'pan-y' }}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onPointerLeave={() => setHover(null)} />
       </svg>
       {hp && hover !== null && (
-        <div className="tip" style={{ left: Math.min(x(ts[hover]) + 12, width - 170), top: 20 }}>
+        <div className="tip" style={{ left: Math.min(x(ts[hover]) + 12, width - 190), top: 20 }}>
           <div style={{ fontWeight: 600 }}>{hp.date}</div>
           <div className="row"><span>{label}</span><span>{rate(hp.rate)} {unit}</span></div>
         </div>

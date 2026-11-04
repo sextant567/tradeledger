@@ -121,13 +121,10 @@ export function JournalView(props: JournalViewProps) {
   return (
     <div className="report journal">
       <header className="page-head">
-        <div className="j-head">
-          <h1>交易日志</h1>
-          {props.toolbar}
-        </div>
         <div className="meta">
           {ex.count ? `共 ${ex.count} 笔成交（${ex.first} – ${ex.last}）· 数据截至 ${head.as_of}` : "还没有成交记录"}
         </div>
+        {props.toolbar}
       </header>
       {props.notices}
       {!ex.count ? null : <>

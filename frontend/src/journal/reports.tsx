@@ -43,7 +43,7 @@ export function ReportsTab({ stats }: { stats: TradeStats }) {
       {stats.drawdown.length > 1 ? (
         <section>
           <div className="card">
-            <h3 style={{ marginBottom: 8 }}>回撤</h3>
+            <h3>回撤</h3>
             <TimeChart options={drawdown} />
           </div>
         </section>
@@ -132,7 +132,7 @@ function MonteCarlo({ stats }: { stats: TradeStats }) {
   return (
     <section>
       <div className="card">
-        <h3 style={{ marginBottom: 4 }}>蒙特卡洛：回撤有多少是运气</h3>
+        <h3>蒙特卡洛：回撤有多少是运气</h3>
         <div className="tiles">
           <Tile label="实际最大回撤" value={signed(mc.actual, 1)} note={`重抽里 ${rate(mc.worse, 0)} 比这更差`} />
           <Tile label="回撤中位数" value={signed(mc.median, 1)} note="一半的重抽比这好" />

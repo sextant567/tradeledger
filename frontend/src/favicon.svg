@@ -1,9 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- 和页头标题一个样子：Ledger 那个衬线的 L，底下记账合计用的双线。用路径画、不靠字体；笔画都落在偶数上，16 像素时对齐整像素不发糊 -->
-  <rect width="32" height="32" rx="6" fill="#1b1b19"/>
-  <g fill="#f6f3ea">
-    <path d="M7 4h10v2h-3v10h8v-4h2v6H7v-2h3V6H7z"/>
-    <rect x="7" y="22" width="17" height="2"/>
-    <rect x="7" y="26" width="17" height="2"/>
+  <!-- 和页面左上角的标一个样子（icons.tsx 的 Logo）：三根 K 线往上走 -->
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#32d3ee"/>
+      <stop offset="1" stop-color="#1c83b9"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#f)"/>
+  <g fill="#04222b">
+    <rect x="7" y="16" width="4" height="7" rx="1"/>
+    <rect x="8.25" y="13.5" width="1.5" height="11.5" rx="0.75"/>
+    <rect x="14" y="11" width="4" height="9" rx="1"/>
+    <rect x="15.25" y="8.5" width="1.5" height="13.5" rx="0.75"/>
+    <rect x="21" y="7" width="4" height="10" rx="1"/>
+    <rect x="22.25" y="5" width="1.5" height="14" rx="0.75"/>
   </g>
 </svg>

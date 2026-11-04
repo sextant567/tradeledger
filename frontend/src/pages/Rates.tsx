@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { PageProps } from '../App'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
+import { Info } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
@@ -13,7 +14,7 @@ type Series = { currency: string; quote: string; points: Point[] }
 
 // 方案第 9、12 节：汇率都从中国外汇交易中心取（10-28 定的）。从上到下：美元、港币现在的（10-25 从标题下面挪到这里）；
 // 这两个的走势图，图下面一行写这段时间的最高、最低、涨跌，每天的数点开才列、在固定高的框里滚（10-28 改的：以前图下面
-// 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；最后一行小字写汇率从哪来
+// 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里
 export default function Rates({ s }: PageProps) {
   const series: Series[] = s.rate_history
   const [key, setKey] = useState(series[0]?.currency ?? '')
@@ -51,11 +52,19 @@ export default function Rates({ s }: PageProps) {
         ))}
       </div>
       <div className="card">
-        <h2 style={{ flexWrap: 'wrap' }}>
+        <h2>
           <span className="seg">{series.map((p) => <button key={p.currency} className={p === cur ? 'on' : ''} aria-pressed={p === cur} onClick={() => setKey(p.currency)}>{curName(p.currency)}</button>)}</span>
           <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
         </h2>
-        <div className="legend">1 {name}合多少人民币{mark && `；虚线是你换汇的平均成本，汇率在虚线上面，手里的${name}按现在的汇率算是赚的`}</div>
+        <div className="legend">
+          <span>1 {name}合多少人民币</span>
+          <Info>
+            {mark && `虚线是你换汇的平均成本，汇率在虚线上面，手里的${name}按现在的汇率算是赚的。`}
+            {'汇率都从中国外汇交易中心取：服务开着时每小时取一次，用它现在的买价和卖价的中间，一天存那天最后取到的；没取到的日子用之前最近的一个，写明是哪天的。'}
+            {before && `美元、港币${since ? ` ${since} 以前的` : '以前的'}是从 Yahoo 取的每天收盘价，留着没动。`}
+            本位币切成美元、港币时，美元和港币之间用这两个相除（1 美元合多少港币 = 美元 ÷ 港币），不另外取
+          </Info>
+        </div>
         <RateChart key={`${cur.currency}-${span}`} points={cur.points} label={`1 ${name}`} unit="人民币" span={span} mark={mark} />
         <div className="rate-stats">
           <span className="nw"><span className="muted">最高</span> {rate(hi.rate)} <span className="muted">{day(hi.date)}</span></span>
@@ -71,7 +80,7 @@ export default function Rates({ s }: PageProps) {
             <table>
               <thead><tr><th>日期</th><th className="num">1 {name}合人民币</th></tr></thead>
               <tbody>
-                {[...shown].reverse().map((r) => <tr key={r.date}><td>{r.date}</td><td className="num">{rate(r.rate)}</td></tr>)}
+                {[...shown].reverse().map((r) => <tr key={r.date}><td className="date">{r.date}</td><td className="num">{rate(r.rate)}</td></tr>)}
               </tbody>
             </table>
           </div>
@@ -79,8 +88,7 @@ export default function Rates({ s }: PageProps) {
       </div>
       {(s.rates_market ?? []).length > 0 && (
         <div className="card">
-          <h2>外汇交易中心报的全部汇率</h2>
-          <div className="legend">写法和外汇交易中心一样：前面那种 1 个（日元是 100 个）合多少后面那种，用买价和卖价的中间。记了这些货币的账户和流水就按它折</div>
+          <h2><span className="t">外汇交易中心报的全部汇率<Info>写法和外汇交易中心一样：前面那种 1 个（日元是 100 个）合多少后面那种，用买价和卖价的中间。记了这些货币的账户和流水就按它折</Info></span></h2>
           <div className="rate-grid">
             {s.rates_market.map((p: any) => (
               <div key={p.currency + p.quote}>
@@ -91,11 +99,6 @@ export default function Rates({ s }: PageProps) {
           </div>
         </div>
       )}
-      <div className="hint page-note">
-        {'汇率都从中国外汇交易中心取：服务开着时每小时取一次，用它现在的买价和卖价的中间，一天存那天最后取到的；没取到的日子用之前最近的一个，写明是哪天的。'}
-        {before && `美元、港币${since ? ` ${since} 以前的` : '以前的'}是从 Yahoo 取的每天收盘价，留着没动。`}
-        本位币切成美元、港币时，美元和港币之间用这两个相除（1 美元合多少港币 = 美元 ÷ 港币），不另外取
-      </div>
     </>
   )
 }

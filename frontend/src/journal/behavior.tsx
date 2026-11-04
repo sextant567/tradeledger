@@ -57,7 +57,7 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
       </section>
       <section>
         <div className="card">
-          <h3 style={{ marginBottom: 4 }}>违规清单</h3>
+          <h3>违规清单</h3>
           <BreakdownTable rows={b.violations} />
           {b.violations.length ? <p className="chart-note">{`只有这一项的：${b.violations.filter((r) => r.alone).map((r) => `${r.name} ${r.alone} 笔`).join("、") || "没有"}`}</p> : null}
         </div>
@@ -87,18 +87,18 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
       </section>
       <section>
         <div className="card">
-          <h3 style={{ marginBottom: 4 }}>持仓天数和收益率</h3>
+          <h3>持仓天数和收益率</h3>
           <ScatterPlot trades={trades} x={(x) => Math.sqrt(x.days)} y={(x) => x.return_pct} xTick={(v) => `${num(v * v, 0)} 天`}
             yTick={(v) => `${num(v, 0)}%`} label="持仓天数和收益率散点图" describe={(x) => <TradeReadout t={x} />} />
         </div>
       </section>
       <section className="grid-2">
         <div className="card">
-          <h3 style={{ marginBottom: 8 }}>盈利单和亏损单有什么不同</h3>
+          <h3>盈利单和亏损单有什么不同</h3>
           <ContrastTable data={b.trade_contrast} />
         </div>
         <div className="card">
-          <h3 style={{ marginBottom: 8 }}>盈利日和亏损日有什么不同</h3>
+          <h3>盈利日和亏损日有什么不同</h3>
           <ContrastTable data={b.day_contrast} />
         </div>
       </section>
@@ -111,7 +111,7 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
 function Disposition({ d }: { d: BehaviorPart["disposition"] }) {
   return (
     <div className="card">
-      <h3 style={{ marginBottom: 4 }}>处置效应</h3>
+      <h3>处置效应</h3>
       {d ? <>
         <div className="tiles quad">
           <Tile label="兑现盈利的比例（PGR）" value={rate(d.pgr)} note={`兑现 ${d.rg} 次、账面 ${d.pg} 次`} />
@@ -137,7 +137,7 @@ function Timing({ timing }: { timing: BehaviorPart["timing"] }) {
     ...Object.entries(timing.adds).map(([kind, v]) => [`${kind}加仓`, v] as [string, Record<"5" | "20", Parameters<typeof cell>[0]>])];
   return (
     <div className="card">
-      <h3 style={{ marginBottom: 4 }}>择时：之后的走势减基线</h3>
+      <h3>择时：之后的走势减基线</h3>
       <div className="table-wrap">
         <table className="groups">
           <thead><tr><th />{["5 个交易日", "20 个交易日"].map((h) => <th key={h} className="r">{h}</th>)}</tr></thead>

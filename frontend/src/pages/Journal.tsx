@@ -205,7 +205,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   if (!head.data) {
     return (
       <div className="report journal">
-        <header className="page-head j-head"><h1>交易日志</h1>{toolbar}</header>
+        <header className="page-head"><span />{toolbar}</header>
         {notices}
         <div className="card">
           {head.error

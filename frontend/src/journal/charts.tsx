@@ -113,7 +113,7 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
 }
 
 /** 直方图：分档由后端算好（两端的档含所有更大的值）；档的中点大于 0 用涨色、小于 0 用跌色 */
-export function HistogramChart({ data, format, label }: { data: HistogramData; format: (v: number) => string; label: string }) {
+export function HistogramChart({ data, format, tick = format, label }: { data: HistogramData; format: (v: number) => string; tick?: (v: number) => string; label: string }) {
   const [active, setActive] = useState<number | null>(null);
   const { bins, total, start, width } = data;
   const count = bins.length;
@@ -137,7 +137,7 @@ export function HistogramChart({ data, format, label }: { data: HistogramData; f
             onMouseMove={(state) => setActive(isNum(state?.activeTooltipIndex) ? Number(state.activeTooltipIndex) : null)}
             onMouseLeave={() => setActive(null)}>
             <CartesianGrid stroke="var(--grid)" vertical={false} />
-            <XAxis type="number" dataKey="mid" domain={[start, start + count * width]} ticks={edges} tickFormatter={(v) => trimZeros(format(v))}
+            <XAxis type="number" dataKey="mid" domain={[start, start + count * width]} ticks={edges} tickFormatter={(v) => trimZeros(tick(v))}
               tick={AXIS} axisLine={false} tickLine={false} interval={0} />
             <YAxis type="number" domain={[0, top * 1.08]} ticks={ticks(0, top * 1.08, step)} tickFormatter={(v) => num(v, 0)} tick={AXIS}
               orientation="right" width={52} axisLine={false} tickLine={false} />

@@ -3,7 +3,7 @@
 
 import { Delta } from "./ui";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
-import { Breakdown, Card, fmtR, fmtUnit, money, Tile, TradeReadout } from "./bits";
+import { Breakdown, Card, fmtR, fmtUnit, money, Tile, TradeReadout, unitTick } from "./bits";
 import { HistogramChart, ScatterPlot } from "./charts";
 import type { Leftover, Trade, TradeStats } from "./types";
 
@@ -37,7 +37,7 @@ export function ExecutionTab({ stats, trades, contextNote }: { stats: TradeStats
       ) : null}
       <section className="grid-2">
         <Card title="2ATR 单位的分布">
-          <HistogramChart data={e.histogram!} format={fmtUnit} label="每笔交易 2ATR 单位的分布" />
+          <HistogramChart data={e.histogram!} format={fmtUnit} tick={unitTick} label="每笔交易 2ATR 单位的分布" />
         </Card>
         <Card title="平仓之后标的怎么走">
           <div className="table-wrap">
@@ -65,13 +65,13 @@ export function ExecutionTab({ stats, trades, contextNote }: { stats: TradeStats
       {e.leftover ? <section><LeftoverCard found={e.leftover} /></section> : null}
       <section className="grid-2">
         <div className="card">
-          <h3 style={{ marginBottom: 4 }}>最大浮亏（MAE）和最终结果</h3>
-          <ScatterPlot trades={measured.filter((x) => isNum(x.mae_unit))} x={(x) => x.mae_unit} y={(x) => x.unit_r} xTick={fmtUnit} yTick={fmtUnit}
+          <h3>最大浮亏（MAE）和最终结果（2ATR 单位）</h3>
+          <ScatterPlot trades={measured.filter((x) => isNum(x.mae_unit))} x={(x) => x.mae_unit} y={(x) => x.unit_r} xTick={unitTick} yTick={unitTick}
             label="MAE 和最终结果的散点图" describe={(x) => <TradeReadout t={x} />} guides={{ x: -1, y: 0 }} />
         </div>
         <div className="card">
-          <h3 style={{ marginBottom: 4 }}>最大浮盈（MFE）和最终结果</h3>
-          <ScatterPlot trades={measured.filter((x) => isNum(x.mfe_unit))} x={(x) => x.mfe_unit} y={(x) => x.unit_r} xTick={fmtUnit} yTick={fmtUnit}
+          <h3>最大浮盈（MFE）和最终结果（2ATR 单位）</h3>
+          <ScatterPlot trades={measured.filter((x) => isNum(x.mfe_unit))} x={(x) => x.mfe_unit} y={(x) => x.unit_r} xTick={unitTick} yTick={unitTick}
             label="MFE 和最终结果的散点图" describe={(x) => <TradeReadout t={x} />} guides={{ y: 0, diagonal: true }} />
         </div>
       </section>

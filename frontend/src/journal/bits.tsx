@@ -33,6 +33,8 @@ export const flagsOf = (t: { violations?: string[]; note?: { mistakes?: string[]
 export const fmtR = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)}R` : "—");
 /** 2×ATR 波动单位（没写止损时代替 R，名字写清楚，不叫 R） */
 export const fmtUnit = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)} 个 2ATR` : "—");
+/** 图的刻度上只写数，每个刻度都写「个 2ATR」放不下、会叠在一起；单位写在图的标题里 */
+export const unitTick = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)}` : "—");
 
 /** 交易标签 v2 的面（tradeledger/journal/trade_tags.py 的 FACETS，改那边要跟着改）：A 为什么做、B 下单时就知道的、C 纪律、D 平仓后 */
 export const FACET_GROUPS: [string, [string, string][]][] = [
@@ -140,7 +142,7 @@ export function Kv({ rows }: { rows: [string, ReactNode][] }) {
 export function Card({ title, children, note }: { title?: string; children: ReactNode; note?: ReactNode }) {
   return (
     <div className="card">
-      {title ? <h3 style={{ marginBottom: 8 }}>{title}</h3> : null}
+      {title ? <h3>{title}</h3> : null}
       {children}
       {note ? <p className="chart-note">{note}</p> : null}
     </div>
@@ -229,7 +231,7 @@ export function BreakdownTable({ rows, unit = "笔" }: { rows: GroupRow[]; unit?
 export function Breakdown({ title, rows, unit = "笔" }: { title: string; rows: GroupRow[]; unit?: "笔" | "天" }) {
   return (
     <div className="card">
-      <h3 style={{ marginBottom: 4 }}>{title}</h3>
+      <h3>{title}</h3>
       {rows.length ? <BreakdownTable rows={rows} unit={unit} /> : <p className="muted">没有数据</p>}
     </div>
   );

@@ -46,7 +46,7 @@ export function StackBars(props: {
       <svg width={width} height={H} role="img" aria-label={props.label}>
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--text-3)' : 'var(--grid)'} strokeWidth={1} />
+            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--line-strong)' : 'var(--grid)'} strokeWidth={1} />
             <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
           </g>
         ))}
@@ -65,7 +65,7 @@ export function StackBars(props: {
                 const from = at
                 at += x
                 return <rect key={s.key} x={cx(i) - bw / 2} y={y(at)} width={bw} height={Math.max(1, y(from) - y(at))}
-                  fill={s.color} stroke="var(--surface)" strokeWidth={1} />
+                  rx={2} fill={s.color} stroke="var(--surface)" strokeWidth={1} />
               })}
               {cut && (
                 <>

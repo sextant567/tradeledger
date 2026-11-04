@@ -1,6 +1,48 @@
-import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
+import { Fragment, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { ACCOUNT_KIND, CURRENCIES, curName, REGION } from './fmt'
+import { IconClose, IconInfo } from './icons'
+
+// 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面。
+// 弹出来的框用 fixed 定位、贴着窗口算位置，不被表的横向滚动框裁掉，也不把页面撑出横向滚动；页面一滚就收起
+export function Info({ children }: { children: ReactNode }) {
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  const btn = useRef<HTMLButtonElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const show = () => {
+    const r = btn.current!.getBoundingClientRect()
+    setAt({ left: r.left - 8, top: r.bottom + 8 })
+  }
+  const hide = () => setAt(null)
+  // 量出框的大小以后再往窗口里挪：右边放不下往左，下面放不下翻到按钮上面
+  useLayoutEffect(() => {
+    if (!at || !pop.current || !btn.current) return
+    const p = pop.current.getBoundingClientRect()
+    const r = btn.current.getBoundingClientRect()
+    const left = Math.max(12, Math.min(at.left, window.innerWidth - p.width - 12))
+    const top = at.top + p.height > window.innerHeight - 8 ? Math.max(8, r.top - p.height - 8) : at.top
+    if (left !== at.left || top !== at.top) setAt({ left, top })
+  }, [at])
+  useEffect(() => {
+    if (!at) return
+    window.addEventListener('scroll', hide, true)
+    window.addEventListener('resize', hide)
+    return () => {
+      window.removeEventListener('scroll', hide, true)
+      window.removeEventListener('resize', hide)
+    }
+  }, [at])
+  return (
+    <>
+      <button ref={btn} type="button" className="info" aria-label="怎么算的" aria-expanded={!!at}
+        onPointerEnter={(e) => e.pointerType === 'mouse' && show()} onPointerLeave={(e) => e.pointerType === 'mouse' && hide()}
+        onFocus={show} onBlur={hide} onClick={(e) => { e.stopPropagation(); if (!at) show() }}>
+        <IconInfo />
+      </button>
+      {at && <div ref={pop} className="info-pop" role="tooltip" style={at}>{children}</div>}
+    </>
+  )
+}
 
 export function Dialog(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
@@ -19,6 +61,7 @@ export function Dialog(props: { title: string; wide?: boolean; onClose: () => vo
     <div className="overlay">
       <div className={'dialog' + (props.wide ? ' wide' : '')} role="dialog" aria-label={props.title} ref={box}>
         <h3>{props.title}</h3>
+        <button type="button" className="icon-btn close" aria-label="关" onClick={props.onClose}><IconClose /></button>
         {props.children}
       </div>
     </div>

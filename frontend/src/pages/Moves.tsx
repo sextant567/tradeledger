@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { save } from '../api'
 import { edit, moveFields } from '../forms'
 import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed, span, todayBJ } from '../fmt'
-import { Tag } from '../ui'
+import { Info, Tag } from '../ui'
 
 // 费用栏里每项的先后：按钱走的顺序，换汇的点差、汇出行收的、路上扣的、到了收款行扣的
 const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣', '到账多', '收款行', '其他']
@@ -34,7 +34,7 @@ export default function Moves({ s, reload, open }: PageProps) {
     <div className="stack">
       {transit.length > 0 && (
         <div className="card">
-          <h2>在途</h2>
+          <h2><span className="t">在途<Info>还没到账的按汇出的金额算进资产，净资产不会在路上少一块</Info></span></h2>
           <div className="scroll"><table>
             <tbody>
               {transit.map((m: any) => (
@@ -47,14 +47,13 @@ export default function Moves({ s, reload, open }: PageProps) {
               ))}
             </tbody>
           </table></div>
-          <div className="hint">还没到账的按汇出的金额算进资产，净资产不会在路上少一块</div>
         </div>
       )}
       {err && <div className="error">{err}</div>}
 
-      <div className="grid2">
+      <div className="grid2 even">
         <div className="card">
-          <h2>外币成本</h2>
+          <h2><span className="t">外币成本<Info>汇率、成本都是 1 单位合多少{name}。{name}以外的每种货币按日期顺序追回{name}成本，不管钱后来在哪个账户；汇兑盈亏 = 数量 ×（现在的汇率 − 平均成本）。美元的期初默认填嘉信的累计入金</Info></span></h2>
           {s.fx_pools.length === 0 ? <div className="muted">还没有换过外币</div> : (
             <div className="scroll"><table>
               <thead><tr><th>币种</th><th className="num">数量</th><th className="num">平均成本</th><th className="num">现在的汇率</th><th className="num">汇兑盈亏</th></tr></thead>
@@ -71,7 +70,6 @@ export default function Moves({ s, reload, open }: PageProps) {
               </tbody>
             </table></div>
           )}
-          <div className="hint" style={{ marginTop: 8 }}>汇率、成本都是 1 单位合多少{name}。{name}以外的每种货币按日期顺序追回{name}成本，不管钱后来在哪个账户；汇兑盈亏 = 数量 ×（现在的汇率 − 平均成本）。美元的期初默认填嘉信的累计入金</div>
         </div>
         <div className="card">
           <h2>今年的费用</h2>
@@ -88,7 +86,17 @@ export default function Moves({ s, reload, open }: PageProps) {
       </div>
 
       <div className="card">
-        <h2>流水<span className="tools"><button className="btn primary" onClick={add} disabled={!s.accounts.length}>记一笔</button></span></h2>
+        <h2>
+          <span className="t">流水
+            <Info>
+              {'换汇、汇款、转账都在「记一笔」里，是什么看从哪到哪：同一个账户不同币种是换汇；不同账户是转账，跨了地区是跨境汇款；外面进来是存入，到外面是取出。'}
+              {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天的市场价（汇率页签上那天的）的差 × 金额，就是换汇时银行多收的钱。'}
+              {`费用最上面是折${name}的合计（点差、另外付的、中途扣的），下面每项按原币，最后一共占付出金额的百分之几。`}
+              {'每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天。'}
+            </Info>
+          </span>
+          <span className="tools"><button className="btn primary" onClick={add} disabled={!s.accounts.length}>记一笔</button></span>
+        </h2>
         {s.moves.length === 0 ? <div className="muted">还没有流水</div> : (
           <div className="scroll">
             <table>
@@ -117,12 +125,6 @@ export default function Moves({ s, reload, open }: PageProps) {
             </table>
           </div>
         )}
-        <div className="hint" style={{ marginTop: 8 }}>
-          {'换汇、汇款、转账都在「记一笔」里，是什么看从哪到哪：同一个账户不同币种是换汇；不同账户是转账，跨了地区是跨境汇款；外面进来是存入，到外面是取出。'}
-          {'成交汇率 = 付出 ÷ 到账；点差 = 成交汇率和当天的市场价（汇率页签上那天的）的差 × 金额，就是换汇时银行多收的钱。'}
-          {`费用最上面是折${name}的合计（点差、另外付的、中途扣的），下面每项按原币，最后一共占付出金额的百分之几。`}
-          {'每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天。'}
-        </div>
       </div>
     </div>
   )
@@ -130,7 +132,7 @@ export default function Moves({ s, reload, open }: PageProps) {
   function row(m: any, sub = false) {
     return (
       <tr key={m.id} className={sub ? 'sub' : undefined}>
-        <td>{m.on_date}{m.kind === 'remit' && (m.arrived_on
+        <td className="date">{m.on_date}{m.kind === 'remit' && (m.arrived_on
           ? <div className="muted">{m.arrived_on === m.on_date ? '当天到账' : `${md(m.arrived_on)} 到账`}</div>
           : <div><Tag kind="warn" solo>在途</Tag></div>)}</td>
         <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>

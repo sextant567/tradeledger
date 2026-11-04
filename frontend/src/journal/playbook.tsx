@@ -55,7 +55,7 @@ export function PlaybookTab({ stats, notes, reviews }: { stats: TradeStats; note
             <Breakdown title="按情绪" rows={p.emotions} />
             {p.plan ? (
               <div className="card">
-                <h3 style={{ marginBottom: 8 }}>计划止损执行得怎么样</h3>
+                <h3>计划止损执行得怎么样</h3>
                 <div className="tiles">
                   <Tile label="平均 R" value={fmtR(p.plan.avg_r)} note={`${p.planned} 笔写了止损，按首日仓位的初始风险`} />
                   <Tile label="亏损超过止损才走" value={`${p.plan.beyond} 笔`} note={`合计 ${money(p.plan.beyond_pnl)}`} />
