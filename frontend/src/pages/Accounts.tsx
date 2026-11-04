@@ -47,6 +47,11 @@ export default function Accounts(props: PageProps) {
     window.history.replaceState(null, '', window.location.pathname + (id ? `#a${id}` : ''))
   }
   useEffect(() => {
+    // 地址上的 #new：打开就是加账户（交易页的引导点过来的）
+    if (window.location.hash === '#new') {
+      window.history.replaceState(null, '', window.location.pathname)
+      addAccount()
+    }
     if (openId) document.getElementById(`a${openId}`)?.scrollIntoView({ block: 'start' })
     const onHash = () => setOpenId(hashId())
     window.addEventListener('hashchange', onHash)

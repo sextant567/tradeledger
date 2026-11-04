@@ -1,6 +1,7 @@
 """造一个全是编的数的库，用来在浏览器里检查页面（不碰 data/tradeledger.db）。
 
 用法：uv run python scripts/demo_data.py data/demo.db
+看交易页哪个账户都没传过的样子：uv run python scripts/demo_data.py data/demo-empty.db --no-journal
 然后：TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1 uv run uvicorn tradeledger.server:app --host 127.0.0.1 --port 8100
 用完删掉 data/demo.db。
 """
@@ -25,6 +26,7 @@ CHECKLIST = {
         # 下面几个是为了检查页面时什么样子都看得到：一个账户几种货币、很久没填的、期货户、关掉的（名字长一点）
         {"ref": "icbc", "institution": "icbc", "last4": "0002"},
         {"ref": "amp", "institution": "amp"},
+        {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
     ],
     "loans": [
@@ -123,7 +125,7 @@ CHECKLIST = {
 }
 
 
-def main(path: str) -> None:
+def main(path: str, journal: bool = True) -> None:
     p = Path(path)
     if p.exists():
         p.unlink()
@@ -137,6 +139,8 @@ def main(path: str) -> None:
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
                 conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, 'CNY', ?, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
+    if not journal:
+        return
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本
     fake_market.install()
     schwab = db.polaris_account(conn)["id"]
@@ -147,4 +151,5 @@ def main(path: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "data/demo.db")
+    args = [a for a in sys.argv[1:] if a != "--no-journal"]
+    main(args[0] if args else "data/demo.db", "--no-journal" not in sys.argv)

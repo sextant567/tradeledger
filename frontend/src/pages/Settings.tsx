@@ -144,8 +144,11 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
   const [accounts, setAccounts] = useState<JournalAccount[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => { api<JournalAccount[]>('GET', '/api/journal/accounts').then(setAccounts, (e) => setErr(e.message)) }, [])
+  // 从交易页跳过来的（/settings#import）：滚到这一块
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (accounts && window.location.hash === '#import') card.current?.scrollIntoView({ block: 'start' }) }, [accounts])
   return (
-    <div className="card">
+    <div className="card import-card" ref={card}>
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
         : !accounts ? <div className="muted">读数中…</div>

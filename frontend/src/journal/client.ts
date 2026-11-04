@@ -33,6 +33,11 @@ export function clearCache() {
   changed()
 }
 
+/** 打开交易页时：上次没取到的不留着（没算好时取到的是「没有数据」，这期间可能算好了） */
+export function clearErrors() {
+  for (const [key, entry] of cache) if (entry.error) cache.delete(key)
+}
+
 function load(key: string, fn: () => Promise<unknown>) {
   const have = cache.get(key)
   if (have && (have.promise || have.data !== undefined || have.error)) return

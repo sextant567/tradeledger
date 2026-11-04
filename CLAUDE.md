@@ -24,7 +24,7 @@
 - 页面：`cd frontend && npm run build`，打包到 `frontend/dist`，由 `tradeledger/server.py` 在 8100 端口一起给出去；
   开发时 `npm run dev`（5173，接口转给 8100）
 - 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
-- 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`，再用 `.claude/launch.json` 的 `tradeledger-demo`
+- 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`（交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
   Polaris 文档和研究里有真实盈亏，要参考时别抄进来。AMP 的导出还没人看过，解析没做

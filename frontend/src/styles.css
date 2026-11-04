@@ -661,6 +661,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; }
 .settings-save .neg { overflow-wrap: anywhere; }
 .kv.settings-more { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+.import-card { scroll-margin-top: calc(var(--topbar-h) + var(--gap)); }
 .import-account + .import-account { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
 .import-account > * + * { margin-top: 10px; }
 .import-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 13px; }

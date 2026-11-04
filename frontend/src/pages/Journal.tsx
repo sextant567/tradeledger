@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api as call } from '../api'
 import type { PageProps } from '../App'
-import { api, clearCache, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
+import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
 import { type CompareChoice, DEFAULT_CHOICE, SCATTER_KEYS } from '../journal/compare'
 import { JournalContext, type JournalContextValue } from '../journal/context'
+import { AccountEmpty, JournalGuide } from '../journal/empty'
 import { DEFAULT_FILTERS, hasTab, JournalView, TRADE_TABS, UNFILTERED } from '../journal/journal-view'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
@@ -63,11 +64,12 @@ export default function Journal({ open, reload, go }: PageProps) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const loadAccounts = useCallback(() => call<JournalAccount[]>('GET', '/api/journal/accounts').then(setAccounts, (e) => setLoadError(e.message)), [])
   useEffect(() => { void loadAccounts() }, [loadAccounts])
+  useEffect(() => clearErrors(), []) // 上次来时还没算好、这次算好了的，再取一次
 
   const wanted = Number(params.get('account')) || null
   const picked = accounts?.find((a) => a.id === wanted)?.id
   useEffect(() => { if (picked) rememberAccount(picked) }, [picked])
-  const current = accounts?.find((a) => a.id === (picked ?? lastAccount())) ?? accounts?.find((a) => a.built_at) ?? accounts?.[0] ?? null
+  const current = accounts?.find((a) => a.id === (picked ?? lastAccount())) ?? accounts?.find((a) => a.built_at) ?? accounts?.find((a) => a.files) ?? accounts?.[0] ?? null
   const account = current?.id ?? null
 
   const finished = useCallback(() => {
@@ -89,7 +91,8 @@ export default function Journal({ open, reload, go }: PageProps) {
 
   if (loadError) return <Alert tone="bad">{loadError}</Alert>
   if (!accounts) return <div className="muted">读数中…</div>
-  if (!current) return <div className="card muted">账户里还没有能导入交易记录的券商</div>
+  // 哪个账户都没传过：给引导，不落在某一个账户上
+  if (!current || !accounts.some((a) => a.files || a.built_at)) return <JournalGuide go={go} />
   return (
     <JournalContext.Provider value={context}>
       <Loaded key={current.id} account={current} accounts={accounts} job={job} rawTab={rawTab} focus={focus} params={params} setParams={setParams}
@@ -180,13 +183,14 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     </div>
   ) : <span className="j-account">{account.name}</span>
   const running = job?.running
+  const rebuild = () => void call('POST', '/api/journal/rebuild', { account: id }).then(poke)
   const toolbar = (
     <div className="j-tools">
-      {running && <span className="muted small">{running === 'review' ? 'AI 复盘写着…' : '正在算…'}</span>}
+      {running && account.built_at && <span className="muted small">{running === 'review' ? 'AI 复盘写着…' : '正在算…'}</span>}
       {/* 隐私模式：金额显示成 •••，能换成百分比的换成百分比；记在这台电脑的浏览器里 */}
-      <button className={'btn' + (privacy ? ' primary' : '')} aria-pressed={privacy} onClick={() => setPrivacy(!privacy)}>隐私</button>
+      {account.built_at && <button className={'btn' + (privacy ? ' primary' : '')} aria-pressed={privacy} onClick={() => setPrivacy(!privacy)}>隐私</button>}
       {head.data && !!account.files && (
-        <button className="btn" disabled={!!running} onClick={() => call('POST', '/api/journal/rebuild', { account: id }).then(poke)}>重算</button>
+        <button className="btn" disabled={!!running} onClick={rebuild}>重算</button>
       )}
     </div>
   )
@@ -198,13 +202,9 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
       <div className="report journal">
         <header className="page-head"><div className="j-head">{switcher}</div>{toolbar}</header>
         {notices}
-        <div className="card">
-          {head.error
-            ? (account.can_import
-              ? <div className="tools"><span className="muted">{`${account.name}还没有交易记录`}</span><button className="btn small" onClick={() => go('settings')}>去设置页导入</button></div>
-              : <span className="muted">{`${account.name}的导出还不能导入`}</span>)
-            : <span className="muted">读数中…</span>}
-        </div>
+        {!head.error ? <div className="card muted">读数中…</div>
+          : account.built_at ? <Alert tone="bad">{head.error.message}</Alert>
+          : <AccountEmpty account={account} running={!!running} rebuild={rebuild} go={go} />}
       </div>
     )
   }
