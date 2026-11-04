@@ -1,11 +1,13 @@
 """交易日志的接口：按页签分开取、一次一个账户；从上传到页面要的数走一遍（行情是编的，不联网）。"""
 import json
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
 from tradeledger import calc, db as ledger_db
 from tradeledger.journal import fake_market, journal_stats, pipeline, store
+from tradeledger.journal.journal import Execution
 from tradeledger.server import create_app
 
 
@@ -280,6 +282,21 @@ def test_upload_is_refused_for_other_formats_and_amp(client, conn, schwab):
                                               "method": "balance"})["id"]
     r = client.post("/api/journal/files", json={"account": amp, "name": "a.csv", "text": "a,b\n"})
     assert r.status_code == 422 and "还不能导入" in r.json()["detail"]
+
+
+def test_an_account_without_equity_says_so_in_the_head(client, conn, monkeypatch):
+    """净值不从记录倒推的账户（期货）：交易照算，页头说没有账户数据，页面按它不显示账户、每日盈亏两个页签。"""
+    fake_market.install(monkeypatch.setattr)
+    amp = ledger_db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures",
+                                              "method": "balance"})["id"]
+    fills = [Execution(trade_date=date(2026, 6, 1), symbol="/MESU26", side=side, quantity=2, price=price, fees=1.2, multiplier=5.0, sequence=n)
+             for n, (side, price) in enumerate([("buy", 6000.0), ("sell", 6008.0)])]
+    store.save_executions(conn, amp, fills, pipeline.execution_ids(fills), "编的")
+    pipeline.update_journal(conn, amp)
+    q = {"account": amp}
+    head = client.get("/api/journal", params=q).json()
+    assert not head["has_account"] and head["executions"]["count"] == 2
+    assert client.get("/api/journal/stats", params=q).json()["summary"]["count"] == 1
 
 
 def test_deleting_the_last_file_clears_the_journal(client, conn, schwab, uploaded):
