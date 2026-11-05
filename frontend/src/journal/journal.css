@@ -445,7 +445,9 @@
 /* 弹层画在 body 下面，不在 .journal 里；Mantine 控件的高度、字号、底色接全站的 */
 .j-pop { font-size: 13px; }
 .mantine-Popover-dropdown { background: var(--pop); border-color: var(--line); color: var(--text); }
-.mantine-Input-input { --input-bg: var(--field); --input-bd: var(--line-strong); --input-color: var(--text); --input-height-xs: var(--h-sm); --input-fz: 12px; }
+.mantine-Input-input { --input-bg: var(--field); --input-bd: var(--line-strong); --input-color: var(--text); --input-fz: 12px; min-height: var(--h-sm); }
+/* Mantine 的尺寸按根字号缩放（xs 在这里是 26.25px），高度写死成全站的小一档；多选的会换行，不写死 */
+.mantine-Input-input:not(.mantine-PillsInput-input, .mantine-MultiSelect-input) { height: var(--h-sm); }
 .mantine-Select-option, .mantine-MultiSelect-option { font-size: 12px; }
 .mantine-Chip-label { --chip-fz: 12px; }
 .j-pop-item { display: block; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
