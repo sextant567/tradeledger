@@ -376,10 +376,10 @@ a:hover { text-decoration: underline; }
 
 /* ⓘ：怎么算的放在这里，指到或点开才出来，不占页面 */
 .info-btn { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); vertical-align: -3px; cursor: help; transition: color 0.12s; }
-.info-btn:hover, .info-btn[aria-expanded="true"] { color: var(--accent); }
+.info-btn:hover { color: var(--accent); }
 .info-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus); }
 .info-pop {
-  position: fixed; z-index: 30; width: min(380px, calc(100vw - 24px)); padding: 10px 14px; background: var(--pop); border: 1px solid var(--line-strong);
+  width: max-content; max-width: min(380px, calc(100vw - 24px)); padding: 10px 14px; background: var(--pop); border: 1px solid var(--line-strong);
   border-radius: var(--r-md); box-shadow: var(--shadow); color: var(--text-2); font-size: 12px; font-weight: 400; line-height: 1.7; white-space: normal; text-align: left; pointer-events: none;
 }
 
@@ -465,15 +465,15 @@ table.mini tr:not(.detail) > td:has(> .btn.small) { padding-block: 2px; }
 table.fill { width: 100%; margin: 12px 0 8px; }
 table.fill th, table.fill td { padding: 4px 16px 4px 0; vertical-align: middle; }
 table.fill th:last-child, table.fill td:last-child { padding-right: 0; }
-table.fill input.inline { width: 100%; min-width: 90px; }
+table.fill .inline { width: 100%; min-width: 90px; }
 table.fill .inline.cur { width: 104px; min-width: 0; }
 
 /* ---------- 对话框、表单 ---------- */
-.overlay { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center; padding: 7vh 16px; background: var(--overlay); overflow-y: auto; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
-.dialog { position: relative; width: min(560px, 100%); min-width: 0; padding: 22px 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); }
-.dialog.wide { width: min(880px, 100%); }
-.dialog h3 { margin: 0 32px 18px 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
-.dialog > .close { position: absolute; top: 18px; right: 18px; }
+.dialog { position: relative; min-width: 0; padding: 22px 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); }
+.dialog .mantine-Modal-header { position: static; min-height: 0; margin: 0 0 18px; padding: 0 32px 0 0; background: none; }
+.dialog .mantine-Modal-title { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.dialog .mantine-Modal-close { position: absolute; top: 18px; right: 18px; }
+.dialog .mantine-Modal-body { padding: 0; }
 .dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .dialog .actions .left { margin-right: auto; }
 .dialog .error { margin-top: 12px; }
@@ -481,21 +481,11 @@ table.fill .inline.cur { width: 104px; min-width: 0; }
 .form .full { grid-column: 1 / -1; }
 .form .error, .form .actions { margin-top: 0; }
 .form label, .form .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
-.form label.check { flex-direction: row; align-items: center; gap: 8px; min-height: var(--h-md); font-size: 13px; }
+.form .check { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: var(--h-md); font-size: 13px; }
+.form .check .mantine-Checkbox-label { font-size: 13px; }
 /* 输入框、下拉、日期、文本框：一样高、一样的边、一样的聚焦样子；不用浏览器自带的下拉箭头、日历图标、拖拽角 */
-.form input:not([type="checkbox"], [type="radio"]), .form select, .form textarea, input.inline, select.inline {
-  width: 100%; height: var(--h-md); min-width: 0; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md);
-  background-color: var(--field); color: var(--text); font-size: 13px; transition: border-color 0.12s, box-shadow 0.12s;
-}
-input.inline, select.inline { width: auto; }
-.form textarea { height: auto; min-height: 72px; max-height: 200px; padding: 8px 12px; line-height: 1.6; resize: none; field-sizing: content; }
-.form select, select.inline { appearance: none; padding-right: 28px; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 10px center; cursor: pointer; }
-:is(.form, .dialog, .j-tools) :is(input, select, textarea):hover:not(:focus, :disabled) { border-color: var(--text-3); }
-:is(input, select, textarea):focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 input:disabled { background-color: var(--surface-2); color: var(--text-3); }
 ::placeholder { color: var(--text-3); opacity: 1; }
-/* 带候选的输入框（交易策略、标的）：右边的箭头换成和下拉一样的，不用浏览器自带的 */
-input[list]::-webkit-calendar-picker-indicator { width: 10px; height: 6px; padding: 0; color: transparent; opacity: 1; background: var(--chevron) no-repeat center; cursor: pointer; }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 /* 几个选项摊开成卡片（加账户的记法）：圆点和名字一行，下面一行说明；聚焦的框在卡片上，不在圆点上 */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
@@ -507,30 +497,24 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .cards input:focus { box-shadow: none; }
 .cards b { font-weight: 500; }
 .cards small { grid-column: 2; font-size: 12px; color: var(--text-2); }
-.form input[inputmode="decimal"], input.inline[inputmode="decimal"] { font-variant-numeric: tabular-nums; }
-/* 日期：按 2026-10-25 写，右边的日历图标打开浏览器的挑日期（那个框看不见，只用来弹出） */
-.date-in { position: relative; display: flex; }
-.date-in > input:first-child { flex: 1; padding-right: 34px; font-variant-numeric: tabular-nums; }
-.date-in > .cal { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 32px; display: grid; place-items: center; border: none; border-radius: 0 7px 7px 0; background: none; color: var(--text-3); cursor: pointer; }
-.date-in > .cal:hover { color: var(--text); }
-.form .date-in > input.native, .date-in > input.native { position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.number-in .mantine-Input-input { font-variant-numeric: tabular-nums; }
 /* 金额前面挑币种：两个框拼成一个；币种写中文名，按最长的「新加坡元」宽 */
 .amount { display: flex; }
-.form .amount > select { flex: none; width: 104px; margin-right: -1px; border-radius: var(--r-md) 0 0 var(--r-md); background-color: var(--surface-2); }
-.form .amount > input { flex: 1; border-radius: 0 var(--r-md) var(--r-md) 0; }
-.amount > :focus { position: relative; z-index: 1; }
+.amount > .mantine-Select-root { flex: none; width: 104px; margin-right: -1px; }
+.amount > .mantine-Select-root .mantine-Input-input { border-radius: var(--r-md) 0 0 var(--r-md); background-color: var(--surface-2); }
+.amount > .mantine-TextInput-root { flex: 1; min-width: 0; }
+.amount > .mantine-TextInput-root .mantine-Input-input { border-radius: 0 var(--r-md) var(--r-md) 0; }
+.amount .mantine-Input-input:focus { position: relative; z-index: 1; }
 .fees { display: flex; flex-direction: column; gap: 8px; }
 .fees .row { display: grid; grid-template-columns: 1.2fr 0.8fr 1fr auto; gap: 8px; align-items: center; }
-.picker { position: relative; display: flex; gap: 8px; align-items: center; }
-.picker input { flex: 1; min-width: 0; }
+.picker { display: flex; gap: 8px; align-items: center; }
+.picker > .mantine-InputBase-root, .picker > .mantine-Input-wrapper { flex: 1; min-width: 0; }
 /* 一个机构一行，三列对齐：中文名不折、按最长的那个宽，英文放不下打省略号，右边地区和类型 */
-.picker-list { position: absolute; top: 100%; left: 0; right: 0; z-index: 20; margin-top: 4px; max-height: 300px; overflow-y: auto; padding: 4px 0; background: var(--pop); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow);
-  display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 10px; align-content: start; }
-.picker-list .item { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 6px 12px; cursor: pointer; color: var(--text); font-size: 13px; white-space: nowrap; }
-.picker-list .item.on { background: var(--accent-soft); }
-.picker-list .item .muted { overflow: hidden; text-overflow: ellipsis; }
-.picker-list .item .tag { margin-left: 0; justify-self: end; }
-.picker-list > .muted { grid-column: 1 / -1; padding: 6px 12px; }
+.picker-list { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 10px; align-content: start; max-height: 300px; overflow-y: auto; font-size: 13px; }
+.picker-list .mantine-Combobox-option { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 6px 12px; font-size: 13px; }
+.picker-list .muted { overflow: hidden; text-overflow: ellipsis; }
+.picker-list .tag { margin-left: 0; justify-self: end; }
+.picker-list .mantine-Combobox-empty { grid-column: 1 / -1; padding: 6px 12px; color: var(--text-3); text-align: left; }
 
 /* ---------- 图 ---------- */
 .chart { position: relative; }
@@ -649,14 +633,11 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .model-pick[aria-expanded="true"] svg { transform: rotate(180deg); }
 .model-pick:hover, .model-pick[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .model-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
-.model-menu { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 5; display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 48px); max-height: min(440px, calc(100dvh - 140px)); padding: 6px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--pop); box-shadow: var(--shadow); transform-origin: right bottom; animation: pop-up 0.14s ease-out; }
-@keyframes pop-up { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
-.model-search { flex: none; display: flex; align-items: center; gap: 8px; height: 42px; margin: -6px -6px 6px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--text-3); }
-.model-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; background: none; color: var(--text); font-size: 13px; }
-.model-search input:focus { border: none; box-shadow: none; }
+.model-menu { display: flex; flex-direction: column; width: 280px; max-width: calc(100vw - 48px); max-height: min(440px, calc(100dvh - 140px)); padding: 6px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--pop); box-shadow: var(--shadow); }
+.model-menu .mantine-Combobox-search { flex: none; margin: -6px -6px 6px; width: calc(100% + 12px); }
 .model-list { position: relative; overflow-y: auto; outline: none; }
 .model-item { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: var(--r-md); color: var(--text); font-size: 13px; cursor: pointer; }
-.model-item.hi { background: var(--surface-2); }
+.model-item[data-combobox-selected] { background: var(--surface-2); color: var(--text); }
 .model-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-item .from { flex: none; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .model-item .tick { flex: none; color: var(--accent); }
@@ -701,8 +682,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .kv .model-pick { height: 26px; margin: -4px 0 -4px -8px; padding: 0 8px; border-radius: var(--r-md); color: var(--text); font-size: inherit; }
 .kv { --seg-h: var(--h-sm); }
 .kv dt.seg-row { line-height: var(--h-sm); }
-.model.down .model-menu { top: calc(100% + 6px); bottom: auto; left: -8px; right: auto; max-width: calc(100vw - 112px); transform-origin: left top; animation-name: pop-down; }
-@keyframes pop-down { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
 
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1400px) { :root { --cell-x: 9px; } }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { api as call } from '../api'
-import { Field, FormDialog } from '../ui'
+import { Dialog, Field, FormDialog } from '../ui'
 import { useJournal } from './context'
 
 type Setup = { name: string; rules: string; hold_days: number | null; stop: string | null; risk_pct: number | null; entry: string | null; exit: string | null }
@@ -16,7 +16,7 @@ export function NoteDialog({ tradeId }: { tradeId: string }) {
   const [form, setForm] = useState<NotesForm | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => { call<NotesForm>('GET', notesUrl(account)).then(setForm, (e) => setErr(e.message)) }, [account])
-  if (err) return <div className="overlay"><div className="dialog"><div className="error">{err}</div><div className="actions"><button className="btn" onClick={() => open(null)}>关</button></div></div></div>
+  if (err) return <Dialog title="笔记" onClose={() => open(null)}><div className="error">{err}</div><div className="actions"><button className="btn" onClick={() => open(null)}>关</button></div></Dialog>
   if (!form) return null
   const row = form.notes[tradeId]
   const fields: Field[] = [

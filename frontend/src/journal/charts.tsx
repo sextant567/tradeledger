@@ -1,5 +1,5 @@
 // 横轴不是日期的三种图：散点（每笔交易一个点）、直方图（分档由后端算好）、按第几笔的折线（对比页签）。
-// 用 ECharts 画（lib/echart.tsx）；图上方是图例兼读数，把鼠标放在点、柱子、线上看那一项。
+// 用 ECharts 画（../echart.tsx）；图上方是图例兼读数，把鼠标放在点、柱子、线上看那一项。
 
 import { type ReactNode, useCallback, useState } from "react";
 import { axisText, baseOption, type ChartColors, EChart, niceStep } from "../echart";
@@ -153,15 +153,17 @@ export function SeriesChart({ series, label, format, xLabel }: {
     const values = series.flatMap((s) => s.values);
     let lo = Math.min(0, ...values), hi = Math.max(0, ...values);
     const pad = (hi - lo) * 0.08 || 1;
-    lo -= pad;
-    hi += pad;
+    // 范围对齐到刻度：不然第一个刻度从范围的起点数，是 0.04、2.04 这样的怪数
+    const step = niceStep(hi - lo + 2 * pad);
+    lo = Math.floor((lo - pad) / step) * step;
+    hi = Math.ceil((hi + pad) / step) * step;
     return {
       ...baseOption(c),
       grid: { left: 10, right: 6, top: 10, bottom: 2, containLabel: true },
       tooltip: { trigger: "axis", showContent: false, axisPointer: { type: "line", label: { show: false }, lineStyle: { color: c.axis, type: "dashed" } } },
       xAxis: { type: "value", min: 1, max: Math.max(length, 2), interval: niceStep(length), axisLine: { lineStyle: { color: c.grid } }, axisTick: { show: false }, splitLine: { show: false },
         axisLabel: { ...axisText(c), formatter: (v: number) => num(v, 0) } },
-      yAxis: { type: "value", position: "right", min: lo, max: hi, interval: niceStep(hi - lo), axisLabel: { ...axisText(c), showMinLabel: false, showMaxLabel: false, formatter: (v: number) => trimZeros(moneyTick(v)) },
+      yAxis: { type: "value", position: "right", min: lo, max: hi, interval: step, axisLabel: { ...axisText(c), showMinLabel: false, showMaxLabel: false, formatter: (v: number) => trimZeros(moneyTick(v)) },
         splitLine: { lineStyle: { color: c.grid } } },
       series: series.map((s, k) => {
         const color = c.v(s.color) || c.accent;

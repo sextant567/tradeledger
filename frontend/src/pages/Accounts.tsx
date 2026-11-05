@@ -5,7 +5,8 @@ import { AccountBars } from '../assetCharts'
 import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
-import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Tag, useInstitutions } from '../ui'
+import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
+import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
 const hashId = () => {
@@ -517,9 +518,9 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
       <form onSubmit={submit}>
         <div className="form">
           <label><span>日期</span><DateInput value={day} onChange={setDay} required /></label>
-          <label className="check" style={{ alignSelf: 'end' }}>
-            <input type="checkbox" checked={opening} onChange={(e) => setOpening(e.target.checked)} /><span>期初（这个账户第一次记）</span>
-          </label>
+          <div className="check" style={{ alignSelf: 'end' }}>
+            <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初（这个账户第一次记）" />
+          </div>
         </div>
         <div className="scroll"><table className="fill">
           <thead><tr><th>币种</th><th className="num">现在算的</th><th>这次填</th><th className="num">差</th>{withInvested && <th>期初投入</th>}<th /></tr></thead>
@@ -537,11 +538,11 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
                     <>{money(now, r.currency)} <button type="button" className="btn link" title="和银行 App 上的一样，照抄" disabled={r.saved}
                       onClick={() => upd(i, 'amount', String(now))}>一样</button></>
                   )}</td>
-                  <td><input className="inline" inputMode="decimal" value={r.amount} disabled={r.saved} data-autofocus={i === 0 ? '' : undefined}
-                    onChange={(e) => upd(i, 'amount', e.target.value)} />{r.saved && <Tag kind="good">存了</Tag>}</td>
+                  <td><TextInput className="inline number-in" inputMode="decimal" aria-label="这次填的数" value={r.amount} disabled={r.saved} data-autofocus={i === 0 ? '' : undefined}
+                    onChange={(e) => upd(i, 'amount', e.currentTarget.value)} />{r.saved && <Tag kind="good">存了</Tag>}</td>
                   <td className={'num ' + cls(diff)}>{diff === null ? '' : diff === 0 ? '对上了' : signed(diff, r.currency)}</td>
-                  {withInvested && <td><input className="inline" inputMode="decimal" value={r.invested} placeholder="不填按现值" disabled={r.saved}
-                    onChange={(e) => upd(i, 'invested', e.target.value)} /></td>}
+                  {withInvested && <td><TextInput className="inline number-in" inputMode="decimal" aria-label="期初投入" value={r.invested} placeholder="不填按现值" disabled={r.saved}
+                    onChange={(e) => upd(i, 'invested', e.currentTarget.value)} /></td>}
                   <td>{!r.fixed && !r.saved && <button type="button" className="btn small" onClick={() => setRows(rows.filter((_, j) => j !== i))}>去掉</button>}</td>
                 </tr>
               )
@@ -622,12 +623,12 @@ function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Pro
               const q = Number(clean(r.quantity))
               return (
                 <tr key={i}>
-                  <td>{r.old !== undefined ? r.symbol : <input className="inline" value={r.symbol} placeholder="00700.HK" disabled={r.saved}
-                    data-autofocus={i === 0 ? '' : undefined} onChange={(e) => upd(i, 'symbol', e.target.value.toUpperCase())} />}</td>
-                  <td><input className="inline" inputMode="decimal" value={r.quantity} disabled={r.saved}
-                    data-autofocus={i === 0 && r.old !== undefined ? '' : undefined} onChange={(e) => upd(i, 'quantity', e.target.value)} /></td>
-                  <td><input className="inline" inputMode="decimal" value={r.avg} disabled={r.saved} placeholder="不知道空着"
-                    onChange={(e) => upd(i, 'avg', e.target.value)} /></td>
+                  <td>{r.old !== undefined ? r.symbol : <TextInput className="inline" aria-label="代码" value={r.symbol} placeholder="00700.HK" disabled={r.saved}
+                    data-autofocus={i === 0 ? '' : undefined} onChange={(e) => upd(i, 'symbol', e.currentTarget.value.toUpperCase())} />}</td>
+                  <td><TextInput className="inline number-in" inputMode="decimal" aria-label="股数" value={r.quantity} disabled={r.saved}
+                    data-autofocus={i === 0 && r.old !== undefined ? '' : undefined} onChange={(e) => upd(i, 'quantity', e.currentTarget.value)} /></td>
+                  <td><TextInput className="inline number-in" inputMode="decimal" aria-label="平均成本" value={r.avg} disabled={r.saved} placeholder="不知道空着"
+                    onChange={(e) => upd(i, 'avg', e.currentTarget.value)} /></td>
                   <td className="num">{r.price != null ? money(r.price, r.currency ?? undefined, 3) : <span className="muted">{r.old !== undefined ? '取不到' : '存了以后取'}</span>}</td>
                   <td className="num">{r.price != null && !Number.isNaN(q) ? money(q * r.price, r.currency ?? undefined) : ''}</td>
                   <td>{r.old === undefined && !r.saved && <button type="button" className="btn small" onClick={() => setRows(rows.filter((_, j) => j !== i))}>去掉</button>}</td>
@@ -693,31 +694,27 @@ function TradeDialog({ a, side, row, reload, close, open }: {
         <label><span>日期</span><DateInput value={v.on_date} onChange={(x) => set('on_date', x)} required /></label>
         {row ? (
           <label><span>买还是卖</span>
-            <select value={v.side} onChange={(e) => set('side', e.target.value)}><option value="buy">买了</option><option value="sell">卖了</option></select>
+            <Pick value={v.side} options={[['buy', '买了'], ['sell', '卖了']]} onChange={(x) => set('side', x)} required label="买还是卖" />
           </label>
         ) : <span />}
         <label><span>哪只</span>
           {sell && !row && a.positions.length > 0 ? (
-            <select value={v.symbol} onChange={(e) => set('symbol', e.target.value)} required data-autofocus="">
-              <option value="">—</option>
-              {a.positions.map((p: any) => <option key={p.symbol} value={p.symbol}>{p.symbol}（{num(p.quantity, 4)} 股）</option>)}
-            </select>
+            <Pick value={v.symbol} options={a.positions.map((p: any): [string, string] => [p.symbol, `${p.symbol}（${num(p.quantity, 4)} 股）`])} onChange={(x) => set('symbol', x)} label="哪只" autofocus />
           ) : (
             <>
-              <input value={v.symbol} placeholder="00700.HK" list="trade-symbols" data-autofocus="" onChange={(e) => set('symbol', e.target.value.toUpperCase())} />
-              <datalist id="trade-symbols">{a.positions.map((p: any) => <option key={p.symbol} value={p.symbol} />)}</datalist>
+              <Autocomplete value={v.symbol} placeholder="00700.HK" aria-label="哪只" data-autofocus="" data={[...new Set<string>(a.positions.map((p: any) => p.symbol))]} onChange={(x) => set('symbol', x.toUpperCase())} />
             </>
           )}
           {held && <span className="hint">现在 {num(held.quantity, 4)} 股{held.price != null && `，${md(held.price_date)} 收盘 ${money(held.price, held.currency, 3)}`}</span>}
         </label>
-        <label><span>{sell ? '卖了几股' : '买了几股'}</span><input inputMode="decimal" value={v.quantity} onChange={(e) => set('quantity', e.target.value)} required /></label>
+        <label><span>{sell ? '卖了几股' : '买了几股'}</span><TextInput className="number-in" inputMode="decimal" value={v.quantity} onChange={(e) => set('quantity', e.currentTarget.value)} required /></label>
         <label className="full"><span>{sell ? '到手多少（扣完费用）' : '一共付了多少（含佣金、印花税这些）'}</span>
-          <span className="amount"><CurrencySelect v={cur} set={(c) => set('currency', c)} required />
-            <input inputMode="decimal" value={v.amount} onChange={(e) => set('amount', e.target.value)} required aria-label="金额" /></span>
+          <div className="amount"><CurrencySelect v={cur} set={(c) => set('currency', c)} required />
+            <TextInput className="number-in" inputMode="decimal" value={v.amount} onChange={(e) => set('amount', e.currentTarget.value)} required aria-label="金额" /></div>
           <span className="hint">{`照成交记录填${held?.price != null && q > 0 && held.currency === cur ? `；按收盘价算约 ${money(q * held.price, cur)}` : ''}。`
             + `${sell ? `加进${a.cash_word ?? '余额'}` : `从${a.cash_word ?? '余额'}里减掉`}，成本、落袋的赚亏按这个算`}</span>
         </label>
-        <label className="full"><span>备注</span><textarea value={v.note} onChange={(e) => set('note', e.target.value)} /></label>
+        <label className="full"><span>备注</span><Textarea autosize minRows={3} maxRows={8} value={v.note} onChange={(e) => set('note', e.currentTarget.value)} /></label>
         {err && <div className="error full">{err}</div>}
         <div className="actions full">
           {row && <span className="left"><button type="button" className="btn danger" onClick={() => del(open, reload, 'trades', row)}>删掉这一条</button></span>}

@@ -1,5 +1,6 @@
-import { Component, Fragment, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Component, Fragment, ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Autocomplete, Checkbox, Combobox, InputBase, Modal, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
+import { DateInput as MantineDateInput } from '@mantine/dates'
 import { api } from './api'
 import { ACCOUNT_KIND, CURRENCIES, curName, REGION } from './fmt'
 import { IconClose, IconInfo } from './icons'
@@ -16,68 +17,36 @@ export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: R
   }
 }
 
-// 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面。
-// 弹出来的框直接挂在 body 上、用 fixed 定位贴着窗口算位置，不被表的横向滚动框裁掉，也不把页面撑出横向滚动；页面一滚就收起
+// 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面
 export function Info({ children }: { children: ReactNode }) {
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
-  const btn = useRef<HTMLButtonElement>(null)
-  const pop = useRef<HTMLDivElement>(null)
-  const show = () => {
-    const r = btn.current!.getBoundingClientRect()
-    setAt({ left: r.left - 8, top: r.bottom + 8 })
-  }
-  const hide = () => setAt(null)
-  // 量出框的大小以后再往窗口里挪：右边放不下往左，下面放不下翻到按钮上面
-  useLayoutEffect(() => {
-    if (!at || !pop.current || !btn.current) return
-    const p = pop.current.getBoundingClientRect()
-    const r = btn.current.getBoundingClientRect()
-    const left = Math.max(12, Math.min(at.left, window.innerWidth - p.width - 12))
-    const top = at.top + p.height > window.innerHeight - 8 ? Math.max(8, r.top - p.height - 8) : at.top
-    if (left !== at.left || top !== at.top) setAt({ left, top })
-  }, [at])
-  useEffect(() => {
-    if (!at) return
-    window.addEventListener('scroll', hide, true)
-    window.addEventListener('resize', hide)
-    return () => {
-      window.removeEventListener('scroll', hide, true)
-      window.removeEventListener('resize', hide)
-    }
-  }, [at])
   return (
-    <>
-      <button ref={btn} type="button" className="info-btn" aria-label="怎么算的" aria-expanded={!!at}
-        onPointerEnter={(e) => e.pointerType === 'mouse' && show()} onPointerLeave={(e) => e.pointerType === 'mouse' && hide()}
-        onFocus={show} onBlur={hide} onClick={(e) => { e.stopPropagation(); if (!at) show() }}>
-        <IconInfo />
-      </button>
-      {at && createPortal(<div ref={pop} className="info-pop" role="tooltip" style={at}>{children}</div>, document.body)}
-    </>
+    <Tooltip label={children} multiline offset={8} position="bottom-start" events={{ hover: true, focus: true, touch: true }} classNames={{ tooltip: 'info-pop' }}>
+      <button type="button" className="info-btn" aria-label="怎么算的" onClick={(e) => e.stopPropagation()}><IconInfo /></button>
+    </Tooltip>
   )
 }
 
-export function Dialog(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null)
+// 打开就能打字：先找标了 data-autofocus 的，没有就是第一个输入框（挑机构的框、日期框一聚焦就展开，跳过）；一个都没有落在关闭按钮上
+function Autofocus() {
+  const mark = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [props.onClose])
-  // 打开就能打字：先找标了 data-autofocus 的，没有就是第一个输入框（挑机构的框一聚焦就展开清单，跳过）
-  useEffect(() => {
-    const all = [...(box.current?.querySelectorAll<HTMLElement>('input, select, textarea') ?? [])]
-      .filter((el) => !el.closest('.picker') && !el.classList.contains('native') && !(el as HTMLInputElement).disabled && (el as HTMLInputElement).type !== 'checkbox')
-    ;(all.find((el) => el.dataset.autofocus !== undefined) ?? all[0])?.focus()
+    const box = mark.current?.closest('.mantine-Modal-content')
+    if (!box) return
+    const all = [...box.querySelectorAll<HTMLInputElement>('input:not([type="hidden"]), textarea')]
+      .filter((el) => !el.closest('.picker, .date-in') && !el.disabled && el.type !== 'checkbox' && el.type !== 'radio')
+    const target = box.querySelector('[data-autofocus]') ?? all[0] ?? box.querySelector('.mantine-Modal-close')
+    target?.setAttribute('data-autofocus', '')
   }, [])
+  return <span ref={mark} hidden />
+}
+
+export function Dialog(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="overlay">
-      <div className={'dialog' + (props.wide ? ' wide' : '')} role="dialog" aria-label={props.title} ref={box}>
-        <h3>{props.title}</h3>
-        <button type="button" className="icon-btn close" aria-label="关" onClick={props.onClose}><IconClose /></button>
-        {props.children}
-      </div>
-    </div>
+    <Modal opened onClose={props.onClose} title={props.title} size={props.wide ? 880 : 560} yOffset="7vh" xOffset={16} transitionProps={{ duration: 0 }} zIndex={200}
+      classNames={{ content: 'dialog' }} closeButtonProps={{ 'aria-label': '关' }} overlayProps={{ backgroundOpacity: 1, color: 'var(--overlay)', blur: 3 }}>
+      <Autofocus />
+      {props.children}
+    </Modal>
   )
 }
 
@@ -157,6 +126,13 @@ export function FormDialog(props: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    // 下拉是只读的框，浏览器不管它的必填，这里拦
+    const missing = withUnits(props.fields).find((f) => f.required && (f.type === 'select' || f.type === 'currency') && (!f.show || f.show(vals)) && vals[f.key] === ''
+      && !f.options?.some(([value]) => String(value) === ''))
+    if (missing) {
+      setErr(`「${missing.label}」要挑一个`)
+      return
+    }
     const data: Vals = { ...props.fixed }
     for (const f of withUnits(props.fields)) {
       const shown = !f.show || f.show(vals)
@@ -194,29 +170,39 @@ export function FormDialog(props: {
   )
 }
 
+// 下拉：[值, 写什么]。值是空字符串的选项（「外面」「—」）Mantine 不认，换成一个记号；required 的没有「—」。
+// 只读的框，浏览器不管 required，表单提交时自己查（FormDialog）
+const EMPTY = '\u0000empty'
+export function Pick({ value, options, onChange, required, size, className, id, label, autofocus }: {
+  value: string; options: [string | number, string][]; onChange: (v: string) => void; required?: boolean
+  size?: 'xs' | 'sm'; className?: string; id?: string; label?: string; autofocus?: boolean
+}) {
+  const known = options.some(([v]) => String(v) === '')
+  const data = [...(!required && !known ? [{ value: EMPTY, label: '—' }] : []), ...options.map(([v, text]) => ({ value: String(v) === '' ? EMPTY : String(v), label: text }))]
+  return (
+    <Select id={id} className={className} size={size} aria-label={label} data={data} allowDeselect={false} withCheckIcon={false} placeholder="—" required={required}
+      value={value === '' ? (data.some((x) => x.value === EMPTY) ? EMPTY : null) : value} onChange={(v) => onChange(v === EMPTY || v === null ? '' : v)}
+      data-autofocus={autofocus ? '' : undefined} maxDropdownHeight={280} />
+  )
+}
+
 function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: any) => void; unit?: { v: string; set: (v: string) => void } }) {
-  const label = f.label + (f.required ? '' : '')
+  const id = useId()
   const wrap = (el: ReactNode) => (
-    <label className={(f.full || f.type === 'note' || f.type === 'fees' ? 'full' : '') + (f.type === 'check' ? ' check' : '')}>
-      {f.type !== 'check' && <span>{label}</span>}
+    <div className={'field' + (f.full || f.type === 'note' || f.type === 'fees' ? ' full' : '')}>
+      <label htmlFor={id}>{f.label}</label>
       {el}
-      {f.type === 'check' && <span>{label}</span>}
       {f.hint && <span className="hint">{f.hint}</span>}
-    </label>
+    </div>
   )
   switch (f.type) {
     case 'select':
-      return wrap(
-        <select value={v} onChange={(e) => set(e.target.value)} required={f.required}>
-          {!f.required && !f.options?.some(([val]) => val === '') && <option value="">—</option>}
-          {f.options?.map(([val, lab]) => <option key={String(val)} value={String(val)}>{lab}</option>)}
-        </select>,
-      )
+      return wrap(<Pick id={id} value={v} options={f.options ?? []} onChange={set} required={f.required} />)
     // 一张卡片一个 label，外面不能再套 label
     case 'cards':
       return (
         <div className="field full" role="radiogroup" aria-label={f.label}>
-          <span>{label}</span>
+          <span>{f.label}</span>
           <div className="cards">
             {f.options?.map(([val, lab]) => (
               <label key={String(val)} className={v === String(val) ? 'on' : ''}>
@@ -230,35 +216,35 @@ function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: a
         </div>
       )
     case 'check':
-      return wrap(<input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} />)
+      return (
+        <div className={'check' + (f.full ? ' full' : '')}>
+          <Checkbox size="xs" label={f.label} checked={!!v} onChange={(e) => set(e.currentTarget.checked)} />
+          {f.hint && <span className="hint">{f.hint}</span>}
+        </div>
+      )
     case 'date':
-      return wrap(<DateInput value={v} onChange={set} required={f.required} />)
+      return wrap(<DateInput id={id} value={v} onChange={set} required={f.required} />)
     case 'note':
-      return wrap(<textarea value={v} onChange={(e) => set(e.target.value)} placeholder={f.placeholder} />)
+      return wrap(<Textarea id={id} autosize minRows={3} maxRows={8} value={v} onChange={(e) => set(e.currentTarget.value)} placeholder={f.placeholder} />)
     case 'currency':
-      return wrap(<CurrencySelect v={v} set={set} required={f.required} />)
+      return wrap(<CurrencySelect id={id} v={v} set={set} required={f.required} />)
     case 'fees':
       return wrap(<Fees v={v} set={set} />)
     case 'institution':
-      return wrap(<InstitutionPicker v={v} set={set} />)
+      return wrap(<InstitutionPicker id={id} v={v} set={set} />)
     case 'secret':
-      return wrap(<input type="password" value={v} onChange={(e) => set(e.target.value)} placeholder={f.placeholder}
+      return wrap(<TextInput id={id} type="password" value={v} onChange={(e) => set(e.currentTarget.value)} placeholder={f.placeholder}
         autoComplete="off" spellCheck={false} />)
     case 'money':
     case 'int': {
-      const box = <input inputMode="decimal" value={v} onChange={(e) => set(e.target.value)} required={f.required} placeholder={f.placeholder}
+      const box = <TextInput id={id} inputMode="decimal" className="number-in" value={v} onChange={(e) => set(e.currentTarget.value)} required={f.required} placeholder={f.placeholder}
         aria-label={unit ? f.label : undefined} />
-      return wrap(unit ? <span className="amount"><CurrencySelect v={unit.v} set={unit.set} required={f.unit?.required} />{box}</span> : box)
+      return wrap(unit ? <div className="amount"><CurrencySelect v={unit.v} set={unit.set} required={f.unit?.required} />{box}</div> : box)
     }
-    default: {
-      const list = f.suggest?.length ? `suggest-${f.key}` : undefined
-      return wrap(
-        <>
-          <input value={v} onChange={(e) => set(e.target.value)} required={f.required} placeholder={f.placeholder} list={list} />
-          {list && <datalist id={list}>{f.suggest!.map((x) => <option key={x} value={x} />)}</datalist>}
-        </>,
-      )
-    }
+    default:
+      return wrap(f.suggest?.length
+        ? <Autocomplete id={id} value={v} onChange={set} required={f.required} placeholder={f.placeholder} data={[...new Set(f.suggest)]} />
+        : <TextInput id={id} value={v} onChange={(e) => set(e.currentTarget.value)} required={f.required} placeholder={f.placeholder} />)
   }
 }
 
@@ -270,11 +256,9 @@ function Fees({ v, set }: { v: any[]; set: (v: any[]) => void }) {
     <div className="fees">
       {v.map((r, i) => (
         <div className="row" key={i}>
-          <select value={r.kind} onChange={(e) => upd(i, 'kind', e.target.value)}>
-            {FEE_KINDS.map((k) => <option key={k}>{k}</option>)}
-          </select>
-          <CurrencySelect className="inline" v={r.currency} set={(c) => upd(i, 'currency', c)} required />
-          <input className="inline" inputMode="decimal" value={r.amount} onChange={(e) => upd(i, 'amount', e.target.value)} placeholder="金额" />
+          <Pick value={r.kind} options={FEE_KINDS.map((k): [string, string] => [k, k])} onChange={(k) => upd(i, 'kind', k)} required label="费用是哪种" />
+          <CurrencySelect v={r.currency} set={(c) => upd(i, 'currency', c)} required />
+          <TextInput inputMode="decimal" className="number-in" value={r.amount} onChange={(e) => upd(i, 'amount', e.currentTarget.value)} placeholder="金额" aria-label="费用金额" />
           <button type="button" className="btn small" onClick={() => set(v.filter((_, j) => j !== i))}>去掉</button>
         </div>
       ))}
@@ -287,14 +271,9 @@ function Fees({ v, set }: { v: any[]; set: (v: any[]) => void }) {
 }
 
 // 币种：常用的几种挑一个，写中文名（存的还是 CNY 这种）；库里已经有、清单里没有的也放进去，不会因为打开改一下就变了
-export function CurrencySelect({ v, set, required, className }: { v: string; set: (v: string) => void; required?: boolean; className?: string }) {
+export function CurrencySelect({ v, set, required, className, id }: { v: string; set: (v: string) => void; required?: boolean; className?: string; id?: string }) {
   const list = v && !CURRENCIES.includes(v) ? [v, ...CURRENCIES] : CURRENCIES
-  return (
-    <select className={className} value={v} onChange={(e) => set(e.target.value)} required={required} aria-label="币种">
-      {(!required || !v) && <option value="">—</option>}
-      {list.map((c) => <option key={c} value={c}>{curName(c)}</option>)}
-    </select>
-  )
+  return <Pick id={id} className={className} value={v} options={list.map((c): [string, string] => [c, curName(c)])} onChange={set} required={required && !!v} label="币种" />
 }
 
 // 2026-10-25、2026/10/25、2026.10.25、20261025 都认，写回 2026-10-25；没有这一天的（02-30）不认
@@ -306,48 +285,17 @@ function parseDate(t: string): string | null {
   return day.getUTCFullYear() === y && day.getUTCMonth() === mo - 1 && day.getUTCDate() === d ? day.toISOString().slice(0, 10) : null
 }
 
-// 日期框：按 2026-10-25 写，和页面上别的日期一个写法（浏览器自带的跟着系统语言变成 10/25/2026）；
-// 右边的日历图标弹出浏览器自带的挑日期。没写完、写错的不往外报，框标红，存不了
-export function DateInput({ value, onChange, required }: { value: string; onChange: (v: string) => void; required?: boolean }) {
-  const [text, setText] = useState(value)
-  const sent = useRef(value) // 最后报出去的；外面改了值（比如挑了别的）才跟着换
-  const box = useRef<HTMLInputElement>(null)
-  const native = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (value !== sent.current) {
-      sent.current = value
-      setText(value)
-      box.current?.setCustomValidity('')
-    }
-  }, [value])
-  function put(t: string) {
-    setText(t)
-    const d = parseDate(t)
-    box.current?.setCustomValidity(t.trim() && !d ? '写成 2026-10-25 这样' : '')
-    if (d || !t.trim()) {
-      sent.current = d ?? ''
-      onChange(d ?? '')
-    }
-  }
-  function pick() {
-    try {
-      native.current?.showPicker()
-    } catch {
-      box.current?.focus()
-    }
-  }
+// 日期框：按 2026-10-25 写，和页面上别的日期一个写法，点开是日历；没写完、写错的，离开框时回到上一个对的
+export function DateInput({ value, onChange, required, id }: { value: string; onChange: (v: string) => void; required?: boolean; id?: string }) {
+  const icon = (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden>
+      <rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" />
+    </svg>
+  )
   return (
-    <span className="date-in">
-      <input ref={box} value={text} inputMode="numeric" placeholder="年-月-日" required={required}
-        onChange={(e) => put(e.target.value)} onBlur={() => { const d = parseDate(text); if (d && d !== text) setText(d) }} />
-      <button type="button" className="cal" tabIndex={-1} title="挑日期" aria-label="挑日期" onClick={pick}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-          <rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" />
-        </svg>
-      </button>
-      <input ref={native} type="date" className="native" tabIndex={-1} aria-hidden value={parseDate(text) ?? ''}
-        onChange={(e) => e.target.value && put(e.target.value)} />
-    </span>
+    <MantineDateInput id={id} className="date-in number-in" value={value || null} onChange={(d) => onChange(d ?? '')} valueFormat="YYYY-MM-DD" dateParser={parseDate} locale="zh-cn" firstDayOfWeek={1}
+      required={required} clearable={!required} placeholder="年-月-日" {...(required || !value ? { rightSection: icon, rightSectionPointerEvents: 'none' as const } : {})}
+      popoverProps={{ zIndex: 300 }} />
   )
 }
 
@@ -414,64 +362,45 @@ function searchInstitutions(list: Institution[], q: string): Institution[] {
   return scored.filter(([s]) => s >= 0).sort((a, b) => a[0] - b[0]).map(([, i]) => i)
 }
 
-// 挑机构：点进框里是整张清单，打字按叫法、全称、英文、别名搜；上下键挑、回车选、Esc 收起。挑完框就失焦，再点进去从空的搜起
-function InstitutionPicker({ v, set }: { v: string; set: (v: any, picked?: any) => void }) {
+// 挑机构：点进框里是整张清单，打字按叫法、全称、英文、别名搜；上下键挑、回车选、Esc 收起（输入法拼字时不算）。挑完框就失焦，再点进去从空的搜起
+function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: any) => void; id?: string }) {
   const list = useInstitutions()
   const cur = list.find((i) => i.id === v)
   const label = cur ? `${cur.name}（${instPlace(cur)}）` : ''
   const [q, setQ] = useState<string | null>(null) // null：不在框里，框里写挑好的那个
-  const [open, setOpen] = useState(false)
-  const [hi, setHi] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const hits = open && q !== null ? searchInstitutions(list, q) : []
-  useEffect(() => {
-    box.current?.querySelector('.item.on')?.scrollIntoView({ block: 'nearest' })
-  }, [hi, q, open])
-  function search(text: string) {
+  const combobox = useCombobox()
+  const hits = q !== null ? searchInstitutions(list, q) : []
+  useEffect(() => { combobox.selectFirstOption() }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const search = (text: string) => {
     setQ(text)
-    setOpen(true)
-    setHi(0)
-  }
-  function pick(i: Institution) {
-    set(i.id, i)
-    input.current?.blur()
-  }
-  function onKey(e: React.KeyboardEvent) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return // 输入法还在拼字：回车、上下键是给输入法的，不是挑机构
-    if (!open) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        search(q ?? '')
-      }
-      return
-    }
-    if (e.key === 'ArrowDown') setHi((h) => Math.min(h + 1, hits.length - 1))
-    else if (e.key === 'ArrowUp') setHi((h) => Math.max(h - 1, 0))
-    else if (e.key === 'Enter' && hits[hi]) pick(hits[hi])
-    else if (e.key === 'Escape') setOpen(false)
-    else return
-    e.preventDefault()
-    e.stopPropagation() // Esc 只收起清单，不关对话框
+    combobox.openDropdown()
   }
   return (
     <div className="picker">
-      <input ref={input} value={q ?? label} placeholder={label || '搜：招行、HSBC、nanfang、zsyh……中文、英文、拼音、首字母都行'}
-        onFocus={() => search('')} onBlur={() => { setQ(null); setOpen(false) }}
-        onClick={() => !open && search(q ?? '')} onChange={(e) => search(e.target.value)} onKeyDown={onKey} />
+      <Combobox store={combobox} withinPortal zIndex={300} onOptionSubmit={(picked) => {
+        set(picked, list.find((i) => i.id === picked))
+        combobox.closeDropdown()
+        input.current?.blur()
+      }}>
+        <Combobox.Target>
+          <InputBase id={id} ref={input} value={q ?? label} placeholder={label || '搜：招行、HSBC、nanfang、zsyh……中文、英文、拼音、首字母都行'} autoComplete="off"
+            onFocus={() => search('')} onClick={() => { if (!combobox.dropdownOpened) search(q ?? '') }} onChange={(e) => search(e.currentTarget.value)}
+            onBlur={() => { setQ(null); combobox.closeDropdown() }} />
+        </Combobox.Target>
+        <Combobox.Dropdown>
+          <Combobox.Options className="picker-list">
+            {hits.length === 0 ? <Combobox.Empty>清单里没有，不挑，自己填名称</Combobox.Empty> : hits.map((i) => (
+              <Combobox.Option key={i.id} value={i.id}>
+                <span>{i.name}</span>
+                <span className="muted">{i.en !== i.name ? i.en : ''}</span>
+                <span className="tag">{instPlace(i)} · {ACCOUNT_KIND[i.kind]}</span>
+              </Combobox.Option>
+            ))}
+          </Combobox.Options>
+        </Combobox.Dropdown>
+      </Combobox>
       {cur && <button type="button" className="btn" onClick={() => set('')}>不挑</button>}
-      {open && (
-        <div className="picker-list" ref={box}>
-          {hits.length === 0 ? <div className="muted">清单里没有，不挑，自己填名称</div> : hits.map((i, n) => (
-            <div key={i.id} className={'item' + (n === hi ? ' on' : '')}
-              onMouseDown={(e) => { e.preventDefault(); pick(i) }} onMouseEnter={() => setHi(n)}>
-              <span>{i.name}</span>
-              <span className="muted">{i.en !== i.name ? i.en : ''}</span>
-              <span className="tag">{instPlace(i)} · {ACCOUNT_KIND[i.kind]}</span>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

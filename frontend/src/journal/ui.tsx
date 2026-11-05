@@ -1,6 +1,6 @@
 // 交易日志页用的几个小零件。样式跟着 TradeLedger 的（styles.css、journal.css），不带 Polaris 的组件库。
 
-import type { InputHTMLAttributes, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { direction, signed } from './lib/numbers'
 
 export function Alert({ tone, children }: { tone?: 'bad' | 'warn'; children: ReactNode }) {
@@ -8,14 +8,6 @@ export function Alert({ tone, children }: { tone?: 'bad' | 'warn'; children: Rea
 }
 
 export const TriangleAlert = () => <span className="icon" aria-hidden>!</span>
-
-type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & { size?: 'sm' }
-
-export function Input({ size, className, ...rest }: InputProps) {
-  return <input {...rest} className={`j-input ${size ?? ''} ${className ?? ''}`} />
-}
-
-export const DateInput = Input
 
 /** 一个时刻：按美东写 */
 export function Time({ iso, label = true }: { iso: string | null | undefined; label?: boolean; className?: string }) {

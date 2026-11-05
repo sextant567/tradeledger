@@ -817,7 +817,7 @@ Polaris 那边看不到这些（第 2 节）。口径和页面写在 [journal.md
 | 哪些账户能看 | 机构在 `brokers.py` 里的：嘉信能导入，AMP 只有入口（等样本）；导入在「设置」页签（第 20 节） | 不针对某一家写特例，一家一条 |
 | 存法 | 成交、流水的金额和数量按字符串存（账本的规矩），读出来转浮点数算；日线按 REAL 存（行情不是账） | 计算是搬过来的，不重写；存的还是准的 |
 | 原文件 | 去掉账号再存（CSV 从表头那行起，JSON 只留起止日期和交易记录） | 账本不存完整账号（第 15 节）；留着才能删一份以后重新解析 |
-| 依赖 | 加 `pandas`、`numpy`、`exchange_calendars`、`yfinance`、`curl_cffi`；不加 `psycopg`、`anthropic`、`pyarrow`。页面加 `lightweight-charts`（K 线）；11-04 起交易页用 ECharts、Mantine、TanStack Table，日记用 Tiptap，React 升到 19，`recharts` 删了（[tradezella-replace.md](tradezella-replace.md) 第 5 节）；不带 Tailwind、react-query、react-router | 计算和 Yahoo 的那些细节都靠它们；能用现成的不手写，颜色、字体接账本的变量 |
+| 依赖 | 加 `pandas`、`numpy`、`exchange_calendars`、`yfinance`、`curl_cffi`；不加 `psycopg`、`anthropic`、`pyarrow`。页面加 `lightweight-charts`（K 线）；11-04 起交易页、11-05 起全站用 ECharts、Mantine，排序的表用 TanStack Table，日记用 Tiptap，React 升到 19，`recharts` 删了（[tradezella-replace.md](tradezella-replace.md) 第 5 节）；不带 Tailwind、react-query、react-router | 计算和 Yahoo 的那些细节都靠它们；能用现成的不手写，颜色、字体接账本的变量 |
 | 取数 | Yahoo 3 只一批、批和批之间隔 1 秒；`info` 被封时返回空、不报错，所以空的也当没取到，当天不再问 | 4 并发几千次会被封 |
 | 财报日、行业 | 11-04 删了，入场环境也一起删（[tradezella-replace.md](tradezella-replace.md) 第 3.4 节） | TradeZella 没有这些，它们要长历史日线和额外的 Yahoo 请求 |
 | 账户规矩 | 全部用默认值，第一版没有页面 | 标签 v2 的线要有数 |

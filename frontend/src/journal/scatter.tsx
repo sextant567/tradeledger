@@ -3,6 +3,7 @@
 // 两项是随手选的，换着看几十对总会碰到区间不含 0 的，所以不下「有规律」的结论
 
 import { useMemo } from "react";
+import { Pick } from "../ui";
 import { isNum, num, signed } from "./lib/numbers";
 import { moneyTick, pnlText, TradeReadout } from "./bits";
 import { ScatterPlot } from "./charts";
@@ -108,9 +109,7 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
     return { n: points.length, rho: spearman(points.map((p) => p.x), points.map((p) => p.y)), interval: spearmanInterval(points) };
   }, [trades, x, y]);
   const select = (value: string, label: string, onPick: (key: string) => void) => (
-    <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value)}>
-      {SCATTER_METRICS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-    </select>
+    <Pick size="xs" className="j-select wide" required label={label} value={value} options={SCATTER_METRICS.map((m): [string, string] => [m.key, m.label])} onChange={onPick} />
   );
   const [low, high] = found.interval ?? [null, null];
   const verdict = !isNum(low) || !isNum(high) ? "交易太少（不到 5 周），不给区间"

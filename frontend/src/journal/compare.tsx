@@ -1,6 +1,7 @@
 // 对比：按一个维度分出 A、B 两组并排比；透视表：两个维度交叉。选了哪个维度、哪两组记在地址里，后端按选的现算
 // （journal_stats.compare_part）；透视表看哪个指标只是换个显示，不用重算
 
+import { Pick } from "../ui";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { compactMoney, factor, fmtR, money } from "./bits";
 import { SeriesChart } from "./charts";
@@ -36,7 +37,7 @@ export function CompareTab({ stats, trades, systemStart, choice, onChoice }: {
     ["previous", "前一个交易日盈利", "前一个交易日亏损", "前一天赚 vs 前一天亏"],
   ].filter((p): p is string[] => !!p);
   const current = [c.key, c.a, c.b].join("|");
-  const option = (v: { value: string; count: number }) => <option key={v.value} value={v.value}>{`${v.value}（${v.count}）`}</option>;
+  const groups = c.options.map((v): [string, string] => [v.value, `${v.value}（${v.count}）`]);
   return (
     <div>
       <section>
@@ -51,13 +52,11 @@ export function CompareTab({ stats, trades, systemStart, choice, onChoice }: {
           </div>
           <div className="controls-row">
             <span className="muted small">按</span>
-            <select aria-label="对比的维度" value={c.key} onChange={(e) => onChoice({ key: e.target.value, a: "", b: "" })}>
-              {c.dimensions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-            </select>
+            <Pick size="xs" className="j-select" required label="对比的维度" value={c.key} options={c.dimensions} onChange={(key) => onChoice({ key, a: "", b: "" })} />
             <span className="muted small">分组，A =</span>
-            <select aria-label="A 组" value={c.a ?? ""} onChange={(e) => onChoice({ key: c.key, a: e.target.value, b: c.b ?? "" })}>{c.options.map(option)}</select>
+            <Pick size="xs" className="j-select" required label="A 组" value={c.a ?? ""} options={groups} onChange={(a) => onChoice({ key: c.key, a, b: c.b ?? "" })} />
             <span className="muted small">B =</span>
-            <select aria-label="B 组" value={c.b ?? ""} onChange={(e) => onChoice({ key: c.key, a: c.a ?? "", b: e.target.value })}>{c.options.map(option)}</select>
+            <Pick size="xs" className="j-select" required label="B 组" value={c.b ?? ""} options={groups} onChange={(b) => onChoice({ key: c.key, a: c.a ?? "", b })} />
           </div>
           <CompareBody compare={c} />
         </div>
@@ -130,9 +129,7 @@ function Pivot({ compare, metric, onChoice }: { compare: ComparePart; metric: st
     );
   };
   const select = (value: string, options: [string, string][], label: string, onChange: (v: string) => void) => (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-      {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-    </select>
+    <Pick size="xs" className="j-select" required label={label} value={value} options={options} onChange={onChange} />
   );
   return (
     <div className="card">

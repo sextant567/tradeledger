@@ -3,6 +3,7 @@ import type { PageProps } from '../App'
 import { api } from '../api'
 import { whenBJ } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
+import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
 import { ConfirmDialog, Info } from '../ui'
 
@@ -95,11 +96,11 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
               <span>接口地址</span>
-              <input value={base} onChange={(e) => setBase(e.target.value)} required placeholder="https://…/v1" spellCheck={false} />
+              <TextInput value={base} onChange={(e) => setBase(e.currentTarget.value)} required placeholder="https://…/v1" spellCheck={false} />
             </label>
             <label>
               <span>API Key</span>
-              <input type="password" value={key} onChange={(e) => setKey(e.target.value)} required={!llm.has_key} autoComplete="new-password" spellCheck={false}
+              <TextInput type="password" value={key} onChange={(e) => setKey(e.currentTarget.value)} required={!llm.has_key} autoComplete="new-password" spellCheck={false}
                 placeholder={llm.has_key ? (llm.key_tail ? `已填，最后 4 位是 ${llm.key_tail}，不换就空着` : '已填，不换就空着') : ''} />
             </label>
             <div className="full settings-save">
