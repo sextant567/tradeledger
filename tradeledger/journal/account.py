@@ -1,5 +1,4 @@
-"""账户汇总：每个交易日收盘时的净值、出入金、扣掉出入金的收益率，"同样的出入金都买 SPY"的对照，以及要比的几组基准
-（账户规矩里的 comparisons，默认 SPY、QQQ、SMH、SPY + QQQ、SPY + SMH）每天收盘的指数。收益率、超额这些的口径见 performance.py。
+"""账户汇总：每个交易日收盘时的净值、出入金、扣掉出入金的收益率，"同样的出入金都买 SPY"的对照。收益率、超额这些的口径见 performance.py。
 
 净值全部从券商记录倒推：现金是开户以来所有记录（成交、出入金、分红、利息……）金额的累加，持仓是成交逐日累加，
 市值按当天的实际收盘价（拆股前的日子用拆股前的价格，和成交记录里的股数对得上；不按分红调整，分红另算在现金里）。
@@ -19,8 +18,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from .journal import SPLIT, Execution, parse_option
-from .performance import dietz, mix_index
-from .policy import mix_text
+from .performance import dietz
 from .util import clean, num
 
 # 出入金：钱从账户外面进来或出去，不算盈亏。MoneyLink 是绑定的银行账户，Journal 是嘉信账户之间的划转
@@ -260,34 +258,13 @@ def archived_marks(snapshots: list[dict]) -> dict[tuple[str, str], float]:
     return marks
 
 
-# ---------- 对比基准 ----------
+# ---------- 无风险利率 ----------
 
 def bill_yield(discount_pct: float, days: int = 91) -> float:
     """^IRX 报的是 13 周（91 天）国库券的贴现率 d（按面值、一年 360 天，%），换成债券等价收益率（按买入价、一年 365 天，%）：
     365·d ÷ (360 − d·天数)。贴现率 4% 时收益率约 4.10%。"""
     d = discount_pct / 100
     return 365 * d / (360 - d * days) * 100
-
-
-def benchmark_panel(days: list[date], closes: dict[str, pd.Series], mixes: list[dict[str, float]]) -> tuple[list[dict], list[str]]:
-    """要比的几组基准在账户每个交易日收盘的指数（performance.mix_index，第一天 = 1）。closes 是各成分含分红的复权收盘价。
-    返回 ([{"key", "name", "weights", "index", "missing"}], 提醒)：同一组只算一次；拿不到日线的组不算，写进提醒；
-    missing 是成分缺收盘价、按前一天价格算的日子。"""
-    panel, notes, seen = [], [], set()
-    for weights in mixes:
-        key = mix_text(weights)
-        if key in seen:
-            continue
-        seen.add(key)
-        index, missing = mix_index(closes, weights, days)
-        if index is None:
-            notes.append(f"对比基准 {key} 拿不到 {days[0] if days else ''} 起的日线，这次没算")
-            continue
-        panel.append({"key": key, "name": key, "weights": dict(weights), "index": index, "missing": missing})
-        if missing:
-            notes.append(f"对比基准 {key} 有 {len(missing)} 个交易日缺收盘价（{'、'.join(missing[:3])}"
-                         f"{' 等' if len(missing) > 3 else ''}），按前一天的价格算，涨跌并到下一个有价的日子")
-    return panel, notes
 
 
 # ---------- 页面数据 ----------
@@ -302,16 +279,13 @@ def account_view(
     csv_files: int = 0,
     warnings: list[str] = (),
     riskfree: dict[str, float] | None = None,
-    benchmarks: list[dict] = (),
-    primary: str | None = None,
     core: list[str] | tuple[str, ...] = (),
     splits: list[list] = (),
 ) -> dict:
     """交易日志页「账户」页签的数据。区间收益、回撤、月度表、夏普这些风险指标由页面按选中的时间范围从逐日数据算。
 
-    riskfree 是每个交易日的无风险年利率（%，13 周国库券的债券等价收益率），算夏普、索提诺、Alpha 用；没有就按 0。
-    benchmarks 是 benchmark_panel 算好的几组基准（index 和 history 一天对一天），primary 是主动仓的主基准（账户规矩的
-    benchmark）那一组的 key。core 是账户规矩里的核心仓，「每日盈亏」页签只看主动仓时去掉。
+    riskfree 是每个交易日的无风险年利率（%，13 周国库券的债券等价收益率），算夏普、索提诺用；没有就按 0。core 是账户规矩里的
+    核心仓，「每日盈亏」页签只看主动仓时去掉。
     """
     if not history:
         return {}
@@ -344,11 +318,6 @@ def account_view(
             "gaps": [[a.isoformat(), b.isoformat()] for a, b in coverage_gaps(list(coverage))],
         },
         "warnings": list(warnings),
-        # 几组对比基准：名字、权重、缺价的日子；每天收盘的指数在 bench_index（[日期, 第 1 组, 第 2 组, ...]，和 series 一天对一天）
-        "benchmarks": [{k: b[k] for k in ("key", "name", "weights", "missing")} for b in benchmarks],
-        "primary": primary,
-        "bench_index": [[row["date"], *(round(b["index"][i], 6) for b in benchmarks)] for i, row in enumerate(history)]
-        if benchmarks else [],
         # 每天的盈亏按代码拆开和当天的收入：[日期, [[代码, 盈亏, 收盘时的数量, 估算], ...], [[类别, 代码, 金额], ...]]，
         # 和 series 一天对一天（account_history 的 moves、income）
         "daily": [[r["date"], r.get("moves") or [], r.get("income") or []] for r in history],

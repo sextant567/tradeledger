@@ -254,32 +254,23 @@ def clear_journal(conn: sqlite3.Connection, account_id: int) -> None:
         conn.execute("DELETE FROM account_snapshots WHERE account_id = ?", (account_id,))
 
 
-# ---------- 行业和财报日 ----------
+# ---------- 标的的类别 ----------
 
 def profiles(conn: sqlite3.Connection) -> dict[str, dict]:
-    """Yahoo 代码 → {"type", "sector", "name", "missing", "earnings", "earnings_on"}。"""
-    return {r["symbol"]: {"type": r["type"], "sector": r["sector"], "name": r["name"], "missing": r["missing_on"], "country": r["country"],
-                          "earnings": json.loads(r["earnings"] or "[]"), "earnings_on": r["earnings_on"]}
+    """Yahoo 代码 → {"type", "name", "missing", "country"}。"""
+    return {r["symbol"]: {"type": r["type"], "name": r["name"], "missing": r["missing_on"], "country": r["country"]}
             for r in conn.execute("SELECT * FROM symbol_profiles")}
 
 
-def save_profile(conn: sqlite3.Connection, symbol: str, *, type: str | None = None, sector: str | None = None,  # noqa: A002
+def save_profile(conn: sqlite3.Connection, symbol: str, *, type: str | None = None,  # noqa: A002
                  name: str | None = None, missing: str | None = None, country: str | None = None) -> None:
-    """取不到的（missing）只记哪天没取到，以前取到的类别、行业、所在国留着。"""
+    """取不到的（missing）只记哪天没取到，以前取到的类别、所在国留着。"""
     with conn:
         conn.execute(
-            """INSERT INTO symbol_profiles (symbol, type, sector, name, missing_on, country) VALUES (?, ?, ?, ?, ?, ?)
-               ON CONFLICT (symbol) DO UPDATE SET type = COALESCE(excluded.type, type), sector = COALESCE(excluded.sector, sector),
+            """INSERT INTO symbol_profiles (symbol, type, name, missing_on, country) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (symbol) DO UPDATE SET type = COALESCE(excluded.type, type),
                    name = COALESCE(excluded.name, name), missing_on = excluded.missing_on, country = COALESCE(excluded.country, country)""",
-            (symbol, type, sector, name, missing, country))
-
-
-def save_earnings(conn: sqlite3.Connection, symbol: str, dates: list[dict], day: str) -> None:
-    with conn:
-        conn.execute(
-            """INSERT INTO symbol_profiles (symbol, earnings, earnings_on) VALUES (?, ?, ?)
-               ON CONFLICT (symbol) DO UPDATE SET earnings = excluded.earnings, earnings_on = excluded.earnings_on""",
-            (symbol, _dumps(dates), day))
+            (symbol, type, name, missing, country))
 
 
 # ---------- 实际成交价日线 ----------

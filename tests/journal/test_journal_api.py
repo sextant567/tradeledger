@@ -206,11 +206,12 @@ def test_uploading_an_export_builds_the_journal(client, conn, schwab, uploaded):
 
 
 def test_dimensions_without_data_are_not_listed(client, schwab, uploaded):
-    """第一版没有下单前检查、名单、AI 观点：对比里不列这几个维度，别的都在。"""
+    """第一版没有下单前检查、名单、AI 观点，这份导出也没写止损（不知道开仓风险）：对比里不列这几个维度，别的都在。"""
     compare = client.get("/api/journal/stats", params={"account": schwab, "tab": "compare"}).json()["compare"]
     keys = [k for k, _ in compare["dimensions"]]
-    assert not {"check", "lists", "prep", "source", "ai"} & set(keys)
-    assert {"scaling", "entry", "sector", "hold"} <= set(keys)
+    assert not {"check", "prep", "source", "ai", "risk"} & set(keys)
+    assert {"scaling", "instrument", "hold"} <= set(keys)
+    assert not {"entry", "market", "sector", "vix", "location", "volume", "lists", "exit", "stop", "after", "attribution"} & set(keys)
 
 
 def test_a_daily_pnl_splits_into_positions_and_adds_up(client, schwab, uploaded):

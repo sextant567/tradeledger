@@ -198,10 +198,10 @@ def test_hand_kept_codes_are_asked_as_they_are(conn, monkeypatch):
 def test_an_old_profile_keeps_its_type_when_asking_for_the_country_fails(conn, monkeypatch):
     """第 19 版以前存的没有所在国：再问一次，被限流时 info 是空的，以前的类别、行业不能丢。"""
     fake_market.install(monkeypatch.setattr)
-    conn.execute("INSERT INTO symbol_profiles (symbol, type, sector, name) VALUES ('AMD', 'EQUITY', 'Technology', 'AMD')")
+    conn.execute("INSERT INTO symbol_profiles (symbol, type, name) VALUES ('AMD', 'EQUITY', 'AMD')")
     conn.commit()
     monkeypatch.setattr(trade_context, "yf", SimpleNamespace(Ticker=lambda s: SimpleNamespace(info={})))
     trade_context.symbol_profiles(conn, ["AMD"], TODAY)
-    row = db.rows(conn, "SELECT type, sector, name, country, missing_on FROM symbol_profiles")[0]
-    assert (row["type"], row["sector"], row["country"]) == ("EQUITY", "Technology", None) and row["missing_on"] == TODAY.isoformat()
+    row = db.rows(conn, "SELECT type, name, country, missing_on FROM symbol_profiles")[0]
+    assert (row["type"], row["country"]) == ("EQUITY", None) and row["missing_on"] == TODAY.isoformat()
 

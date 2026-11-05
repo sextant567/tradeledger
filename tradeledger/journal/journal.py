@@ -12,7 +12,7 @@ import re
 from bisect import bisect_left
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from statistics import mean
 
 from . import trade_checks, trade_tags
@@ -424,7 +424,7 @@ def first_entry(trade: Trade) -> tuple[float, float] | None:
 
 def resolve_stop(view: dict) -> dict | None:
     """这笔的止损：笔记里写的、交易计划的失效价、下单前检查记的止损，按这个先后；都没有是 None。只给正股：期权的风险按
-    权利金（买）或担保额（卖）算。打法的止损规则（财报前收盘价这类）要当时的价格，没有接进来。"""
+    权利金（买）算。打法的止损规则（财报前收盘价这类）要当时的价格，没有接进来。"""
     if view.get("asset") == "option":
         return None
     note, plan, check = view.get("note") or {}, view.get("plan") or {}, view.get("check") or {}
@@ -436,8 +436,8 @@ def resolve_stop(view: dict) -> dict | None:
 
 def risk_multiples(view: dict) -> dict:
     """真正的 R（Van Tharp：盈亏 ÷ 开仓时定下的风险）：正股有写下的止损时，风险 = 首日开仓的数量 × |首日开仓均价 − 止损|，
-    不被之后的加仓摊薄；买入期权的风险是首日付的权利金。另按同一个风险把 MAE、MFE 换成 R。没有止损的正股不算 R，看
-    trade_context 的 unit_r（2×ATR 波动单位）。还没平仓的只算 MAE、MFE 这一侧（没有）。止损在开仓价错误一侧的写进 problems。"""
+    不被之后的加仓摊薄；买入期权的风险是首日付的权利金。另按同一个风险把 MAE、MFE 换成 R。没有止损的正股不算 R。还没平仓的
+    只算 MAE、MFE 这一侧（没有）。止损在开仓价错误一侧的写进 problems。"""
     first, quantity = view.get("first_price"), view.get("first_quantity")
     if not first or not quantity:
         return {}
@@ -460,68 +460,6 @@ def risk_multiples(view: dict) -> dict:
         if isinstance(view.get(key), (int, float)):
             out[name] = num(view[key] / 100 * first / per_share)
     return out
-
-
-def disposition(trades: list[Trade], bars: dict[str, list], skip: set[str] | frozenset[str] = frozenset()) -> dict | None:
-    """处置效应（Odean 1998）：每个卖过股票的日子，开盘时还拿着的每一笔正股交易算一次——当天卖了的按卖出均价和成本比，是
-    「兑现的盈利」或「兑现的亏损」；没卖的按当天收盘价和成本比，是「账面盈利」或「账面亏损」。PGR = 兑现盈利 ÷ (兑现盈利 +
-    账面盈利)，PLR 同理；PGR 明显大于 PLR 说明赚了急着卖、亏了拿着。差的标准误按 Odean 的公式（各次当成独立的，偏乐观）。
-
-    只算正股（期权没有日线），不算当天开当天卖的（开盘时还没拿着）、现金类和 skip 里的（核心仓：长期拿着本来就不卖）。
-    成本是那天开盘时还没平的批次的均价，持有期间拆过股的按比例换算。bars 是交易日志的单笔 K 线日线（实际成交价）。
-    卖出的日子不到 10 个时是 None。"""
-    closes = {u: {row[0]: row[4] for row in rows if row[4] is not None} for u, rows in bars.items()}
-    eligible = [t for t in trades if t.option is None and not t.cash_like and t.underlying not in skip]
-    exits = {id(t): ("sell" if t.direction == "long" else "buy") for t in eligible}
-    sale_days = sorted({f.date for t in eligible for f in t.fills if f.side == exits[id(t)]})
-    if len(sale_days) < 10:
-        return None
-    counts = {"rg": 0, "rl": 0, "pg": 0, "pl": 0}
-    for day in sale_days:
-        for t in eligible:
-            if t.entry_date >= day or (t.closed and t.exit_date < day):
-                continue
-            # 那天开盘时还没平的批次，换成那天的口径：之后（含那天）生效的拆股，股数 × 比例、价格 ÷ 比例
-            ratios = [(d, r) for d, r in t.splits if d <= day]
-            scale = lambda when: math.prod(r for d, r in ratios if when < d)  # noqa: E731
-            entry_side = "buy" if t.direction == "long" else "sell"
-            lots: deque = deque()
-            for f in t.fills:
-                if f.date >= day:
-                    break
-                quantity = f.quantity * scale(f.date)
-                if f.side == entry_side:
-                    lots.append([quantity, f.price / scale(f.date)])
-                    continue
-                while quantity > EPSILON and lots:
-                    taken = min(quantity, lots[0][0])
-                    lots[0][0] -= taken
-                    quantity -= taken
-                    if lots[0][0] <= EPSILON:
-                        lots.popleft()
-            held = sum(q for q, _ in lots)
-            if held <= EPSILON:
-                continue
-            cost = sum(q * p for q, p in lots) / held
-            sign = 1 if t.direction == "long" else -1
-            sold = [f for f in t.fills if f.date == day and f.side == exits[id(t)]]
-            if sold:
-                price = sum(f.quantity * f.price for f in sold) / sum(f.quantity for f in sold)
-                kind = "rg" if sign * (price - cost) > 0 else "rl" if sign * (price - cost) < 0 else None
-            else:
-                close = closes.get(t.underlying, {}).get(day.isoformat())
-                if close is None:
-                    continue
-                kind = "pg" if sign * (close - cost) > 0 else "pl" if sign * (close - cost) < 0 else None
-            if kind:
-                counts[kind] += 1
-    gains, losses = counts["rg"] + counts["pg"], counts["rl"] + counts["pl"]
-    if not gains or not losses:
-        return None
-    pgr, plr = counts["rg"] / gains, counts["rl"] / losses
-    se = math.sqrt(pgr * (1 - pgr) / gains + plr * (1 - plr) / losses)
-    return {**counts, "days": len(sale_days), "pgr": num(pgr * 100), "plr": num(plr * 100),
-            "diff": num((pgr - plr) * 100), "t": num((pgr - plr) / se) if se else None}
 
 
 def _add_fill(trade: Trade, e: Execution, side: str, quantity: float, fee_per_share: float) -> None:
@@ -619,7 +557,7 @@ def build_journal(
     按它的逐日净值取每笔开仓那天的账户规模（journal_stats.account_sizes），没有逐日净值时才用 account_size（第一版不填
     的 [account] size）。
 
-    context 是 trade_context.build_context 用行情算的每笔交易的进出场质量和入场时的环境（按交易编号），以及单笔
+    context 是 trade_context.build_context 用行情算的每笔交易的类别和进出场质量（按交易编号），以及单笔
     K 线用的日线；notes 是 store.load_notes 读到的交易笔记；reviews 是存档的 AI 复盘；system_start 是
     开始使用的日期，对比页签用它分出上线前后；checks 是库里的下单前检查（trade_checks.load），每笔开仓配上那之前的
     检查（check），没读到时是 None，都不配。
@@ -774,7 +712,6 @@ def build_journal(
         "reviews": reviews or [],
         "system_start": system_start,
         "checks_since": trade_checks.SINCE.isoformat() if checks is not None else None,  # 检查记录从哪天起才有
-        "disposition": disposition(trades, (context or {}).get("bars", {}), set(policy.core)),
         # 仓位、开仓风险分档的线（按账户规矩），下单前检查给新的一笔归档要用同一套：[[上限（含，最后一档是 None）, 名字]]
         "tag_edges": {key: [[None if edge == math.inf else edge, name] for edge, name in edges(policy)]
                       for key, edges in (("size", trade_tags.size_edges), ("risk", trade_tags.risk_edges))},

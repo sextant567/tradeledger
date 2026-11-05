@@ -1,15 +1,15 @@
-// 行为与纪律：违规清单、加仓方式、亏损之后、仓位和风险、处置效应、择时。数字都是 journal_stats.behavior_part 算好的，
+// 行为与纪律：违规清单、加仓方式、亏损之后、仓位和风险。数字都是 journal_stats.behavior_part 算好的，
 // 一律按占开仓时净值比，带 95% 区间（按开仓那一周整块重抽）
 
 import { isNum, num, rate, signed } from "./lib/numbers";
-import { Breakdown, BreakdownTable, fmtR, fmtUnit, money, Tile, TradeReadout } from "./bits";
+import { Breakdown, BreakdownTable, fmtR, money, Tile, TradeReadout } from "./bits";
 import { ScatterPlot } from "./charts";
 import type { BehaviorPart, Contrast, Trade, TradeStats } from "./types";
 
 /** 两组并排比的一张表：kind 是每一行的显示格式；一组没有交易时是 — */
 export function ContrastTable({ data }: { data: Contrast }) {
   const format: Record<string, (x: number | null) => string> = {
-    num1: (x) => num(x, 1), money, times: (x) => `${num(x)} 倍`, rate: (x) => rate(x), r: fmtR, unit: fmtUnit,
+    num1: (x) => num(x, 1), money, times: (x) => `${num(x)} 倍`, rate: (x) => rate(x), r: fmtR,
     pct: (x) => rate(x, 1), pct2: (x) => rate(x, 2), pct3: (x) => signed(x, 3), count: (x) => num(x, 0),
   };
   return (
@@ -17,7 +17,7 @@ export function ContrastTable({ data }: { data: Contrast }) {
       <table className="groups">
         <thead><tr><th />{data.columns.map((c) => <th key={c.name} className="r">{`${c.name}（${c.count}）`}</th>)}</tr></thead>
         <tbody>
-          {data.rows.map((row) => (
+          {data.rows.filter((row) => row.values.some(isNum)).map((row) => (
             <tr key={row.label}>
               <td>{row.label}</td>
               {row.values.map((v, i) => <td key={i} className="r num">{data.columns[i].count ? (format[row.kind] ?? num)(v) : "—"}</td>)}
@@ -67,15 +67,11 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
           <Breakdown title="笔记里自己写的错误" rows={b.mistakes} />
         </section>
       ) : null}
-      <section className="grid-2">
-        <Disposition d={b.disposition} />
-        <Timing timing={b.timing} />
-      </section>
       <section>
         <div className="grid-cols groups">
           <Breakdown title="按加仓方式" rows={g.scaling} />
           <Breakdown title="按仓位（最大持仓占净值）" rows={g.size} />
-          <Breakdown title="按开仓风险（到止损亏净值）" rows={g.risk} />
+          {g.risk.some((r) => r.name !== "算不出") ? <Breakdown title="按开仓风险（到止损亏净值）" rows={g.risk} /> : null}
           <Breakdown title="按开仓时账户的回撤" rows={g.drawdown} />
           <Breakdown title="按近况" rows={g.recent} />
           <Breakdown title="按仓位倍数" rows={g.size_ratio} />
@@ -102,53 +98,6 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
           <ContrastTable data={b.day_contrast} />
         </div>
       </section>
-    </div>
-  );
-}
-
-/** 处置效应（Odean 1998）：卖过股票的每一天，开盘时还拿着的每笔正股算一次：当天卖了的是兑现的盈利 / 亏损，没卖的按收盘是账面的。
- * PGR 明显高于 PLR，就是赚了急着卖、亏了拿着 */
-function Disposition({ d }: { d: BehaviorPart["disposition"] }) {
-  return (
-    <div className="card">
-      <h3>处置效应</h3>
-      {d ? <>
-        <div className="tiles quad">
-          <Tile label="兑现盈利的比例（PGR）" value={rate(d.pgr)} note={`兑现 ${d.rg} 次、账面 ${d.pg} 次`} />
-          <Tile label="兑现亏损的比例（PLR）" value={rate(d.plr)} note={`兑现 ${d.rl} 次、账面 ${d.pl} 次`} />
-        </div>
-        <p className="chart-note">
-          {`${d.days} 个卖过股票的日子。PGR − PLR = ${signed(d.diff, 1, " 个百分点")}${isNum(d.t) ? `，t = ${num(d.t, 1)}` : ""}：`
-            + (isNum(d.t) && d.t > 2 ? "赚了的卖得比亏了的勤，有处置效应。" : isNum(d.t) && d.t < -2 ? "亏了的卖得比赚了的勤（止损执行得好，或者拿不住盈利单）。"
-              : "差别和 0 分不开。")}
-        </p>
-      </> : <p className="muted">卖过股票的日子不到 10 个，不算</p>}
-    </div>
-  );
-}
-
-/** 择时：开仓、每一笔加仓之后 5、20 个交易日按交易方向的涨跌，减同一只开仓前一年任意一天买入拿同样天数的平均（基线） */
-function Timing({ timing }: { timing: BehaviorPart["timing"] }) {
-  if (!timing) return null;
-  // 数一行，区间和结论一行小字：写成一行的话半宽的卡片放不下
-  const cell = (x: { count: number; avg: number | null; low: number | null; high: number | null; verdict?: string | null } | null) =>
-    !x || !x.count ? "—" : <>{signed(x.avg, 2)}<div className="muted small">{isNum(x.low) ? `${signed(x.low, 2)} ~ ${signed(x.high, 2)}，${x.verdict}` : `${x.count} 次，太少不给区间`}</div></>;
-  const rows: [string, Record<"5" | "20", Parameters<typeof cell>[0]>][] = [["开仓", timing.entry],
-    ...(timing.exit ? [["卖出以后（正数是卖早了）", timing.exit] as [string, Record<"5" | "20", Parameters<typeof cell>[0]>]] : []),
-    ...Object.entries(timing.adds).map(([kind, v]) => [`${kind}加仓`, v] as [string, Record<"5" | "20", Parameters<typeof cell>[0]>])];
-  return (
-    <div className="card">
-      <h3>择时：之后的走势减基线</h3>
-      <div className="table-wrap">
-        <table className="groups">
-          <thead><tr><th />{["5 个交易日", "20 个交易日"].map((h) => <th key={h} className="r">{h}</th>)}</tr></thead>
-          <tbody>
-            {rows.map(([name, v]) => (
-              <tr key={name}><td className={name.length > 10 ? "long-name" : undefined}>{name}</td><td className="r num">{cell(v["5"])}</td><td className="r num">{cell(v["20"])}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }

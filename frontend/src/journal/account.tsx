@@ -1,15 +1,16 @@
-// 账户页签：净值、收益率、对比基准、风险、回撤、敞口、按月按年、资产构成、资金流水。不受顶部筛选影响，有自己的时间范围。
+// 账户页签：净值、收益率、和 SPY 比、风险、回撤、敞口、按月按年、资产构成、资金流水、拆股。不受顶部筛选影响，有自己的时间范围。
 // 数字都是 journal_stats.account_view 算好的（每档时间范围一份，口径见 tradeledger/journal/performance.py），这里只显示；
-// 选中的那组基准的曲线、同样出入金的市值从各组基准每天的指数现截
+// 基准的曲线、同样出入金的市值从它每天的指数现截
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { Info } from "../ui";
 import { Delta } from "./ui";
 import { el } from "./lib/dom";
 import { isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
 import { amount, Card, money, Pnl, pnlNode, signedMoney, Tile, Warnings, weekday } from "./bits";
 import { lineChart, multiLine, TimeChart } from "./time-chart";
-import type { AccountRange, AccountView, Benchmark, PeriodRow, Versus } from "./types";
+import type { AccountRange, AccountView, Benchmark, PeriodRow } from "./types";
 
 export const ACCOUNT_RANGES: [string, string][] = [["all", "全部"], ["ytd", "今年"], ["365", "近 1 年"], ["90", "近 90 天"], ["30", "近 30 天"]];
 
@@ -47,14 +48,13 @@ export function sameFlows(index: (number | null)[], flows: number[], start: numb
 }
 
 export function AccountTab({ view, range, onRange }: { view: AccountView | null; range: string; onRange: (range: string) => void }) {
-  const [picked, setPicked] = useState<string | null>(null);
   if (!view) {
     return <div className="card"><p className="muted">还没有账户数据</p></div>;
   }
   const period = view.ranges[range] || view.ranges.all;
   const { last } = view;
   const benches = view.benchmarks || [];
-  const chosen = benches.find((b) => b.key === picked) ?? benches.find((b) => b.key === view.benchmark) ?? benches[0];
+  const chosen = benches[0];
   const versus = period.versus?.find((v) => v.key === chosen?.key);
   const bench = chosen ? benchLabel(chosen) : view.benchmark;
   return (
@@ -67,14 +67,6 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
             <button key={value} type="button" aria-pressed={value === range} onClick={() => onRange(value)}>{text}</button>
           ))}
         </div>
-        {benches.length > 1 ? (
-          <div className="seg" role="group" aria-label="对比基准">
-            {benches.map((b) => (
-              <button key={b.key} type="button" aria-pressed={b.key === chosen?.key} onClick={() => setPicked(b.key)}
-                title={b.key === view.primary ? `${b.name}：主动仓的主基准（账户规矩）` : b.name}>{benchLabel(b)}</button>
-            ))}
-          </div>
-        ) : null}
         <span className="muted small">{`${period.from} – ${period.to}，${period.trading_days} 个交易日`}</span>
       </div>
       <section>
@@ -83,22 +75,18 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
           <Tile label={period.all ? "累计盈亏" : "区间盈亏"} value={<Pnl value={period.pnl} digits={0} />}
             note={period.all ? `净入金 ${money(last.deposits, 0)}` : `期间出入金 ${signedMoney(period.flow, 0)}`} />
           <Tile label="收益率" value={<Delta value={period.ret} />} note={`资金加权 ${signed(period.mwr, 1)}`} />
-          <Tile label={`${bench} 同期`} value={<Delta value={versus?.ret} />}
-            note={isNum(versus?.excess) ? `账户相对${versus.excess >= 0 ? "多" : "少"} ${num(Math.abs(versus.excess), 1)}%（几何超额）` : "含分红"} />
-          <Tile label={`同样出入金买 ${bench}`} value={money(versus?.shadow_end, 0)}
-            note={isNum(versus?.gap) ? `账户${versus.gap >= 0 ? "多" : "少"} ${money(Math.abs(versus.gap), 0)}；它的资金加权 ${signed(versus.shadow_mwr, 1)}` : undefined} />
+          {chosen ? <>
+            <Tile label={`${bench} 同期`} value={<Delta value={versus?.ret} />}
+              note={isNum(versus?.excess) ? `账户相对${versus.excess >= 0 ? "多" : "少"} ${num(Math.abs(versus.excess), 1)}%（几何超额）` : "含分红"} />
+            <Tile label={`同样出入金买 ${bench}`} value={money(versus?.shadow_end, 0)}
+              note={isNum(versus?.gap) ? `账户${versus.gap >= 0 ? "多" : "少"} ${money(Math.abs(versus.gap), 0)}；它的资金加权 ${signed(versus.shadow_mwr, 1)}` : undefined} />
+          </> : null}
           <Tile label="最大回撤" value={<Delta value={period.drawdown} />}
             note={period.drawdown_from ? `${period.drawdown_from} 高点 → ${period.drawdown_to}` : "区间内没有回撤"} />
           <Tile label="最近一个交易日" value={<Pnl value={last.pnl} digits={0} />} note={`${last.day} ${weekday(last.day)} · ${signed(last.change, 2)}`} />
         </div>
       </section>
       <Curves view={view} period={period} chosen={chosen} />
-      {period.versus?.length ? (
-        <section>
-          <h2>对比基准</h2>
-          <VersusTable rows={period.versus} benches={benches} primary={view.primary} chosen={chosen?.key} />
-        </section>
-      ) : null}
       <section>
         <h2>风险指标</h2>
         <Risk period={period} />
@@ -111,6 +99,7 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
         <Holdings view={view} />
       </section>
       <Flows period={period} />
+      <Splits rows={view.splits} />
     </div>
   );
 }
@@ -130,12 +119,12 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
     return [
       multiLine(days, [
         { name: "账户净值", color: "--accent", values: slice(view.series.equity, period) },
-        { name: `同样的出入金买 ${bench}`, color: "--bench", values: shadow },
+        ...(chosen ? [{ name: `同样的出入金买 ${bench}`, color: "--bench", values: shadow }] : []),
         { name: "累计净入金", color: "--text-2", dashed: true, values: slice(view.series.deposits, period) },
       ], { label: "账户净值、同样出入金买基准的市值和累计净入金", format: money, extra: (i) => ["当天盈亏 ", pnlNode(pnl[i])] }),
       multiLine(days, [
         { name: "账户", color: "--accent", values: period.account_curve },
-        { name: bench, color: "--bench", values: chosen ? benchCurve(chosen.index, period.start) : days.map(() => null) },
+        ...(chosen ? [{ name: bench, color: "--bench", values: benchCurve(chosen.index, period.start) }] : []),
       ], { label: `账户和 ${bench} 的累计收益率`, format: (x) => signed(x, 2), tick: (v, step) => `${num(v, step < 1 ? 1 : 0)}%` }),
     ];
   }, [view, period, chosen, bench]);
@@ -152,50 +141,6 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
         <TimeChart options={returns} />
       </Card>
     </section>
-  );
-}
-
-/** 每组基准一行：它自己的收益和回撤、账户相对它多少（几何超额）、按日收益回归的 Beta 和 Alpha、跟踪误差、信息比率、捕获率，
- * 同样的出入金都买它期末值多少。主基准（账户规矩里主动仓对照的）标出来，选中的那组加粗 */
-function VersusTable({ rows, benches, primary, chosen }: { rows: Versus[]; benches: Benchmark[]; primary: string | null; chosen?: string }) {
-  const label = (key: string) => {
-    const b = benches.find((x) => x.key === key);
-    return b ? benchLabel(b) : key;
-  };
-  const t = (x: number | null) => (isNum(x) ? <span className="muted small">{` t ${num(x, 1)}`}</span> : null);
-  const heads = ["基准", "区间收益", "账户相对", "Beta", "Alpha（每天）", "相关", "跟踪误差", "信息比率", "上行 / 下行捕获", "最大回撤",
-    "同样出入金买它", "账户多 / 少"];
-  return (
-    <Card>
-      <div className="table-wrap">
-        <table>
-          <thead><tr>{heads.map((h, i) => <th key={h} className={i ? "r" : ""}>{h}</th>)}</tr></thead>
-          <tbody>
-            {rows.map((v) => (
-              <tr key={v.key} style={v.key === chosen ? { fontWeight: 600 } : undefined}>
-                <td style={{ whiteSpace: "nowrap" }}>
-                  {label(v.key)}{v.key === primary ? <span className="muted small"> 主基准</span> : null}
-                </td>
-                <td className="r"><Delta value={v.ret} /></td>
-                <td className="r"><Delta value={v.excess} /></td>
-                <td className="r num">{num(v.beta)}</td>
-                <td className="r num" style={{ whiteSpace: "nowrap" }}>
-                  {isNum(v.alpha_bp) ? `${signed(v.alpha_bp, 1, "")} bp` : "—"}{t(v.alpha_t)}
-                  {isNum(v.alpha_annual) ? <span className="muted small">{` 年化 ${signed(v.alpha_annual, 1)}`}</span> : null}
-                </td>
-                <td className="r num">{num(v.correlation)}</td>
-                <td className="r num">{rate(v.tracking_error)}</td>
-                <td className="r num" style={{ whiteSpace: "nowrap" }}>{num(v.info_ratio)}{t(v.active_t)}</td>
-                <td className="r num" style={{ whiteSpace: "nowrap" }}>{`${rate(v.up_capture, 0)} / ${rate(v.down_capture, 0)}`}</td>
-                <td className="r"><Delta value={v.drawdown} /></td>
-                <td className="r num">{money(v.shadow_end, 0)}</td>
-                <td className="r"><Pnl value={v.gap} digits={0} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
   );
 }
 
@@ -276,8 +221,7 @@ function Exposure({ view, period }: { view: AccountView; period: AccountRange })
 }
 
 function PeriodTable({ title, unit, rows, bench }: { title: string; unit: "month" | "year"; rows: PeriodRow[]; bench?: Benchmark }) {
-  const name = bench ? benchLabel(bench) : "基准";
-  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "收益率", name, "账户相对", "出入金", unit === "month" ? "月末净值" : "年末净值"];
+  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "收益率", ...(bench ? [benchLabel(bench), "账户相对"] : []), "出入金", unit === "month" ? "月末净值" : "年末净值"];
   return (
     <Card title={title}>
       <div className="table-wrap">
@@ -289,8 +233,10 @@ function PeriodTable({ title, unit, rows, bench }: { title: string; unit: "month
                 <td className="num" style={{ whiteSpace: "nowrap" }}>{r.name}</td>
                 <td className="r"><Pnl value={r.pnl} /></td>
                 <td className="r"><Delta value={r.ret} /></td>
-                <td className="r"><Delta value={bench ? r.versus?.[bench.key]?.ret : null} /></td>
-                <td className="r"><Delta value={bench ? r.versus?.[bench.key]?.excess : null} /></td>
+                {bench ? <>
+                  <td className="r"><Delta value={r.versus?.[bench.key]?.ret} /></td>
+                  <td className="r"><Delta value={r.versus?.[bench.key]?.excess} /></td>
+                </> : null}
                 <td className="r num">{r.flow ? signedMoney(r.flow) : "—"}</td>
                 <td className="r num">{money(r.equity)}</td>
               </tr>
@@ -365,3 +311,28 @@ function Flows({ period }: { period: AccountRange }) {
   );
 }
 
+/** 按日线比例调过股数的拆股：Yahoo 会把公司分拆也记成拆股，错的在这里看得出来 */
+function Splits({ rows }: { rows?: [string, string, number][] }) {
+  if (!rows?.length) return null;
+  return (
+    <section>
+      <h2><span className="t">拆股<Info>持仓股数按 Yahoo 日线里的比例调的。Yahoo 会把公司分拆也记成拆股，比例不是整数比的要核对。</Info></span></h2>
+      <div className="card">
+        <div className="table-wrap">
+          <table>
+            <thead><tr>{["日期", "代码", "比例"].map((h, i) => <th key={h} className={i === 2 ? "r" : ""}>{h}</th>)}</tr></thead>
+            <tbody>
+              {rows.map(([day, symbol, ratio]) => (
+                <tr key={`${day}-${symbol}`}>
+                  <td className="num">{day}</td>
+                  <td>{symbol}</td>
+                  <td className="r num">{ratio >= 1 ? `${num(ratio, ratio % 1 ? 3 : 0)} 拆 1` : `1 合 ${num(1 / ratio, 1 / ratio % 1 ? 3 : 0)}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}

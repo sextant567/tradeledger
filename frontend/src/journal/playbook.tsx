@@ -5,7 +5,7 @@ import { useJournal } from "./context";
 import { ReviewDialog, SetupsCard } from "./forms";
 import { num, rate, signed } from "./lib/numbers";
 import { ReviewCard } from "./ai-review";
-import { Breakdown, factor, fmtR, fmtUnit, money, Pnl, RMultiple, Tile, Warnings } from "./bits";
+import { Breakdown, factor, fmtR, money, Pnl, RMultiple, Tile, Warnings } from "./bits";
 import type { JournalHead, Review, TradeStats } from "./types";
 
 const MIN_SAMPLE = 30;
@@ -24,7 +24,7 @@ export function PlaybookTab({ stats, notes, reviews }: { stats: TradeStats; note
             <div className="table-wrap">
               <table className="groups">
                 <thead>
-                  <tr>{["打法", "规则", "笔数", "胜率", "每笔占净值", "净盈亏", "利润因子", "平均 R（写了止损的）", "平均 2ATR 单位"].map((h, i) => <th key={h} className={i > 1 ? "r" : ""}>{h}</th>)}</tr>
+                  <tr>{["打法", "规则", "笔数", "胜率", "每笔占净值", "净盈亏", "利润因子", "平均 R（写了止损的）"].map((h, i) => <th key={h} className={i > 1 ? "r" : ""}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {p.setups.map((r) => (
@@ -39,7 +39,6 @@ export function PlaybookTab({ stats, notes, reviews }: { stats: TradeStats; note
                       <td className="r">{r.count ? <Pnl value={r.pnl} /> : "—"}</td>
                       <td className="r num">{r.count ? factor(r.profit_factor) : "—"}</td>
                       <td className="r"><RMultiple value={r.avg_r} /></td>
-                      <td className="r num">{fmtUnit(r.avg_unit)}</td>
                     </tr>
                   ))}
                 </tbody>

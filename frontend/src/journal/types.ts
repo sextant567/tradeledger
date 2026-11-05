@@ -84,41 +84,9 @@ export type Trade = {
   r?: number | null;            // 真正的 R：写了止损才有
   mae_r?: number | null;
   mfe_r?: number | null;
-  unit_r?: number | null;       // 2×ATR 波动单位（不是 R）
-  mae_unit?: number | null;
-  mfe_unit?: number | null;
   mae_pct?: number | null;
   mfe_pct?: number | null;
-  beta?: number | null;
   efficiency_pct?: number | null;
-  after_pct?: Record<string, number | null>;
-  entry_location?: number | null;
-  entry_move_pct?: number | null;
-  entry_gap_pct?: number | null;
-  exit_location?: number | null;
-  spy_pct?: number | null;
-  excess_pct?: number | null;
-  spy_trend?: string | null;
-  vix?: number | null;
-  stock_trend?: string | null;
-  rsi?: number | null;
-  vs_ma50_atr?: number | null;
-  from_high_pct?: number | null;
-  atr_pct?: number | null;
-  sector?: string | null;
-  earnings?: string | null;
-  lists?: string[] | null;
-  /** 开仓那天的成交量 ÷ 之前 50 个交易日的平均（期权看标的） */
-  rel_volume?: number | null;
-  /** 没拿到的钱（trade_context.leftover，隔夜持有的股票）：持仓期间从最大浮盈回吐的（占首日开仓价 %、金额、占最大浮盈 %），
-   * 卖出后 5 个交易日又朝持仓方向走出的（占平仓价 %、金额、几个 ATR，和同一只平时任意一天卖出的几个 ATR） */
-  giveback_pct?: number | null;
-  giveback_usd?: number | null;
-  giveback_share?: number | null;
-  early_pct?: number | null;
-  early_usd?: number | null;
-  early_atr?: number | null;
-  early_base_atr?: number | null;
   /** 按日期记的已实现盈亏（卖出那天记平掉那部分，手续费记在成交那天） */
   realized_by_day?: [string, number][];
   open?: boolean;
@@ -237,8 +205,6 @@ export type TradeStats = {
   daily?: DailyPart | { missing: true } | null;  // 没有账户数据时是 null；账户数据是加这个页签以前算的是 missing
   reports?: ReportsPart;
   behavior?: BehaviorPart;
-  execution?: ExecutionPart;
-  context?: ContextPart;
   compare?: ComparePart;
   playbook?: PlaybookPart;
 };
@@ -308,7 +274,6 @@ export type GroupRow = {
   q?: number | null;
   alone?: number | null;      // 违规清单：只有这一项的笔数
   avg_r?: number | null;      // 打法表：写了止损的平均 R
-  avg_unit?: number | null;   // 打法表：平均 2ATR 单位
 };
 
 export type Histogram = { start: number; width: number; bins: { low: number; high: number; n: number }[]; total: number };
@@ -347,7 +312,6 @@ export type ReportsPart = {
 
 type Side = { count: number; nav_avg: number | null; nav_low: number | null; nav_high: number | null; pnl: number };
 type Test = { diff: number; t: number | null; p: number | null; clusters: number } | null;
-type Edge = { count: number; avg: number | null; low: number | null; high: number | null; verdict?: string | null } | null;
 export type BehaviorPart = {
   tiles: {
     averaged_down: Side & { rest: Side; test: Test };
@@ -362,50 +326,6 @@ export type BehaviorPart = {
   groups: Record<"scaling" | "exit" | "previous" | "streak" | "size_ratio" | "size" | "risk" | "drawdown" | "recent" | "reentry", GroupRow[]>;
   trade_contrast: Contrast;
   day_contrast: Contrast;
-  // 处置效应（Odean）：兑现盈利的比例 PGR、兑现亏损的比例 PLR（%），差和 t 值
-  disposition?: { rg: number; rl: number; pg: number; pl: number; days: number; pgr: number; plr: number; diff: number; t: number | null } | null;
-  // 择时：开仓后 / 每笔加仓后 5、20 个交易日的走势减同一只的基线（%）
-  timing?: { entry: Record<"5" | "20", Edge>; exit?: Record<"5" | "20", Edge>; adds: Record<string, Record<"5" | "20", Edge>> };
-};
-
-type AfterCell = { avg: number | null; continued: number | null } | null;
-export type ExecutionPart = {
-  measured: number;
-  with_stop: number;
-  tiles?: {
-    avg_unit: number;
-    median_unit: number;
-    sqn: number | null;
-    avg_r: number | null;
-    efficiency: number | null;
-    beyond: { count: number; pnl: number; share: number | null };
-    residual: number | null;       // 持有期间扣掉 Beta × SPY 的收益（%）
-    residual_count: number;
-  };
-  insights?: string[];
-  histogram?: Histogram;
-  after?: { name: string; count: number; days: Record<"1" | "5" | "20", AfterCell> }[];
-  spy_after?: Record<"1" | "5" | "20", number | null>;
-  groups?: Record<"location" | "move" | "gap" | "exit_location" | "efficiency" | "exit" | "stop" | "after", GroupRow[]>;
-  leftover?: Leftover | null;  // 加回吐、走早以前存的统计没有
-};
-
-/** 没拿到的钱（journal_stats.leftover_part）：一行是盈利单、亏损单、全部；百分比是每笔平均 */
-export type LeftoverRow = {
-  name: string; count: number; nav_avg: number | null; mfe_avg: number | null;
-  giveback_count: number; giveback_avg: number | null; giveback_share: number | null; giveback_half: number | null; giveback: number;
-  early_count: number; early_avg: number | null; early_atr: number | null; early_base: number | null; early_excess: number | null;
-  early_far: number | null; early: number;
-};
-export type Leftover = {
-  rows: LeftoverRow[]; half: number; atr: number;
-  excess_low: number | null; excess_high: number | null; verdict: string | null;  // 全部交易「走早多出的 ATR」的 95% 区间
-};
-
-export type ContextPart = {
-  covered: number;
-  groups: Record<"spy" | "vix" | "stock" | "rsi" | "ma50" | "from_high" | "atr" | "earnings" | "sector" | "lists" | "scans", GroupRow[]>
-    & { volume?: GroupRow[] };  // 入场当天的相对成交量：加它以前存的统计没有
 };
 
 export type PivotCell = { count: number; win_rate: number | null; pnl: number; avg: number; profit_factor: Inf; nav_avg?: number | null } | null;
@@ -482,17 +402,6 @@ export type Versus = {
   shadow_pnl: number | null;     // 同样的出入金都买它：赚了多少
   gap: number | null;            // 账户期末 − 同样出入金买它的期末
   shadow_mwr: number | null;     // 同样出入金买它的资金加权收益（%，整段、不年化）
-  beta: number | null;
-  alpha_bp: number | null;       // 每天的 Alpha（基点）
-  alpha_t: number | null;
-  alpha_annual: number | null;   // 满一年才有（%）
-  correlation: number | null;
-  tracking_error: number | null; // 年化（%）
-  info_ratio: number | null;
-  active_t: number | null;       // 每天主动收益均值的 t 值（Newey–West）
-  up_capture: number | null;     // %
-  down_capture: number | null;   // %
-  paired_days: number | null;
 };
 
 export type AccountRange = {
@@ -540,9 +449,9 @@ export type Benchmark = { key: string; name: string; weights: Record<string, num
 
 /** 账户页签（journal_stats.account_view）：series 是逐日数据，各档范围从 ranges[*].start 起截 */
 export type AccountView = {
+  splits?: [string, string, number][];  // 按日线比例调过股数的拆股：日期、代码、比例
   benchmark: string;
   benchmarks: Benchmark[];
-  primary: string | null;        // 主动仓的主基准（账户规矩的 benchmark）
   series: {
     day: string[];
     equity: number[];

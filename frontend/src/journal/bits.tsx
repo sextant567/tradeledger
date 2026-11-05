@@ -8,12 +8,6 @@ import type { GroupRow, Inf, SignalView, Trade } from "./types";
 
 export const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const DIRECTION: Record<string, string> = { long: "做多", short: "做空" };
-const SECTOR_NAMES: Record<string, string> = {
-  "Information Technology": "信息技术", "Communication Services": "通信服务", "Consumer Discretionary": "可选消费",
-  "Consumer Staples": "必需消费", "Health Care": "医疗保健", Financials: "金融", Industrials: "工业", Energy: "能源", Materials: "原材料",
-  Utilities: "公用事业", "Real Estate": "房地产",
-};
-
 export const weekday = (day: string) => WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()];
 export const dayLabel = (day: string) => `${day} ${weekday(day)}`;
 // 金额：明细带分（默认），页面最上面那一排汇总的数字不带分（digits 传 0），和网站别处的关键数字一样。隐私模式下只留正负号
@@ -26,27 +20,21 @@ export const factor = (x: Inf | undefined) => (x === "inf" ? "∞" : num(x));
 const unit = (x: { asset?: string | null }) => (x.asset === "option" ? "张" : "股");
 export const amount = (x: { asset?: string | null }, quantity: number) => `${num(quantity, quantity % 1 ? 4 : 0)} ${unit(x)}`;
 export const strategy = (x: { strategy?: string; direction: string }) => x.strategy || DIRECTION[x.direction];
-export const sectorOf = (t: Trade) => (t.sector ? SECTOR_NAMES[t.sector] || t.sector : null);
 /** 自动打的错误标签加上笔记里写的 */
 /** 违规清单（交易标签 v2，按规则打）加上笔记里自己写的错误 */
 export const flagsOf = (t: { violations?: string[]; note?: { mistakes?: string[] } | null }) => [...(t.violations || []), ...(t.note?.mistakes || [])];
 export const fmtR = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)}R` : "—");
-/** 2×ATR 波动单位（没写止损时代替 R，名字写清楚，不叫 R） */
-export const fmtUnit = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)} 个 2ATR` : "—");  // 不折开的空格：数和单位不分两行
-/** 图的刻度上只写数，每个刻度都写「个 2ATR」放不下、会叠在一起；单位写在图的标题里 */
-export const unitTick = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)}` : "—");
 
 /** 交易标签 v2 的面（tradeledger/journal/trade_tags.py 的 FACETS，改那边要跟着改）：A 为什么做、B 下单时就知道的、C 纪律、D 平仓后 */
 export const FACET_GROUPS: [string, [string, string][]][] = [
-  ["为什么做", [["setup", "打法"], ["earnings", "和财报"]]],
-  ["下单时就知道的", [["market", "大盘环境"], ["instrument", "品种和方向"], ["entry", "入场类型"], ["scaling", "加仓方式"],
+  ["为什么做", [["setup", "打法"]]],
+  ["下单时就知道的", [["instrument", "品种和方向"], ["scaling", "加仓方式"],
     ["size", "仓位（最大持仓占净值）"], ["risk", "开仓风险（到止损亏净值）"], ["drawdown", "账户回撤（开仓前一天）"], ["recent", "近况"]]],
   ["纪律（不看结果）", [["discipline", "违规项数"]]],
-  ["平仓后（看结果，只用来复盘）", [["horizon", "持有周期"], ["exit", "出场"], ["stop", "出场纪律"], ["after", "卖出后走势（扣掉 Beta × SPY）"],
-    ["outcome", "结果（占开仓时净值）"], ["attribution", "归因"]]],
+  ["平仓后（看结果，只用来复盘）", [["horizon", "持有周期"], ["outcome", "结果（占开仓时净值）"]]],
 ];
 /** 做对的事（页面标绿）：各面的好值 */
-export const GOOD_VALUES = new Set(["一次建仓", "顺势加仓", "合规", "止损内", "按计划持有期内", "拿住了", "卖对了", "判断对，执行也对"]);
+export const GOOD_VALUES = new Set(["一次建仓", "顺势加仓", "合规"]);
 
 /** 月历格子、图的刻度：+1.2K、-350 */
 export function compactMoney(x: number): string {
@@ -80,13 +68,6 @@ export const pnlNode = (value: unknown) => el("span", { class: `num ${direction(
 
 export function RMultiple({ value }: { value: unknown }) {
   return <span className={`num ${direction(value, 2)}`}>{fmtR(value)}</span>;
-}
-
-/** 写了止损的写 R，没写的写 2ATR 单位（灰色、名字写全） */
-export function RiskUnits({ t }: { t: Pick<Trade, "r" | "unit_r"> }) {
-  if (isNum(t.r)) return <RMultiple value={t.r} />;
-  if (isNum(t.unit_r)) return <span className={`num muted ${direction(t.unit_r, 2)}`} title="没写止损：盈亏 ÷ 首日仓位按 2 倍 ATR 算的风险，不是 R">{fmtUnit(t.unit_r)}</span>;
-  return <span className="muted">—</span>;
 }
 
 /** 一格数字。note 是这个数旁边的数（区间、比较、几笔） */
@@ -279,7 +260,7 @@ export function TradeReadout({ t }: { t: Trade }) {
     <span>{`${t.entry_date} → ${t.exit_date} · ${t.days} 天`}</span>
     <Pnl value={t.pnl} />
     <span className={`num ${direction(t.return_pct, 1)}`}>{signed(t.return_pct)}</span>
-    {isNum(t.r) ? <span>{fmtR(t.r)}</span> : isNum(t.unit_r) ? <span className="muted">{fmtUnit(t.unit_r)}</span> : null}
+    {isNum(t.r) ? <span>{fmtR(t.r)}</span> : null}
     {flags.length ? <span className="muted">{flags.join("、")}</span> : null}
   </>;
 }

@@ -81,8 +81,9 @@ def _month_return(m: dict) -> Decimal | None:
 
 def _benchmark(data: dict) -> tuple[str | None, list[tuple[str, Decimal]]]:
     for body in (data.get("journal_ledger") or {}).values():
-        if body.get("benchmark"):
-            return body.get("benchmark_name"), [(d, D(v)) for d, v in body["benchmark"] if v]
+        rows = [(d, D(v)) for d, v in body.get("benchmark") or [] if v]
+        if rows:  # 取不到基准时每天都是空的
+            return body.get("benchmark_name"), rows
     return None, []
 
 

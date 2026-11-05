@@ -11,7 +11,6 @@ import { Warnings } from "./bits";
 import { type CompareChoice, CompareTab } from "./compare";
 import { DailyTab } from "./daily";
 import { DaysTab } from "./days";
-import { ContextTab, ExecutionTab } from "./execution";
 import { OverviewTab } from "./overview";
 import { PlaybookTab } from "./playbook";
 import { ReportsTab } from "./reports";
@@ -19,17 +18,17 @@ import { TradesTab } from "./trades";
 import type { AccountView, Filters, JournalHead, JournalTrades, Review, Trade, TradeStats } from "./types";
 
 export const TABS: [string, string][] = [["account", "账户"], ["overview", "概览"], ["daily", "每日盈亏"], ["days", "每日复盘"], ["trades", "交易记录"],
-  ["reports", "报表"], ["behavior", "行为"], ["execution", "进出场"], ["context", "环境"], ["compare", "对比"], ["playbook", "策略与复盘"]];
+  ["reports", "报表"], ["behavior", "行为"], ["compare", "对比"], ["playbook", "策略与复盘"]];
 // 页签分四组。地址里还是具体页签的名字（/journal/behavior）；点组打开组里第一个
 export const GROUPS: [string, string[]][] = [["账户", ["account"]], ["交易", ["trades", "days"]],
-  ["分析", ["overview", "daily", "reports", "behavior", "execution", "context", "compare"]], ["复盘", ["playbook"]]];
+  ["分析", ["overview", "daily", "reports", "behavior", "compare"]], ["复盘", ["playbook"]]];
 export const UNFILTERED = new Set(["account"]);  // 账户页签不受顶部筛选影响，也不用统计
 // 要逐日净值的页签：算不出净值的账户（期货要从结算单取，还没接）没有这两个
 const NEEDS_EQUITY = new Set(["account", "daily"]);
 /** 这个账户有没有这个页签。没有的不显示，地址写着它时打开默认页签（pages/Journal.tsx） */
-export const hasTab = (key: string, head: JournalHead) => head.has_account || !NEEDS_EQUITY.has(key);
+export const hasTab = (key: string, head: JournalHead) => TABS.some(([k]) => k === key) && (head.has_account || !NEEDS_EQUITY.has(key));
 // 要交易明细的页签：每日盈亏列出某天涉及的交易，对比页签的散点图按交易画
-export const TRADE_TABS = new Set(["daily", "days", "trades", "behavior", "execution", "compare"]);
+export const TRADE_TABS = new Set(["daily", "days", "trades", "behavior", "compare"]);
 export const DEFAULT_FILTERS: Filters = { range: "all", start: "", end: "", asset: "", direction: "", symbol: "" };
 const RANGES: [string, string][] = [["all", "全部"], ["ytd", "今年"], ["90", "近 90 天"], ["30", "近 30 天"], ["7", "近 7 天"]];
 
@@ -111,10 +110,6 @@ export function JournalView(props: JournalViewProps) {
     content = stats.reports ? <ReportsTab stats={stats} /> : pending;
   } else if (tab === "behavior") {
     content = stats.behavior ? <BehaviorTab stats={stats} trades={trades} /> : pending;
-  } else if (tab === "execution") {
-    content = stats.execution ? <ExecutionTab stats={stats} trades={trades} contextNote={head.context_note} /> : pending;
-  } else if (tab === "context") {
-    content = stats.context ? <ContextTab stats={stats} contextNote={head.context_note} /> : pending;
   } else if (tab === "compare") {
     content = stats.compare
       ? <CompareTab stats={stats} trades={trades} systemStart={head.system_start} choice={props.choice} onChoice={props.onChoice} /> : pending;

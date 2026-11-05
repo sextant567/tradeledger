@@ -50,6 +50,11 @@ def account(conn):
     return ledger_db.polaris_account(conn)["id"]
 
 
+def test_symbol_profiles_no_longer_keep_sector_and_earnings(conn):
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(symbol_profiles)")}
+    assert {"symbol", "type", "name", "missing_on", "country"} == columns
+
+
 def held(conn, account_id, symbol="ACME"):
     last = store.snapshots(conn, account_id)[-1]
     return [p["quantity"] for p in last["positions"] if p["symbol"] == symbol]
@@ -91,5 +96,5 @@ def test_equity_does_not_need_spy(conn, account, monkeypatch):
     saved = store.load_journal(conn, account)
     assert saved["account"]["series"][-1][7] is None  # 基准这一列空着
     view = journal_stats.account_view(saved["account"])
-    assert [v for v in view["ranges"]["all"]["versus"] if v["key"] == "SPY"] == []
+    assert view["ranges"]["all"]["versus"] == [] and view["benchmarks"] == []
     assert view["last"]["equity"] is not None

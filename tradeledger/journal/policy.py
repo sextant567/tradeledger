@@ -43,7 +43,6 @@ class Policy:
     wealth_share_pct: float = 0.0
     core: tuple[str, ...] = ("VOO", "SGOV")
     active_max_pct: float = 60.0
-    benchmark: dict[str, float] = field(default_factory=lambda: {"SPY": 0.5, "SMH": 0.5})
     limits: dict[str, float] = field(default_factory=lambda: {
         "single_name_pct": 25.0, "theme_pct": 40.0, "beta_net": 1.3, "short_put_pct": 50.0, "leveraged_pct": 10.0,
         "earnings_pct": 30.0})
@@ -56,20 +55,6 @@ class Policy:
     trade_risk_pct: float = 2.0
     trade_risk_target_pct: float = 1.0
     heat_pct: float = 6.0
-    # 账户和主动仓同时和这几组基准比（代码 → 权重，每组加起来是 1），benchmark 是主动仓的主基准
-    comparisons: tuple[dict[str, float], ...] = (
-        {"SPY": 1.0}, {"QQQ": 1.0}, {"SMH": 1.0}, {"SPY": 0.5, "QQQ": 0.5}, {"SPY": 0.5, "SMH": 0.5})
-
-    @property
-    def benchmark_text(self) -> str:
-        return mix_text(self.benchmark)
-
-
-def mix_text(weights: dict[str, float]) -> str:
-    """一组基准的名字：只有一只的写代码（SPY），几只的写 SPY 50% + SMH 50%。"""
-    if len(weights) == 1:
-        return next(iter(weights))
-    return " + ".join(f"{s} {w * 100:g}%" for s, w in weights.items())
 
 
 def drawdown_view(series: list[list], rules: tuple[DrawdownRule, ...], today: date) -> dict | None:

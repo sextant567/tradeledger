@@ -6,7 +6,7 @@ import pytest
 
 from tradeledger.journal import store
 from tradeledger.journal.account import (
-    CashFlow, account_history, account_size, account_view, archived_marks, benchmark_panel, bill_yield, cash_flow_ids,
+    CashFlow, account_history, account_size, account_view, archived_marks, bill_yield, cash_flow_ids,
     coverage_gaps, daily_positions, flow_kind, held_windows,
 )
 from tradeledger.journal.journal import Execution
@@ -221,31 +221,13 @@ def test_account_view():
     assert view["coverage"]["gaps"] == [["2026-10-06", "2026-10-07"]]
     assert (view["coverage"]["from"], view["coverage"]["to"]) == ("2026-10-01", "2026-10-13")
     assert view["records_through"] == "2026-10-13" and view["warnings"] == ["拆股"]
-    assert view["benchmarks"] == [] and view["bench_index"] == [] and view["primary"] is None
+    assert "benchmarks" not in view and view["splits"] == []
     # 每天的盈亏按代码拆开：卖出看跌那天按成交价估（-0.65 是手续费）
     assert view["daily"] == [["2026-10-12", [["NVDA261120P00090000", -0.65, -1.0, True]], []],
                              ["2026-10-13", [["NVDA", 20.0, 10.0, False]], []]]
     assert view["core"] == []
     assert account_view(rows, flows, executions, benchmark="SPY", core=("VOO", "SGOV"))["core"] == ["SGOV", "VOO"]
     assert account_view([], [], [], benchmark="SPY") == {}
-
-
-def test_benchmark_panel_rebalances_daily_and_reports_missing_days():
-    closes = {"SPY": series({"2026-10-09": 99.0, "2026-10-12": 100.0, "2026-10-13": 110.0, "2026-10-14": 99.0, "2026-10-15": 99.0}),
-              "SMH": series({"2026-10-12": 50.0, "2026-10-14": 60.0, "2026-10-15": 66.0})}  # 10-13 缺
-    panel, notes = benchmark_panel(DAYS, closes, [{"SPY": 1.0}, {"SPY": 0.5, "SMH": 0.5}, {"SPY": 1.0}, {"QQQ": 1.0}])
-    assert [b["key"] for b in panel] == ["SPY", "SPY 50% + SMH 50%"]  # 同一组只算一次，QQQ 没有日线
-    assert panel[0]["index"] == pytest.approx([1.0, 1.1, 0.99, 0.99]) and panel[0]["missing"] == []
-    mix = panel[1]
-    # 每天按权重再平衡：10-13 SMH 没价按前一天算（0%），10-14 把两天的涨幅一起算上
-    assert mix["index"] == pytest.approx([1.0, 1.05, 1.05 * (1 + 0.5 * -0.1 + 0.5 * 0.2), 1.05 * 1.05 * 1.05])
-    assert mix["missing"] == ["2026-10-13"]
-    assert len(notes) == 2 and "2026-10-13" in notes[0] and "QQQ" in notes[1]
-    rows = account_history([], [flow("2026-10-12", "Wire Received", 1000.0)], DAYS, {}, closes["SPY"])
-    view = account_view(rows, [flow("2026-10-12", "Wire Received", 1000.0)], [], benchmark="SPY", benchmarks=panel,
-                        primary="SPY 50% + SMH 50%")
-    assert [b["key"] for b in view["benchmarks"]] == ["SPY", "SPY 50% + SMH 50%"] and "index" not in view["benchmarks"][0]
-    assert view["bench_index"][1] == ["2026-10-13", 1.1, 1.05] and view["primary"] == "SPY 50% + SMH 50%"
 
 
 def test_bill_yield_converts_the_discount_rate():

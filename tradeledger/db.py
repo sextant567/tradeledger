@@ -603,6 +603,11 @@ CREATE TABLE monthly_archive (
   PRIMARY KEY (month, base)
 );
 """),
+    (22, """
+ALTER TABLE symbol_profiles DROP COLUMN sector;
+ALTER TABLE symbol_profiles DROP COLUMN earnings;
+ALTER TABLE symbol_profiles DROP COLUMN earnings_on;
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个

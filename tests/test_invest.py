@@ -218,3 +218,9 @@ def test_same_money_in_the_benchmark(conn):
 def test_empty_book_gives_an_empty_page(conn):
     r = report(conn)
     assert r["holdings"]["rows"] == [] and r["periods"]["all"]["series"] == [] and r["groups"] == []
+
+
+def test_no_benchmark_line_when_spy_could_not_be_fetched():
+    assert invest._benchmark({"journal_ledger": {1: {"benchmark": [["2026-01-02", None]], "benchmark_name": "SPY"}}}) == (None, [])
+    name, rows = invest._benchmark({"journal_ledger": {1: {"benchmark": [["2026-01-02", None], ["2026-01-03", 500.0]], "benchmark_name": "SPY"}}})
+    assert name == "SPY" and [d for d, _ in rows] == ["2026-01-03"]

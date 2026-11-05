@@ -13,7 +13,9 @@ import pandas as pd
 from . import market, pipeline, renames, trade_context
 
 START = "2024-01-02"
-LEVELS = {"^VIX": 18.0, "^IRX": 4.4}  # 指数按这个水平上下走
+LEVELS = {"^IRX": 4.4}  # 指数按这个水平上下走
+# 编的拆股：账户页签的拆股表要有东西看（1.046 是把公司分拆记成拆股的样子）。实际成交价在这天断开，比例在 Split 列
+SPLITS = {"ANET": ("2025-12-01", 2.0), "CRDO": ("2026-02-02", 1.046)}
 
 
 def bars(symbol: str, end: date | None = None) -> pd.DataFrame:
@@ -27,8 +29,13 @@ def bars(symbol: str, end: date | None = None) -> pd.DataFrame:
     open_ = close * (1 + rng.normal(0, 0.004, len(index)))
     high = np.maximum(open_, close) + spread / 2
     low = np.minimum(open_, close) - spread / 2
-    return pd.DataFrame({"Open": open_, "High": high, "Low": low, "Close": close,
-                         "Volume": rng.integers(500_000, 5_000_000, len(index)).astype(float), "Split": 1.0}, index=index)
+    df = pd.DataFrame({"Open": open_, "High": high, "Low": low, "Close": close,
+                       "Volume": rng.integers(500_000, 5_000_000, len(index)).astype(float), "Split": 1.0}, index=index)
+    if symbol in SPLITS and pd.Timestamp(SPLITS[symbol][0]) in df.index:
+        day, ratio = pd.Timestamp(SPLITS[symbol][0]), SPLITS[symbol][1]
+        df.loc[df.index < day, ["Open", "High", "Low", "Close"]] *= ratio
+        df.loc[day, "Split"] = ratio
+    return df
 
 
 def fetch_prices(symbols: list[str], *, period: str | None = None, start: date | None = None, as_traded: bool = False,
@@ -51,22 +58,15 @@ class _Ticker:
     def __init__(self, symbol: str):
         self.symbol = symbol
         self.info = {"quoteType": "ETF" if symbol in ("SPY", "QQQ", "SMH", "SGOV", "VOO") else "EQUITY",
-                     "sector": "Technology", "shortName": symbol}
+                     "shortName": symbol}
         if self.info["quoteType"] == "EQUITY":
             self.info["country"] = {"0700.HK": "China", "0005.HK": "United Kingdom"}.get(symbol, "United States")
-
-    def get_earnings_dates(self, limit: int = 8) -> pd.DataFrame:
-        """一季一次，每只错开几天；都写成盘后。"""
-        offset = zlib.crc32(self.symbol.encode()) % 40
-        days = [pd.Timestamp("2025-01-20") + pd.Timedelta(days=offset + 91 * i) for i in range(limit)]
-        return pd.DataFrame(index=pd.DatetimeIndex([d.replace(hour=16) for d in days]))
 
 
 def install(setattr_=setattr) -> None:
     """把取行情的都换成编的。测试传 monkeypatch.setattr（测完换回去），scripts/demo_data.py 直接换。"""
     setattr_(market, "fetch_prices", fetch_prices)
     setattr_(pipeline, "fetch_prices", fetch_prices)
-    setattr_(trade_context, "fetch_prices", fetch_prices)
     setattr_(renames, "fetch_prices", fetch_prices)
     setattr_(renames, "fetch_symbol_changes", lambda: [])
     setattr_(renames, "search_yahoo", lambda query: [])

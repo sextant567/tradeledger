@@ -1,7 +1,7 @@
 """交易笔记：你给交易写的 setup、计划止损和目标价、犯的错、情绪和笔记，存在库里的 trade_notes，
 交易记录里点开一笔按交易编号（代码-开仓日，见 journal.trade_ids）写；setups 表里是你的交易策略（Playbook）和规则。
 交易日志页按 setup、手工错误标签和情绪分组统计；写了计划止损的交易按它算真正的 R（journal.risk_multiples，按首日仓位的
-初始风险），没写的只有 2×ATR 波动单位。
+初始风险），没写的没有 R。
 
 setup 可以只写一句规则，也可以写全：系统认得出信号的（signal）、计划拿多久（hold_days）、止损怎么定（stop）、
 单笔风险（risk_pct）、对应哪份研究（research），打法页（playbook.py）按这些找今天的信号、跟踪影子组合、

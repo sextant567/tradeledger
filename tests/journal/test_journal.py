@@ -414,17 +414,16 @@ def test_open_trades_carry_violations_and_partial_exits():
     # 摊低成本后卖掉一部分，还拿着 10 股：已实现的那部分只记在持仓上，不进统计
     executions = [ex("2026-10-01", "AMD", "buy", 10, 100.0), ex("2026-10-05", "AMD", "buy", 10, 90.0),
                   ex("2026-10-08", "AMD", "sell", 10, 95.0)]
-    context = {"trades": {"AMD-2026-10-01": {"entry_location": 0.95, "entry_move_pct": 5.0, "entry_gap_pct": 0.5,
-                                             "atr_pct": 3.0, "stock_trend": "MA50 和 MA200 上方", "rsi": 60.0}}}
+    context = {"trades": {"AMD-2026-10-01": {"kind": "个股"}}}
     notes = {"trades": {"AMD-2026-10-01": {"mistakes": ["没设止损"]}}}
     data = build_journal(executions, [], {"AMD": 92.0}, date(2026, 10, 20), context=context, notes=notes)
     [holding], [position] = data["open_trades"], data["positions"]
     assert (holding["quantity"], holding["open_quantity"], holding["avg_exit"]) == (20.0, 10.0, 95.0)
     assert (holding["realized"], holding["unrealized"]) == (-50.0, 20.0)  # 先进先出：100 买的 10 股 95 卖
-    # 盘中拉升 5% 买的：追高（只看成交时已知的涨幅，不看买在当天哪里）；D 组的面是「持仓中」
-    assert holding["violations"] == position["violations"] == ["摊低成本", "追高"]
-    assert (holding["facets"]["entry"], holding["facets"]["exit"], holding["facets"]["attribution"]) == ("盘中追涨", "持仓中", "持仓中")
-    assert holding["entry_location"] == 0.95 and holding["note"]["mistakes"] == ["没设止损"]
+    # D 组的面是「持仓中」
+    assert holding["violations"] == position["violations"] == ["摊低成本"]
+    assert (holding["facets"]["instrument"], holding["facets"]["horizon"], holding["facets"]["outcome"]) == ("个股", "持仓中", "持仓中")
+    assert holding["note"]["mistakes"] == ["没设止损"]
     assert data["trades"] == [] and data["summary"]["closed_trades"] == 0
 
 
@@ -433,7 +432,7 @@ def test_build_journal_merges_context_and_notes():
 
     executions = [ex("2026-09-01", "NVDA", "buy", 10, 100.0), ex("2026-09-10", "NVDA", "sell", 10, 90.0),
                   ex("2026-10-01", "AMD", "buy", 5, 200.0)]
-    context = {"trades": {"NVDA-2026-09-01": {"unit_r": -1.2}}, "bars": {"NVDA": [["2026-09-01", 1, 2, 0.5, 1.5]]},
+    context = {"trades": {"NVDA-2026-09-01": {"mae_pct": -12.0}}, "bars": {"NVDA": [["2026-09-01", 1, 2, 0.5, 1.5]]},
                "note": "1 个标的拿不到日线"}
     notes = {"path": "journal/notes.toml", "setups": {"突破": "放量突破"}, "errors": [],
              "trades": {"NVDA-2026-09-01": {"setup": "突破", "stop": 95, "mistakes": ["追高"]},
@@ -441,10 +440,9 @@ def test_build_journal_merges_context_and_notes():
     data = build_journal(executions, [], {"AMD": 210.0}, date(2026, 10, 20), context=context, notes=notes,
                          reviews=[{"period": {"from": "2026-09-01", "to": "2026-09-30"}}], system_start="2026-10-20")
     [trade] = data["trades"]
-    # 笔记写了止损 95，首日开仓 100：风险 10 股 × 5 = 50，亏 100，R = -2（2ATR 单位另是 -1.2）
+    # 笔记写了止损 95，首日开仓 100：风险 10 股 × 5 = 50，亏 100，R = -2；MAE 按同一个风险换算
     assert (trade["id"], trade["scaling"], trade["exit_style"], trade["r"]) == ("NVDA-2026-09-01", "一次建仓", "一次平仓", -2.0)
-    assert trade["stop"] == {"price": 95.0, "source": "笔记"} and trade["unit_r"] == -1.2
-    assert trade["facets"]["exit"] == "扛单后割肉" and trade["facets"]["stop"] == "亏损超过止损才走"
+    assert trade["stop"] == {"price": 95.0, "source": "笔记"} and trade["mae_r"] == -2.4
     assert (trade["note"]["setup"], trade["note"]["mistakes"]) == ("突破", ["追高"]) and trade["facets"]["setup"] == "突破"
     assert data["positions"][0]["id"] == "AMD-2026-10-01" and data["positions"][0]["note"]["text"] == "还拿着"
     assert data["bars"] == context["bars"] and data["context_note"] == "1 个标的拿不到日线"

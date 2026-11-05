@@ -53,7 +53,7 @@ export type KlineOptions = {
   earnings?: string[];                                     // 过去的财报日
   fills?: [string, string, number, number][];              // 你的成交：[日期, side, 股数, 价格]
   upcoming?: { date: string; expiry?: string; movePct?: number } | null;  // 下次财报和期权定价的波动
-  stop?: number | null;                                    // 2ATR 止损位
+  stop?: number | null;                                    // 止损位
   vwaps?: { since: string; label: string }[];
   range52w?: { high: number; low: number; label?: string } | null;  // label 默认「52 周」，上市不满一年的是「上市以来」
   lines?: PriceLevel[];                                    // 入场、出场、止损这类价位线，图层按钮叫 linesLabel
@@ -262,7 +262,7 @@ export function klineChart({ symbol, chart, levels = [], earnings = [], fills = 
     for (const l of levels) priceLines.levels.push(candles.createPriceLine({ price: l.price, title: l.kind, lineWidth: 1, lineStyle: LineStyle.Dashed }));
     const styles = { solid: LineStyle.Solid, dotted: LineStyle.Dotted, dashed: LineStyle.Dashed };
     for (const l of tradeLines) priceLines.trade.push(candles.createPriceLine({ price: l.price, title: l.title, lineWidth: 1, lineStyle: styles[l.style] ?? LineStyle.Dashed }));
-    if (isNum(stop)) priceLines.stop.push(candles.createPriceLine({ price: stop, title: "2ATR 止损", lineWidth: 1, lineStyle: LineStyle.Dotted }));
+    if (isNum(stop)) priceLines.stop.push(candles.createPriceLine({ price: stop, title: "止损", lineWidth: 1, lineStyle: LineStyle.Dotted }));
     if (range52w && isNum(range52w.high)) {
       priceLines.high52.push(candles.createPriceLine({ price: range52w.high, title: `${rangeLabel}高`, lineWidth: 1, lineStyle: LineStyle.LargeDashed }));
       priceLines.high52.push(candles.createPriceLine({ price: range52w.low, title: `${rangeLabel}低`, lineWidth: 1, lineStyle: LineStyle.LargeDashed }));

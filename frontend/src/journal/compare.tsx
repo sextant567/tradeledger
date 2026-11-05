@@ -2,7 +2,7 @@
 // （journal_stats.compare_part）；透视表看哪个指标只是换个显示，不用重算
 
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
-import { compactMoney, factor, fmtR, fmtUnit, money } from "./bits";
+import { compactMoney, factor, fmtR, money } from "./bits";
 import { SeriesChart } from "./charts";
 import { FreeScatter, SCATTER_DEFAULT } from "./scatter";
 import type { ComparePart, PivotCell, Trade, TradeStats } from "./types";
@@ -15,7 +15,7 @@ export const SCATTER_KEYS: (keyof CompareChoice)[] = ["sx", "sy"];
 const METRICS: [string, string][] = [["nav_avg", "每笔占净值"], ["pnl", "净盈亏"], ["count", "笔数"], ["win_rate", "胜率"], ["avg", "平均每笔（美元）"],
   ["profit_factor", "利润因子"]];
 const FORMAT: Record<string, (x: number | null) => string> = {
-  count: (x) => num(x, 0), money, rate: (x) => rate(x), num: (x) => num(x), r: fmtR, unit: fmtUnit, pct2: (x) => signed(x, 2),
+  count: (x) => num(x, 0), money, rate: (x) => rate(x), num: (x) => num(x), r: fmtR, pct2: (x) => signed(x, 2),
   pct3: (x) => signed(x, 3), pct: (x) => rate(x, 1), num1: (x) => num(x, 1),
 };
 

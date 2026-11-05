@@ -24,7 +24,7 @@ const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
 const CHOICE_PARAMS: [string, keyof CompareChoice][] = [['compare', 'key'], ['a', 'a'], ['b', 'b'], ['rows', 'rows'], ['cols', 'cols'], ['metric', 'metric'],
   ['sx', 'sx'], ['sy', 'sy']]
 const LOCAL_CHOICES = new Set<keyof CompareChoice>(['metric', ...SCATTER_KEYS])
-const PARTS = new Set(['daily', 'reports', 'behavior', 'execution', 'context', 'compare', 'playbook']) // journal_stats.PARTS
+const PARTS = new Set(['daily', 'reports', 'behavior', 'compare', 'playbook']) // journal_stats.PARTS
 const LAST_ACCOUNT = 'tradeledger.journal.account' // 上次看的账户，记在这个浏览器里
 
 function lastAccount(): number | null {

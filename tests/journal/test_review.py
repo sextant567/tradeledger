@@ -45,7 +45,7 @@ def test_review_input_summarizes_the_period():
     assert (payload["stats"]["count"], payload["stats"]["net"], payload["stats"]["win_rate_pct"]) == (3, 30.0, 66.7)
     assert payload["previous_period"]["from"] == "2026-09-17" and payload["previous_period"]["stats"]["net"] == -10.0
     assert payload["before_system"]["count"] == 2  # 2026-10-08 之前平仓的 D 和 A
-    assert {r["name"]: r["net"] for r in payload["groups"]["B4 加仓方式"]} == {"摊低成本": -100.0, "一次建仓": 130.0}
+    assert {r["name"]: r["net"] for r in payload["groups"]["B2 加仓方式"]} == {"摊低成本": -100.0, "一次建仓": 130.0}
     assert [(m["name"], m["source"], m["count"]) for m in payload["mistakes"]] == [("摊低成本", "违规清单", 1)]
     assert payload["without_mistakes"]["net"] == 130.0 and payload["stats"]["avg_r"] == 1.75  # B、C 写了止损：R 2.0、1.5
     assert {r["name"] for r in payload["groups"]["A1 打法"]} == {"突破", "没写打法", "上线前"}

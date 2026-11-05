@@ -24,7 +24,7 @@ from .util import num
 
 log = logging.getLogger(__name__)
 
-BENCHMARK = trade_context.BENCHMARK
+BENCHMARK = "SPY"  # 账户、投资页的那条对比线
 US_3M = "^IRX"  # 13 周国债贴现率：无风险利率
 CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（sync_reads）
 
@@ -273,19 +273,16 @@ def account_data(conn, account_id: int, executions: list[Execution], flows: list
                  policy: Policy) -> dict:
     """账户页签的数据：从开户第一条记录起逐日算净值，存进库里的账户快照。
 
-    交易日按交易日历，净值不靠基准：基准和账户规矩里要比的几组、无风险利率（13 周国库券，^IRX 的贴现率换成债券等价收益率）
-    取不到只少对比线和夏普。持仓的实际收盘价走日线缓存，只有还拿着的、或者缓存不够新的才联网取。净值不从记录倒推的券商
+    交易日按交易日历，净值不靠基准：基准、无风险利率（13 周国库券，^IRX 的贴现率换成债券等价收益率）取不到只少对比线和夏普。持仓的实际收盘价走日线缓存，只有还拿着的、或者缓存不够新的才联网取。净值不从记录倒推的券商
     （期货）这里不算。"""
     broker = brokers.of(account_of(conn, account_id))
     if not executions and not flows or (broker and not broker.records_equity):
         return {}
-    mixes = [{BENCHMARK: 1.0}, *policy.comparisons, policy.benchmark]
-    symbols = list(dict.fromkeys([BENCHMARK, *(s for mix in mixes for s in mix), US_3M]))
     first = min([e.trade_date for e in executions] + [f.flow_date for f in flows])
     days = trading_calendar.sessions_in(first, expected_session())
     if not days:
         return {}
-    got = fetch_prices(symbols, start=first - timedelta(days=7))
+    got = fetch_prices([BENCHMARK, US_3M], start=first - timedelta(days=7))
     benchmark = got[BENCHMARK]["Close"] if BENCHMARK in got else None
     if benchmark is None:
         log.warning("拿不到基准 %s 的行情，净值照算，这次没有对比线", BENCHMARK)
@@ -295,14 +292,13 @@ def account_data(conn, account_id: int, executions: list[Execution], flows: list
     history = account.account_history(executions, flows, days, closes, benchmark, archived=archived)
     changed = store.save_snapshots(conn, account_id, history)
     log.info("账户快照：%d 个交易日，这次改了 %d 天", len(history), changed)
-    panel, notes = account.benchmark_panel(days, {s: df["Close"] for s, df in got.items() if s != US_3M}, mixes)
     rates = got[US_3M]["Close"].reindex(pd.DatetimeIndex([pd.Timestamp(d) for d in days])).ffill() if US_3M in got else None
     return account.account_view(history, flows, executions, benchmark=BENCHMARK,
                                 coverage=imported.get("coverage", []), csv_files=imported.get("csv_files", 0),
-                                warnings=[*imported.get("warnings", []), *notes],
+                                warnings=imported.get("warnings", []),
                                 riskfree={d.date().isoformat(): num(account.bill_yield(v)) for d, v in rates.items()
                                           if not pd.isna(v)} if rates is not None else None,
-                                benchmarks=panel, primary=policy.benchmark_text, core=policy.core,
+                                core=policy.core,
                                 splits=[[e.trade_date.isoformat(), e.symbol, e.quantity]
                                         for e in sorted(executions, key=lambda e: e.trade_date) if e.side == SPLIT])
 
@@ -353,15 +349,15 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
 
 def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date, equity: dict,
                  policy: Policy) -> dict:
-    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易的进出场质量和入场环境（要取行情）、
+    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易的进出场质量（要取行情）、
     交易笔记、AI 复盘存档。"""
     trades = match_trades(executions)
     try:
         context = trade_context.gather(conn, cache_dir(conn), trades, trade_ids(trades), today,
                                        names={e.symbol: e.description for e in executions if e.description})
     except Exception as e:  # noqa: BLE001  行情取不到不影响交易日志的其他部分
-        log.warning("交易日志的进出场和环境数据没算出来：%s: %s", type(e).__name__, e)
-        context = {"note": f"这次没有取到行情，进出场和环境的数据缺失（{type(e).__name__}）"}
+        log.warning("交易日志的进出场和 K 线没算出来：%s: %s", type(e).__name__, e)
+        context = {"note": f"这次没有取到行情，进出场的数据缺失（{type(e).__name__}）"}
     return build_journal(executions, [], last_prices, today, account=equity, context=context,
                          notes=store.load_notes(conn, account_id), reviews=review.load_reviews(conn, account_id),
                          policy=policy)

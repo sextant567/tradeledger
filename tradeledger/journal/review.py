@@ -22,7 +22,6 @@ from .util import div, num
 
 HOLD_BUCKETS = [("当天平仓", 0), ("1–3 天", 3), ("4–14 天", 14), ("15–60 天", 60), ("60 天以上", math.inf)]
 SIZE_BUCKETS = [("不到同类中位数的一半", 0.5), ("0.5–1.5 倍", 1.5), ("1.5–3 倍", 3), ("3 倍以上", math.inf)]
-LOCATION_BUCKETS = [("当天低位（下 30%）", 0.3), ("中间", 0.7), ("当天高位（上 30%）", math.inf)]
 MAX_TRADES = 40  # 逐笔明细最多发几笔（按盈亏占净值的绝对值从大到小）
 SHOWN_REVIEWS = 12
 MIN_CONCLUDE = 30  # 不到这么多笔不下结论（提示词第 3 条）
@@ -98,11 +97,10 @@ def _week(t: dict) -> str:
 
 def stats(trades: list[dict]) -> dict:
     """和交易日志页同样口径的整体表现：美元的数，每笔平均占开仓时净值和它的 95% 区间（按开仓那一周整块重抽）、大亏笔数，
-    写了止损的平均 R（按首日仓位的初始风险），股票的平均 2×ATR 波动单位。"""
+    写了止损的平均 R（按首日仓位的初始风险）。"""
     pnls = [t["pnl"] for t in trades]
     wins, losses = [p for p in pnls if p > 0], [p for p in pnls if p < 0]
     rs = [t["r"] for t in trades if t.get("r") is not None]
-    units = [t["unit_r"] for t in trades if t.get("unit_r") is not None]
     navs = [v for v in (_nav(t) for t in trades) if v is not None]
     ci = block_bootstrap_ci([_nav(t) for t in trades], [_week(t) for t in trades], runs=NAV_RUNS) if len(navs) >= 10 else None
     return {
@@ -116,7 +114,6 @@ def stats(trades: list[dict]) -> dict:
         "nav_ci_pct": [num(ci[0], 3), num(ci[1], 3)] if ci else None,
         "big_losses": sum(v <= -1 for v in navs),
         "avg_r": num(mean(rs)) if rs else None, "trades_with_r": len(rs),
-        "avg_unit": num(mean(units)) if units else None,
         "avg_days_win": num(mean(t["days"] for t in trades if t["pnl"] > 0), 1) if wins else None,
         "avg_days_loss": num(mean(t["days"] for t in trades if t["pnl"] < 0), 1) if losses else None,
         "fees": num(sum(t.get("fees") or 0 for t in trades)),
@@ -170,9 +167,6 @@ def review_input(data: dict, start: date, end: date) -> dict:
         "开仓前一个交易日": group(window, lambda t: None if t.get("previous_day_pnl") is None
                                   else "前一天亏损" if t["previous_day_pnl"] < 0 else "前一天盈利或持平"),
         "仓位倍数（占净值，相对之前 20 笔同类的中位数）": group(window, lambda t: bucket(SIZE_BUCKETS, t.get("size_ratio"), False)),
-        "入场时个股": group(window, lambda t: t.get("stock_trend")),
-        "入场位置": group(window, lambda t: bucket(LOCATION_BUCKETS, t.get("entry_location"), False)),
-        "入场时的系统名单": group(window, lambda t: None if t.get("lists") is None else (t["lists"] or ["不在名单里"])),
         "情绪": group(window, lambda t: note(t).get("emotion")),
     }
     mistakes = [dict(row, source="违规清单") for row in group(window, lambda t: t.get("violations") or None)]
@@ -203,26 +197,22 @@ def review_input(data: dict, start: date, end: date) -> dict:
                                      "的 95% 区间（按开仓那一周整块重抽），包含 0 就是和 0 分不开",
             "r": "真正的 R：盈亏 ÷ 开仓时写下的风险（首日开仓的数量 × |首日开仓价 − 止损|，止损来自笔记、交易计划或下单前检查）；"
                  "没写止损的没有 R",
-            "unit_r / mae_unit / mfe_unit": "2×ATR 波动单位：盈亏、持仓期间最大浮亏、最大浮盈 ÷ 首日仓位按开仓前一天 2 倍 ATR(14) 算的"
-                                            "风险。不是 R；当天开当天平的没有 MAE、MFE",
+            "mae_pct / mfe_pct": "持仓期间最大浮亏、最大浮盈，占首日开仓价的百分比（按日线高低点，是上限；当天开当天平的没有）",
             "efficiency_pct": "平仓均价比首日开仓价赚到的 ÷ 持仓期间最大浮盈",
-            "after_pct": "平仓后 1 / 5 / 20 个交易日标的继续朝持仓方向走了多少（正数说明平早了；要扣掉 Beta × SPY 才是卖出后走势那一面）",
-            "entry_location": "开仓价在当天高低区间里的位置，0 最低 1 最高（当天的高低点里有成交以后的走势，只作参考）",
             "size_ratio": "开仓当天的仓位占净值 ÷ 之前 20 笔同一类品种（股票和 ETF、杠杆 ETF、买期权、卖期权）的中位数",
-            "facets": "交易标签 v2：每个面一个值。A 为什么做（打法、下单前准备、想法来源、和 AI、和财报），B 下单时就知道的（大盘、"
-                      "品种、入场类型、加仓方式、仓位占净值、开仓风险占净值、账户回撤、近况），C 违规项数，D 平仓后（持有周期、出场、"
-                      "出场纪律、卖出后走势、结果、归因）。D 组是看结果的，只用来复盘，不能拿来证明某个行为亏钱",
-            "violations": "违规清单（不看结果，线都取账户规矩）：摊低成本、单笔风险超标、超过单只上限、总风险超标、追高（跳空、盘中"
-                          "拉升或下跌趋势里追反弹，成交价比前一天收盘高 max(2%, 0.6 ATR)）、亏损后加大仓位、连赚后放大仓位、日内反复"
-                          "做 T、过度交易、杠杆 ETF 超限、用了保证金（开仓当天收盘现金为负）、回撤期没收手、没写失效价",
+            "facets": "交易标签 v2：每个面一个值。A 为什么做（打法、下单前准备、想法来源、和 AI），B 下单时就知道的（品种、加仓方式、"
+                      "仓位占净值、开仓风险占净值、账户回撤、近况），C 违规项数，D 平仓后（持有周期、结果）。D 组是看结果的，只用来复盘，"
+                      "不能拿来证明某个行为亏钱",
+            "violations": "违规清单（不看结果，线都取账户规矩）：摊低成本、单笔风险超标、超过单只上限、总风险超标、亏损后加大仓位、"
+                          "连赚后放大仓位、日内反复做 T、过度交易、杠杆 ETF 超限、用了保证金（开仓当天收盘现金为负）、回撤期没收手、没写失效价",
         },
     }
 
 
 def _trade_row(t: dict) -> dict:
     note = t.get("note") or {}
-    keys = ("label", "strategy", "entry_date", "exit_date", "days", "pnl", "nav_pct", "return_pct", "r", "unit_r", "mae_unit",
-            "mfe_unit", "efficiency_pct", "after_pct", "entry_location", "scaling", "size_ratio", "facets", "violations",
+    keys = ("label", "strategy", "entry_date", "exit_date", "days", "pnl", "nav_pct", "return_pct", "r", "mae_pct",
+            "mfe_pct", "efficiency_pct", "scaling", "size_ratio", "facets", "violations",
             "relation", "cash_like")
     row = {k: t.get(k) for k in keys if t.get(k) not in (None, [], {})}
     row.update({k: v for k, v in {"stop": (t.get("stop") or {}).get("source"), "mistakes": note.get("mistakes"),

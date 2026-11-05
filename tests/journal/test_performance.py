@@ -1,7 +1,6 @@
 import math
 from datetime import date
 
-import pandas as pd
 import pytest
 
 from tradeledger.journal import performance as pf
@@ -24,13 +23,6 @@ def test_dietz_has_no_return_once_the_capital_is_gone():
     assert pf.dietz(-5000.0, 0.0, -4000.0) is None  # 前一天就是负的
 
 
-def test_mix_index_needs_a_price_on_the_first_day():
-    days = [D("2026-10-12"), D("2026-10-13")]
-    late = pd.Series([10.0], index=pd.DatetimeIndex(["2026-10-13"]))
-    assert pf.mix_index({"NEW": late}, {"NEW": 1.0}, days) == (None, [])
-    assert pf.mix_index({}, {"SPY": 1.0}, days) == (None, [])
-
-
 def test_same_flows_and_money_weighted_return():
     assert pf.same_flows([1.0, 1.1, 1.21], [100.0, 0.0, 50.0], 0, 100.0) == pytest.approx([100.0, 110.0, 171.0])
     assert pf.same_flows([1.0, 1.1, 1.21], [100.0, 0.0, 50.0], 1, 300.0) == pytest.approx([300.0, 380.0])
@@ -45,31 +37,6 @@ def test_same_flows_and_money_weighted_return():
 def test_riskfree_daily_accrues_calendar_days():
     days = [D("2026-10-09"), D("2026-10-12"), D("2026-10-13")]  # 周五、周一、周二
     assert pf.riskfree_daily(days, [3.65, None, 3.65]) == pytest.approx([0.0, 0.0365 * 3 / 365, 0.0])
-
-
-def test_relative_recovers_a_known_beta_and_alpha():
-    bench = [0.01 * math.sin(i) for i in range(60)]
-    account = [0.0002 + 2 * b for b in bench]
-    rel = pf.relative(account, bench, [0.0] * 60)
-    assert rel["beta"] == pytest.approx(2.0) and rel["alpha_bp"] == pytest.approx(2.0)
-    assert rel["correlation"] == pytest.approx(1.0) and rel["alpha_annual"] is None  # 不满一年不年化
-    assert rel["tracking_error"] == pytest.approx(pf._sd([a - b for a, b in zip(account, bench)]) * math.sqrt(252) * 100)
-    up = [(a, b) for a, b in zip(account, bench) if b > 0]
-    expected = pf._geo_mean([a for a, _ in up]) / pf._geo_mean([b for _, b in up]) * 100
-    assert rel["up_capture"] == pytest.approx(expected) and rel["up_capture"] > 200
-    assert pf.relative(account[:10], bench[:10], [0.0] * 10) is None  # 不到 20 天
-    assert pf.relative([None] * 30, bench[:30], [0.0] * 30) is None
-
-
-def test_capture_has_no_value_when_a_day_lost_everything():
-    """几何平均遇到 -100% 及以下的一天没有定义：那一边的捕获没有数，别的照算，不能整个重算都崩（math domain error）。"""
-    bench = [0.01 * math.sin(i + 1) for i in range(60)]
-    account = [2 * b for b in bench]
-    down = next(i for i, b in enumerate(bench) if b < 0)
-    for lost in (-1.0, -3.0):
-        account[down] = lost
-        rel = pf.relative(account, bench, [0.0] * 60)
-        assert rel["down_capture"] is None and rel["up_capture"] == pytest.approx(200, rel=0.01)
 
 
 def test_sharpe_interval_and_drawdown():
