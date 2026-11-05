@@ -1670,6 +1670,7 @@ def account_view(account: dict) -> dict | None:
         "ranges": ranges,
         "months": _period_table(series, "month", benches), "years": _period_table(series, "year", benches),
         "holdings": holdings, "notices": _notices(account),
+        "splits": account.get("splits") or [],
     }
 
 

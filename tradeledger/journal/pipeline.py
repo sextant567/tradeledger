@@ -15,9 +15,9 @@ from pathlib import Path
 import pandas as pd
 
 from .. import db
-from . import account, brokers, journal_stats, renames, review, store, trade_context
+from . import account, brokers, journal_stats, renames, review, store, trade_context, trading_calendar
 from .journal import SPLIT, Execution, build_journal, execution_ids, held_symbols, match_trades, parse_option, trade_ids
-from .market import NEW_YORK, fetch_prices, split_events
+from .market import NEW_YORK, expected_session, fetch_prices, split_events
 from .policy import Policy
 from .schwab import ParseResult
 from .util import num
@@ -200,9 +200,9 @@ def _as_traded_close(conn, symbol: str, day: date) -> float | None:
 
 
 def split_executions(conn, executions: list[Execution]) -> list[Execution]:
-    """拆股记录（side 是 SPLIT）：券商导出里没有拆股行，按实际成交价日线里的拆股比例补，从第一笔成交起到现在的都插上（没持仓
-    的那天配对时自然跳过）。日线里还没有这只的补不上，等交易日志取了日线（trade_context.trade_bars）下次重算再补。
-    期权不管（拆股后合约代码会变）。"""
+    """拆股记录（side 是 SPLIT）：按实际成交价日线里的拆股比例补，从第一笔成交起到现在的都插上（没持仓的那天配对时自然
+    跳过）。导出里的拆股行不用（schwab.py 跳过，写进提醒），所以只调一次；日线要先取好（fetch_trade_bars）。Yahoo 会把公司
+    分拆也记成拆股，补了哪些在账户页签列出来（account_data 的 splits）。期权不管（拆股后合约代码会变）。"""
     first: dict[str, date] = {}
     for e in executions:
         if e.multiplier == 1 and parse_option(e.symbol) is None and e.side != SPLIT:
@@ -256,26 +256,39 @@ def as_traded_closes(conn, windows: dict[str, tuple[date, date]], today: date) -
     return closes
 
 
+def fetch_trade_bars(conn, account_id: int) -> None:
+    """先把交易过的标的的日线取好：拆股比例、行权那天的收盘价都从日线读（load_executions），取晚了第一次重算股数就不对。
+    这里只看日期，配对还没算上拆股也不碍事。取不到的这次补不上，不影响别的。"""
+    raw = renames.apply(store.executions(conn, account_id), store.load_renames(conn))
+    if not raw:
+        return
+    names = {e.symbol: e.description for e in raw if e.description}
+    try:
+        trade_context.fetch_bars(conn, cache_dir(conn), match_trades(raw), names, expected_session())
+    except Exception as e:  # noqa: BLE001
+        log.warning("交易过的标的的日线没取到：%s: %s", type(e).__name__, e)
+
+
 def account_data(conn, account_id: int, executions: list[Execution], flows: list[account.CashFlow], imported: dict,
                  policy: Policy) -> dict:
     """账户页签的数据：从开户第一条记录起逐日算净值，存进库里的账户快照。
 
-    基准和账户规矩里要比的几组基准从开户前一周下载复权收盘价。持仓的实际收盘价走日线缓存，只有还拿着的、或者缓存不够新的才
-    联网取。无风险利率用 13 周国库券（^IRX 的贴现率换成债券等价收益率）。净值不从记录倒推的券商（期货）这里不算。"""
+    交易日按交易日历，净值不靠基准：基准和账户规矩里要比的几组、无风险利率（13 周国库券，^IRX 的贴现率换成债券等价收益率）
+    取不到只少对比线和夏普。持仓的实际收盘价走日线缓存，只有还拿着的、或者缓存不够新的才联网取。净值不从记录倒推的券商
+    （期货）这里不算。"""
     broker = brokers.of(account_of(conn, account_id))
     if not executions and not flows or (broker and not broker.records_equity):
         return {}
     mixes = [{BENCHMARK: 1.0}, *policy.comparisons, policy.benchmark]
     symbols = list(dict.fromkeys([BENCHMARK, *(s for mix in mixes for s in mix), US_3M]))
     first = min([e.trade_date for e in executions] + [f.flow_date for f in flows])
-    got = fetch_prices(symbols, start=first - timedelta(days=7))
-    if BENCHMARK not in got:
-        log.warning("拿不到基准 %s 的行情，跳过账户汇总", BENCHMARK)
-        return {}
-    benchmark = got[BENCHMARK]["Close"]
-    days = [d.date() for d in benchmark.index if d.date() >= first]
+    days = trading_calendar.sessions_in(first, expected_session())
     if not days:
         return {}
+    got = fetch_prices(symbols, start=first - timedelta(days=7))
+    benchmark = got[BENCHMARK]["Close"] if BENCHMARK in got else None
+    if benchmark is None:
+        log.warning("拿不到基准 %s 的行情，净值照算，这次没有对比线", BENCHMARK)
     windows = account.held_windows(executions, days)
     closes = as_traded_closes(conn, windows, days[-1])
     archived = account.archived_marks(store.snapshots(conn, account_id))
@@ -289,7 +302,9 @@ def account_data(conn, account_id: int, executions: list[Execution], flows: list
                                 warnings=[*imported.get("warnings", []), *notes],
                                 riskfree={d.date().isoformat(): num(account.bill_yield(v)) for d, v in rates.items()
                                           if not pd.isna(v)} if rates is not None else None,
-                                benchmarks=panel, primary=policy.benchmark_text, core=policy.core)
+                                benchmarks=panel, primary=policy.benchmark_text, core=policy.core,
+                                splits=[[e.trade_date.isoformat(), e.symbol, e.quantity]
+                                        for e in sorted(executions, key=lambda e: e.trade_date) if e.side == SPLIT])
 
 
 # ---------- 重算 ----------
@@ -298,6 +313,7 @@ def load_journal(conn, account_id: int) -> dict:
     """按库里已有的成交，取持仓现价，算出交易日志页的全部数据（不写库、不导入）。"""
     check_renames(conn, account_id)
     imported = inbox_coverage(inbox_files(conn, account_id))
+    fetch_trade_bars(conn, account_id)
     executions, flows = load_executions(conn, account_id), store.cash_flows(conn, account_id)
     trades = match_trades(executions)
     held = held_symbols(trades, datetime.now(NEW_YORK).date())
@@ -404,7 +420,6 @@ def latest_read(conn) -> dict | None:
 
 def due_accounts(conn, now: datetime | None = None) -> list[int]:
     """后台每个美股交易日收盘后重算一次的账户：导入过、这份算好的数据还没到最近一个已收盘的交易日。"""
-    from . import trading_calendar
 
     closed = trading_calendar.last_closed_session(now).isoformat()
     out = []

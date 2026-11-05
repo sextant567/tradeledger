@@ -383,8 +383,10 @@ def trade_bars(conn, trades: list[Trade], last_day: date) -> dict[str, pd.DataFr
     for symbol in sorted(first):
         ticker = tickers[symbol]
         cached = cache.load(ticker)
-        # 缓存的起点不检查：上市不满一年的股票本来就没有更早的数据，检查了会每次都重新下载
-        fresh = cached is not None and len(cached) and cached.index[-1].date() >= until[symbol] - timedelta(days=4)
+        # 缓存的起点不检查：上市不满一年的股票本来就没有更早的数据，检查了会每次都重新下载。要到最近一个交易日的不放宽：
+        # 刚拆的股，比例就在最新那几根里
+        grace = timedelta(days=0 if until[symbol] >= last_day else 4)
+        fresh = cached is not None and len(cached) and cached.index[-1].date() >= until[symbol] - grace
         if fresh or missing.get(ticker, "") >= last_day.isoformat():
             if cached is not None and len(cached):
                 bars[symbol] = cached
@@ -398,7 +400,7 @@ def trade_bars(conn, trades: list[Trade], last_day: date) -> dict[str, pd.DataFr
             df = got.get(tickers[symbol])
             if df is not None and len(df):
                 bars[symbol] = df
-            else:
+            if df is None or not len(df) or df.index[-1].date() < until[symbol]:  # 这次取过了，今天不再问
                 missing[tickers[symbol]] = last_day.isoformat()
         cache.save_missing(missing)
     return bars
@@ -515,6 +517,18 @@ def _try_earnings(fetch, ticker: str) -> list[dict]:
         return []
 
 
+def fetch_bars(conn, cache_dir: Path, trades: list[Trade], names: dict[str, str] | None, last_day: date) -> dict[str, pd.DataFrame]:
+    """这些交易的标的的日线（trade_bars）；取不到的按成交记录里的公司名找是不是改了代码（names，renames.resolve），找到了按新代码再取。"""
+    bars = trade_bars(conn, trades, last_day)
+    symbols = sorted({t.underlying for t in trades})
+    found = {r.old: r.new for r in store.add_renames(
+        conn, renames.resolve(store.load_renames(conn), cache_dir, [s for s in symbols if s not in bars],
+                              trades, names or {}, last_day), last_day)}
+    if found:
+        bars |= trade_bars(conn, [t for t in trades if t.underlying in found], last_day)
+    return bars
+
+
 def gather(conn, cache_dir: Path, trades: list[Trade], ids: list[str], today: date, names: dict[str, str] | None = None) -> dict:
     """取齐行情、行业、财报日，算出每笔交易的字段。任何一步取不到数据都不影响交易日志的其他部分。
 
@@ -532,12 +546,7 @@ def gather(conn, cache_dir: Path, trades: list[Trade], ids: list[str], today: da
         market = market_frame(got[BENCHMARK]["Close"], vix["Close"] if vix is not None else None)
         last_day = got[BENCHMARK].index[-1].date()
     symbols = sorted({t.underlying for t in trades})
-    bars = trade_bars(conn, trades, last_day)
-    found = {r.old: r.new for r in store.add_renames(
-        conn, renames.resolve(store.load_renames(conn), cache_dir, [s for s in symbols if s not in bars],
-                              trades, names or {}, last_day), last_day)}
-    if found:
-        bars |= trade_bars(conn, [t for t in trades if t.underlying in found], last_day)
+    bars = fetch_bars(conn, cache_dir, trades, names, last_day)
     held: dict[str, date] = {}  # 每个标的最近一次持有的日子，还拿着的是今天：财报日只重取这之后可能多出来的
     for t in trades:
         day = today if not t.closed else (t.exit_date or today)

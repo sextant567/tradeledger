@@ -154,8 +154,8 @@ def _parse_rows(header: list[str], rows: list[list[str]]) -> ParseResult:
             if action.lower() == "journal" and symbol and quantity:
                 journaled[(day, symbol)] += quantity
             elif "split" in action.lower():
-                result.warnings.append(f"{day} {symbol} 有拆股记录（{action}），持仓股数没有按拆股调整，"
-                                       "账户净值和这只股票的交易记录可能不准")
+                result.warnings.append(f"{day} {symbol} 导出里有拆股记录（{action}），没用这一行，股数按日线的拆股比例调的，"
+                                       "要自己核对一下")
             elif side is None and symbol and quantity:
                 # 分拆、换股合并、证券转入转出这类：股数变了，没有成交价，跳过以后持仓就对不上了
                 result.warnings.append(f"{day} {symbol} 有「{action}」记录（{quantity:g} 股），没有处理，"

@@ -21,7 +21,7 @@ import pandas as pd
 from .journal import SPLIT, Execution, parse_option
 from .performance import dietz, mix_index
 from .policy import mix_text
-from .util import num
+from .util import clean, num
 
 # 出入金：钱从账户外面进来或出去，不算盈亏。MoneyLink 是绑定的银行账户，Journal 是嘉信账户之间的划转
 EXTERNAL_ACTIONS = re.compile(r"transfer|wire|moneylink|journal|deposit|withdraw|funds", re.IGNORECASE)
@@ -135,14 +135,14 @@ def account_history(
     flows: list[CashFlow],
     days: list[date],
     closes: dict[str, pd.Series],
-    benchmark: pd.Series,
+    benchmark: pd.Series | None,
     archived: dict[tuple[str, str], float] | None = None,
 ) -> list[dict]:
     """逐个交易日算收盘时的账户。
 
     closes 是持仓的实际收盘价（按日期索引）；archived 是快照存档里以前取到的收盘价 {(日期, 代码): 价格}，
     两者合在一起（同一天以 closes 为准），某天的价格取当天或之前最近的一个；都没有就用最近一次成交价（标为估算）。
-    benchmark 是基准（SPY）复权后的收盘价，含分红，用来算"同样的出入金都买 SPY"。
+    benchmark 是基准（SPY）复权后的收盘价，含分红，用来算"同样的出入金都买 SPY"；取不到是 None，这两列就空着，净值照算。
 
     收益率按时间加权：每天按 Modified Dietz（出入金当作日中到账，performance.dietz），连乘得到净值指数。
 
@@ -197,13 +197,13 @@ def account_history(
                               "value": num(value), "source": source})
         equity = cash + sum(p["value"] for p in positions)
         index *= 1 + (dietz(previous_equity, flow, equity) or 0.0)
-        bench = float(benchmark.asof(pd.Timestamp(day)))
+        bench = clean(benchmark.asof(pd.Timestamp(day))) if benchmark is not None else None
         units += flow / bench if bench else 0.0
         net_deposits += flow
         rows.append({
             "date": day.isoformat(), "equity": num(equity), "cash": num(cash), "flow": num(flow),
             "net_deposits": num(net_deposits), "pnl": num(equity - previous_equity - flow),
-            "index": max(round(index, 6), INDEX_FLOOR), "benchmark": num(bench, 4), "shadow": num(units * bench),
+            "index": max(round(index, 6), INDEX_FLOOR), "benchmark": num(bench, 4), "shadow": num(units * bench) if bench else None,
             "positions": positions, "moves": daily_moves(previous, positions, traded), "income": income,
         })
         previous = {p["symbol"]: p for p in positions}
@@ -305,6 +305,7 @@ def account_view(
     benchmarks: list[dict] = (),
     primary: str | None = None,
     core: list[str] | tuple[str, ...] = (),
+    splits: list[list] = (),
 ) -> dict:
     """交易日志页「账户」页签的数据。区间收益、回撤、月度表、夏普这些风险指标由页面按选中的时间范围从逐日数据算。
 
@@ -352,6 +353,7 @@ def account_view(
         # 和 series 一天对一天（account_history 的 moves、income）
         "daily": [[r["date"], r.get("moves") or [], r.get("income") or []] for r in history],
         "core": sorted(core),
+        "splits": list(splits),  # 按日线比例调过股数的拆股：[日期, 代码, 比例]（pipeline.split_executions）
     }
 
 
