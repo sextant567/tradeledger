@@ -1,4 +1,4 @@
-// Mantine 只在交易页用：弹层、下拉、多选、日期范围这些现成控件。颜色、字体都接 styles.css 的变量，右上角换深浅色它跟着换。
+// 全站的弹层、下拉、多选、日期、对话框这些现成控件都是 Mantine。颜色、字体都接 styles.css 的变量，右上角换深浅色它跟着换。
 // 样式按组件引入，不引 Mantine 的全局样式（global.css 会改 body，账本别的页面不想跟着变）。
 
 import { type ReactNode, useEffect, useState } from "react";
@@ -25,7 +25,11 @@ import "@mantine/core/styles/Rating.css";
 import "@mantine/core/styles/InlineInput.css";
 import "@mantine/core/styles/Checkbox.css";
 import "@mantine/core/styles/CheckboxIndicator.css";
+import "@mantine/core/styles/Modal.css";
+import "@mantine/core/styles/Tooltip.css";
 import "@mantine/dates/styles.css";
+import "dayjs/locale/zh-cn";
+import "./mantine.css";
 
 const theme = createTheme({
   fontFamily: "var(--font-ui)",
@@ -65,7 +69,7 @@ export function useDark(): boolean {
   return dark;
 }
 
-export function JournalTheme({ children }: { children: ReactNode }) {
+export function AppTheme({ children }: { children: ReactNode }) {
   const dark = useDark();
   return <MantineProvider theme={theme} cssVariablesResolver={variables} forceColorScheme={dark ? "dark" : "light"} withGlobalClasses={false}>{children}</MantineProvider>;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { el, steadyHeight } from "./lib/dom";
-import { alpha, axisText, baseOption, type ChartColors, EChart, niceStep, vertical } from "./lib/echart";
+import { alpha, axisText, baseOption, type ChartColors, EChart, niceStep, vertical } from "../echart";
 import { compact, direction, isNum, num as fixed, signed } from "./lib/numbers";
 import { dayLabel, fmtR, moneyTick, pctTick, pnlNode, trimZeros } from "./bits";
 

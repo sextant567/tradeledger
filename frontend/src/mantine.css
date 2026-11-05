@@ -1,0 +1,18 @@
+/* Mantine 控件接全站的样子：弹层画在 body 下面，页面里的样式进不去，所以写在这里。颜色都用 styles.css 的变量。 */
+.mantine-Popover-dropdown, .mantine-Combobox-dropdown { background: var(--pop); border-color: var(--line); color: var(--text); }
+.mantine-Input-input { --input-bg: var(--field); --input-bd: var(--line-strong); --input-bd-focus: var(--accent); --input-color: var(--text); font-size: 13px; }
+.mantine-Input-input:hover:not(:focus, :disabled, [data-disabled]) { border-color: var(--text-3); }
+.mantine-Input-input:focus, .mantine-Input-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.mantine-Input-input:disabled, .mantine-Input-input[data-disabled] { background-color: var(--surface-2); color: var(--text-3); opacity: 1; }
+.mantine-Input-input::placeholder { color: var(--text-3); opacity: 1; }
+/* Mantine 的尺寸按根字号缩放，这里写死成全站的两档高度：表单是 --h-md，表里、筛选里（size="xs"）是 --h-sm。多选、多行的会换行，不写死 */
+.mantine-Input-wrapper .mantine-Input-input:not(.mantine-PillsInput-input, .mantine-MultiSelect-input, textarea) { height: var(--h-md); min-height: var(--h-md); }
+.mantine-Input-wrapper[data-size="xs"] .mantine-Input-input:not(.mantine-PillsInput-input, .mantine-MultiSelect-input, textarea) { --input-fz: 12px; height: var(--h-sm); min-height: var(--h-sm); font-size: 12px; }
+.mantine-PillsInput-input, .mantine-MultiSelect-input { min-height: var(--h-sm); }
+.mantine-Select-option, .mantine-MultiSelect-option, .mantine-Autocomplete-option, .mantine-Combobox-option { font-size: 12px; }
+.mantine-Combobox-option[data-combobox-selected], .mantine-Combobox-option[data-combobox-active] { background: var(--accent-soft); color: var(--text); }
+.mantine-Combobox-option:hover:not([data-combobox-selected], [data-combobox-active]) { background: var(--surface-2); }
+.mantine-Chip-label { --chip-fz: 12px; }
+/* styles.css 给所有表定的宽度和内边距不能进日期选择器的日历 */
+.mantine-Popover-dropdown table { width: auto; }
+.mantine-Popover-dropdown :is(th, td) { padding: 0; border: 0; }

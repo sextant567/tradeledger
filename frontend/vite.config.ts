@@ -19,5 +19,19 @@ export default defineConfig({
       },
     },
   },
-  build: { outDir: 'dist', emptyOutDir: true },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    chunkSizeWarningLimit: 1000, // 本机的网站，图表库一个包大一点没关系
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/node_modules\/(echarts|zrender)\//.test(id)) return 'echarts'
+          if (/node_modules\/@mantine\//.test(id)) return 'mantine'
+          if (/node_modules\/(@tiptap|prosemirror-[^/]+)\//.test(id)) return 'tiptap'
+          if (/node_modules\/(lightweight-charts|fancy-canvas)\//.test(id)) return 'kline'
+        },
+      },
+    },
+  },
 })

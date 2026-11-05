@@ -3,17 +3,17 @@ import { api, Summary } from './api'
 import { BASES, clockAt, curName, money, rate, ymd } from './fmt'
 import { ICONS, IconMoon, IconSun, Logo } from './icons'
 import { ConfirmDialog, Dialog, ErrorBoundary } from './ui'
-import Overview from './pages/Overview'
-import Invest from './pages/Invest'
-import Loans from './pages/Loans'
-import Accounts from './pages/Accounts'
-import Moves from './pages/Moves'
-import Rates from './pages/Rates'
-import Monthly from './pages/Monthly'
-import Chat from './pages/Chat'
-import Settings from './pages/Settings'
 
-// 交易日志带图表库，大，用到才加载
+// 图表库大，每个页签用到才加载
+const Overview = lazy(() => import('./pages/Overview'))
+const Invest = lazy(() => import('./pages/Invest'))
+const Loans = lazy(() => import('./pages/Loans'))
+const Accounts = lazy(() => import('./pages/Accounts'))
+const Moves = lazy(() => import('./pages/Moves'))
+const Rates = lazy(() => import('./pages/Rates'))
+const Monthly = lazy(() => import('./pages/Monthly'))
+const Chat = lazy(() => import('./pages/Chat'))
+const Settings = lazy(() => import('./pages/Settings'))
 const Journal = lazy(() => import('./pages/Journal'))
 
 // 左边一列导航，分三段：账本、交易、对话；设置贴在最下面。title 是页头上写的（不写就是 label）
@@ -176,16 +176,18 @@ export default function App() {
           {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
           {!props ? <div className="muted">读数中…</div> : (
             <ErrorBoundary resetKeys={[tab]}>
-              {tab === 'overview' && <Overview {...props} />}
-              {tab === 'monthly' && <Monthly {...props} />}
-              {tab === 'loans' && <Loans {...props} />}
-              {tab === 'accounts' && <Accounts {...props} />}
-              {tab === 'moves' && <Moves {...props} />}
-              {tab === 'rates' && <Rates {...props} />}
-              {tab === 'invest' && <Invest {...props} />}
-              {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
-              {tab === 'chat' && <Chat {...props} />}
-              {tab === 'settings' && <Settings {...props} />}
+              <Suspense fallback={<div className="muted">读数中…</div>}>
+                {tab === 'overview' && <Overview {...props} />}
+                {tab === 'monthly' && <Monthly {...props} />}
+                {tab === 'loans' && <Loans {...props} />}
+                {tab === 'accounts' && <Accounts {...props} />}
+                {tab === 'moves' && <Moves {...props} />}
+                {tab === 'rates' && <Rates {...props} />}
+                {tab === 'invest' && <Invest {...props} />}
+                {tab === 'journal' && <Journal {...props} />}
+                {tab === 'chat' && <Chat {...props} />}
+                {tab === 'settings' && <Settings {...props} />}
+              </Suspense>
             </ErrorBoundary>
           )}
         </main>

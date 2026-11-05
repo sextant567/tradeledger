@@ -13,7 +13,6 @@ import { type CompareChoice, DEFAULT_CHOICE, SCATTER_KEYS } from '../journal/com
 import { JournalContext, type JournalContextValue } from '../journal/context'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
 import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
-import { JournalTheme } from '../journal/theme'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
 import type { Filters, Unit } from '../journal/types'
@@ -56,11 +55,7 @@ function changed(filters: Filters): Record<string, string> {
   return Object.fromEntries(FILTER_KEYS.filter((k) => filters[k] !== DEFAULT_FILTERS[k]).map((k) => [k, filters[k]]))
 }
 
-export default function Journal(props: PageProps) {
-  return <JournalTheme><JournalPage {...props} /></JournalTheme>
-}
-
-function JournalPage({ open, reload, go }: PageProps) {
+export default function Journal({ open, reload, go }: PageProps) {
   const { tab: rawTab, focus } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()

@@ -2,7 +2,7 @@
 // 用 ECharts 画（lib/echart.tsx）；图上方是图例兼读数，把鼠标放在点、柱子、线上看那一项。
 
 import { type ReactNode, useCallback, useState } from "react";
-import { axisText, baseOption, type ChartColors, EChart, niceStep } from "./lib/echart";
+import { axisText, baseOption, type ChartColors, EChart, niceStep } from "../echart";
 import { isNum, num, rate } from "./lib/numbers";
 import { moneyTick, trimZeros } from "./bits";
 import type { Histogram as HistogramData, Trade } from "./types";

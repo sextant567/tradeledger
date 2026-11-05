@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Chip, Group, MultiSelect, NumberInput, Popover, Select } from "@mantine/core";
 import { DatePicker } from "@mantine/dates";
-import "dayjs/locale/zh-cn";
 import type { Filters, TradeStats } from "./types";
 
 export const DEFAULT_FILTERS: Filters = {

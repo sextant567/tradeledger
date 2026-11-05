@@ -7,7 +7,7 @@ import { Info } from "../ui";
 import { api, keepPreviousData, useQuery } from "./client";
 import { useJournal } from "./context";
 import { DEFAULT_FILTERS } from "./filters";
-import { axisText, baseOption, type ChartColors, EChart } from "./lib/echart";
+import { axisText, baseOption, type ChartColors, EChart } from "../echart";
 import { isNum, num } from "./lib/numbers";
 import { factor, fmtR, money, moneyTick } from "./bits";
 import type { Filters, Inf, TrendMetric } from "./types";

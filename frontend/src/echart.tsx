@@ -1,16 +1,17 @@
-// 交易页除 K 线以外的图都走这里（ECharts，按需引入）。这一层定字体、网格、颜色的读法；页面只给数据和图的类型。
+// 全站除 K 线以外的图都走这里（ECharts，按需引入）。这一层定字体、网格、颜色的读法、提示框的样子；页面只给数据和图的类型。
 // 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），右上角换深浅色时重画。
 
 import { useEffect, useRef } from "react";
-import { BarChart, LineChart, RadarChart, ScatterChart } from "echarts/charts";
+import { BarChart, CustomChart, LineChart, RadarChart, ScatterChart, TreemapChart } from "echarts/charts";
 import { AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([BarChart, LineChart, RadarChart, ScatterChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([BarChart, CustomChart, LineChart, RadarChart, ScatterChart, TreemapChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent, CanvasRenderer]);
 
 export type ChartColors = {
   v: (name: string) => string;   // 任意一个 CSS 变量的值，比如 c.v("--accent")
+  css: (color: string) => string; // 页面上写的颜色（"var(--asset-2)"）换成真正的值
   text: string; text2: string; muted: string; grid: string; axis: string; surface: string; accent: string; bench: string;
   up: string; down: string; font: string;
 };
@@ -19,8 +20,9 @@ function readColors(node: HTMLElement): ChartColors {
   const css = getComputedStyle(node);
   const v = (name: string) => css.getPropertyValue(name).trim();
   return {
-    v, text: v("--text"), text2: v("--text-2"), muted: v("--muted"), grid: v("--grid"), axis: v("--axis"), surface: v("--surface"),
-    accent: v("--accent"), bench: v("--bench"), up: v("--up-soft"), down: v("--down-soft"), font: css.fontFamily,
+    v, css: (color) => color.replace(/^var\((--[\w-]+)\)$/, (_, name: string) => v(name)),
+    text: v("--text"), text2: v("--text-2"), muted: v("--text-3"), grid: v("--grid"), axis: v("--line-strong"), surface: v("--surface"),
+    accent: v("--accent"), bench: v("--series-2"), up: v("--up-soft"), down: v("--down-soft"), font: css.fontFamily,
   };
 }
 
@@ -30,6 +32,14 @@ export function alpha(color: string, a: number): string {
   if (!m) return color;
   const n = parseInt(m[1], 16);
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+/** 两个 #rrggbb 按比例混：a 占 share */
+export function blend(a: string, b: string, share: number): string {
+  const parts = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
+  if (!/^#[0-9a-f]{6}$/i.test(a) || !/^#[0-9a-f]{6}$/i.test(b)) return a;
+  const [x, y] = [parts(a), parts(b)];
+  return `#${x.map((v, i) => Math.round(v * share + y[i] * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** 竖直的渐变，stops 是 [位置 0–1, 颜色] */
@@ -50,6 +60,21 @@ export const baseOption = (c: ChartColors) => ({
 });
 
 export const axisText = (c: ChartColors) => ({ color: c.muted, fontSize: 12 });
+
+/** 提示框的样子：和全站的弹层一样 */
+export const tipBox = (c: ChartColors) => ({
+  confine: true, padding: [10, 12], backgroundColor: c.v("--pop"), borderColor: c.v("--line"), borderWidth: 1, textStyle: { color: c.text, fontSize: 12 },
+  extraCssText: "border-radius: 8px; box-shadow: 0 6px 20px rgba(20, 16, 60, 0.12); min-width: 170px;",
+});
+
+const esc = (text: unknown) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
+
+/** 提示框里的内容：标题一行，下面一项一行（名字靠左、数靠右），bold 的是合计。名字是账户、贷款的名称，要转义 */
+export function tipHtml(title: string, rows: { name: string; value: string; color?: string; bold?: boolean }[]): string {
+  const line = (r: (typeof rows)[number]) => `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums;${r.bold ? "margin-top:4px;font-weight:600" : ""}">`
+    + `<span>${r.color ? `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:${r.color}"></span>` : ""}${esc(r.name)}</span><span>${esc(r.value)}</span></div>`;
+  return `${title ? `<div style="margin-bottom:4px;font-weight:600">${esc(title)}</div>` : ""}${rows.map(line).join("")}`;
+}
 
 type Handlers = {
   onCursor?: (value: number | null) => void;                 // 横轴的十字线挪到哪（类目轴是第几个，数值轴是那个值），移开是 null
@@ -94,6 +119,9 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, onItemC
     zr.on("globalout", () => {
       handlers.current.onCursor?.(null);
       handlers.current.onItem?.(null);
+    });
+    zr.on("mousemove", (e: { offsetX: number; offsetY: number }) => {  // 能点的图，指到图里是手形
+      if (handlers.current.onPick && instance.containPixel("grid", [e.offsetX, e.offsetY])) zr.setCursorStyle("pointer");
     });
     zr.on("click", (e: { offsetX: number; offsetY: number }) => {
       if (!handlers.current.onPick || !instance.containPixel("grid", [e.offsetX, e.offsetY])) return;

@@ -1,6 +1,7 @@
 // 「贷款」「账户」页签的图：以后每个月要还多少（按贷款叠起来）、每个账户值多少赚了多少
-import { useState } from 'react'
-import { KIND_COLOR, niceTicks, tipAt, useWidth } from './charts'
+import { useCallback } from 'react'
+import { KIND_COLOR, niceTicks, useWidth } from './charts'
+import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { ACCOUNT_KIND, cls, compact, money, pct, signed } from './fmt'
 
 export type Stack = { key: string; label: string; color: string }
@@ -19,81 +20,64 @@ export function StackBars(props: {
 }) {
   const { keys, names, series, values, currency } = props
   const [ref, width] = useWidth()
-  const [hover, setHover] = useState<number | null>(null)
-  const H = 260
-  const m = { l: 56, r: 12, t: 20, b: 28 }
-  const iw = width - m.l - m.r
-  const ih = H - m.t - m.b
+  const signature = JSON.stringify([keys, names, series, values, currency, props.clip, width])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const build = useCallback((c: ChartColors) => {
+    const m = { l: 56, r: 12, t: 20, b: 28 }
+    const iw = width - m.l - m.r
+    const v = (k: string, i: number) => values[k]?.[i] ?? 0
+    const totals = keys.map((_, i) => series.reduce((a, s) => a + v(s.key, i), 0))
+    const sorted = totals.filter((x) => x > 0).sort((a, b) => a - b)
+    const usual = sorted[Math.floor(sorted.length * 0.75)] ?? 0
+    const cap = props.clip && usual > 0 && sorted[sorted.length - 1] > usual * 4 ? usual * 2.5 : Infinity
+    const ticks = niceTicks(0, Math.max(1, Math.min(cap, Math.max(...totals))), 4)
+    const top = ticks[ticks.length - 1]
+    const slot = iw / keys.length
+    const bw = Math.max(2, Math.min(24, slot * 0.6))
+    const every = Math.max(1, Math.ceil(keys.length / Math.max(2, Math.floor(iw / 56))))
+    const cuts = totals.flatMap((t, i) => (t > top ? [i] : []))
+    return {
+      ...baseOption(c),
+      grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
+      tooltip: {
+        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
+        formatter: (ps: { dataIndex: number }[]) => {
+          const i = ps[0].dataIndex
+          return tipHtml(keys[i], [
+            ...series.filter((s) => v(s.key, i)).map((s) => ({ name: s.label, value: money(v(s.key, i), currency, 0), color: c.css(s.color) })),
+            { name: props.totalLabel, value: money(totals[i], currency, 0), bold: true },
+          ])
+        },
+      },
+      xAxis: { type: 'category', data: names, axisLine: { lineStyle: { color: c.v('--line-strong') } }, axisTick: { show: false },
+        axisLabel: { ...axisText(c), interval: (i: number) => i % every === 0 } },
+      yAxis: { type: 'value', min: 0, max: top, interval: ticks[1] - ticks[0],
+        axisLabel: { ...axisText(c), formatter: (val: number) => compact(val) }, splitLine: { lineStyle: { color: c.grid } } },
+      series: [
+        ...series.map((s) => ({
+          type: 'bar', name: s.label, stack: 's', barWidth: bw, emphasis: { disabled: true }, data: keys.map((_, i) => (v(s.key, i) > 0 ? v(s.key, i) : null)),
+          itemStyle: { color: c.css(s.color), borderColor: c.surface, borderWidth: 1, borderRadius: 2 },
+        })),
+        // 截断：靠上一道斜的底色缝，头上写这个月一共多少
+        { type: 'custom', silent: true, clip: false, z: 5, data: cuts.map((i) => [i, top]), encode: { x: 0, y: 1 },
+          renderItem: (params: { dataIndex: number }, api: { coord: (v: number[]) => number[] }) => {
+            const i = cuts[params.dataIndex]
+            const [px, py] = api.coord([i, top])
+            return { type: 'group', children: [
+              { type: 'line', shape: { x1: px - bw / 2 - 2, x2: px + bw / 2 + 2, y1: py + 12, y2: py + 7 }, style: { stroke: c.surface, lineWidth: 3 } },
+              { type: 'text', x: px, y: py - 6, style: { text: compact(totals[i]), textAlign: 'center', textVerticalAlign: 'bottom', fontSize: 11, fontWeight: 600, fill: c.text, fontFamily: c.font } },
+            ] }
+          } },
+      ],
+    }
+  }, [signature])
   if (!keys.length) return <div ref={ref} className="muted">还没有数</div>
-  const v = (k: string, i: number) => values[k]?.[i] ?? 0
-  const totals = keys.map((_, i) => series.reduce((a, s) => a + v(s.key, i), 0))
-  const sorted = totals.filter((x) => x > 0).sort((a, b) => a - b)
-  const usual = sorted[Math.floor(sorted.length * 0.75)] ?? 0
-  const cap = props.clip && usual > 0 && sorted[sorted.length - 1] > usual * 4 ? usual * 2.5 : Infinity
-  const ticks = niceTicks(0, Math.max(1, Math.min(cap, Math.max(...totals))), 4)
-  const top = ticks[ticks.length - 1]
-  const y = (val: number) => m.t + ih - (Math.min(val, top) / top) * ih
-  const slot = iw / keys.length
-  const bw = Math.max(2, Math.min(24, slot * 0.6))
-  const cx = (i: number) => m.l + slot * (i + 0.5)
-  const every = Math.max(1, Math.ceil(keys.length / Math.max(2, Math.floor(iw / 56))))
-  const hp = hover
   return (
     <div className="chart" ref={ref}>
       <div className="legend">
         {series.map((s) => <span className="key" key={s.key}><span className="sq" style={{ background: s.color, marginRight: 0 }} />{s.label}</span>)}
       </div>
-      <svg width={width} height={H} role="img" aria-label={props.label}>
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={m.l} x2={width - m.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--line-strong)' : 'var(--grid)'} strokeWidth={1} />
-            <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{compact(t)}</text>
-          </g>
-        ))}
-        {keys.map((k, i) => (i % every === 0) && (
-          <text key={k} x={cx(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--text-3)">{names[i]}</text>
-        ))}
-        {hp !== null && <rect x={cx(hp) - slot / 2} y={m.t} width={slot} height={ih} fill="var(--surface-2)" />}
-        {keys.map((k, i) => {
-          let at = 0
-          const cut = totals[i] > top
-          return (
-            <g key={k}>
-              {series.map((s) => {
-                const x = v(s.key, i)
-                if (x <= 0 || at >= top) { at += Math.max(0, x); return null }
-                const from = at
-                at += x
-                return <rect key={s.key} x={cx(i) - bw / 2} y={y(at)} width={bw} height={Math.max(1, y(from) - y(at))}
-                  rx={2} fill={s.color} stroke="var(--surface)" strokeWidth={1} />
-              })}
-              {cut && (
-                <>
-                  {/* 截断：靠上一道斜的底色缝，头上写这个月一共多少 */}
-                  <line x1={cx(i) - bw / 2 - 2} x2={cx(i) + bw / 2 + 2} y1={y(top) + 12} y2={y(top) + 7} stroke="var(--surface)" strokeWidth={3} />
-                  <text x={cx(i)} y={y(top) - 6} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--text)">{compact(totals[i])}</text>
-                </>
-              )}
-            </g>
-          )
-        })}
-        {keys.map((k, i) => (
-          <rect key={k} x={cx(i) - slot / 2} y={m.t} width={slot} height={ih} fill="transparent"
-            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
-        ))}
-      </svg>
-      {hp !== null && (
-        <div className="tip" style={tipAt(cx(hp), width, 30)}>
-          <div style={{ marginBottom: 4, fontWeight: 600 }}>{keys[hp]}</div>
-          {series.filter((s) => v(s.key, hp)).map((s) => (
-            <div className="row" key={s.key}>
-              <span><span className="sq" style={{ width: 8, height: 8, background: s.color }} />{s.label}</span>
-              <span>{money(v(s.key, hp), currency, 0)}</span>
-            </div>
-          ))}
-          <div className="row" style={{ marginTop: 4, fontWeight: 600 }}><span>{props.totalLabel}</span><span>{money(totals[hp], currency, 0)}</span></div>
-        </div>
-      )}
+      <EChart build={build} height={260} label={props.label} />
     </div>
   )
 }

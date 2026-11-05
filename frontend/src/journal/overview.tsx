@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Info } from "../ui";
 import { api, useQuery } from "./client";
 import { el } from "./lib/dom";
-import { alpha, type ChartColors, EChart, baseOption } from "./lib/echart";
+import { alpha, type ChartColors, EChart, baseOption } from "../echart";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
 import { Card, dayLabel, factor, fmtR, Meter, money, moneyTick, Pnl, pnlNode, pctTick, RMultiple, Ring, Tile, TradeReadout, trimZeros, WinGauge } from "./bits";

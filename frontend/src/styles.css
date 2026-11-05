@@ -534,14 +534,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 
 /* ---------- 图 ---------- */
 .chart { position: relative; }
-.chart svg { display: block; overflow: visible; }
-.chart svg text { font-variant-numeric: tabular-nums; }
-.chart .tip {
-  position: absolute; z-index: 2; min-width: 170px; padding: 10px 12px; pointer-events: none; background: var(--pop); border: 1px solid var(--line-strong);
-  border-radius: var(--r-md); box-shadow: var(--shadow); font-size: 12px; line-height: 1.7;
-}
-.chart .tip .row { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
-.chart .tip .row > span:first-child { color: var(--text-2); }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 10px; font-size: 12px; line-height: 18px; color: var(--text-2); }
 .legend .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .legend .swatch { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
@@ -574,14 +566,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
 /* 投资页：持仓分布。底色是类别的颜色淡一点，字还是正文的颜色，深浅两种底上都看得清 */
 .hmap-chart { margin-bottom: 14px; }
-.hmap { position: relative; }
-.hmap-cell {
-  position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; overflow: hidden; border-radius: 4px;
-  background: color-mix(in srgb, var(--c) 42%, var(--surface)); font-size: 12px; line-height: 1.35;
-}
-.hmap-cell:hover { box-shadow: inset 0 0 0 2px var(--c); }
-.hmap-cell .nm { overflow: hidden; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-.hmap-cell .pc { color: var(--text); font-variant-numeric: tabular-nums; }
 .hmap-neg { margin: 10px 0 0; }
 .page-tools { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 .card > .grid2:last-child { margin-bottom: 0; }

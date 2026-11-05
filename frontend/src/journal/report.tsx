@@ -4,7 +4,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { createColumnHelper, createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from "@tanstack/react-table";
 import { Select } from "@mantine/core";
-import { axisText, baseOption, type ChartColors, EChart, niceStep } from "./lib/echart";
+import { axisText, baseOption, type ChartColors, EChart, niceStep } from "../echart";
 import { compact, isNum, num, rate, signed } from "./lib/numbers";
 import { dayLabel, factor, fmtR, Kv, money, Pnl, pnlNode, Tile } from "./bits";
 import { lineChart, TimeChart } from "./time-chart";
