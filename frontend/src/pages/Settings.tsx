@@ -1,10 +1,10 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
-import { whenBJ } from '../fmt'
+import { curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { ModelPick, type Models } from '../modelPick'
-import { ConfirmDialog, Info } from '../ui'
+import { ConfirmDialog, Dialog, Info } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Data = { llm: Llm }
@@ -18,6 +18,8 @@ export default function Settings({ s, open, reload }: PageProps) {
     <div className="settings stack">
       <ModelCard s={s} open={open} />
       <ImportCard reload={reload} />
+      <ChangesCard open={open} reload={reload} />
+      <ThemeCard />
     </div>
   )
 }
@@ -256,5 +258,95 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
         </div>
       )}
     </section>
+  )
+}
+
+function ChangesCard({ open, reload }: Pick<PageProps, 'open' | 'reload'>) {
+  return (
+    <div className="card">
+      <h2>
+        <span className="t">修改记录</span>
+        <button className="btn" onClick={() => open(<Changes onClose={() => open(null)} reload={reload} />)}>打开</button>
+      </h2>
+    </div>
+  )
+}
+
+const TABLE_NAMES: Record<string, string> = {
+  accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', trades: '买卖',
+  dca_plans: '定投计划', moves: '流水', rates: '汇率', trade_notes: '交易笔记', setups: '交易策略', journal_days: '日记',
+}
+const OP = { insert: '加', update: '改', delete: '删' } as Record<string, string>
+
+function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promise<void> }) {
+  const [rows, setRows] = useState<any[] | null>(null)
+  const [confirm, setConfirm] = useState<ReactNode | null>(null)
+  const load = useCallback(() => api<any[]>('GET', '/api/changes?limit=200').then(setRows), [])
+  useEffect(() => { load() }, [load])
+  const desc = (c: any) => {
+    const r = c.after ?? c.before ?? {}
+    if (r.name) return r.name
+    if (c.tbl === 'trade_notes') return r.trade_id
+    if (c.tbl === 'journal_days') return r.day
+    const when = r.on_date || r.paid_on ? ` · ${ymd(r.on_date ?? r.paid_on)}` : ''
+    if (c.tbl === 'moves') return `${money(Number(r.from_amount), r.from_currency)} → ${money(Number(r.to_amount), r.to_currency)}${when}`
+    if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还 ') + r.amount + when
+    if (c.tbl === 'rates') return `1 ${curName(r.currency)} = ${rate(Number(r.cny))} 人民币${when}`
+    if (c.tbl === 'positions') return `${r.symbol} ${r.quantity} 股${when}`
+    if (c.tbl === 'trades') return `${r.side === 'sell' ? '卖' : '买'} ${r.symbol} ${r.quantity} 股 ${money(Number(r.amount), r.currency)}${when}`
+    return (r.amount ? (r.currency ? money(Number(r.amount), r.currency) : r.amount) : '') + when
+  }
+  return (
+    <Dialog title="修改记录" wide onClose={onClose}>
+      <div className="hint" style={{ marginBottom: 'var(--pad)' }}>每改一行记一条。「放回去」：加的删掉、改的改回去、删的加回来（放回去本身也记一条）</div>
+      <div className="scroll" style={{ maxHeight: '60vh' }}>
+        <table>
+          <thead><tr><th>时间</th><th>哪张表</th><th>操作</th><th>哪一条</th><th /></tr></thead>
+          <tbody>
+            {rows?.map((c) => (
+              <tr key={c.id}>
+                <td className="muted nw">{c.at.slice(5, 16).replace('T', ' ')}</td>
+                <td className="nw">{TABLE_NAMES[c.tbl] ?? c.tbl} <span className="muted">#{c.pk}</span></td>
+                <td className="nw">{OP[c.op]}</td>
+                <td>{desc(c)}</td>
+                <td className="num"><button className="btn small" onClick={() => setConfirm(
+                  <ConfirmDialog title="放回去" text={`把这条「${OP[c.op]}${TABLE_NAMES[c.tbl] ?? c.tbl}」放回去？`}
+                    onOk={() => api('POST', `/api/changes/${c.id}/revert`)} onDone={() => { load(); reload() }} onClose={() => setConfirm(null)} />,
+                )}>放回去</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {rows?.length === 0 && <div className="muted">还没有修改</div>}
+      </div>
+      <div className="actions"><button className="btn" onClick={onClose}>关</button></div>
+      {confirm}
+    </Dialog>
+  )
+}
+
+// 浅色是默认的，深色只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
+function ThemeCard() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
+  const pick = (next: boolean) => {
+    setDark(next)
+    if (next) document.documentElement.dataset.theme = 'dark'
+    else delete document.documentElement.dataset.theme
+    try {
+      localStorage.setItem('tradeledger.appearance', next ? 'dark' : 'light')
+    } catch {
+      /* 存不了就只管这一次 */
+    }
+  }
+  return (
+    <div className="card">
+      <h2>
+        <span className="t">深浅色</span>
+        <span className="seg" role="group" aria-label="深浅色">
+          <button aria-pressed={!dark} onClick={() => pick(false)}>浅色</button>
+          <button aria-pressed={dark} onClick={() => pick(true)}>深色</button>
+        </span>
+      </h2>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-// 导航和页头用的图标：一套线稿，线宽一样，颜色跟着文字走
+// 导航用的图标：一套线稿，线宽一样，颜色跟着文字走
 import type { ReactNode } from 'react'
 
 function Icon({ size = 20, children }: { size?: number; children: ReactNode }) {
@@ -22,8 +22,6 @@ export const ICONS: Record<string, ReactNode> = {
   settings: <Icon><path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9" /><circle cx="15.5" cy="7.5" r="2.5" /><circle cx="8" cy="16.5" r="2.5" /></Icon>,
 }
 
-export const IconSun = () => <Icon size={16}><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" /></Icon>
-export const IconMoon = () => <Icon size={16}><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></Icon>
 export const IconClose = () => <Icon size={16}><path d="m6 6 12 12M18 6 6 18" /></Icon>
 export const IconInfo = () => <Icon size={14}><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></Icon>
 

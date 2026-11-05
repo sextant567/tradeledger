@@ -1,7 +1,7 @@
 /* ==========================================================================
    TradeLedger 的样式（交易页多一份 journal/journal.css，只放交易页自己的）。
    改页面时只用这里的变量和组件类，不在页面里写颜色、字号、高度：
-   - 控件两档高度：--h-md 34（表单、页面上的主要操作），--h-sm 28（表格行内、卡片标题栏、筛选条、页头）
+   - 控件两档高度：--h-md 34（表单、页面上的主要操作），--h-sm 28（表格行内、卡片标题栏、筛选条）
    - 字号：12 说明和表头、13 表格和次要文字、14 正文、15 小节标题；数字块 24，最要紧的那个 34
    - 数字：和正文一个字体，每一位一样宽（tabular-nums）；涨跌只用 --good / --bad
    - 间距：--gap 卡片之间、--pad 卡片里面；同一排控件用同一档高度
@@ -21,7 +21,6 @@
   --rail-w: 76px;
   --page-w: 1560px;
   --page-x: 28px;
-  --topbar-h: 64px;
 
   /* 浅色是默认的：白卡片、带一点紫的浅灰底，深靛紫的侧栏，紫色只用在操作和挑中的地方，页面上最显眼的是盈亏的红绿。
      --surface、--text 这些图表库要读出来算颜色，只能写 #rrggbb */
@@ -53,7 +52,6 @@
   --good-bg: #e3f6ee;
   --info-bg: #ecebfa;
   --overlay: rgba(20, 23, 48, 0.42);
-  --topbar-bg: rgba(255, 255, 255, 0.92);
   --shadow: 0 16px 44px rgba(20, 23, 48, 0.16);
   --shadow-card: 0 1px 2px rgba(20, 23, 48, 0.04);
   --focus: rgba(91, 69, 197, 0.24);
@@ -117,7 +115,7 @@
   line-height: 1.55;
 }
 
-/* 深色：右上角切换，记在这个浏览器里（index.html 在第一屏画出来以前就套上） */
+/* 深色：设置页上切换，记在这个浏览器里（index.html 在第一屏画出来以前就套上） */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0e0d1a;
@@ -148,7 +146,6 @@
   --good-bg: #12291f;
   --info-bg: #221f45;
   --overlay: rgba(4, 4, 12, 0.66);
-  --topbar-bg: rgba(14, 13, 26, 0.88);
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
   --shadow-card: none;
   --focus: rgba(156, 149, 254, 0.32);
@@ -207,12 +204,12 @@ a:hover { text-decoration: underline; }
 .hint { font-size: 12px; line-height: 1.6; color: var(--text-3); }
 .pos { color: var(--good); }
 .neg { color: var(--bad); }
-.error { color: var(--bad); background: var(--red-bg); padding: 8px 12px; border-radius: var(--r-md); font-size: 13px; white-space: pre-wrap; }
+.error { color: var(--bad); background: var(--red-bg); padding: 8px 12px; border-radius: var(--r-md); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; scrollbar-width: thin; }
 .stack { display: flex; flex-direction: column; gap: var(--gap); }
 .stack > :is(.card, .grid2, .split, .tiles, .alerts) { margin-bottom: 0; }
 
-/* ---------- 外壳：左边一列深色的图标导航（深色、浅色都是它），上面一行白的页头 ---------- */
+/* ---------- 外壳：左边一列深色的图标导航（深色、浅色都是它），右边是内容 ---------- */
 .shell { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100dvh; }
 .rail {
   position: sticky; top: 0; z-index: 6; height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -235,26 +232,21 @@ a:hover { text-decoration: underline; }
 }
 .rail a.item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 
-.main { min-width: 0; display: flex; flex-direction: column; }
-/* 页头和内容一样宽：超宽屏上两边留白一起算 */
-.topbar, .page { padding-inline: max(var(--page-x), calc((100% - var(--page-w)) / 2)); }
-.topbar {
-  position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
-  min-height: var(--topbar-h); padding-block: 12px; background: var(--topbar-bg); border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+/* 本位币：贴在设置上面，竖着三个，挑中的和导航挑中的一个底色 */
+.rail-base { flex: none; display: flex; flex-direction: column; gap: 2px; width: 60px; margin-top: auto; margin-bottom: 8px; }
+.rail-base + .end { margin-top: 0; }
+.rail-base > button {
+  height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--rail-text);
+  font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.12s, background 0.12s;
 }
-.crumb { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
-.crumb .brand { font-size: 13px; color: var(--text-3); white-space: nowrap; }
-.crumb .brand::after { content: '/'; margin-left: 10px; color: var(--line-strong); }
-.crumb h1 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
-.status { display: flex; flex-wrap: wrap; gap: 4px 6px; }
-.status .tag { margin-left: 0; }
-.page { flex: 1; width: 100%; padding-block: var(--gap) 64px; }
+.rail-base > button:hover { color: var(--rail-on-text); background: var(--rail-hover); }
+.rail-base > button[aria-pressed="true"] { color: var(--rail-on-text); background: var(--rail-on-bg); font-weight: 500; }
+.rail-base > button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+
+/* 超宽屏上两边留白一起算 */
+.page { flex: 1; min-width: 0; width: 100%; padding-block: var(--gap) 64px; padding-inline: max(var(--page-x), calc((100% - var(--page-w)) / 2)); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .j-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.topbar .tools { --seg-h: var(--h-sm); }
-.clock { margin-right: 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-3); white-space: nowrap; }
-.clock b { margin-left: 2px; font-size: 13px; font-weight: 600; color: var(--text); }
 
 /* ---------- 按钮 ---------- */
 .btn {
@@ -264,7 +256,7 @@ a:hover { text-decoration: underline; }
   transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
 }
 .btn:hover:not(:disabled) { background: var(--surface-2); }
-.btn.small, .topbar .btn, .card > :is(h2, h3) .btn { height: var(--h-sm); padding: 0 10px; font-size: 12px; }
+.btn.small, .card > :is(h2, h3) .btn { height: var(--h-sm); padding: 0 10px; font-size: 12px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.1); }
 /* 表格每行的主要操作（已还、已扣）：一页有好多个，不用实心的，免得整页都是亮块 */
@@ -431,7 +423,7 @@ tr.sub td { background: var(--bg); }
 tr.sub td:first-child { padding-left: 28px; }
 tr[tabindex]:focus { outline: none; }
 tr[tabindex]:focus-visible td { background: var(--info-bg); }
-tr[id] { scroll-margin-top: calc(var(--topbar-h) + 12px); }
+tr[id] { scroll-margin-top: 12px; }
 tr.total td, tfoot tr.total td { font-weight: 600; border-top: 1px solid var(--line-strong); }
 tfoot td { border-bottom: none; }
 /* 点开的行：名称前一个小箭头，打开了朝下 */
@@ -601,7 +593,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 /* 输入框贴底：这一页底下不留空，整块至少占满页头下面剩的高度（--chat-h 在 Chat.tsx 里量） */
 .page:has(> .chat) { padding-bottom: 0; }
 .chat { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 24px; align-items: start; }
-.chat-side { position: sticky; top: calc(var(--topbar-h) + var(--gap)); display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - var(--topbar-h) - 2 * var(--gap)); padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow-y: auto; scrollbar-width: thin; }
+.chat-side { position: sticky; top: var(--gap); display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - 2 * var(--gap)); padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow-y: auto; scrollbar-width: thin; }
 .chat-new { justify-content: flex-start; gap: 6px; flex: none; margin-bottom: 6px; }
 .chat-side h4 { margin: 12px 8px 4px; font-size: 12px; font-weight: 500; color: var(--text-3); }
 .chat-item { display: flex; align-items: center; border-radius: var(--r-md); }
@@ -695,10 +687,11 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 
 /* ---------- 设置（方案第 20 节）：模型一块（接口地址、key 直接填），导入一块（一个账户一段，传过的文件列在下面） ---------- */
 .settings { max-width: 960px; }
+.settings .card > h2:last-child { margin-bottom: 0; }
 .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; }
 .settings-save .neg { overflow-wrap: anywhere; }
 .kv.settings-more { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
-.import-card { scroll-margin-top: calc(var(--topbar-h) + var(--gap)); }
+.import-card { scroll-margin-top: var(--gap); }
 .import-account + .import-account { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
 .import-account > * + * { margin-top: 10px; }
 .import-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 13px; }
@@ -723,8 +716,15 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1400px) { :root { --cell-x: 9px; } }
 @media (max-width: 1100px) { :root { --cell-x: 8px; } }
-/* 页头放不下一行、折成两行时不再钉住，省地方 */
-@media (max-width: 900px) { .topbar { position: static; } }
+/* 矮窗口：导航、本位币、设置都留在一屏里，不藏进侧栏的滚动 */
+@media (max-height: 760px) and (min-width: 769px) {
+  .rail { padding-block: 8px; }
+  .rail .logo { margin-bottom: 6px; }
+  .rail hr { margin-block: 3px; }
+  .rail a.item { gap: 2px; padding: 5px 0 3px; }
+  .rail-base { gap: 1px; margin-bottom: 4px; }
+  .rail-base > button { height: 20px; }
+}
 /* 窄窗口：左边的导航挪到最上面，横着一行拖 */
 @media (max-width: 768px) {
   :root { --page-x: 16px; --gap: 16px; --pad: 16px; }
@@ -738,10 +738,8 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   /* 分段按钮放不下就折行，不藏在横向滚动里 */
   .seg { flex-wrap: wrap; height: auto; min-height: var(--seg-h, var(--h-md)); overflow: visible; }
   .seg > button { min-height: calc(var(--seg-h, var(--h-md)) - 6px); padding-inline: 10px; }
-  .topbar { min-height: 0; padding-block: 10px; }
-  .crumb .brand { display: none; }
-  .crumb h1 { font-size: 16px; }
-  .clock { margin-right: 0; }
+  .rail-base { flex-direction: row; width: auto; margin: 0 4px 0 auto; align-items: center; }
+  .rail-base > button { padding-inline: 8px; }
   .chat { grid-template-columns: minmax(0, 1fr); }
   .chat-side { position: fixed; z-index: 15; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); max-height: none; padding: 16px 12px; border: 0; border-right: 1px solid var(--line); border-radius: 0; box-shadow: var(--shadow); transform: translateX(-105%); transition: transform 0.18s; }
   .chat-side.open { transform: none; }
@@ -752,10 +750,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .welcome h2 { font-size: 22px; }
 }
 @media (max-width: 640px) {
-  /* 手机上页头：时钟一行，本位币、刷新、修改记录、深浅色一行放下 */
-  .topbar .seg > button, .topbar .btn:not(.icon) { padding-inline: 8px; }
-  .topbar .tools { gap: 6px; }
-  .clock { flex-basis: 100%; }
   /* 提醒要去的地方折到下一行时，和上面的字对齐，不跑到图标底下 */
   .alerts .btn.link { margin-left: 24px; }
   .form { grid-template-columns: 1fr; }

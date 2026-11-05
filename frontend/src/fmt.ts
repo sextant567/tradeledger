@@ -13,7 +13,7 @@ export function money(x: number | null | undefined, cur = 'CNY', digits = 2): st
   return (x < 0 ? '-' : '') + sym + s
 }
 
-// 本位币：汇总、折算用哪种货币，页面右上角切换，接口按它算好（s.base）
+// 本位币：汇总、折算用哪种货币，侧栏上切换，接口按它算好（s.base）
 export const BASES = ['CNY', 'USD', 'HKD']
 // 后面一行是外汇交易中心报的别的货币（照它的叫法），汇率页签的全表上用
 const NAMES: Record<string, string> = {
@@ -127,16 +127,6 @@ export function whenBJ(t: string, today: string): string {
   const day = t.slice(0, 10)
   const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10)
   return `${day === today ? '今天' : day === yesterday ? '昨天' : md(day)} ${t.slice(11, 16)}`
-}
-
-// 右上角的时钟：某个时区的「10-24 周六」和「21:35:07」
-const CLOCKS: Record<string, Intl.DateTimeFormat> = {}
-export function clockAt(t: number, timeZone = 'Asia/Shanghai'): { day: string; time: string } {
-  CLOCKS[timeZone] ??= new Intl.DateTimeFormat('zh-CN', {
-    timeZone, month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  })
-  const p = Object.fromEntries(CLOCKS[timeZone].formatToParts(t).map((x) => [x.type, x.value]))
-  return { day: `${p.month}-${p.day} ${p.weekday}`, time: `${p.hour}:${p.minute}:${p.second}` }
 }
 
 // 股票代码存成 Yahoo 的写法（和 calc.normalize_symbol 一样）：港股 00700.HK、0700.HK 都是 0700.HK，上海的 .SH 是 .SS

@@ -52,9 +52,9 @@
   /* 没有数据时：卡片撑满一屏，不留半页灰底。切到没数据的账户上面还有一行页头（28 + 14），里面只有一句话和按钮 */
   & .j-guide {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px var(--pad); text-align: center;
-    min-height: calc(100vh - var(--topbar-h) - var(--gap) - 64px);
+    min-height: calc(100vh - var(--gap) - 64px);
   }
-  & .j-guide.short { gap: 16px; min-height: calc(100vh - var(--topbar-h) - var(--gap) - 64px - 42px); }
+  & .j-guide.short { gap: 16px; min-height: calc(100vh - var(--gap) - 64px - 42px); }
   & .j-guide h2 { margin: 0; font-size: 18px; }
   & .j-guide.short h2 { font-size: 15px; }
   & .j-guide p { margin: 0; }
@@ -90,7 +90,7 @@
   & .grid-cols.groups { grid-template-columns: repeat(auto-fit, minmax(min(600px, 100%), 1fr)); }
   & :is(.grid-cols, .grid-2) > * { min-width: 0; }
   & .tiles { margin: 0; }
-  & tr.clickable { scroll-margin-top: calc(var(--topbar-h) + 12px); }
+  & tr.clickable { scroll-margin-top: 12px; }
 
   & .up { color: var(--up-text); }
   & .down { color: var(--down-text); }
@@ -277,7 +277,7 @@
   /* 每日复盘 */
   & .day-list { display: flex; flex-direction: column; gap: 10px; max-height: none; margin-top: 0; overflow: visible; border: 0; border-radius: 0; }
   & .day-list th { position: static; }
-  & .day-card { padding: 0; overflow: hidden; scroll-margin-top: calc(var(--topbar-h) + 12px); }
+  & .day-card { padding: 0; overflow: hidden; scroll-margin-top: 12px; }
   & .day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; width: 100%; padding: 12px var(--pad); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
   & .day-head:hover { background: var(--hover); }
   & .day-head .day-facts { flex: 1; min-width: 200px; }

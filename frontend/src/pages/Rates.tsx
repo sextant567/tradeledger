@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { PageProps } from '../App'
+import { api } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
 import { Info } from '../ui'
@@ -14,14 +15,38 @@ type Series = { currency: string; quote: string; points: Point[] }
 
 // 方案第 9、12 节：汇率都从中国外汇交易中心取（10-28 定的）。从上到下：美元、港币现在的（10-25 从标题下面挪到这里）；
 // 这两个的走势图，图下面一行写这段时间的最高、最低、涨跌，每天的数点开才列、在固定高的框里滚（10-28 改的：以前图下面
-// 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里
-export default function Rates({ s }: PageProps) {
+// 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里。
+// 「刷新」马上取一次汇率和持仓的价格，后台本来每小时取；这次没取全当场写出来，不然点了和没点看着一样
+export default function Rates({ s, reload }: PageProps) {
   const series: Series[] = s.rate_history
   const [key, setKey] = useState(series[0]?.currency ?? '')
   const [span, setSpan] = useState<number | null>(183)
   const [days, setDays] = useState(false)
+  const [fetching, setFetching] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const fetchNow = async () => {
+    setFetching(true)
+    setFailed(null)
+    try {
+      const r = await api<{ market: { errors: string[] } }>('POST', '/api/refresh?force=true')
+      if (r.market.errors.length) setFailed(`这次没取全，用的是上次的：${r.market.errors.join('；')}`)
+    } catch (e: any) {
+      setFailed(e.message)
+    }
+    setFetching(false)
+    await reload()
+  }
+  const refreshBtn = <button className="btn small" onClick={fetchNow} disabled={fetching}>{fetching ? '取数中…' : '刷新'}</button>
+  const failure = failed && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{failed}</div>
   const cur = series.find((p) => p.currency === key) ?? series[0]
-  if (!cur) return <div className="card muted">还没取到汇率。服务开着时每小时从中国外汇交易中心取一次</div>
+  if (!cur) {
+    return (
+      <>
+        {failure}
+        <div className="card tools"><span className="muted">还没取到汇率。服务开着时每小时从中国外汇交易中心取一次</span>{refreshBtn}</div>
+      </>
+    )
+  }
   const name = curName(cur.currency)
   const old = (d: string | null) => d !== null && (Date.parse(s.today) - Date.parse(d)) / 86400000 > STALE_DAYS
   // 图上一打开画的那一段（最近一天往前 span 天）：最高、最低、头尾涨跌，每天的数也列这一段
@@ -42,6 +67,7 @@ export default function Rates({ s }: PageProps) {
   const mark = pool ? { value: pool.avg_cost, label: `你的平均成本 ${rate(pool.avg_cost)}` } : undefined
   return (
     <>
+      {failure}
       <div className="tiles">
         {s.rates_now.map((p: any) => (
           <div className="tile" key={p.currency}>
@@ -53,8 +79,11 @@ export default function Rates({ s }: PageProps) {
       </div>
       <div className="card">
         <h2>
-          <span className="seg">{series.map((p) => <button key={p.currency} className={p === cur ? 'on' : ''} aria-pressed={p === cur} onClick={() => setKey(p.currency)}>{curName(p.currency)}</button>)}</span>
-          <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
+          <span className="tools">
+            <span className="seg">{series.map((p) => <button key={p.currency} className={p === cur ? 'on' : ''} aria-pressed={p === cur} onClick={() => setKey(p.currency)}>{curName(p.currency)}</button>)}</span>
+            <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
+          </span>
+          {refreshBtn}
         </h2>
         <div className="legend">
           <span>1 {name}合多少人民币</span>
