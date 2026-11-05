@@ -127,6 +127,21 @@ export function WinGauge({ win, flat, loss, unit }: { win: number; flat: number;
   </>;
 }
 
+/** 圆环：两部分按数值占比（利润因子的总盈利、总亏损），放在卡片右边，和半圆同一个位置 */
+export function Ring({ gain, loss, label }: { gain: number; loss: number; label: string }) {
+  const R = 26, length = 2 * Math.PI * R, whole = gain + loss;
+  const share = whole > 0 ? gain / whole : 0;
+  const arc = (from: number, part: number, color: string) => (
+    <circle cx="36" cy="36" r={R} stroke={`var(${color})`} strokeDasharray={`${part * length} ${length}`} strokeDashoffset={-from * length} transform="rotate(-90 36 36)" />
+  );
+  return (
+    <svg className="win-gauge win-ring" viewBox="0 0 72 72" fill="none" strokeWidth="9" role="img" aria-label={label}>
+      <circle cx="36" cy="36" r={R} stroke="var(--surface-3)" />
+      {whole > 0 ? <>{arc(0, share, "--up")}{arc(share, 1 - share, "--down")}</> : null}
+    </svg>
+  );
+}
+
 export function FlagCell({ t }: { t: Trade }) {
   const flags = flagsOf(t);
   if (!flags.length) return <span className="muted">—</span>;

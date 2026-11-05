@@ -165,12 +165,14 @@ export type Summary = {
   big_losses?: number;
   big_wins?: number;
   open?: { count: number; pnl: number; nav: number };  // 持仓中的按收盘估值（已实现 + 浮动），不进别的统计
+  r?: number | null;              // 写了止损的交易的 R 加起来
 };
 
 export type DayStats = {
   day: string;
   pnl: number;
   nav?: number | null;  // 当天平仓的交易各占开仓时净值，加起来（%）
+  r?: number | null;    // 当天写了止损的交易的 R 加起来，一笔都没有是 null
   count: number;
   wins: number;
   losses: number;
@@ -223,6 +225,8 @@ export type TradeStats = {
     expectancy: number | null; low: number | null; high: number | null; verdict: string | null; sqn: number | null;
     count: number; total: number | null; big_losses: number; big_wins: number;
   };
+  /** 综合分（journal_stats.composite）：六项各 0–100 分按权重加起来，算不出的项 score 是 null */
+  composite: { total: number | null; axes: { key: string; name: string; weight: number; zero: number; full: number; value: Inf; score: number | null }[] };
   insights: string[];
   calendar: {
     month: string;
@@ -529,3 +533,10 @@ export type TradeChart = {
   fills_at_price: boolean;
   running: [string, number][];
 };
+
+/** /api/journal/trend：指标走势（tradeledger/journal/trend.py）。labels 是段，series 和它一一对应 */
+export type TrendMetric = { key: string; name: string; group: string; unit: "money" | "pct" | "ratio" | "count" | "r" | "days"; kind: "line" | "bar"; account: boolean };
+export type TrendData = { period: string; labels: string[]; series: Record<string, (number | null)[]>; totals: Record<string, Inf>; catalog: TrendMetric[] };
+
+/** /api/journal/diary/<日期>：一天的日记，body 是 Tiptap 的文档 */
+export type Diary = { day: string; body: Record<string, unknown> | null; updated_at: string | null };

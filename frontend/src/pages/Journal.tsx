@@ -3,7 +3,7 @@
 // 每日盈亏的仓位范围（scope）、看哪个账户（account）都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易」）打开上次看的那个。
 // 数据和统计都从 tradeledger/journal/api.py 取，按页签分开：页头一份，正在看的页签要哪几份再取哪几份，取过的留着。不筛选时后端给存好的；
 // 换了筛选、对比的维度或者仓位范围，后端按它现算。重算、AI 复盘在后台跑，这里隔两秒问一次跑完了没有。
-// 导入在设置页（pages/Settings.tsx）。
+// 指标走势、日记自己取数（trend.tsx、diary.tsx）。导入在设置页（pages/Settings.tsx）。
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api as call } from '../api'
@@ -145,7 +145,8 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     enabled: ready && usesStats, placeholderData: keepPreviousData,
   })
   const trades = useQuery({ queryKey: ['journal-trades', id], queryFn: () => api.journalTrades(id), enabled: ready && usesTrades })
-  const accountView = useQuery({ queryKey: ['journal-account', id], queryFn: () => api.journalAccount(id), enabled: ready && tab === 'account' })
+  // 仪表盘上的净值、回撤也用它，没取到不挡着别的
+  const accountView = useQuery({ queryKey: ['journal-account', id], queryFn: () => api.journalAccount(id), enabled: ready && (tab === 'account' || (tab === 'overview' && !!head.data?.has_account)) })
   const reviews = useQuery({ queryKey: ['journal-reviews', id], queryFn: () => api.journalReviews(id), enabled: ready && sub === 'review' })
   // 这个页签要的数据里没取到的那份（取到过的旧数据还在就先显示着）
   const needed = [[usesStats, stats], [usesTrades, trades], [tab === 'account', accountView], [sub === 'review', reviews]] as const

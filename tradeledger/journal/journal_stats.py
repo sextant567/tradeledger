@@ -509,8 +509,40 @@ def _trade_ref(t: dict | None) -> dict | None:
                                    "nav": nav_of(t), "exit_date": t["exit_date"]}
 
 
+def _r_total(trades: list[dict]) -> float | None:
+    """这些交易的 R 加起来：只有写了止损的才有，一笔都没有是 None。"""
+    values = [t["r"] for t in trades if _is_num(t.get("r"))]
+    return _sum(values) if values else None
+
+
+# 综合分（docs/tradezella-replace.md 第 8 节）：权重照 TradeZella 公开的，每项怎么打分是我们自己定的，所以数和它的不一样。
+# (键, 名字, 权重, 0 分的值, 100 分的值)，两头之间按直线
+SCORE_AXES = (
+    ("win_rate", "胜率", 15, 30, 70),
+    ("profit_factor", "利润因子", 25, 1.0, 2.5),
+    ("payoff", "盈亏比", 20, 0.5, 2.5),
+    ("drawdown", "最大回撤", 20, 30, 0),       # 占账户的百分比，越小越好
+    ("recovery", "恢复因子", 10, 0, 3),
+    ("consistency", "一致性", 10, 30, 80),     # 盈利的周占几成
+)
+
+
+def composite(s: dict, drawdown_pct: float | None) -> dict:
+    """六项各打 0–100 分，按权重加起来。算不出的项（没有亏损的盈亏比、没有账户规模的回撤）不算，权重按剩下的摊。"""
+    values = {"win_rate": s["win_rate"], "profit_factor": s["profit_factor"], "payoff": s["payoff"], "drawdown": drawdown_pct,
+              "recovery": s["recovery"], "consistency": s["week_win_rate"]}
+    axes = []
+    for key, name, weight, zero, full in SCORE_AXES:
+        value = values[key]
+        score = None if value is None or not s["count"] else 100.0 if value == math.inf else max(0.0, min(1.0, (value - zero) / (full - zero))) * 100
+        axes.append({"key": key, "name": name, "weight": weight, "zero": zero, "full": full, "value": finite(value), "score": score})
+    known = [a for a in axes if a["score"] is not None]
+    weights = sum(a["weight"] for a in known)
+    return {"total": _sum(a["score"] * a["weight"] for a in known) / weights if weights else None, "axes": axes}
+
+
 def _day_view(d: dict) -> dict:
-    return {"day": d["day"], "pnl": d["pnl"], "nav": d["nav"], "count": len(d["trades"]), "wins": d["wins"], "losses": d["losses"],
+    return {"day": d["day"], "pnl": d["pnl"], "nav": d["nav"], "r": _r_total(d["trades"]), "count": len(d["trades"]), "wins": d["wins"], "losses": d["losses"],
             "win_rate": share(d["wins"], len(d["trades"])), "cost": d["cost"], "fees": d["fees"], "ids": [t["id"] for t in d["trades"]]}
 
 
@@ -569,10 +601,12 @@ def trade_stats(data: dict, filters: Filters = Filters(), parts: tuple[str, ...]
             "trades_per_day": s["count"] / len(s["days"]) if s["days"] else None,
             "fees_share": share(s["fees"], s["gross_profit"]),
             "open": open_view([t for t in opens if pick(t, end)]),
+            "r": _r_total(closed),
         },
         "days": [_day_view(d) for d in s["days"]],
         "curve": s["curve"], "drawdown": s["drawdown"],
         "score": score(s),
+        "composite": composite(s, drawdown["pct"]),
         "insights": insights(s, closed, sizes),
         "calendar": calendar(s["days"]),
         "day_cards": [{"day": day, "open_ids": ids} for day, ids in sorted(cards.items(), reverse=True)],

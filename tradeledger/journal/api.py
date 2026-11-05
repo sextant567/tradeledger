@@ -18,11 +18,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query
 from pydantic import BaseModel, Field
 
 from .. import chat, db
-from . import journal_stats, pipeline, review, store
+from . import journal_stats, pipeline, review, store, trend
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +136,15 @@ def stats_for(journal: Journal, chosen: journal_stats.Filters, tab: str | None, 
 
 
 NUMBER = r"^(-?\d+(\.\d+)?)?$"  # 筛选里的数：可以空着
+DAY = r"^\d{4}-\d{2}-\d{2}$"
+
+
+def _real_day(day: str) -> str:
+    """2026-02-30 这种也能过正则，这里拦下。"""
+    try:
+        return date.fromisoformat(day).isoformat()
+    except ValueError as e:
+        raise HTTPException(422, f"没有 {day} 这一天") from e
 
 
 # ---------- 写的时候带的字段 ----------
@@ -165,6 +174,11 @@ class ScoreIn(BaseModel):
     account: int
     rating: float | None = Field(default=None, ge=0.5, le=5, multiple_of=0.5)
     reviewed: bool | None = None
+
+
+class DiaryIn(BaseModel):
+    """一天的日记：Tiptap 的文档（JSON），空的是 null。"""
+    body: dict | None = None
 
 
 class SetupIn(BaseModel):
@@ -228,6 +242,31 @@ def save_score(c, trade_id: str, body: ScoreIn) -> dict:
         now["reviewed"] = int(bool(body.reviewed))
     _write_note(c, body.account, trade_id, row, now)
     return {"rating": now["rating"], "reviewed": bool(now["reviewed"])}
+
+
+DIARY_MAX = 1_000_000  # 一天的日记最长多少字符（存的是 JSON）
+
+
+def diary_of(c, day: str) -> dict:
+    row = c.execute("SELECT * FROM journal_days WHERE day = ?", (day,)).fetchone()
+    return {"day": day, "body": json.loads(row["body"]) if row else None, "updated_at": row["updated_at"] if row else None}
+
+
+def save_diary(c, day: str, body: dict | None) -> dict:
+    """一天一行，不分账户；空的删掉，没改的不记。走 db.py 的增改删，有修改记录、能放回去。"""
+    row = c.execute("SELECT * FROM journal_days WHERE day = ?", (day,)).fetchone()
+    text = json.dumps(body, ensure_ascii=False) if body else None
+    if text and len(text) > DIARY_MAX:
+        raise db.Refused("这一天的日记太长了，存不下")
+    now = db.now_bj().isoformat(timespec="seconds")
+    if row is None:
+        if text:
+            db.insert(c, "journal_days", {"day": day, "body": text, "updated_at": now})
+    elif not text:
+        db.delete(c, "journal_days", row["id"])
+    elif text != row["body"]:
+        db.update(c, "journal_days", row["id"], {"day": day, "body": text, "updated_at": now}, row["version"])
+    return diary_of(c, day)
 
 
 def save_setup(c, name: str, body: SetupIn) -> None:
@@ -424,6 +463,27 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         view.update(save_score(c, trade_id, body))
         store.update_journal_body(c, body.account, data)
         return {"rating": view["rating"], "reviewed": view["reviewed"]}
+
+    @app.get("/api/journal/diary")
+    def journal_diary_days(c=Depends(conn)):
+        """写了日记的日子（月历、日记页用），不分账户。"""
+        return [{"day": r["day"], "updated_at": r["updated_at"]} for r in c.execute("SELECT day, updated_at FROM journal_days ORDER BY day")]
+
+    @app.get("/api/journal/diary/{day}")
+    def journal_diary(day: str = PathParam(pattern=DAY), c=Depends(conn)):
+        return diary_of(c, _real_day(day))
+
+    @app.put("/api/journal/diary/{day}")
+    def journal_save_diary(body: DiaryIn, day: str = PathParam(pattern=DAY), c=Depends(conn)):
+        """存一天的日记。不进统计，不用重算。"""
+        return save_diary(c, _real_day(day), body.body)
+
+    @app.get("/api/journal/trend", response_model=dict[str, Any])
+    def journal_trend(period: Literal[trend.PERIODS] = "day", keys: str = Query("", max_length=2000), chosen: journal_stats.Filters = Depends(filters),
+                      journal: Journal = Depends(latest), c=Depends(conn)):
+        """指标走势（trend.py）：keys 是要哪几条，逗号分开。写了日记的天数是这里才有的，别的都从交易日志算。"""
+        diary = [r["day"] for r in c.execute("SELECT day FROM journal_days")]
+        return trend.series(journal.data, chosen, period, [k for k in keys.split(",") if k], diary)
 
     @app.put("/api/journal/setups/{name}")
     def journal_save_setup(name: str, body: SetupIn, c=Depends(conn)):

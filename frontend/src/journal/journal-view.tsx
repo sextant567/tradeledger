@@ -2,7 +2,7 @@
 // AI 复盘）由 pages/Journal.tsx 从接口分开取好传进来，还没取到的是 undefined；这里和各页签只负责显示。
 
 import { type ReactNode, useMemo } from "react";
-import { Link } from "./router";
+import { goTo, Link } from "./router";
 import { Alert, TriangleAlert } from "./ui";
 import { ErrorBoundary } from "../ui";
 import { usePrivacy } from "./lib/privacy";
@@ -18,33 +18,34 @@ import { PlaybookTab } from "./playbook";
 import { ReportPage, UNITS, WinLossPage, YearCalendar } from "./report";
 import { ReportsTab } from "./reports";
 import { TradePage } from "./trade-page";
+import { TrendTab } from "./trend";
 import { TradesTab } from "./trades";
 import type { AccountView, Filters, JournalHead, JournalTrades, Review, Trade, TradeStats, Unit } from "./types";
 
 export const TABS: [string, string][] = [["overview", "仪表盘"], ["trades", "交易记录"], ["days", "日记"], ["reports", "报表"], ["account", "账户"], ["daily", "每日盈亏"]];
 // 一层页签；账户里还有每日盈亏。地址里是 /journal/<页签>，报表的子页签是 /journal/reports/<子页签>
 export const GROUPS: [string, string[]][] = [["仪表盘", ["overview"]], ["交易记录", ["trades"]], ["日记", ["days"]], ["报表", ["reports"]], ["账户", ["account", "daily"]]];
-export const REPORT_TABS: [string, string][] = [["time", "时间"], ["symbol", "标的"], ["risk", "风险"], ["setup", "策略"], ["option", "期权"], ["behavior", "行为"],
+export const REPORT_TABS: [string, string][] = [["trend", "走势"], ["time", "时间"], ["symbol", "标的"], ["risk", "风险"], ["setup", "策略"], ["option", "期权"], ["behavior", "行为"],
   ["winloss", "输赢对比"], ["calendar", "日历"], ["compare", "对比"], ["stats", "统计"], ["review", "复盘"]];
-export const reportSub = (focus?: string | null) => (REPORT_TABS.some(([k]) => k === focus) ? focus! : "time");
+export const reportSub = (focus?: string | null) => (REPORT_TABS.some(([k]) => k === focus) ? focus! : "trend");
 // 报表的子页签各要 journal_stats 的哪几份
-export const REPORT_PARTS: Record<string, string[]> = { time: ["report"], symbol: ["report"], risk: ["report"], setup: ["report"], option: ["report"],
+export const REPORT_PARTS: Record<string, string[]> = { trend: [], time: ["report"], symbol: ["report"], risk: ["report"], setup: ["report"], option: ["report"],
   behavior: ["report", "behavior"], winloss: ["winloss"], calendar: [], compare: ["compare"], stats: ["reports"], review: ["playbook"] };
-const USES_UNIT = new Set(["time", "symbol", "risk", "setup", "option", "behavior"]);  // 显示单位现在只管报表模板
+const USES_UNIT = new Set(["time", "symbol", "risk", "setup", "option", "behavior"]);  // 报表里管显示单位的页签；另外还有仪表盘
 export const UNFILTERED = new Set(["account"]);  // 账户页签不受顶部筛选影响，也不用统计
 // 要逐日净值的页签：算不出净值的账户（期货要从结算单取，还没接）没有这两个
 const NEEDS_EQUITY = new Set(["account", "daily"]);
 /** 这个账户有没有这个页签。没有的不显示，地址写着它时打开默认页签（pages/Journal.tsx） */
 export const hasTab = (key: string, head: JournalHead) => TABS.some(([k]) => k === key) && (head.has_account || !NEEDS_EQUITY.has(key));
-/** 要交易明细的页面：每日盈亏列出某天涉及的交易，行为、对比的散点图按交易画 */
-export const usesTrades = (tab: string, sub: string | null) => ["daily", "days", "trades"].includes(tab) || (tab === "reports" && (sub === "behavior" || sub === "compare"));
+/** 要交易明细的页面：每日盈亏列出某天涉及的交易，仪表盘列最近交易、画散点，行为、对比的散点图按交易画 */
+export const usesTrades = (tab: string, sub: string | null) => ["overview", "daily", "days", "trades"].includes(tab) || (tab === "reports" && (sub === "behavior" || sub === "compare"));
 export { DEFAULT_FILTERS };
 
 export type JournalViewProps = {
   head: JournalHead;
   stats?: TradeStats;          // 账户页签不取
   trades?: JournalTrades;      // 只有 TRADE_TABS 取
-  account?: AccountView | null;  // 账户页签；null 是还没有账户数据
+  account?: AccountView | null;  // 账户页签、仪表盘；null 是还没有账户数据
   reviews?: Review[];          // 策略与复盘页签
   loadError: Error | null;     // 这个页签要的数据没取到
   filters: Filters;            // 地址里的筛选；stats 是按它算的（还在算时是上一次的）
@@ -105,7 +106,7 @@ export function JournalView(props: JournalViewProps) {
     content = props.account === undefined ? loading : <AccountTab view={props.account} range={props.accountRange} onRange={props.onAccountRange} />;
   } else if (!stats) {
     content = loading;
-  } else if (!closed && !listedOpens && sub !== "review" && tab !== "daily" && tab !== "trades") {
+  } else if (!closed && !listedOpens && sub !== "review" && tab !== "daily" && tab !== "trades" && tab !== "days") {
     content = <div className="card"><p className="muted">这个筛选条件下没有已平仓的交易</p></div>;
   } else if (usesTrades(tab, sub) && !byId) {
     content = loading;
@@ -119,13 +120,14 @@ export function JournalView(props: JournalViewProps) {
         : <DailyTab part={daily} events={head.events ?? []} scope={props.scope} onScope={props.onScope} byId={byId!} focus={focus}
           pickDay={props.pickDay} tabUrl={tabUrl} />;
   } else if (tab === "days") {
-    content = <DaysTab key={JSON.stringify(stats.filters)} stats={stats} byId={byId!} focus={focus} />;
+    content = <DaysTab key={JSON.stringify(stats.filters)} stats={stats} byId={byId!} focus={focus} openDay={props.openDay} />;
   } else if (tab === "trades") {
     content = focus
       ? <TradePage id={focus} byId={byId!} order={[...opens, ...trades]} head={head} accountName={props.accountName} tabUrl={tabUrl} />
       : <TradesTab trades={trades} opens={opens} stats={stats} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
   } else if (tab === "reports") {
-    if (sub === "stats") content = stats.reports ? <ReportsTab stats={stats} /> : pending;
+    if (sub === "trend") content = <TrendTab filters={props.filters} />;
+    else if (sub === "stats") content = stats.reports ? <ReportsTab stats={stats} /> : pending;
     else if (sub === "winloss") content = stats.winloss ? <WinLossPage part={stats.winloss} /> : pending;
     else if (sub === "calendar") content = <YearCalendar stats={stats} openDay={props.openDay} />;
     else if (sub === "compare") {
@@ -142,7 +144,9 @@ export function JournalView(props: JournalViewProps) {
       </> : pending;
     } else content = stats.report ? <ReportPage key={sub} part={stats.report} tab={sub ?? "time"} unit={unit} /> : pending;
   } else {
-    content = <OverviewTab stats={stats} openDay={props.openDay} events={head.events ?? []} />;
+    const tradeUrl = (id: string) => tabUrl("trades", encodeURIComponent(id));
+    content = <OverviewTab stats={stats} account={props.account} trades={trades} opens={opens} unit={unit} openDay={props.openDay} openTrade={(id) => { goTo(tradeUrl(id)); window.scrollTo(0, 0); }}
+      tradeUrl={tradeUrl} tradesUrl={tabUrl("trades")} events={head.events ?? []} />;
   }
 
   return (
@@ -152,7 +156,7 @@ export function JournalView(props: JournalViewProps) {
         <div className="j-controls">
           {filterable ? <RangeButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
           {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
-          {sub && USES_UNIT.has(sub) ? (
+          {tab === "overview" || (sub && USES_UNIT.has(sub)) ? (
             <div className="seg" role="group" aria-label="显示单位">
               {UNITS.map(([key, text]) => <button key={key} type="button" aria-pressed={unit === key} onClick={() => props.onUnit(key)}>{text}</button>)}
             </div>

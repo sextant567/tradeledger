@@ -446,3 +446,19 @@ def test_events_cover_the_data_and_the_rest_of_the_month():
     assert js.events_for(data)[1]["text"] == "CPI 公布（11 月的数据），美东 8:30"
     assert js.events_for({"as_of": "2026-01-20"}) == []
     assert js.month_end("2026-12-05") == "2026-12-31" and js.month_end("2026-02-10") == "2026-02-28"
+
+
+def test_composite_score_scores_each_axis_and_shares_out_missing_weights():
+    base = {"count": 10, "win_rate": 50.0, "profit_factor": 1.75, "payoff": 1.5, "recovery": 1.5, "week_win_rate": 55.0}
+    c = js.composite(base, 15.0)
+    assert [a["score"] for a in c["axes"]] == [50.0, 50.0, 50.0, 50.0, 50.0, 50.0] and c["total"] == 50.0
+    assert sum(a["weight"] for a in c["axes"]) == 100
+    # 过了头的封在两头；没有亏损的利润因子是满分，JSON 里写 inf
+    high = js.composite({**base, "win_rate": 90.0, "profit_factor": math.inf, "recovery": -1.0}, 40.0)
+    by_key = {a["key"]: a for a in high["axes"]}
+    assert by_key["win_rate"]["score"] == 100.0 and by_key["profit_factor"]["score"] == 100.0 and by_key["profit_factor"]["value"] == "inf"
+    assert by_key["recovery"]["score"] == 0.0 and by_key["drawdown"]["score"] == 0.0
+    # 算不出的不算，权重按剩下的摊
+    missing = js.composite({**base, "payoff": None}, None)
+    assert missing["total"] == 50.0 and {a["key"]: a["score"] for a in missing["axes"]}["payoff"] is None
+    assert js.composite({**base, "count": 0}, 0.0)["total"] is None

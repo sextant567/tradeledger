@@ -303,6 +303,53 @@
   & .tp-step .btn { min-width: var(--h-sm); padding: 0; }
   & #trades > .tiles { margin-bottom: var(--gap); }
 
+  /* 仪表盘 */
+  & .win-ring { justify-self: end; width: 54px; }
+  & section > .tiles + p { margin: 8px 0 0; }
+  & .dash-top { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); }
+  & .dash-mid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr); align-items: start; gap: var(--gap); }
+  & .dash-account { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+  & :is(.dash-top, .dash-mid, .dash-account) > * { min-width: 0; }
+  @media (max-width: 1240px) { & .dash-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } & .dash-score { grid-column: 1 / -1; } }
+  @media (max-width: 900px) { & :is(.dash-top, .dash-mid, .dash-account) { grid-template-columns: minmax(0, 1fr); } }
+  & .dash-score { display: flex; flex-direction: column; }
+  & .dash-score h3 { display: flex; align-items: center; gap: 4px; }
+  & .dash-total { display: flex; align-items: center; gap: 12px; margin-top: auto; }
+  & .dash-total b { font-size: 22px; font-weight: 600; }
+  & .dash-bar { flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-3); }
+  & .dash-bar i { display: block; height: 100%; border-radius: 3px; background: var(--series-1); }
+  & .dash-recent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  & .cal-diary { display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: var(--series-1); vertical-align: middle; }
+
+  /* 指标走势 */
+  & .trend-title { justify-content: flex-start; }
+  & .trend-title > span { display: inline-flex; align-items: center; gap: 4px; }
+  & .trend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--gap); }
+  @media (max-width: 1000px) { & .trend-grid { grid-template-columns: minmax(0, 1fr); } }
+  & .trend-card { min-width: 0; }
+  & .trend-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+  & .trend-controls > .mantine-MultiSelect-root { flex: 1 1 200px; min-width: 0; }
+  & .trend-totals { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  & .trend-totals dt { color: var(--text-2); font-size: 12px; }
+  & .trend-totals dd { margin: 2px 0 0; font-weight: 600; }
+
+  /* 日记 */
+  & .j-diary { margin-top: 12px; }
+  & .j-diary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+  & .j-diary-bar .btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+  & .j-diary-colors { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+  & .j-diary-color { width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; cursor: pointer; }
+  & .j-diary-color[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+  & .j-diary-gap { flex: 1; }
+  & .j-diary-body .ProseMirror { min-height: 96px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--field); color: var(--text); font-size: 13px; line-height: 1.7; outline: 0; overflow-wrap: anywhere; }
+  & .j-diary-body .ProseMirror:focus { border-color: var(--accent); }
+  & .j-diary-body .ProseMirror > :first-child { margin-top: 0; }
+  & .j-diary-body .ProseMirror > :last-child { margin-bottom: 0; }
+  & .j-diary-body .ProseMirror p { margin: 0 0 6px; }
+  & .j-diary-body .ProseMirror h2 { margin: 10px 0 6px; font-size: 16px; }
+  & .j-diary-body .ProseMirror h3 { margin: 8px 0 4px; font-size: 14px; }
+  & .j-diary-body .ProseMirror :is(ul, ol) { margin: 0 0 6px; padding-left: 20px; }
+
   /* 单笔页 */
   & .tp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
   & .tp-back { color: var(--text-2); font-size: 13px; white-space: nowrap; }

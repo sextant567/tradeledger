@@ -196,6 +196,17 @@ def main(path: str, journal: bool = True) -> None:
                 "emotion": moods[i % 9 // 3], "note": "回调到位才进的，第二天放量确认。\n卖早了一点，下次等收盘。" if i % 6 == 0 else None,
                 "rating": 3.5 if i % 6 == 0 else None, "reviewed": 1 if i % 6 == 0 else 0})
     print(pipeline.update_journal(conn, schwab))
+    # 编的日记：一天有交易的，一天没交易的（周末写的计划），月历和走势里才看得到
+    closed = sorted({t["exit_date"] for t in store.load_journal(conn, schwab)["trades"]})
+    bold = {"type": "text", "marks": [{"type": "bold"}], "text": "今天没追高"}
+    red = {"type": "text", "marks": [{"type": "textStyle", "attrs": {"color": "var(--bad)"}}], "text": "下午那笔进早了"}
+    item = lambda text: {"type": "listItem", "content": [{"type": "paragraph", "content": [text]}]}  # noqa: E731
+    body = {"type": "doc", "content": [{"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "复盘"}]}, {"type": "paragraph", "content": [bold]},
+                                       {"type": "bulletList", "content": [item(red), item({"type": "text", "text": "止损都按计划"})]}]}
+    plan = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "下周只看半导体。"}]}]}
+    days = {closed[-1]: body, closed[-3]: body, (date.fromisoformat(closed[-2]) + timedelta(days=(5 - date.fromisoformat(closed[-2]).weekday()) % 7 or 7)).isoformat(): plan}
+    for day, doc in days.items():
+        db.insert(conn, "journal_days", {"day": day, "body": json.dumps(doc, ensure_ascii=False), "updated_at": f"{day}T20:00:00+08:00"})
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()
     from_hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]

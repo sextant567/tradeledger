@@ -36,7 +36,7 @@ type Point = { t: Trade; x: number; y: number; cx: number; cy: number; clipped: 
 
 /** 散点图：每笔交易一个点，赚的用涨色、亏的用跌色。guides 画参考线（x、y 的某个值，或对角线）；zero 是坐标范围要不要含 0
  * （离 0 很远的不包含） */
-export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guides = {}, zero = { x: true, y: true } }: {
+export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guides = {}, zero = { x: true, y: true }, onPick }: {
   trades: Trade[];
   x: (t: Trade) => number | null | undefined;
   y: (t: Trade) => number | null | undefined;
@@ -46,6 +46,7 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
   describe: (t: Trade) => ReactNode;
   guides?: { x?: number; y?: number; diagonal?: boolean };
   zero?: { x: boolean; y: boolean };
+  onPick?: (t: Trade) => void;  // 点一个点
 }) {
   const [active, setActive] = useState<number | null>(null);
   const raw = trades.map((t) => ({ t, x: x(t), y: y(t) })).filter((p): p is { t: Trade; x: number; y: number } => isNum(p.x) && isNum(p.y));
@@ -95,7 +96,7 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
         {on ? <>{describe(on.t)}{on.clipped ? <span className="muted">超出坐标范围，画在边上</span> : null}</>
           : <span className="muted">{`${points.length} 笔，把鼠标放在点上看是哪一笔` + (clipped ? `；空心的 ${clipped} 个点超出坐标范围，压在边上` : "")}</span>}
       </Readout>
-      <EChart build={build} height={260} label={label} onItem={setActive} />
+      <EChart build={build} height={260} label={label} onItem={setActive} onItemClick={onPick ? (i) => onPick(points[i].t) : undefined} />
     </div>
   );
 }

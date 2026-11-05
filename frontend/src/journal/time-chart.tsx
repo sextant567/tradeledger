@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { el, steadyHeight } from "./lib/dom";
 import { alpha, axisText, baseOption, type ChartColors, EChart, niceStep, vertical } from "./lib/echart";
-import { compact, direction, isNum, signed } from "./lib/numbers";
-import { dayLabel, moneyTick, pctTick, pnlNode } from "./bits";
+import { compact, direction, isNum, num as fixed, signed } from "./lib/numbers";
+import { dayLabel, fmtR, moneyTick, pctTick, pnlNode, trimZeros } from "./bits";
 
 /** 一条线或一组柱子：values 和 days 逐个对齐，空值不画 */
 export type TimeSeries = {
@@ -158,14 +158,15 @@ export function multiLine(days: string[], series: TimeSeries[], { label, format,
   };
 }
 
-/** 每个交易日一根柱子，赚的向上、亏的向下；悬停看当天数字，点击或回车跳到每日复盘。pct（隐私模式）按占开仓时净值画 */
-export function dailyBars(days: { day: string; pnl: number; nav?: number | null; count: number; wins: number; losses: number }[],
-  onOpen: (day: string) => void, pct = false): TimeChartOptions {
+/** 每个交易日一根柱子，赚的向上、亏的向下；悬停看当天数字，点击或回车跳到日记那天。unit 是美元、占开仓时净值（隐私模式也用它）、R */
+export function dailyBars(days: { day: string; pnl: number; nav?: number | null; r?: number | null; count: number; wins: number; losses: number }[],
+  onOpen: (day: string) => void, unit: "pnl" | "nav" | "r" = "pnl"): TimeChartOptions {
+  const value = (d: (typeof days)[number]) => (unit === "pnl" ? d.pnl : unit === "nav" ? d.nav : d.r);
   return {
-    days: days.map((d) => d.day), series: [{ name: "每天平仓的净盈亏", columns: true, values: days.map((d) => (pct ? d.nav : d.pnl)) }],
-    label: "每天平仓的净盈亏柱状图", tick: pct ? pctTick : moneyTick, height: 200, onOpen: (i) => onOpen(days[i].day),
+    days: days.map((d) => d.day), series: [{ name: "每天平仓的净盈亏", columns: true, values: days.map(value) }],
+    label: "每天平仓的净盈亏柱状图", tick: unit === "pnl" ? moneyTick : unit === "nav" ? pctTick : (v) => `${trimZeros(fixed(v, 2))}R`, height: 200, onOpen: (i) => onOpen(days[i].day),
     legend: (i) => [el("b", {}, dayLabel(days[i].day)),
-      pct ? el("span", { class: `num ${direction(days[i].nav, 2)}` }, signed(days[i].nav, 2)) : pnlNode(days[i].pnl),
+      unit === "pnl" ? pnlNode(days[i].pnl) : el("span", { class: `num ${direction(value(days[i]), 2)}` }, unit === "nav" ? signed(days[i].nav, 2) : fmtR(days[i].r)),
       el("span", {}, `${days[i].count} 笔 · 盈利 ${days[i].wins} / 亏损 ${days[i].losses}`)],
   };
 }

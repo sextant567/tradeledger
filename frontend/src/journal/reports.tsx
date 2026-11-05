@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { el } from "./lib/dom";
-import { num, rate, signed } from "./lib/numbers";
+import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { Breakdown, BreakdownTable, Card, dayLabel, factor, money, Pnl, pnlNode, Tile } from "./bits";
 import { HistogramChart } from "./charts";
 import { lineChart, TimeChart } from "./time-chart";
@@ -11,6 +11,26 @@ import type { TradeStats } from "./types";
 const WITHOUT: Record<number, string> = {
   0: "全部", 1: "去掉最差 1 笔", 5: "去掉最差 5 笔", 10: "去掉最差 10 笔", [-1]: "去掉最好 1 笔", [-5]: "去掉最好 5 笔", [-10]: "去掉最好 10 笔",
 };
+
+/** 这组交易值不值：每笔平均占开仓时净值和它的 95% 区间（按开仓那一周整块重抽），区间包含 0 就是和 0 分不开；SQN、大亏笔数 */
+function ScoreCard({ stats }: { stats: TradeStats }) {
+  const sc = stats.score;
+  const span = isNum(sc.low) && isNum(sc.high) ? `${signed(sc.low, 3)} ~ ${signed(sc.high, 3)}` : null;
+  return (
+    <div className="card">
+      <h3>每笔期望（占净值）</h3>
+      <div className="score"><span className={`value ${direction(sc.expectancy, 3)}`}>{signed(sc.expectancy, 3)}</span>
+        <span className="muted">{sc.verdict ?? (sc.count < 10 ? "笔数太少" : "")}</span></div>
+      <div className="score-rows">
+        <span>95% 区间</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{span ?? "不到 10 笔不给"}</span>
+        <span>合计占净值</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{signed(sc.total, 2)}</span>
+        <span title="每笔期望 ÷ 标准差 × √笔数（笔数封顶 100），按占净值算">SQN</span>
+        <span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{num(sc.sqn)}</span>
+        <span>亏损超过净值 1%</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{`${sc.big_losses} 笔`}</span>
+      </div>
+    </div>
+  );
+}
 
 export function ReportsTab({ stats }: { stats: TradeStats }) {
   const s = stats.summary, r = stats.reports!;
@@ -24,6 +44,13 @@ export function ReportsTab({ stats }: { stats: TradeStats }) {
   }), [stats]);
   return (
     <div>
+      <section className="grid-2">
+        <ScoreCard stats={stats} />
+        <Card title="要点">
+          {stats.insights.length ? <ul>{stats.insights.map((line, i) => <li key={i}>{line}</li>)}</ul>
+            : <p className="muted">样本太少，暂时没有发现</p>}
+        </Card>
+      </section>
       <section>
         <div className="tiles">
           <Tile label="最长连胜" value={`${s.win_streak} 笔`} note={`连续盈利最多 ${s.green_streak} 个交易日`} />

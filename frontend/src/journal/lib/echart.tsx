@@ -2,12 +2,12 @@
 // 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），右上角换深浅色时重画。
 
 import { useEffect, useRef } from "react";
-import { BarChart, LineChart, ScatterChart } from "echarts/charts";
-import { AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, TooltipComponent } from "echarts/components";
+import { BarChart, LineChart, RadarChart, ScatterChart } from "echarts/charts";
+import { AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([BarChart, LineChart, ScatterChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, RadarChart, ScatterChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent, CanvasRenderer]);
 
 export type ChartColors = {
   v: (name: string) => string;   // 任意一个 CSS 变量的值，比如 c.v("--accent")
@@ -55,10 +55,11 @@ type Handlers = {
   onCursor?: (value: number | null) => void;                 // 横轴的十字线挪到哪（类目轴是第几个，数值轴是那个值），移开是 null
   onItem?: (index: number | null) => void;                   // 鼠标放在第几个点上，移开是 null
   onPick?: (value: number) => void;                          // 点了图上哪里（类目轴是第几个）
+  onItemClick?: (index: number) => void;                     // 点了第几个点
 };
 
 /** 一张图。build 拿到当前的颜色返回 ECharts 的配置；build 或者深浅色变了就重画。 */
-export function EChart({ build, height, label, onCursor, onItem, onPick, keyboard }: Handlers & {
+export function EChart({ build, height, label, onCursor, onItem, onPick, onItemClick, keyboard }: Handlers & {
   build: (c: ChartColors) => object;
   height: number;
   label: string;
@@ -67,7 +68,7 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, keyboar
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const handlers = useRef<Handlers>({});
-  handlers.current = { onCursor, onItem, onPick };
+  handlers.current = { onCursor, onItem, onPick, onItemClick };
   const buildRef = useRef(build);
   buildRef.current = build;
 
@@ -85,6 +86,10 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, keyboar
       if (typeof e.dataIndex === "number") handlers.current.onItem?.(e.dataIndex);
     });
     instance.on("mouseout", () => handlers.current.onItem?.(null));
+    instance.on("click", (event: unknown) => {
+      const e = event as { dataIndex?: number };
+      if (typeof e.dataIndex === "number") handlers.current.onItemClick?.(e.dataIndex);
+    });
     const zr = instance.getZr();
     zr.on("globalout", () => {
       handlers.current.onCursor?.(null);

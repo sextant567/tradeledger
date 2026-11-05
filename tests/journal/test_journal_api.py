@@ -504,3 +504,40 @@ def test_the_trade_page_gets_its_running_pnl(client, conn, schwab, uploaded):
     chart = client.get(f"/api/journal/trades/{closed['id']}/chart", params=q).json()
     assert chart["running"] and chart["running"][-1] == [closed["exit_date"], closed["pnl"]]
     assert closed["gross_pnl"] == round(closed["pnl"] + closed["fees"], 2)
+
+
+def test_diary_saves_by_day_keeps_a_history_and_empty_removes_it(client, conn):
+    doc = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "今天没追高"}]}]}
+    assert client.get("/api/journal/diary").json() == []
+    assert client.get("/api/journal/diary/2026-11-03").json()["body"] is None
+    got = client.put("/api/journal/diary/2026-11-03", json={"body": doc}).json()
+    assert got["body"] == doc and got["updated_at"]
+    assert [d["day"] for d in client.get("/api/journal/diary").json()] == ["2026-11-03"]
+    version = conn.execute("SELECT version FROM journal_days").fetchone()[0]
+    client.put("/api/journal/diary/2026-11-03", json={"body": doc})  # 没改的不记
+    assert conn.execute("SELECT version FROM journal_days").fetchone()[0] == version
+    changed = {**doc, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "改了"}]}]}
+    assert client.put("/api/journal/diary/2026-11-03", json={"body": changed}).json()["body"] == changed
+    assert conn.execute("SELECT version FROM journal_days").fetchone()[0] == version + 1
+
+    assert client.put("/api/journal/diary/2026-11-03", json={"body": None}).json()["body"] is None
+    assert client.get("/api/journal/diary").json() == []
+    change = next(c for c in client.get("/api/changes").json() if c["tbl"] == "journal_days" and c["op"] == "delete")
+    assert client.post(f"/api/changes/{change['id']}/revert", headers=JSON).status_code == 200  # 能放回去
+    assert client.get("/api/journal/diary/2026-11-03").json()["body"] == changed
+
+    assert client.get("/api/journal/diary/2026-02-30").status_code == 422
+    assert client.put("/api/journal/diary/昨天", json={"body": None}).status_code == 422
+    too_long = {"type": "doc", "text": "字" * 1_000_001}
+    assert client.put("/api/journal/diary/2026-11-04", json={"body": too_long}).status_code in (400, 409, 422)
+
+
+def test_trend_route_follows_filters_and_counts_diary_days(client, conn, schwab, loaded):
+    q = {"account": schwab}
+    client.put("/api/journal/diary/2026-10-21", json={"body": {"type": "doc", "content": [{"type": "paragraph"}]}})
+    r = client.get("/api/journal/trend", params={**q, "keys": "net_pnl,diary_days", "period": "month"}).json()
+    assert r["labels"] == ["2026-09", "2026-10"] and r["series"]["net_pnl"] == [30.0, 150.0] and r["series"]["diary_days"] == [None, 1]
+    assert r["totals"]["net_pnl"] == 180.0 and any(c["key"] == "equity" and c["account"] for c in r["catalog"])
+    only = client.get("/api/journal/trend", params={**q, "keys": "net_pnl", "asset": "option"}).json()
+    assert only["labels"] == ["2026-09-01"]
+    assert client.get("/api/journal/trend", params={**q, "period": "year"}).status_code == 422
