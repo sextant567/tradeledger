@@ -304,7 +304,7 @@ def test_transfer_before_the_other_account_starts_is_opening(conn):
 
 
 def test_schwab_moves_follow_polaris_deposits(conn):
-    """嘉信的进出以 Polaris 的累计入金为准：流水里没记的转出算新记的，不当成投资亏了；记了的照常算转进。"""
+    """嘉信的进出以累计入金为准：流水里没记的转出算新记的，不当成投资亏了；记了的照常算转进。"""
     schwab = db.polaris_account(conn)
     boa = bank(conn, "美国银行", "us")
     for day_, equity, deposits, source in (("2026-09-01", "10000", "10000", "history"),

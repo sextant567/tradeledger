@@ -747,7 +747,7 @@ def get(conn: sqlite3.Connection, table: str, id: int) -> dict | None:
 
 
 def polaris_account(conn: sqlite3.Connection) -> dict:
-    """自动同步（净值从交易日志算）的嘉信那条：第 5 版升级建的，固定一条。"""
+    """净值从交易日志算的嘉信那条：第 5 版升级建的，固定一条。"""
     return rows(conn, "SELECT * FROM accounts WHERE method = 'polaris'")[0]
 
 
@@ -821,7 +821,7 @@ def insert_in_tx(conn: sqlite3.Connection, table: str, data: dict) -> dict:
     cols = _clean(table, data)
     check_sensitive(cols)
     if table == "accounts" and cols.get("method") == "polaris":
-        raise Refused("自动同步的只有一条，建库时就有了")
+        raise Refused("净值从交易日志算的账户只有一条，建库时就有了")
     names = ", ".join(cols)
     marks = ", ".join("?" for _ in cols)
     cur = conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", list(cols.values()))
@@ -845,7 +845,7 @@ def update_in_tx(conn: sqlite3.Connection, table: str, id: int, data: dict, vers
     if before["version"] != version:
         raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
     if table == "accounts" and (before["method"] == "polaris") != (cols.get("method", before["method"]) == "polaris"):
-        raise Refused("自动同步那条的记法改不了；别的账户也改不成自动同步")
+        raise Refused("净值从交易日志算的那条记法改不了；别的账户也改不成这种记法")
     sets = ", ".join(f"{c} = ?" for c in cols)
     conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = ?", [*cols.values(), id])
     after = get(conn, table, id)
@@ -866,7 +866,7 @@ def delete_in_tx(conn: sqlite3.Connection, table: str, id: int, version: int | N
     if version is not None and before["version"] != version:
         raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
     if table == "accounts" and before["method"] == "polaris":
-        raise Refused("自动同步那条删不了；不用了可以填「关掉的日期」")
+        raise Refused("净值从交易日志算的那条删不了；不用了可以填「关掉的日期」")
     for child, fk in CHILDREN.get(table, []):
         for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = ?", (id,)):
             conn.execute(f"DELETE FROM {child} WHERE id = ?", (c["id"],))

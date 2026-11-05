@@ -24,7 +24,7 @@
     }
 
 - 账户写 institution（tradeledger/institutions.py 里的代号）的，没写的名称、地区、类型按机构填；清单里没有的机构不写 institution，三项自己写
-- 自动同步的嘉信建库就有，不用加，别的条目直接用 "schwab" 指它；记法不用写（10-28 起不分，任何账户都能有余额和持仓）
+- 嘉信（净值从交易日志算）建库就有，不用加，别的条目直接用 "schwab" 指它；记法不用写（10-28 起不分，任何账户都能有余额和持仓）
 - 持仓（positions）是那天一共多少股，avg_cost 是 App 上每股的平均成本（不写按那天的收盘价算）；买卖（trades）的 amount
   买的写一共付了多少（含佣金这些），卖的写扣完费用到手多少。港股代码写 00700.HK、0700.HK 都行
 - 每条可以带 source（来源文件和页码）：写进备注，以后对得上
@@ -104,7 +104,7 @@ def run(conn: sqlite3.Connection, checklist: dict, dry_run: bool = False) -> dic
 def _one(conn, kind: str, item: dict, refs: dict, pending: list) -> None:
     ref = item.pop("ref", None)
     if ref and ref in refs.get(kind, {}):
-        raise ImportError_(f"ref「{ref}」重复了" + ("（schwab 是自动同步的嘉信，建库就有，不用加）" if (kind, ref) == ("accounts", "schwab") else ""))
+        raise ImportError_(f"ref「{ref}」重复了" + ("（schwab 是建库就有的嘉信，不用加）" if (kind, ref) == ("accounts", "schwab") else ""))
     source = item.pop("source", None)
     db.check_sensitive({k: v for k, v in item.items() if isinstance(v, str)} | ({"source": source} if source else {}))
     through = item.pop("confirmed_through", None) if kind == "loans" else None

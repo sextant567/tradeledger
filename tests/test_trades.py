@@ -137,7 +137,7 @@ def ok(r):
 
 def test_trade_checks(tmp_path):
     """买卖存之前：代码存成 Yahoo 的写法；卖的不能比那天有的多（改的那一条不算它自己）；取到价格以后币种要一样；
-    自动同步的那条、期货户不记持仓、买卖。"""
+    净值从交易日志算的那条、期货户不记持仓、买卖。"""
     path = tmp_path / "t.db"
     c = TestClient(create_app(path, static_dir=None), base_url="http://127.0.0.1:8100")
     hk = ok(c.post("/api/accounts", json={"name": "某港银", "region": "hk", "kind": "bank"}))["id"]
@@ -160,7 +160,7 @@ def test_trade_checks(tmp_path):
     for table, body in (("positions", {"account_id": sync, "on_date": "2026-10-08", "symbol": "AAPL", "quantity": "1"}),
                         ("trades", {**buy, "account_id": sync})):
         r = c.post(f"/api/{table}", json=body)
-        assert r.status_code == 422 and "自动同步" in r.json()["detail"]
+        assert r.status_code == 422 and "交易日志" in r.json()["detail"]
     # 期货户：期货合约不按股票记，赚亏都在权益里，填余额
     fut = ok(c.post("/api/accounts", json={"institution": "amp"}))["id"]
     for table, body in (("positions", {"account_id": fut, "on_date": "2026-10-08", "symbol": "AAPL", "quantity": "1"}),

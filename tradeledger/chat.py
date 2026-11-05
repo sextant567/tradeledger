@@ -43,7 +43,7 @@ RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问�
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
 
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
-SYNC_NOTE = "自动同步（净值和入金从交易日志算，不填余额、不记持仓和买卖；汇款到这里照常记流水）"
+SYNC_NOTE = "净值和入金从交易日志算（不填余额、不记持仓和买卖；汇款到这里照常记流水）"
 FREQ_DAYS = "一二三四五六日"
 FEE_KINDS = ["汇出行", "电报费", "中转行", "收款行", "其他"]
 DCA_ACTIONS = {"pause": "暂停", "resume": "恢复", "stop": "停掉", "amount": "改金额"}
@@ -349,7 +349,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
   - 只有说了「在路上」「还没到」「预计……到」，或者只说汇了多少、到账一个字没提的，才不写（算在路上）
 - 中途被扣掉的（比如中转行扣了 15 美元）直接少写到账的金额，不写进费用；另外付的（汇出行手续费、电报费）写进费用；到了以后收款行才扣的，到账写全额，扣的写一项「收款行」费用
 - 存现金：从不写；取现金、花到外面：到不写。工资、奖金这类收入用 record_income
-- 汇到自动同步的那个账户照常记流水
+- 汇到净值从交易日志算的那个账户照常记流水
 
 汇款到了（mark_arrived）：以前记的跨境汇款在路上，现在到了。用户说的汇出账户、收款账户、哪天汇的、汇了多少照写，
 账本用它找是哪一笔（你看不到在路上的有哪几笔，对不上、有几笔都像的账本会告诉你，再问用户）；实际到账多少、
@@ -854,7 +854,7 @@ def _balances(x: _Fill, a: dict):
         aid, cur = x.account(it.get("account"), "账户"), x.currency(it.get("currency"), "币种")
         acc = x.accounts.get(aid)
         if acc and acc["method"] == "polaris":
-            x.bad(f"{acc['name']}从交易日志自动同步，不用填余额")
+            x.bad(f"{acc['name']}的净值从交易日志算，不用填余额")
         if (aid, cur) in seen:
             x.bad(f"{acc['name'] if acc else aid}的{calc.CURRENCY_NAMES.get(cur, cur)}填了两次")
         seen.add((aid, cur))
@@ -963,11 +963,11 @@ def _dca_skip(x: _Fill, a: dict):
 
 
 def _holding_account(x: _Fill, v) -> int | None:
-    """记持仓、买卖的账户：任何账户都行，自动同步的那条除外（它的净值从交易日志算）。"""
+    """记持仓、买卖的账户：任何账户都行，净值从交易日志算的那条除外。"""
     aid = x.account(v, "账户")
     acc = x.accounts.get(aid)
     if acc and acc["method"] == "polaris":
-        x.bad(f"{acc['name']}从交易日志自动同步净值，不记持仓、买卖")
+        x.bad(f"{acc['name']}的净值从交易日志算，不记持仓、买卖")
     return aid
 
 
@@ -1120,7 +1120,7 @@ def _close(x: _Fill, a: dict):
     if acc is None:
         return "close_account", {}, {}
     if acc["method"] == "polaris":
-        x.bad(f"{acc['name']}从交易日志自动同步，不用关")
+        x.bad(f"{acc['name']}的净值从交易日志算，不用关")
     on = x.day(a.get("on_date"), "哪天关的", x.today)
     # 关掉以后这个账户的钱不再算进资产：还有钱的在卡片上写出来（只给用户看）
     left = []

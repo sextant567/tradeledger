@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pypinyin import Style, pinyin
 
-# 按类型给的默认记法：券商按持仓，别的按余额（10-28 起不分记法，不用了，留在清单里）。自动同步（读 Polaris）的嘉信是建库就有的那一条，不从这里加；
+# 按类型给的默认记法：券商按持仓，别的按余额（10-28 起不分记法，不用了，留在清单里）。净值从交易日志算的嘉信是建库就有的那一条，不从这里加；
 # 再挑嘉信加的是另一个户头
 METHOD_BY_KIND = {"bank": "balance", "broker": "holdings", "futures": "balance", "fund": "balance", "wealth": "balance",
                   "other": "balance"}

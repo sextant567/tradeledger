@@ -365,7 +365,7 @@ def update_journal(conn, account_id: int) -> dict:
 
 
 def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
-    """自动同步的那条（嘉信）：交易日志算出的逐日净值和累计入金写进 polaris_reads，账本别处照旧读那张表。同一种数只留一个来源：
+    """净值从交易日志算的那条（嘉信）：交易日志算出的逐日净值和累计入金写进 polaris_reads，账本别处照旧读那张表。同一种数只留一个来源：
     写的时候把以前从 Polaris 读到的删掉（手填的留着）。
 
     记录要从开户起连续才算得对。以前读到的数比这次的第一天还早，说明这次没从开户导起，不换（只写明原因）。账本里还没有

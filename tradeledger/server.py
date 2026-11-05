@@ -45,7 +45,7 @@ class AccountIn(BaseModel):
     region: Literal["cn", "hk", "us", "sg", "other"]
     kind: Literal["bank", "broker", "futures", "fund", "wealth", "other"]
     # 记法 10-28 起不分了：任何账户都能填余额、记持仓，都存成 balance（以前的 holdings 也认，存成 balance）；
-    # polaris 是自动同步的那条，加不了、改不成（db.insert、db.update 里拦）
+    # polaris 是净值从交易日志算的那条（名字是历史留下的），加不了、改不成（db.insert、db.update 里拦）
     method: Literal["polaris", "holdings", "balance"] = "balance"
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
@@ -834,13 +834,13 @@ def _schedule(c, loan_id: int):
 
 
 def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
-    """改持仓、买卖存之前（方案第 5 节「股票」）：自动同步的那条、期货户不记；已经取到价格的，买卖的币种要和价格的一样
+    """改持仓、买卖存之前（方案第 5 节「股票」）：净值从交易日志算的那条、期货户不记；已经取到价格的，买卖的币种要和价格的一样
     （成本和市值才比得了）；卖的不能比那天有的多。id 是改的那一条（算那天有多少股时不算它）。"""
     a = db.get(c, "accounts", row["account_id"])
     if a is None:
         raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
     if a["method"] == "polaris":
-        raise db.Refused(f"{a['name']}从交易日志自动同步净值，不记持仓、买卖")
+        raise db.Refused(f"{a['name']}的净值从交易日志算，不记持仓、买卖")
     if a["kind"] == "futures":
         raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")
     if table != "trades":
