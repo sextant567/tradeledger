@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tradeledger import db, importer
+from tradeledger import calc, db, importer
 from tradeledger.journal import fake_market, pipeline
 
 CHECKLIST = {
@@ -171,6 +171,11 @@ def main(path: str, journal: bool = True) -> None:
     db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
     pipeline.add_file(conn, schwab, "编的导出.json", fake_market.schwab_export())
     print(pipeline.update_journal(conn, schwab))
+    # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
+    today = calc.today_bj().isoformat()
+    from_hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]
+    db.insert(conn, "moves", {"on_date": today, "from_account": from_hsbc, "from_currency": "USD", "from_amount": "800", "to_account": schwab,
+                              "to_currency": "USD", "to_amount": "800", "arrived_on": today, "fees": "[]", "is_opening": 0})
     for name, rules in (("趋势回调", "回调到 MA20、缩量企稳以后买，止损放前低下面"), ("财报后漂移", "财报超预期、高开不补缺的，第二天买，拿 10 个交易日")):
         db.insert(conn, "setups", {"name": name, "rules": rules, "position": 0})
 

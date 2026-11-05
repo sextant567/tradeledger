@@ -415,7 +415,7 @@ class _Book:
                     it["base"] += e["amount"] * self.rate(e["currency"], end)
             if acct["method"] == "polaris":
                 # 嘉信的进出以交易日志的累计入金为准：入金变了、流水里没记的那部分（券商之间来回转的）算新记的，
-                # 不然会当成投资涨跌
+                # 不然会当成投资涨跌；券商记录还没到的转账已经算进入金（calc.synced_pending），这里正好对消
                 usd = flows["USD"]
                 usd["opening"] += st1["invested"].get("USD", ZERO) - st0["invested"].get("USD", ZERO) - sum(usd.values(), ZERO)
             # 没记的分两块：现金（余额）那一块，银行的是花销、利息这些，别的账户（券商、基金、理财）是投资涨跌；
@@ -480,6 +480,7 @@ class _Book:
                 rows.append({"account_id": aid, "name": acct["name"], "region": acct["region"], "kind": acct["kind"],
                              "method": acct["method"], "currency": cur, "new": new, "from_day": ws,
                              "has_holdings": holds, "cash_word": cash_word(acct, ix),
+                             "pending": st1["pending"] if cur == "USD" else ZERO,
                              "start": q0, "income": f["income"], "other_in": f["other_in"], "invest_base": invest_res * r1,
                              "internal": f["internal"], "spent": f["spent"],
                              "loans": f["loans"], "opening": f["opening"], "trade": trade, "expected": q0 + known, "end": q1,

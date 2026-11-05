@@ -16,6 +16,8 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
+from .journal.account import flow_kind
+
 BJ = ZoneInfo("Asia/Shanghai")
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
@@ -776,6 +778,53 @@ def polaris_as_of(reads: list[dict], as_of: date) -> dict | None:
     return best
 
 
+SYNCED_MATCH_DAYS = 7  # 流水和券商记录的日子差几天以内算同一笔（券商记的日子常和银行差一两天）
+
+
+def synced_legs(data: dict, accounts: dict) -> dict[int, list[dict]]:
+    """导入账户（嘉信）的现值和投入只看券商记录，记录到哪天就算到哪天。转进转出的流水要等券商记录：这里列出每一笔和券商记录里
+    对上的那天（seen，还没有的是 None）。美元以外的不管（净值只有美元，第 22 节「等 AMP 的样本」）；还在路上的跨境汇款算在途，不在这里。
+
+    从开始对汇款那天算（journal_check_from，那以前的算新记的，第 7 节）；还没导入过的只看最后一天净值以后的。金额一样、差几天以内的，
+    挑最近的一条，一条券商记录只对一笔。"""
+    reads = data.get("polaris_reads") or []
+    if not reads:
+        return {}
+    start = (data.get("settings") or {}).get("journal_check_from")
+    floor = day(start) if start else max(day(r["day"]) for r in reads) + timedelta(days=1)
+    out: dict[int, list[dict]] = {}
+    for aid, acct in accounts.items():
+        if acct["method"] != "polaris":
+            continue
+        legs = []
+        for m in data["moves"]:
+            if m.get("is_opening") or m.get("from_account") == m.get("to_account"):
+                continue
+            if m.get("to_account") == aid and m["to_currency"] == "USD":
+                legs.append({"move_id": m["id"], "date": arrival_day(m, move_kind(m, accounts)), "amount": D(m["to_amount"])})
+            elif m.get("from_account") == aid and m["from_currency"] == "USD":
+                legs.append({"move_id": m["id"], "date": day(m["on_date"]), "amount": -D(m["from_amount"])})
+        legs = sorted((x for x in legs if x["date"] is not None and x["date"] >= floor), key=lambda x: (x["date"], x["move_id"]))
+        flows = [{"date": day(f["flow_date"]), "amount": D(f["amount"])} for f in data.get("cash_flows") or []
+                 if f["account_id"] == aid and flow_kind(f["action"], float(D(f["amount"]))) in ("deposit", "withdrawal")]
+        for leg in legs:
+            near = [f for f in flows if f["amount"] == leg["amount"] and abs((f["date"] - leg["date"]).days) <= SYNCED_MATCH_DAYS]
+            got = min(near, key=lambda f: (abs((f["date"] - leg["date"]).days), f["date"]), default=None)
+            leg["seen"] = got["date"] if got else None
+            if got:
+                flows.remove(got)
+        out[aid] = legs
+    return out
+
+
+def synced_pending(aid: int, ix: dict, read: dict, as_of: date) -> list[dict]:
+    """as_of 那天钱已经动了、read 那天的券商记录里还没有的转账：钱从对面账户出去了（或者进来了），这边的净值还没算，不加上净资产会少一块。
+    券商记录里对上的，算到对上那天；对不上的等 SYNCED_MATCH_DAYS 天，之后就不算了（金额记错之类，transfers.py 列成没对上）。"""
+    read_day = day(read["day"])
+    return [leg for leg in ix["synced_legs"].get(aid, [])
+            if leg["date"] <= as_of and (leg["seen"] or leg["date"] + timedelta(days=SYNCED_MATCH_DAYS)) > read_day]
+
+
 def account_flow_events(aid: int, ix: dict) -> list[dict]:
     """这个账户的每一笔进出（期初的流水不算）：转出去的和从这个账户另外付的费用记在流水那天，
     转进来的记在到账那天，跨境汇款还在路上的没有日期。on_date 是流水（或还款）那天，排先后用。
@@ -969,18 +1018,20 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     realized: dict[int, Decimal | None] = {}
     flows: dict[str, dict] = {}
     events: list[dict] = []
+    pending = ZERO
     updated = filled = None
     missing_prices: list[str] = []
     positions_out: list[dict] = []
     aid = acct["id"]
     if acct.get("closed_on") and day(acct["closed_on"]) <= as_of:
         return {"values": {}, "invested": {}, "cash": {}, "holdings": {}, "realized": {}, "flows": {}, "events": [],
-                "updated_on": None, "filled_on": None, "missing_prices": [], "positions": [], "closed": True}
+                "updated_on": None, "filled_on": None, "missing_prices": [], "positions": [], "pending": ZERO, "closed": True}
     if acct["method"] == "polaris":
         r = polaris_as_of(ix["polaris_reads"], as_of)
         if r:
-            values["USD"] = D(r["equity"])
-            invested["USD"] = D(r["deposits"])
+            pending = sum((leg["amount"] for leg in synced_pending(aid, ix, r, as_of)), ZERO)
+            values["USD"] = D(r["equity"]) + pending
+            invested["USD"] = D(r["deposits"]) + pending
             updated = day(r["day"])
     else:
         bal = latest_by(ix["balances_by_account"].get(aid, []), "currency", as_of)
@@ -1059,7 +1110,7 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                     invested[loan["currency"]] -= D(p["amount"])
     return {"values": dict(values), "invested": dict(invested), "cash": dict(cash), "holdings": holdings,
             "realized": realized, "flows": flows, "events": events, "updated_on": updated, "filled_on": filled,
-            "missing_prices": missing_prices, "positions": positions_out, "closed": False}
+            "missing_prices": missing_prices, "positions": positions_out, "pending": pending, "closed": False}
 
 
 def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None) -> dict:
@@ -1139,6 +1190,7 @@ def index(data: dict) -> dict:
     for m in data["moves"]:
         for aid in {m.get("from_account"), m.get("to_account")} - {None}:
             ix["moves_by_account"][aid].append(m)
+    ix["synced_legs"] = synced_legs(data, ix["accounts"])
     return ix
 
 
@@ -1317,7 +1369,9 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                  and (today - filled).days > STALE_BALANCE_DAYS)
         # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
         if a["method"] == "polaris":
-            events = [{**e, "status": "transit" if e["date"] is None else "polaris", "since": None}
+            read = polaris_as_of(ix["polaris_reads"], today)
+            waiting = {leg["move_id"] for leg in synced_pending(a["id"], ix, read, today)} if read else set()
+            events = [{**e, "status": "transit" if e["date"] is None else "pending" if e["move_id"] in waiting else "polaris", "since": None}
                       for e in account_flow_events(a["id"], ix)]
         else:
             events = st["events"]
@@ -1331,7 +1385,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         balances = [{**b, "check": checks.get(b["id"])}
                     for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
         accounts_out.append({**a, "rows": rows_, "updated_on": st["updated_on"], "filled_on": filled, "stale": stale,
-                             "closed": st.get("closed", False), "positions": st["positions"],
+                             "closed": st.get("closed", False), "positions": st["positions"], "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": st["missing_prices"],
                              "value_base": sum((r["value_base"] for r in rows_), ZERO),

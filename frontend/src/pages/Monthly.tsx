@@ -334,7 +334,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
                       <div key={label} className={cls(x)} title={title}>{z(x, a.currency)}<span className="muted">{label}</span></div>
                     ))}
                 </td>
-                <td>{a.method === 'polaris' ? <span className="muted">按交易日志算</span>
+                <td>{a.method === 'polaris' ? <span className="muted">按交易日志算{Number(a.pending) !== 0 && `，含券商记录还没到的 ${money(Number(a.pending), a.currency)}`}</span>
                   : a.filled_on ? <span className="muted">{md(a.filled_on)} 填的</span>
                     : m.partial ? <span className="muted">按流水算</span> : <Tag kind="warn">没填，按流水算</Tag>}</td>
               </tr>

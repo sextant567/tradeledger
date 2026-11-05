@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from . import assets, monthly
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools,
-                   has_holdings, index, polaris_as_of)
+                   has_holdings, index, polaris_as_of, synced_pending)
 from .journal.journal import parse_option
 
 PERIODS = {"ytd": "今年", "12m": "近 12 个月", "all": "全部"}
@@ -246,7 +246,9 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
                 if delta:
                     flow(g, delta, "USD", day(r["day"]))
             read = polaris_as_of(ix["polaris_reads"], today)
-            g["value"] += conv(D(read["equity"]), "USD", today) if read else ZERO
+            for leg in synced_pending(aid, ix, read, today) if read else []:  # 券商记录还没到的转账：现值算了，投入也要算
+                flow(g, leg["amount"], "USD", leg["date"])
+            g["value"] += conv(st["values"].get("USD", ZERO), "USD", today)
             continue
         if acct["kind"] == "bank":  # 只算股票那块
             s0 = account_state(acct, ix, market, start)

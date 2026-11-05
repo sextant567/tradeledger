@@ -225,6 +225,7 @@ const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
   transit: () => <Tag kind="warn">在途，到账以后算</Tag>,
   later: () => <span className="muted">还没到那天</span>,
   polaris: () => <span className="muted">看交易日志的入金</span>,
+  pending: () => <span className="muted">券商记录还没到，先算进现值</span>,
 }
 
 // 贷款进出这个账户的：借的钱放款那天进来，确认过的还款出去
@@ -307,9 +308,10 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       {(inst || a.note) && <div className="muted">{inst && `${inst.name} · ${inst.en}`}{inst && a.note && ' · '}{a.note}</div>}
 
       {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}
-      {a.method === 'polaris' && (fromJournal || unmatched) && (
+      {a.method === 'polaris' && (fromJournal || unmatched || Number(a.pending) !== 0) && (
         <div className="muted">
           {fromJournal && <>{whenBJ(s.polaris.fetched_at, s.today)} 从交易日志算的：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>}
+          {Number(a.pending) !== 0 && <>另有 {money(Number(a.pending), 'USD')} 的转账券商记录还没到，先算进现值和投入，导入以后换成券商的数。</>}
           {unmatched && <Tag kind="warn">有流水没对上入金，到「流水」里看</Tag>}
         </div>
       )}
@@ -391,7 +393,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       <section className="wide">
         <h4>流水
           <Info>{a.method === 'polaris'
-            ? '现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
+            ? '现值和投入是交易日志算的净值、累计入金；流水只用来对入金，券商记录还没到的那几笔先算进去'
             : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</Info>
         </h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (

@@ -77,7 +77,7 @@ def account_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> li
     if st.get("closed"):
         return []
     if acct["method"] == "polaris":
-        return _synced_items(acct, ix, tags, as_of)
+        return _synced_items(acct, st, ix, tags, as_of)
     out = []
     for cur, v in st["cash"].items():
         cls = BALANCE_CLASS[acct["kind"]]
@@ -96,17 +96,21 @@ def _position_item(symbol: str, currency: str, value: Decimal, acct: dict, tags:
     return _item(key, key, cls, tags.symbol_place(symbol, acct), currency, value, acct, cls != "cash")
 
 
-def _synced_items(acct: dict, ix: dict, tags: Tags, as_of: date) -> list[dict]:
+def _synced_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> list[dict]:
     read = polaris_as_of(ix["polaris_reads"], as_of)
     if not read:
         return []
     equity = D(read["equity"])
+    pending = st["pending"]  # 券商记录还没到的转账（calc.synced_pending）算现金
     snap = tags.snapshots.get((acct["id"], read["day"])) if read.get("source") in ("journal", "history") else None
     if snap is None:  # 这天的净值不是交易日志算的，分不开
-        return [_item(f"a{acct['id']}", acct["name"], "other", acct["region"], "USD", equity, acct, False)]
+        out = [_item(f"a{acct['id']}", acct["name"], "other", acct["region"], "USD", equity, acct, False)]
+        if pending:
+            out.append(_item(f"a{acct['id']}", acct["name"], "cash", acct["region"], "USD", pending, acct, False))
+        return out
     out = [{**_position_item(p["symbol"], "USD", D(p["value"] or 0), acct, tags), "symbol": p["symbol"], "quantity": D(p["quantity"]), "cost": None}
            for p in json.loads(snap["positions"])]
-    cash = equity - sum((x["value"] for x in out), ZERO)  # 现金：净值减持仓，加起来一定等于净值
+    cash = equity + pending - sum((x["value"] for x in out), ZERO)  # 现金：净值减持仓，加起来一定等于现值
     out.append(_item(f"a{acct['id']}", acct["name"], "cash", acct["region"], "USD", cash, acct, False))
     return out
 
