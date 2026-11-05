@@ -22,7 +22,6 @@ export function ReportsTab({ stats }: { stats: TradeStats }) {
     describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, "回撤 "), pnlNode(stats.drawdown[i][1]),
       el("span", {}, " 累计 "), pnlNode(stats.curve[i][1])],
   }), [stats]);
-  const groups = r.groups, symbols = r.symbols;
   return (
     <div>
       <section>
@@ -51,29 +50,6 @@ export function ReportsTab({ stats }: { stats: TradeStats }) {
       <Distribution stats={stats} />
       <Rolling stats={stats} />
       <MonteCarlo stats={stats} />
-      <section>
-        <h2>分组统计</h2>
-        <div className="grid-cols groups">
-          <Breakdown title="按星期" rows={groups.weekday} />
-          <Breakdown title="按持仓时长" rows={groups.hold} />
-          <Breakdown title="按当天平仓笔数" rows={groups.day_count} unit="天" />
-          <Breakdown title="按品种和方向" rows={groups.strategy} />
-          <Breakdown title="按入场价格" rows={groups.price} />
-          <Breakdown title="按仓位大小" rows={groups.size} />
-          <Breakdown title="按月份" rows={groups.month} />
-        </div>
-      </section>
-      <section>
-        <h2>{`按标的（${symbols.length} 个，期权算在标的里）`}</h2>
-        <div className="grid-cols groups">
-          <Breakdown title="赚得最多" rows={symbols.filter((g) => (g.pnl ?? 0) > 0).slice(0, 10)} />
-          <Breakdown title="亏得最多" rows={symbols.filter((g) => (g.pnl ?? 0) < 0).reverse().slice(0, 10)} />
-        </div>
-        <details className="card" style={{ marginTop: 16 }}>
-          <summary>{`全部 ${symbols.length} 个标的`}</summary>
-          <div style={{ marginTop: 10 }}><BreakdownTable rows={symbols} /></div>
-        </details>
-      </section>
     </div>
   );
 }

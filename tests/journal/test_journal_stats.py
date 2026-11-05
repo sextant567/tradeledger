@@ -289,14 +289,7 @@ def test_monte_carlo_resamples_blocks_of_daily_nav():
 def test_reports_part():
     data = journal(many(40), account_size=10_000)
     reports = js.trade_stats(data, parts=("reports",))["reports"]
-    assert set(reports["groups"]) == {"weekday", "hold", "day_count", "strategy", "price", "size", "ai", "check", "month"}
-    assert reports["groups"]["check"] == [] and reports["checks_since"] is None  # 没配过检查的交易不分进这一栏
-    assert [r["name"] for r in reports["groups"]["hold"]] == ["当天平仓", "1–3 天", "4–14 天"]  # 按分档的顺序
-    assert [r["name"] for r in reports["groups"]["month"]] == ["2026-07", "2026-06"]  # 新的在前
-    assert [r["name"] for r in reports["groups"]["size"]] == ["轻仓 ≤10%"]  # 仓位按占净值（交易标签 B5）
-    row = reports["groups"]["ai"][0]
-    assert row["nav_low"] <= row["nav_avg"] <= row["nav_high"] and "q" in row and "diff" in row  # 每组带区间和校正后的 q
-    assert reports["symbols"] == sorted(reports["symbols"], key=lambda r: r["pnl"], reverse=True)
+    assert "groups" not in reports and reports["checks_since"] is None  # 分组在报表模板里（report.py）
     dist = reports["distribution"]
     assert [w["drop"] for w in dist["without"]] == [0, 1, 5, 10, -1, -5, -10]
     assert dist["without"][0]["nav"] == pytest.approx(js.trade_stats(data)["summary"]["nav"])  # 按占净值
@@ -318,12 +311,14 @@ def test_behavior_part():
     assert wide["test"]["diff"] == pytest.approx(1.0 - (14 * 1.0 - 21 * 0.5) / 35)  # 摊低的 7 笔都在赚的那一侧
     assert {r["name"]: r["alone"] for r in behavior["violations"]} == {"合规": None, "摊低成本": 4}
     assert behavior["mistakes"] == []  # 笔记里没写错
-    assert [r["name"] for r in behavior["groups"]["scaling"]] == ["一次建仓", "摊低成本"]
-    assert [r["name"] for r in behavior["groups"]["previous"]] == ["前一个交易日盈利", "前一个交易日亏损"]
-    trades = behavior["trade_contrast"]
+    assert "groups" not in behavior  # 分组在报表模板里（report.py）
+    winloss = js.trade_stats(journal(many(24)), parts=("winloss",))["winloss"]
+    assert (winloss["wins"]["count"], winloss["losses"]["count"]) == (12, 12) and winloss["wins"]["curve"]
+    assert (winloss["wins"]["streak"], winloss["losses"]["streak"]) == (1, 1)  # 一赚一亏交替：连赚连亏都只有 1 笔，不是 12 笔
+    trades = winloss["trade_contrast"]
     assert [c["name"] for c in trades["columns"]] == ["盈利单", "亏损单"] and trades["columns"][0]["count"] == 12
     assert trades["rows"][4] == {"label": "摊低成本的比例", "kind": "rate", "values": [pytest.approx(100 / 3), 0.0]}
-    days = behavior["day_contrast"]
+    days = winloss["day_contrast"]
     # 盈利日的前一天都是亏损日，只有第一天没有前一天
     assert days["rows"][-1]["label"] == "前一天也亏损的比例" and days["rows"][-1]["values"] == [pytest.approx(100 * 11 / 12), 0.0]
     assert "disposition" not in behavior and "timing" not in behavior

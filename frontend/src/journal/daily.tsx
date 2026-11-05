@@ -198,7 +198,7 @@ function DayDetailCard({ day, detail, stats, events, tabUrl }: {
           <li><span className="name muted">合计</span><span className="amount"><Amount usd={realized} pct={share(realized, detail.base)} /></span></li>
         </ul>
       ) : <p className="muted small">这天没有卖出平仓</p>}
-      <p className="chart-note"><Link to={tabUrl("days", day)}>看这天的每日复盘</Link></p>
+      <p className="chart-note"><Link to={tabUrl("days", day)}>看这天的日记</Link></p>
     </div>
   );
 }

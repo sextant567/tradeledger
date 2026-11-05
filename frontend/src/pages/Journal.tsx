@@ -12,10 +12,11 @@ import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount,
 import { type CompareChoice, DEFAULT_CHOICE, SCATTER_KEYS } from '../journal/compare'
 import { JournalContext, type JournalContextValue } from '../journal/context'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
-import { DEFAULT_FILTERS, hasTab, JournalView, TRADE_TABS, UNFILTERED } from '../journal/journal-view'
+import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
+import { JournalTheme } from '../journal/theme'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
-import type { Filters } from '../journal/types'
+import type { Filters, Unit } from '../journal/types'
 import { Alert } from '../journal/ui'
 import '../journal/journal.css'
 
@@ -24,7 +25,6 @@ const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
 const CHOICE_PARAMS: [string, keyof CompareChoice][] = [['compare', 'key'], ['a', 'a'], ['b', 'b'], ['rows', 'rows'], ['cols', 'cols'], ['metric', 'metric'],
   ['sx', 'sx'], ['sy', 'sy']]
 const LOCAL_CHOICES = new Set<keyof CompareChoice>(['metric', ...SCATTER_KEYS])
-const PARTS = new Set(['daily', 'reports', 'behavior', 'compare', 'playbook']) // journal_stats.PARTS
 const LAST_ACCOUNT = 'tradeledger.journal.account' // 上次看的账户，记在这个浏览器里
 
 function lastAccount(): number | null {
@@ -56,7 +56,11 @@ function changed(filters: Filters): Record<string, string> {
   return Object.fromEntries(FILTER_KEYS.filter((k) => filters[k] !== DEFAULT_FILTERS[k]).map((k) => [k, filters[k]]))
 }
 
-export default function Journal({ open, reload, go }: PageProps) {
+export default function Journal(props: PageProps) {
+  return <JournalTheme><JournalPage {...props} /></JournalTheme>
+}
+
+function JournalPage({ open, reload, go }: PageProps) {
   const { tab: rawTab, focus } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -121,28 +125,30 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
 
   const head = useQuery({ queryKey: ['journal', id], queryFn: () => api.journal(id) })
   // 地址里的页签这个账户没有时打开默认页签，地址不改：切回有这个页签的账户还在原来的页签
-  const tab = rawTab && (!head.data || hasTab(rawTab, head.data)) ? rawTab : head.data?.has_account ? 'account' : 'overview'
-  const part = PARTS.has(tab) ? tab : null
+  const tab = rawTab && (!head.data || hasTab(rawTab, head.data)) ? rawTab : 'overview'
+  const sub = tab === 'reports' ? reportSub(focus) : null
+  const parts = sub ? REPORT_PARTS[sub] : tab === 'daily' ? ['daily'] : []
+  const unit: Unit = params.get('unit') === 'nav' ? 'nav' : params.get('unit') === 'r' ? 'r' : 'pnl'
   const scope = params.get('scope') === 'active' ? 'active' : 'all'
   // 对比页签换了维度、每日盈亏换了仓位范围也要现算；参数名和接口一样（key 是维度）
-  const picked = part === 'compare'
+  const picked = sub === 'compare'
     ? Object.fromEntries(CHOICE_PARAMS.filter(([, k]) => !LOCAL_CHOICES.has(k) && choice[k] !== DEFAULT_CHOICE[k]).map(([, k]) => [k, choice[k]]))
-    : part === 'daily' && scope !== 'all' ? { scope } : {}
-  const query: Record<string, string> = { ...extra, ...picked, ...(part ? { tab: part } : {}) }
+    : tab === 'daily' && scope !== 'all' ? { scope } : {}
+  const query: Record<string, string> = { ...extra, ...picked, ...(parts.length ? { tab: parts.join(',') } : {}) }
   const compute = Object.keys(extra).length > 0 || Object.keys(picked).length > 0
   const [privacy, setPrivacy] = usePrivacy()
   const ready = !!head.data
   const usesStats = !UNFILTERED.has(tab)
-  const usesTrades = TRADE_TABS.has(tab)
+  const usesTrades = needsTrades(tab, sub)
   const stats = useQuery({
     queryKey: ['journal-stats', id, query], queryFn: () => api.journalStats(id, query),
     enabled: ready && usesStats, placeholderData: keepPreviousData,
   })
   const trades = useQuery({ queryKey: ['journal-trades', id], queryFn: () => api.journalTrades(id), enabled: ready && usesTrades })
   const accountView = useQuery({ queryKey: ['journal-account', id], queryFn: () => api.journalAccount(id), enabled: ready && tab === 'account' })
-  const reviews = useQuery({ queryKey: ['journal-reviews', id], queryFn: () => api.journalReviews(id), enabled: ready && tab === 'playbook' })
+  const reviews = useQuery({ queryKey: ['journal-reviews', id], queryFn: () => api.journalReviews(id), enabled: ready && sub === 'review' })
   // 这个页签要的数据里没取到的那份（取到过的旧数据还在就先显示着）
-  const needed = [[usesStats, stats], [usesTrades, trades], [tab === 'account', accountView], [tab === 'playbook', reviews]] as const
+  const needed = [[usesStats, stats], [usesTrades, trades], [tab === 'account', accountView], [sub === 'review', reviews]] as const
   const loadError = needed.find(([used, q]) => used && q.error && q.data === undefined)?.[1].error ?? null
 
   const search = useMemo(() => {
@@ -153,6 +159,12 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const tabUrl = useCallback((key: string, at?: string) => `/journal/${key}${at ? `/${at}` : ''}${search}`, [search])
   const openDay = useCallback((d: string) => navigate(tabUrl('days', d)), [navigate, tabUrl])
   const pickDay = useCallback((d: string) => navigate(tabUrl('daily', d), { replace: true }), [navigate, tabUrl])
+  const onUnit = (next: Unit) => {
+    const kept = new URLSearchParams(params)
+    if (next === 'pnl') kept.delete('unit')
+    else kept.set('unit', next)
+    setParams(kept, { replace: true })
+  }
   const onScope = (next: string) => {
     const kept = new URLSearchParams(params)
     if (next === 'all') kept.delete('scope')
@@ -178,7 +190,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     <div className="seg" role="group" aria-label="看哪个账户">
       {accounts.map((a) => (
         <button key={a.id} type="button" aria-pressed={a.id === id}
-          onClick={() => { if (a.id !== id) navigate(`/journal${rawTab ? `/${rawTab}` : ''}?account=${a.id}`) }}>{a.name}</button>
+          onClick={() => { if (a.id !== id) navigate(`/journal${rawTab ? `/${rawTab}` : ''}${sub ? `/${sub}` : ''}?account=${a.id}`) }}>{a.name}</button>
       ))}
     </div>
   ) : <span className="j-account">{account.name}</span>
@@ -211,7 +223,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   return (
     <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data} reviews={reviews.data}
       loadError={loadError} filters={filters} computing={stats.isPlaceholderData} statsError={compute ? stats.error : null}
-      tab={tab} focus={tab === 'days' || tab === 'daily' ? focus ?? null : null} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
+      tab={tab} sub={sub} unit={unit} onUnit={onUnit} focus={tab === 'days' || tab === 'daily' ? focus ?? null : null} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
       pickDay={pickDay} scope={scope} onScope={onScope} notices={notices}
       accountRange={accountRange} onAccountRange={setAccountRange} choice={choice} onChoice={onChoice} switcher={switcher} toolbar={toolbar} />
   )

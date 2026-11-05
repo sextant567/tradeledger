@@ -1,0 +1,64 @@
+// Mantine 只在交易页用：弹层、下拉、多选、日期范围这些现成控件。颜色、字体都接 styles.css 的变量，右上角换深浅色它跟着换。
+// 样式按组件引入，不引 Mantine 的全局样式（global.css 会改 body，账本别的页面不想跟着变）。
+
+import { type ReactNode, useEffect, useState } from "react";
+import { createTheme, type CSSVariablesResolver, MantineProvider } from "@mantine/core";
+import "@mantine/core/styles/default-css-variables.css";
+import "@mantine/core/styles/UnstyledButton.css";
+import "@mantine/core/styles/Button.css";
+import "@mantine/core/styles/ActionIcon.css";
+import "@mantine/core/styles/CloseButton.css";
+import "@mantine/core/styles/Input.css";
+import "@mantine/core/styles/NumberInput.css";
+import "@mantine/core/styles/Popover.css";
+import "@mantine/core/styles/Combobox.css";
+import "@mantine/core/styles/ScrollArea.css";
+import "@mantine/core/styles/Pill.css";
+import "@mantine/core/styles/PillsInput.css";
+import "@mantine/core/styles/Chip.css";
+import "@mantine/core/styles/Group.css";
+import "@mantine/core/styles/Stack.css";
+import "@mantine/dates/styles.css";
+
+const theme = createTheme({
+  fontFamily: "var(--font-ui)",
+  primaryColor: "brand",
+  // Mantine 要十档：只用得上中间几档，真正的主色在下面 resolver 里接到 --accent
+  colors: { brand: ["#f0eefb", "#dfdbf6", "#c3bbef", "#a497e6", "#8a79de", "#7460d4", "#5b45c5", "#4d39a9", "#40308d", "#332670"] },
+  defaultRadius: "sm",
+});
+
+const shared = {
+  "--mantine-color-body": "var(--surface)",
+  "--mantine-color-text": "var(--text)",
+  "--mantine-color-dimmed": "var(--text-3)",
+  "--mantine-color-placeholder": "var(--text-3)",
+  "--mantine-color-default": "var(--field)",
+  "--mantine-color-default-hover": "var(--surface-2)",
+  "--mantine-color-default-color": "var(--text)",
+  "--mantine-color-default-border": "var(--line-strong)",
+  "--mantine-primary-color-filled": "var(--accent)",
+  "--mantine-primary-color-filled-hover": "var(--accent)",
+  "--mantine-primary-color-light": "var(--accent-soft)",
+  "--mantine-primary-color-light-hover": "var(--accent-soft)",
+  "--mantine-primary-color-light-color": "var(--accent)",
+  "--mantine-primary-color-contrast": "var(--accent-ink)",
+};
+const variables: CSSVariablesResolver = () => ({ variables: {}, light: shared, dark: shared });
+
+/** 现在是不是深色：<html data-theme> 由 App 的开关改 */
+export function useDark(): boolean {
+  const read = () => document.documentElement.dataset.theme === "dark";
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const watch = new MutationObserver(() => setDark(read()));
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => watch.disconnect();
+  }, []);
+  return dark;
+}
+
+export function JournalTheme({ children }: { children: ReactNode }) {
+  const dark = useDark();
+  return <MantineProvider theme={theme} cssVariablesResolver={variables} forceColorScheme={dark ? "dark" : "light"} withGlobalClasses={false}>{children}</MantineProvider>;
+}

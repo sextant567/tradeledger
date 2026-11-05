@@ -81,7 +81,7 @@ def test_journal_trades_carry_the_check_and_the_stats_group_by_it():
 
     stats = journal_stats.trade_stats(data, parts=("reports", "compare"),
                                       choice=journal_stats.Choice(key="check", a="做了检查", b="没做"))
-    rows = {r["name"]: (r["count"], r["pnl"]) for r in stats["reports"]["groups"]["check"]}
+    rows = {r["name"]: (r["count"], r["pnl"]) for r in journal_stats.group_trades(data["trades"], journal_stats.check_label, journal_stats.CHECK_ORDER)}
     assert list(rows) == ["做了检查", "提醒了还下", "没做"] and rows["没做"] == (1, -100.0)  # 还拿着的 AVGO 不进统计
     assert stats["reports"]["checks_since"] == "2026-10-23"
     compare = stats["compare"]

@@ -25,7 +25,7 @@ export function DaysTab({ stats, byId, focus }: { stats: TradeStats; byId: Map<s
   const visible = Math.max(shown, focusIndex + 1);
   return (
     <section>
-      <h2>{`每日复盘（${cards.length} 个交易日）`}</h2>
+      <h2>{`日记（${cards.length} 个交易日）`}</h2>
       {focus && focusIndex < 0 ? <div className="card warn"><p>{`${focus} 在当前筛选条件下没有平仓或持仓中的交易`}</p></div> : null}
       <div className="day-list">
         {cards.slice(0, visible).map((c) => <DayCard key={c.day} card={c} focused={c.day === focus} />)}

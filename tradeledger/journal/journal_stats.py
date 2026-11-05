@@ -25,7 +25,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 
-from . import macro_events, performance, stats
+from . import macro_events, performance, report, stats
 from .etfs import CASH_LIKE
 from .trade_tags import FACETS, VIOLATIONS
 
@@ -44,7 +44,7 @@ OCC = re.compile(r"^([A-Z0-9.]+?)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$")
 # 单笔 K 线：开仓前、平仓后各多画几根
 CHART_BEFORE, CHART_AFTER = 30, 15
 # 概览、每日复盘、交易记录以外的页签，各算一项（trade_stats 的 parts）
-PARTS = ("daily", "reports", "behavior", "compare", "playbook")
+PARTS = ("daily", "reports", "behavior", "report", "winloss", "compare", "playbook")
 SCOPES = ("all", "active")  # 每日盈亏的仓位范围：全部，或者去掉核心仓和现金类短债 ETF 只看主动仓
 NAV_RUNS = 1000       # 每组每笔平均占净值的 95% 区间：按开仓那一周整块重抽几次
 NAV_MIN = 10          # 一组不到这么多笔不给区间
@@ -62,6 +62,26 @@ class Filters:
     asset: str = ""      # stock / option
     direction: str = ""  # long / short：按开仓方向，卖出看跌是卖出开仓
     symbol: str = ""     # 标的，期权算在标的里
+    horizon: str = ""    # intraday 当天开平 / overnight 隔夜
+    status: str = ""     # closed 已平 / open 持仓中
+    outcome: str = ""    # win 赚的 / loss 亏的 / flat 持平（持仓中的按已实现加浮动）
+    weekdays: str = ""   # 平仓的星期（持仓中的按开仓），0 是周一，逗号分开
+    months: str = ""     # 平仓的月份（持仓中的按开仓），1–12，逗号分开
+    hold_min: str = ""   # 持仓天数；下面这几对都是含两端，空的一端不限
+    hold_max: str = ""
+    entry_min: str = ""  # 入场均价
+    entry_max: str = ""
+    exit_min: str = ""   # 出场均价
+    exit_max: str = ""
+    amount_min: str = ""  # 开仓金额
+    amount_max: str = ""
+    qty_min: str = ""    # 数量（股数、张数）
+    qty_max: str = ""
+    r_min: str = ""      # R：只有写了止损的单子有，设了就只看有 R 的
+    r_max: str = ""
+    setups: str = ""     # 打法，几个用 | 分开，下面两个一样
+    mistakes: str = ""   # 笔记里写的错误
+    emotions: str = ""   # 笔记里写的情绪
 
     def __post_init__(self):
         if self.range not in RANGES:
@@ -242,11 +262,48 @@ def bounds(filters: Filters, end: str) -> tuple[str, str]:
 def _picker(filters: Filters, end: str):
     start, stop = bounds(filters, end)
 
+    weekdays = {int(x) for x in filters.weekdays.split(",") if x}
+    months = {int(x) for x in filters.months.split(",") if x}
+    setups, mistakes, emotions = (set(x.split("|")) if x else None for x in (filters.setups, filters.mistakes, filters.emotions))
+    ranges = [(field, float(low) if low else None, float(high) if high else None) for field, low, high in (
+        ("days", filters.hold_min, filters.hold_max), ("avg_entry", filters.entry_min, filters.entry_max),
+        ("avg_exit", filters.exit_min, filters.exit_max), ("cost", filters.amount_min, filters.amount_max),
+        ("quantity", filters.qty_min, filters.qty_max), ("r", filters.r_min, filters.r_max)) if low or high]
+
+    def outcome_of(t: dict) -> str:
+        total = t["pnl"] if "pnl" in t else (t.get("realized") or 0) + (t.get("unrealized") or 0)
+        return "win" if total > 0 else "loss" if total < 0 else "flat"
+
+    def more(t: dict) -> bool:
+        """时间、品种、方向、标的以外的筛选。"""
+        anchor = t.get("exit_date") or t["entry_date"]
+        note = t.get("note") or {}
+        if filters.horizon and (t.get("days") == 0) != (filters.horizon == "intraday"):
+            return False
+        if filters.status and bool(t.get("open")) != (filters.status == "open"):
+            return False
+        if filters.outcome and outcome_of(t) != filters.outcome:
+            return False
+        if weekdays and date.fromisoformat(anchor).weekday() not in weekdays:
+            return False
+        if months and int(anchor[5:7]) not in months:
+            return False
+        for field, low, high in ranges:
+            value = t.get(field)
+            if not _is_num(value) or (low is not None and value < low) or (high is not None and value > high):
+                return False
+        if setups is not None and (facet(t, "setup") or "没写打法") not in setups:
+            return False
+        if mistakes is not None and not mistakes & set(note.get("mistakes") or []):
+            return False
+        return emotions is None or note.get("emotion") in emotions
+
     def pick(t: dict, day: str) -> bool:
         return ((not start or day >= start) and (not stop or day <= stop)
                 and (not filters.asset or t.get("asset") == filters.asset)
                 and (not filters.direction or t.get("direction") == filters.direction)
-                and (not filters.symbol or t.get("underlying") == filters.symbol))
+                and (not filters.symbol or t.get("underlying") == filters.symbol)
+                and more(t))
     return pick
 
 
@@ -478,6 +535,12 @@ def trade_stats(data: dict, filters: Filters = Filters(), parts: tuple[str, ...]
         "filters": asdict(filters), "bounds": list(bounds(filters, end)), "end": end,
         "first": min([trades[-1]["exit_date"] if trades else end, *(t["entry_date"] for t in opens)]),
         "underlyings": sorted({t["underlying"] for t in [*trades, *opens]}),
+        # 筛选面板里列的：这个账户写过的打法、错误、情绪（不随筛选变）
+        "options": {
+            "setups": sorted({facet(t, "setup") or "没写打法" for t in [*trades, *opens] if t.get("facets")}),
+            "mistakes": sorted({m for t in [*trades, *opens] for m in (t.get("note") or {}).get("mistakes") or []}),
+            "emotions": sorted({e for t in [*trades, *opens] if (e := (t.get("note") or {}).get("emotion"))}),
+        },
         "trade_ids": [t["id"] for t in closed],
         "open_ids": [t["id"] for t in opens if pick(t, end)],
         "summary": {
@@ -504,6 +567,8 @@ def trade_stats(data: dict, filters: Filters = Filters(), parts: tuple[str, ...]
         "daily": lambda: daily_part(data, filters, scope),
         "reports": lambda: reports_part(s, closed, size, data.get("checks_since"), sizes),
         "behavior": lambda: behavior_part(s, closed),
+        "report": lambda: report.report_part(closed),
+        "winloss": lambda: winloss_part(s, closed),
         "compare": lambda: compare_part(closed, data.get("system_start"), choice or Choice()),
         "playbook": lambda: playbook_part(closed, data.get("notes") or {}),
     }
@@ -845,20 +910,7 @@ def reports_part(s: dict, trades: list[dict], size, checks_since: str | None = N
         "distribution": distribution(s, trades, symbols),
         "rolling": rolling(trades),
         "monte_carlo": monte_carlo(s["days"], s["drawdown"]),
-        "groups": {
-            "weekday": table(group_trades(trades, lambda t: weekday_name(t["exit_date"]), WEEKDAYS)),
-            "hold": table(group_trades(trades, lambda t: up_to(HOLD_BUCKETS, t["days"]), names(HOLD_BUCKETS))),
-            "day_count": table(grouped(s["days"], lambda d: up_to(DAY_COUNT_BUCKETS, len(d["trades"])), lambda d: d["pnl"],
-                                       names(DAY_COUNT_BUCKETS))),
-            "strategy": table(by_pnl(group_trades(trades, strategy_of))),
-            "price": table(group_trades(stocks, lambda t: below(PRICE_BUCKETS, t.get("avg_entry")), names(PRICE_BUCKETS))),
-            "size": table(sizes if sizes is not None else group_trades(trades, lambda t: facet(t, "size"), FACET_ORDER["size"])),
-            "ai": table(group_trades(trades, lambda t: facet(t, "ai"), FACET_ORDER["ai"])),
-            "check": table(group_trades(trades, check_label, CHECK_ORDER)),
-            "month": table(sorted(group_trades(trades, lambda t: t["exit_date"][:7]), key=lambda r: r["name"], reverse=True)),
-        },
         "checks_since": checks_since,
-        "symbols": table(symbols),
     }
 
 
@@ -970,19 +1022,32 @@ def behavior_part(s: dict, trades: list[dict]) -> dict:
         },
         "violations": violations,
         "mistakes": table(by_pnl(group_trades([t for t in trades if mistakes_of(t)], mistakes_of), reverse=False)),
-        "groups": {
-            "scaling": table(group_trades(trades, lambda t: facet(t, "scaling"), FACET_ORDER["scaling"])),
-            "exit": table(group_trades(trades, lambda t: t.get("exit_style"))),
-            "previous": table(ordered(group_trades(trades, previous_label), PREVIOUS_ORDER)),
-            "streak": table(ordered(group_trades(trades, streak_label), STREAK_ORDER)),
-            "size_ratio": table(group_trades(trades, lambda t: below(SIZE_RATIO_BUCKETS, t.get("size_ratio")),
-                                             names(SIZE_RATIO_BUCKETS))),
-            "size": table(group_trades(trades, lambda t: facet(t, "size"))),
-            "risk": table(group_trades(trades, lambda t: facet(t, "risk"))),
-            "drawdown": table(group_trades(trades, lambda t: facet(t, "drawdown"))),
-            "recent": table(group_trades(trades, lambda t: facet(t, "recent"), FACET_ORDER["recent"])),
-            "reentry": table(ordered(group_trades(trades, reentry_label), REENTRY_ORDER)),
-        },
+    }
+
+
+def contrast(columns: list[tuple[str, list]], rows: list[tuple[str, str, object]]) -> dict:
+    """两组各算一列：rows 是 (名字, 显示格式, 由一组算出值的函数)；没有的那一组不算。"""
+    return {"columns": [{"name": name, "count": len(items)} for name, items in columns],
+            "rows": [{"label": label, "kind": kind, "values": [f(items) if items else None for _, items in columns]}
+                     for label, kind, f in rows]}
+
+def winloss_part(s: dict, trades: list[dict]) -> dict:
+    """输赢对比：盈利单、亏损单各一份统计和累计曲线，加上两边有什么不同。"""
+    winners, losers = [t for t in trades if t["pnl"] > 0], [t for t in trades if t["pnl"] < 0]
+    win_days, loss_days = [d for d in s["days"] if d["pnl"] > 0], [d for d in s["days"] if d["pnl"] < 0]
+    position = {id(d): i for i, d in enumerate(s["days"])}
+    after_red = lambda d: position[id(d)] > 0 and s["days"][position[id(d)] - 1]["pnl"] < 0  # noqa: E731
+    in_days = lambda days: [t for d in days for t in d["trades"]]  # noqa: E731
+
+    def side(items: list[dict], streak: int) -> dict:
+        one = summary(items)
+        return {"count": one["count"], "net": one["net"], "nav": one["nav"], "fees": one["fees"], "avg": one["expectancy"],
+                "largest": max((abs(t["pnl"]) for t in items), default=None), "hold": average(t["days"] for t in items),
+                "avg_quantity": average(t.get("quantity") for t in items), "streak": streak,  # 按全部交易的先后数的连赚、连亏
+                "days": len(one["days"]), "curve": one["curve"]}
+
+    return {
+        "wins": side(winners, s["win_streak"]), "losses": side(losers, s["loss_streak"]),
         "trade_contrast": contrast([("盈利单", winners), ("亏损单", losers)], [
             ("平均持仓天数", "num1", lambda items: average(t["days"] for t in items)),
             ("仓位占净值（中位数）", "pct", lambda items: median((t.get("measures") or {}).get("share_pct") for t in items)),
@@ -1004,13 +1069,6 @@ def behavior_part(s: dict, trades: list[dict]) -> dict:
             ("前一天也亏损的比例", "rate", lambda days: ratio_of(days, after_red)),
         ]),
     }
-
-
-def contrast(columns: list[tuple[str, list]], rows: list[tuple[str, str, object]]) -> dict:
-    """两组各算一列：rows 是 (名字, 显示格式, 由一组算出值的函数)；没有的那一组不算。"""
-    return {"columns": [{"name": name, "count": len(items)} for name, items in columns],
-            "rows": [{"label": label, "kind": kind, "values": [f(items) if items else None for _, items in columns]}
-                     for label, kind, f in rows]}
 
 
 

@@ -173,7 +173,30 @@ export type DayStats = {
   ids: string[];
 };
 
-export type Filters = { range: string; start: string; end: string; asset: string; direction: string; symbol: string };
+export type Filters = {
+  range: string; start: string; end: string; asset: string; direction: string; symbol: string;
+  horizon: string; status: string; outcome: string; weekdays: string; months: string;
+  hold_min: string; hold_max: string; entry_min: string; entry_max: string; exit_min: string; exit_max: string;
+  amount_min: string; amount_max: string; qty_min: string; qty_max: string; r_min: string; r_max: string;
+  setups: string; mistakes: string; emotions: string;
+};
+
+/** 报表模板的显示单位：美元、占开仓时净值、R */
+export type Unit = "pnl" | "nav" | "r";
+export type ReportRow = {
+  name: string; count: number; wins: number; losses: number; win_rate: number | null; pnl: number; nav: number | null; r: number | null; r_count: number;
+  avg_win: number | null; avg_loss: number | null; avg_quantity: number | null; profit_factor: number | null;
+};
+export type ReportCell = { count: number; win_rate: number | null; pnl: number; nav: number | null; r: number | null };
+export type ReportDim = {
+  rows: ReportRow[];
+  cards: Record<Unit, { best: string | null; worst: string | null }> & { active: string | null; win: string | null };
+  cross: { symbols: string[]; cells: ReportCell[][] };
+};
+export type ReportPart = { tabs: { key: string; name: string; dims: { key: string; name: string }[] }[]; dims: Record<string, ReportDim> };
+export type WinLossSide = { count: number; net: number; nav: number | null; fees: number; avg: number | null; largest: number | null; hold: number | null;
+  avg_quantity: number | null; streak: number; days: number; curve: [string, number][] };
+export type WinLossPart = { wins: WinLossSide; losses: WinLossSide; trade_contrast: Contrast; day_contrast: Contrast };
 
 /** 按筛选算的概览、每日复盘、交易记录（journal_stats.trade_stats） */
 export type TradeStats = {
@@ -182,6 +205,7 @@ export type TradeStats = {
   end: string;
   first: string;
   underlyings: string[];
+  options: { setups: string[]; mistakes: string[]; emotions: string[] };  // 筛选面板里列的
   trade_ids: string[];
   open_ids: string[];
   summary: Summary;
@@ -205,6 +229,8 @@ export type TradeStats = {
   daily?: DailyPart | { missing: true } | null;  // 没有账户数据时是 null；账户数据是加这个页签以前算的是 missing
   reports?: ReportsPart;
   behavior?: BehaviorPart;
+  report?: ReportPart;
+  winloss?: WinLossPart;
   compare?: ComparePart;
   playbook?: PlaybookPart;
 };
@@ -304,10 +330,7 @@ export type ReportsPart = {
     streak_median: number;
     streak_p95: number;
   } | null;
-  groups: Record<"weekday" | "hold" | "day_count" | "strategy" | "price" | "size" | "ai" | "month", GroupRow[]>
-    & { check?: GroupRow[] };  // 按开仓前的下单前检查：10-23 以前存的统计没有
   checks_since?: string | null;  // 检查记录从哪天起才有；交易日志还没配过检查时是 null
-  symbols: GroupRow[];
 };
 
 type Side = { count: number; nav_avg: number | null; nav_low: number | null; nav_high: number | null; pnl: number };
@@ -323,9 +346,6 @@ export type BehaviorPart = {
   };
   violations: GroupRow[];
   mistakes: GroupRow[];
-  groups: Record<"scaling" | "exit" | "previous" | "streak" | "size_ratio" | "size" | "risk" | "drawdown" | "recent" | "reentry", GroupRow[]>;
-  trade_contrast: Contrast;
-  day_contrast: Contrast;
 };
 
 export type PivotCell = { count: number; win_rate: number | null; pnl: number; avg: number; profit_factor: Inf; nav_avg?: number | null } | null;

@@ -6,6 +6,7 @@
 用完删掉 data/demo.db。
 """
 
+import json
 import math
 import sys
 from datetime import date, timedelta
@@ -14,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from tradeledger import calc, db, importer
-from tradeledger.journal import fake_market, pipeline
+from tradeledger.journal import fake_market, pipeline, store
 
 CHECKLIST = {
     "accounts": [
@@ -170,6 +171,16 @@ def main(path: str, journal: bool = True) -> None:
     schwab = db.polaris_account(conn)["id"]
     db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
     pipeline.add_file(conn, schwab, "编的导出.json", fake_market.schwab_export())
+    pipeline.update_journal(conn, schwab)
+    # 编的笔记：报表的策略、错误、情绪和 R 才有东西看
+    setups, mistakes, moods = ["突破", "回踩", "财报后漂移"], [["追高"], ["没等回踩", "仓位太大"], ["拿不住"]], ["平静", "急", "犹豫"]
+    done = store.load_journal(conn, schwab)["trades"]
+    for i, t in enumerate(x for x in done if x["asset"] == "stock" and x["direction"] == "long"):
+        if i % 3 == 0:
+            db.insert(conn, "trade_notes", {
+                "account_id": schwab, "trade_id": t["id"], "setup": setups[i % 9 // 3], "stop": str(round(t["avg_entry"] * 0.96, 2)), "target": None,
+                "mistakes": json.dumps(mistakes[i % 9 // 3], ensure_ascii=False) if i % 2 == 0 else None,
+                "emotion": moods[i % 9 // 3], "note": None})
     print(pipeline.update_journal(conn, schwab))
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()

@@ -263,7 +263,7 @@ function groups(chats: ChatRow[]): [string, ChatRow[]][] {
 }
 
 function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
-  value: string; set: (v: string) => void; send: () => void; busy: boolean; inputRef: React.RefObject<HTMLTextAreaElement>
+  value: string; set: (v: string) => void; send: () => void; busy: boolean; inputRef: React.RefObject<HTMLTextAreaElement | null>
   pickModel: ReactNode
 }) {
   // 跟着字数长高，最多 8 行左右，再多在框里滚；框变宽变窄（窗口拉伸、页面在后台时没量准）再量一次

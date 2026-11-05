@@ -1,4 +1,4 @@
-// 行为与纪律：违规清单、加仓方式、亏损之后、仓位和风险。数字都是 journal_stats.behavior_part 算好的，
+// 行为与纪律：几张卡、违规清单、持仓天数和收益率；分组在下面的报表模板里。数字都是 journal_stats.behavior_part 算好的，
 // 一律按占开仓时净值比，带 95% 区间（按开仓那一周整块重抽）
 
 import { isNum, num, rate, signed } from "./lib/numbers";
@@ -37,7 +37,7 @@ const testText = (test: BehaviorPart["tiles"]["averaged_down"]["test"]) =>
   test && isNum(test.p) ? `差 ${signed(test.diff, 3)}，p = ${num(test.p, 3)}${test.p < 0.05 ? "（站得住）" : "（和 0 分不开）"}` : "差别算不了（不到 5 周）";
 
 export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trade[] }) {
-  const b = stats.behavior!, t = b.tiles, g = b.groups;
+  const b = stats.behavior!, t = b.tiles;
   return (
     <div>
       <section>
@@ -68,34 +68,10 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
         </section>
       ) : null}
       <section>
-        <div className="grid-cols groups">
-          <Breakdown title="按加仓方式" rows={g.scaling} />
-          <Breakdown title="按仓位（最大持仓占净值）" rows={g.size} />
-          {g.risk.some((r) => r.name !== "算不出") ? <Breakdown title="按开仓风险（到止损亏净值）" rows={g.risk} /> : null}
-          <Breakdown title="按开仓时账户的回撤" rows={g.drawdown} />
-          <Breakdown title="按近况" rows={g.recent} />
-          <Breakdown title="按仓位倍数" rows={g.size_ratio} />
-          <Breakdown title="按平仓方式" rows={g.exit} />
-          <Breakdown title="按开仓前一个交易日" rows={g.previous} />
-          <Breakdown title="按之前的连胜连亏" rows={g.streak} />
-          <Breakdown title="同一标的亏损后再进场" rows={g.reentry} />
-        </div>
-      </section>
-      <section>
         <div className="card">
           <h3>持仓天数和收益率</h3>
           <ScatterPlot trades={trades} x={(x) => Math.sqrt(x.days)} y={(x) => x.return_pct} xTick={(v) => `${num(v * v, 0)} 天`}
             yTick={(v) => `${num(v, 0)}%`} label="持仓天数和收益率散点图" describe={(x) => <TradeReadout t={x} />} />
-        </div>
-      </section>
-      <section className="grid-2">
-        <div className="card">
-          <h3>盈利单和亏损单有什么不同</h3>
-          <ContrastTable data={b.trade_contrast} />
-        </div>
-        <div className="card">
-          <h3>盈利日和亏损日有什么不同</h3>
-          <ContrastTable data={b.day_contrast} />
         </div>
       </section>
     </div>

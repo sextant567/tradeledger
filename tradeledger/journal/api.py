@@ -125,13 +125,16 @@ def stats_for(journal: Journal, chosen: journal_stats.Filters, tab: str | None, 
               scope: str = "all") -> dict:
     """不筛选（对比和透视表也是默认的维度，每日盈亏看全部仓位）时给存好的，否则现算；都只带 tab 这个页签的那一项（不是
     PARTS 里的页签，比如概览、每日复盘、交易记录，只要各页签共用的部分）。"""
-    parts = (tab,) if tab in journal_stats.PARTS else ()
-    default = (chosen == journal_stats.Filters() and (tab != "compare" or picked == journal_stats.Choice())
-               and (tab != "daily" or scope == "all"))
+    parts = tuple(p for p in (tab or "").split(",") if p in journal_stats.PARTS)  # 一个页面可以要几份，逗号分开
+    default = (chosen == journal_stats.Filters() and ("compare" not in parts or picked == journal_stats.Choice())
+               and ("daily" not in parts or scope == "all"))
     saved = journal.saved("stats") if default else None
     if saved and all(part in saved for part in parts):
         return {k: v for k, v in saved.items() if k not in journal_stats.PARTS or k in parts}
     return journal_stats.trade_stats(journal.data, chosen, parts, picked, scope)
+
+
+NUMBER = r"^(-?\d+(\.\d+)?)?$"  # 筛选里的数：可以空着
 
 
 # ---------- 写的时候带的字段 ----------
@@ -251,9 +254,24 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
     def filters(range: Literal[journal_stats.RANGES] = "all",  # noqa: A002  和页面上的叫法一样
                 start: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"), end: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
                 asset: Literal["", "stock", "option"] = "", direction: Literal["", "long", "short"] = "",
-                symbol: str = Query("", max_length=20)) -> journal_stats.Filters:
-        return journal_stats.Filters(range=range, start=start, end=end, asset=asset, direction=direction,
-                                     symbol=symbol.strip().upper())
+                symbol: str = Query("", max_length=20),
+                horizon: Literal["", "intraday", "overnight"] = "", status: Literal["", "closed", "open"] = "",
+                outcome: Literal["", "win", "loss", "flat"] = "",
+                weekdays: str = Query("", pattern=r"^([0-6](,[0-6])*)?$"), months: str = Query("", pattern=r"^((1[0-2]|[1-9])(,(1[0-2]|[1-9]))*)?$"),
+                hold_min: str = Query("", pattern=NUMBER), hold_max: str = Query("", pattern=NUMBER),
+                entry_min: str = Query("", pattern=NUMBER), entry_max: str = Query("", pattern=NUMBER),
+                exit_min: str = Query("", pattern=NUMBER), exit_max: str = Query("", pattern=NUMBER),
+                amount_min: str = Query("", pattern=NUMBER), amount_max: str = Query("", pattern=NUMBER),
+                qty_min: str = Query("", pattern=NUMBER), qty_max: str = Query("", pattern=NUMBER),
+                r_min: str = Query("", pattern=NUMBER), r_max: str = Query("", pattern=NUMBER),
+                setups: str = Query("", max_length=2000), mistakes: str = Query("", max_length=2000),
+                emotions: str = Query("", max_length=2000)) -> journal_stats.Filters:
+        return journal_stats.Filters(range=range, start=start, end=end, asset=asset, direction=direction, symbol=symbol.strip().upper(),
+                                     horizon=horizon, status=status, outcome=outcome, weekdays=weekdays, months=months,
+                                     hold_min=hold_min, hold_max=hold_max, entry_min=entry_min, entry_max=entry_max,
+                                     exit_min=exit_min, exit_max=exit_max, amount_min=amount_min, amount_max=amount_max,
+                                     qty_min=qty_min, qty_max=qty_max, r_min=r_min, r_max=r_max,
+                                     setups=setups, mistakes=mistakes, emotions=emotions)
 
     def choice(key: str = "", a: str = "", b: str = "", rows: str = "hold", cols: str = "scaling") -> journal_stats.Choice:
         """对比、透视表选的维度。"""
