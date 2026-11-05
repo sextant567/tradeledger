@@ -50,7 +50,7 @@ def test_opening_invested_defaults_to_balance(conn):
 
 
 def test_sync_account_is_fixed(conn):
-    """自动同步（读 Polaris）的那条建库就有：加不了第二条、删不了、记法改不了，别的账户也改不成；换了账户能改名称、机构。"""
+    """净值从交易日志算的那条建库就有：加不了第二条、删不了、记法改不了，别的账户也改不成；换了账户能改名称、机构。"""
     sync = db.polaris_account(conn)
     assert (sync["name"], sync["institution"], sync["region"], sync["kind"]) == ("嘉信", "schwab", "us", "broker")
     with pytest.raises(db.Refused):
@@ -71,7 +71,7 @@ def test_sync_account_is_fixed(conn):
 
 
 def test_importer_points_schwab_at_sync_account(conn):
-    """导入清单里不用加嘉信，流水直接用 schwab 指自动同步的那条；再加一个 ref 叫 schwab 的不收。"""
+    """导入清单里不用加嘉信，流水直接用 schwab 指建库就有的那条；再加一个 ref 叫 schwab 的不收。"""
     importer.run(conn, {"moves": [{"on_date": "2026-10-10", "from_account": None, "from_currency": "USD", "from_amount": "100",
                                    "to_account": "schwab", "to_currency": "USD", "to_amount": "100", "fees": []}]})
     assert db.rows(conn, "SELECT to_account FROM moves")[0]["to_account"] == db.polaris_account(conn)["id"]

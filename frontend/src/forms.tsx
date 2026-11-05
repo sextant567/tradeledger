@@ -129,10 +129,10 @@ export function edit(open: Open, reload: () => Promise<void>, title: string, tab
   )
 }
 
-// 自动同步（净值从交易日志算）的那条：记法定了、删不了；换了账户在这里改名称、机构、地区、类型，以前的数还算在这条上
+// 净值从交易日志算的那条：记法定了、删不了；换了账户在这里改名称、机构、地区、类型，以前的数还算在这条上
 export function editSync(open: Open, reload: () => Promise<void>, a: Row) {
   open(
-    <FormDialog title="改自动同步的账户" initial={a} fixed={{ method: 'polaris' }}
+    <FormDialog title="改账户" initial={a} fixed={{ method: 'polaris' }}
       fields={accountFields.filter((f) => f.key !== 'method')
         .map((f) => (f.key === 'institution' ? { ...f, hint: '换了账户就挑新的，名称、地区、类型跟着填上' } : f))}
       onSubmit={(d) => save('accounts', a, d)} onDone={reload} onClose={() => open(null)} />,

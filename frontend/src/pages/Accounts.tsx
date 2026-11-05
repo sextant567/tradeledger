@@ -127,7 +127,7 @@ export default function Accounts(props: PageProps) {
                     </>
                   )
                   const updated = (
-                    <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}{a.method === 'polaris' && a.updated_on && <span className="muted"> 同步</span>}
+                    <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}
                       {a.stale && <div><Tag kind="warn" solo>{daysBetween(a.filled_on, s.today)} 天没填</Tag></div>}</td>
                   )
                   return (
@@ -271,6 +271,8 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
   // 没股票的账户，现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
   const valueRows = shownRows(a)
+  const fromJournal = s.polaris?.source === 'journal'
+  const unmatched = s.transfers.open_moves.some((x: any) => x.account_id === a.id)
   const lastFill = (c: string) => a.balances.filter((b: any) => b.currency === c).map((b: any) => b.on_date as string).sort().pop()
   const valueSum = (r: any) => {
     const head = <span className="nw">{valueRows.length > 1 ? `${curName(r.currency)}：` : ''}现值 {money(r.value, r.currency)}</span>
@@ -304,13 +306,11 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       </div>
       {(inst || a.note) && <div className="muted">{inst && `${inst.name} · ${inst.en}`}{inst && a.note && ' · '}{a.note}</div>}
 
-      {/* 自动同步那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里） */}
-      {a.method === 'polaris' && (
+      {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}
+      {a.method === 'polaris' && (fromJournal || unmatched) && (
         <div className="muted">
-          {s.polaris
-            ? <>{whenBJ(s.polaris.fetched_at, s.today)} {s.polaris.source === 'journal' ? '从交易日志算的' : '以前从 Polaris 同步的'}：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>
-            : '净值从交易日志算，还没有数。'}
-          {s.transfers.open_moves.some((x: any) => x.account_id === a.id) && <Tag kind="warn">有流水没对上入金，到「流水」里看</Tag>}
+          {fromJournal && <>{whenBJ(s.polaris.fetched_at, s.today)} 从交易日志算的：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>}
+          {unmatched && <Tag kind="warn">有流水没对上入金，到「流水」里看</Tag>}
         </div>
       )}
 
@@ -391,7 +391,7 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
       <section className="wide">
         <h4>流水
           <Info>{a.method === 'polaris'
-            ? '自动同步：现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
+            ? '现值和投入是交易日志算的净值、累计入金；流水只用来对入金'
             : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</Info>
         </h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (

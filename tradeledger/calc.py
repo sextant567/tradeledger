@@ -957,7 +957,7 @@ def holdings_value(aid: int, ix: dict, market: Market, d: date) -> dict[str, Dec
 
 
 def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
-    """一个账户某天各币种的现值和投入。投入 = 期初投入 + 转进来的 − 转出去的（含定投）；嘉信用 Polaris 的累计入金。
+    """一个账户某天各币种的现值和投入。投入 = 期初投入 + 转进来的 − 转出去的（含定投）；嘉信用交易日志算的累计入金。
 
     现金（余额）= 最近一次填的数 + 之后的流水和买卖；现值 = 现金 + 持仓的市值。任何账户都能有持仓（10-28 起不分记法）：
     holdings 是持仓那一块按币种的市值、成本（算得出成本的那几只）。
@@ -1311,7 +1311,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                                              "gain_pct": (h["cost_value"] - h["cost"]) / h["cost"] * 100 if h["cost"] else None},
                           "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
                           "cash_negative": st["cash"].get(c, ZERO) < 0})
-        # 一个月填一次余额的：券商（值跟着价格和买卖变）、自动同步的不算
+        # 一个月填一次余额的：券商（值跟着价格和买卖变）、净值从交易日志算的不算
         filled = st.get("filled_on")
         stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and filled is not None
                  and (today - filled).days > STALE_BALANCE_DAYS)

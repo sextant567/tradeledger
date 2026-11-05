@@ -37,7 +37,7 @@ def test_catalog_is_well_formed():
         key = (i["region"], i["short"])
         assert key not in seen, f"{i['id']} 和 {seen.get(key)} 叫法一样"
         seen[key] = i["id"]
-    # 内地、香港、美国、新加坡的银行和券商都有；没有默认读 Polaris 的（自动同步的那条建库就有），嘉信再加按持仓
+    # 内地、香港、美国、新加坡的银行和券商都有；没有默认从交易日志算净值的（那条建库就有），嘉信再加按持仓
     for region in ("cn", "hk", "us", "sg"):
         for kind in ("bank", "broker"):
             assert any(i["region"] == region and i["kind"] == kind for i in institutions.INSTITUTIONS), (region, kind)

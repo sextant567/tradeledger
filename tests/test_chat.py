@@ -274,7 +274,7 @@ def test_balances_refuses_auto_synced_account(setup):
     model.replies += [tools(call("fill_balances", on_date="2026-09-30",
                                  items=[{"account": polaris["id"], "currency": "USD", "amount": 50000}]))] * 3
     [d] = send(c, "嘉信 5 万美元")["messages"][1]["drafts"]
-    assert any("自动同步" in p for p in d["problems"])
+    assert any("交易日志" in p for p in d["problems"])
 
 
 def make_data(tmp_path):
@@ -383,11 +383,11 @@ def test_positions_change_adds_to_what_is_held(tmp_path):
     oversold = draft(conn, today, "set_positions", account=ids["futu"], on_date="2026-10-20",
                      items=[{"symbol": "0700.HK", "change": -300}])
     assert oversold["problems"] == ["0700.HK卖得比有的还多（原来 200 股）"]
-    # 记法不分了（10-28）：银行里也能有股票；只有自动同步的那条不记
+    # 记法不分了（10-28）：银行里也能有股票；只有净值从交易日志算的那条不记
     assert draft(conn, today, "set_positions", account=ids["bank"], on_date="2026-10-20",
                  items=[{"symbol": "AAPL", "quantity": 1}])["problems"] == []
     sync = db.polaris_account(conn)["id"]
-    assert "自动同步" in draft(conn, today, "set_positions", account=sync, on_date="2026-10-20",
+    assert "交易日志" in draft(conn, today, "set_positions", account=sync, on_date="2026-10-20",
                               items=[{"symbol": "AAPL", "quantity": 1}])["problems"][0]
 
 
