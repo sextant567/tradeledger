@@ -593,6 +593,16 @@ CREATE TABLE transfer_links (
 """),
     # 用途（第 22 节）：投资页里分开比定投和主动，空着的按有没有定投计划定
     (20, "ALTER TABLE accounts ADD COLUMN purpose TEXT CHECK (purpose IS NULL OR purpose IN ('dca', 'active'))"),
+    # 每月存档（第 22 节）：过完的月份存一份结果，之后变了才看得出来；不是账，不进修改记录
+    (21, """
+CREATE TABLE monthly_archive (
+  month TEXT NOT NULL,
+  base TEXT NOT NULL,
+  body TEXT NOT NULL,
+  archived_at TEXT NOT NULL,
+  PRIMARY KEY (month, base)
+);
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个

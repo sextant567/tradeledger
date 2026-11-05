@@ -178,7 +178,8 @@ export default function Monthly({ s, reload, open }: PageProps) {
                     {COMP.map((c) => <td key={c.key} className={'num ' + cls(comp(m, c.key))}>{signed(comp(m, c.key), base, 0)}</td>)}
                     <td className={'num ' + cls(m.change)}><b>{signed(m.change, base, 0)}</b></td>
                     <td className="num">{b(m.net_end)}</td>
-                    <td>{m.missing_fills.length > 0 && <Tag kind="warn">{m.missing_fills.length} 个账户月底没填</Tag>}
+                    <td>{m.archive && <Tag kind="warn">{m.archive.net_end ? `比存的时候 ${signed(m.archive.net_end, base, 0)}` : '和存的时候不一样'}</Tag>}
+                      {m.missing_fills.length > 0 && <Tag kind="warn">{m.missing_fills.length} 个账户月底没填</Tag>}
                       {m.opening !== 0 && <Tag>新记的 {b(m.opening)}</Tag>}</td>
                   </tr>
                 ))}
@@ -306,6 +307,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
           {!m.partial && <button className="btn small primary" onClick={() => fillDialog(open, reload, m)}>填 {m.month.slice(5)} 月底的余额</button>}
         </span>
       </h2>
+      {m.archive && <ArchiveNote m={m} base={base} reload={reload} />}
       {m.income_items.length > 0 && (
         <div className="card-note">收入：{m.income_items.map((i: Row) => `${i.name} ${money(i.amount, i.currency)}`).join('，')}</div>
       )}
@@ -362,6 +364,27 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
           </tbody>
         </table>
       </div>
+    </div>
+  )
+}
+
+// 过去的月份和存的时候不一样（第 22 节）：差多少、为什么；认了就按现在的存
+const COMP_NAME: Record<string, string> = { income: '收入', other_in: '其他进来的', spend: '花销', invest: '投资涨跌', fx: '汇率', interest: '利息', costs: '手续费' }
+
+function ArchiveNote({ m, base, reload }: { m: Row; base: string; reload: () => Promise<void> }) {
+  const a = m.archive
+  const [err, setErr] = useState<string | null>(null)
+  const parts = Object.entries(a.components as Record<string, number>).map(([k, v]) => `${COMP_NAME[k] ?? k} ${signed(v, base, 0)}`)
+  const why: string[] = []
+  if (a.records_total) why.push(`记录改了：${(a.records as Row[]).map((r) => `${r.op}${r.table} ${md(r.date)}`).join('、')}${a.records_total > a.records.length ? ` 等 ${a.records_total} 条` : ''}`)
+  if (a.imported) why.push('重新导入过')
+  if (a.market) why.push('记录和导入都没动，是行情改了')
+  const accept = () => api('POST', `/api/monthly/${m.month}/archive`, {}).then(reload, (e) => setErr(e.message))
+  return (
+    <div className="card-note">
+      和 {md(a.archived_at)} 存的比{a.net_end !== 0 && `，月底净资产 ${signed(a.net_end, base, 0)}`}{parts.length > 0 && `：${parts.join('，')}`}；{why.join('；')}{' '}
+      <button className="btn small" onClick={accept}>按现在的存</button>
+      {err && <span className="error">{err}</span>}
     </div>
   )
 }

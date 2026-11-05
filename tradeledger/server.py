@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import assets, calc, chat, clock, db, dca, holidays, institutions, invest, market, monthly, transfers
+from . import archive, assets, calc, chat, clock, db, dca, holidays, institutions, invest, market, monthly, transfers
 from .journal import api as journal_api, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
@@ -437,8 +437,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         c = conn()
         try:
-            dca.sync(c, calc.today_bj())
-            return calc.plain(monthly.strip_for_page(monthly.build_monthly(db.load_all(c), calc.today_bj(), base)))
+            today = calc.today_bj()
+            dca.sync(c, today)
+            data = db.load_all(c)
+            archive.sync(c, data, today)
+            return calc.plain(archive.attach(c, monthly.strip_for_page(monthly.build_monthly(data, today, base))))
         finally:
             c.close()
 
@@ -451,6 +454,18 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             dca.sync(c, calc.today_bj())
             return calc.plain(invest.build(db.load_all(c), calc.today_bj(), base))
+        finally:
+            c.close()
+
+    # 过去的月份变了，认了现在的数（第 22 节）
+    @app.post("/api/monthly/{month}/archive")
+    def accept_archive(month: str):
+        c = conn()
+        try:
+            archive.accept(c, db.load_all(c), calc.today_bj(), month)
+            return {"ok": True}
+        except db.NotFound as e:
+            raise HTTPException(404, str(e))
         finally:
             c.close()
 
