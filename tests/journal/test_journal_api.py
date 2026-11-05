@@ -123,6 +123,19 @@ def test_stored_stats_are_returned_as_saved(client, conn, loaded):
     assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == []
 
 
+def test_stored_stats_from_older_code_are_recomputed(client, conn, loaded):
+    """上次重算以后统计的代码改过：存好的字段可能和页面对不上（白屏过），现算；行情照用存好的。"""
+    q = {"account": loaded}
+    saved = journal_stats.attach(JOURNAL)
+    store.save_journal(conn, loaded, {**saved, "stats_code": "旧代码", "stats": {**saved["stats"], "insights": ["存好的"]},
+                                      "account_view": {**saved["account_view"], "saved": 1}})
+    head = client.get("/api/journal", params=q).json()
+    assert not head["stats_saved"] and "stats_code" not in head
+    assert client.get("/api/journal/stats", params=q).json()["insights"] != ["存好的"]
+    assert "saved" not in client.get("/api/journal/account", params=q).json()
+    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == JOURNAL["bars"]["NVDA"]
+
+
 def test_trade_chart(client, loaded):
     q = {"account": loaded}
     chart = client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()

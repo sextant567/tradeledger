@@ -16,12 +16,14 @@ trade_stats 现算一份，不存（api.py）。
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from bisect import bisect_left
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
 import numpy as np
 
@@ -29,6 +31,8 @@ from . import macro_events, performance, report, stats
 from .etfs import CASH_LIKE
 from .trade_tags import FACETS, VIOLATIONS
 
+# 这份代码的印记，attach 时存下来。这个文件改过以后，上次重算存的统计是旧代码算的，字段可能和页面对不上，接口不用它、现算（api.py）
+STATS_CODE = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 INF = "inf"
 RANGES = ("all", "ytd", "90", "30", "7", "custom")
 ACCOUNT_RANGES = ("all", "ytd", "365", "90", "30")
@@ -1504,4 +1508,4 @@ def trade_chart(data: dict, trade_id: str) -> dict | None:
 
 def attach(data: dict) -> dict:
     """交易日志的数据加上不筛选的统计（stats）和账户页签的数字（account_view），存之前调用。"""
-    return {**data, "stats": trade_stats(data), "account_view": account_view(data.get("account") or {})}
+    return {**data, "stats": trade_stats(data), "account_view": account_view(data.get("account") or {}), "stats_code": STATS_CODE}

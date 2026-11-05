@@ -1,8 +1,20 @@
-import { Fragment, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Component, Fragment, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
 import { ACCOUNT_KIND, CURRENCIES, curName, REGION } from './fmt'
 import { IconClose, IconInfo } from './icons'
+
+// 里面画不出来时只在这一块写报错，外面的导航还能点，不白屏；resetKeys 里有一项变了（换了页签、数据到了）再试一次
+export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  componentDidUpdate(prev: { resetKeys: unknown[] }) {
+    if (this.state.error && this.props.resetKeys.some((key, i) => key !== prev.resetKeys[i])) this.setState({ error: null })
+  }
+  render() {
+    return this.state.error ? <div className="error">这里显示不出来：{this.state.error.message}</div> : this.props.children
+  }
+}
 
 // 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面。
 // 弹出来的框直接挂在 body 上、用 fixed 定位贴着窗口算位置，不被表的横向滚动框裁掉，也不把页面撑出横向滚动；页面一滚就收起

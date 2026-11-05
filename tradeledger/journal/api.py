@@ -1,7 +1,7 @@
 """交易日志的接口（方案第 21 节）：页面从这里取 JSON，只负责显示。都带 account（账户编号），一次看一个账户。
 
 按页签分开取：/api/journal 只给页头要的几项，账户、交易明细、AI 复盘、统计各一个接口，页面看哪个页签取哪几份。
-统计都在 Python 里算（journal_stats.py）：不带筛选直接给存好的；带了筛选，或者对比、透视表换了维度，用同一个函数现算，不存。
+统计都在 Python 里算（journal_stats.py）：不带筛选直接给存好的；带了筛选，或者对比、透视表换了维度，或者上次重算以后统计的代码改过，用同一个函数现算，不存。
 
 导入、重算、AI 复盘都排队在后台跑（Jobs，同一时间只跑一个），页面问 /api/journal/job 看跑完了没有。
 """
@@ -27,7 +27,8 @@ from . import journal_stats, pipeline, review, store
 log = logging.getLogger(__name__)
 
 # 页头用不着、各页签另取的部分；account 是原始账户数据，账户页签看算好的 account_view
-SEPARATE = ("trades", "open_trades", "positions", "put_risk", "reviews", "account", *store.SPLIT_PARTS)
+SEPARATE = ("trades", "open_trades", "positions", "put_risk", "reviews", "account", "stats_code", *store.SPLIT_PARTS)
+COMPUTED = ("stats", "account_view")  # journal_stats 算的，要是存的时候的代码算的才用；bars 是行情，不看代码
 
 
 # ---------- 后台任务 ----------
@@ -105,7 +106,7 @@ class Jobs:
 
 @dataclass(frozen=True)
 class Journal:
-    """一个账户的一份交易日志。saved 取存好的 stats、account_view、bars，没存（或者不是同一次写的）时是 None。"""
+    """一个账户的一份交易日志。saved 取存好的 stats、account_view、bars，没存（或者不是同一次写的、统计是旧代码算的）时是 None。"""
     data: dict
     saved: Callable[[str], Any]
 
@@ -249,7 +250,13 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         if data is None:
             raise HTTPException(404, "这个账户还没有交易日志的数据，先导入一份导出")
         built = data.get("built_at")
-        return Journal(data, lambda key: data[key] if key in data else store.load_part(c, account, key, built))
+        current = data.get("stats_code") == journal_stats.STATS_CODE
+
+        def saved(key: str):
+            if key in COMPUTED and not current:
+                return None
+            return data[key] if key in data else store.load_part(c, account, key, built)
+        return Journal(data, saved)
 
     def filters(range: Literal[journal_stats.RANGES] = "all",  # noqa: A002  和页面上的叫法一样
                 start: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"), end: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),

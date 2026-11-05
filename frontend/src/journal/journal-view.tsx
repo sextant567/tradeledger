@@ -4,6 +4,7 @@
 import { type ReactNode, useMemo } from "react";
 import { Link } from "./router";
 import { Alert, TriangleAlert } from "./ui";
+import { ErrorBoundary } from "../ui";
 import { usePrivacy } from "./lib/privacy";
 import { AccountTab } from "./account";
 import { BehaviorTab } from "./behavior";
@@ -176,7 +177,9 @@ export function JournalView(props: JournalViewProps) {
         ) : null}
         <Warnings items={head.warnings} />
         {filterable ? <FilterChips filters={props.filters} onFilters={props.onFilters} /> : null}
-        <div key={privacy ? "private" : "public"}>{content}</div>
+        <ErrorBoundary resetKeys={[tab, sub, head, stats, props.trades, props.account, props.reviews]}>
+          <div key={privacy ? "private" : "public"}>{content}</div>
+        </ErrorBoundary>
       </>}
       <footer>
         K 线图使用 <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> 的 Lightweight Charts™（Copyright (c) 2026 TradingView, Inc.，Apache-2.0）。

@@ -2,7 +2,7 @@ import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState }
 import { api, Summary } from './api'
 import { BASES, clockAt, curName, money, rate, ymd } from './fmt'
 import { ICONS, IconMoon, IconSun, Logo } from './icons'
-import { ConfirmDialog, Dialog } from './ui'
+import { ConfirmDialog, Dialog, ErrorBoundary } from './ui'
 import Overview from './pages/Overview'
 import Invest from './pages/Invest'
 import Loans from './pages/Loans'
@@ -175,7 +175,7 @@ export default function App() {
         <main className="page">
           {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
           {!props ? <div className="muted">读数中…</div> : (
-            <>
+            <ErrorBoundary resetKeys={[tab]}>
               {tab === 'overview' && <Overview {...props} />}
               {tab === 'monthly' && <Monthly {...props} />}
               {tab === 'loans' && <Loans {...props} />}
@@ -186,7 +186,7 @@ export default function App() {
               {tab === 'journal' && <Suspense fallback={<div className="muted">读数中…</div>}><Journal {...props} /></Suspense>}
               {tab === 'chat' && <Chat {...props} />}
               {tab === 'settings' && <Settings {...props} />}
-            </>
+            </ErrorBoundary>
           )}
         </main>
       </div>
