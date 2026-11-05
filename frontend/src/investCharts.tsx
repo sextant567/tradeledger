@@ -14,7 +14,7 @@ export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: st
   const span = up + down || 1
   const zero = (down / span) * 100
   return (
-    <div className="hbars gain-bars" role="img" aria-label={props.label}>
+    <div className="hbars gain-bars" role="img" aria-label={props.label} style={{ '--rows': rows.length } as React.CSSProperties}>
       {rows.map((r) => {
         const w = (Math.abs(r.value) / span) * 100
         return (

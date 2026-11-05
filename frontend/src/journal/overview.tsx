@@ -149,6 +149,8 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
               </tr>
             ))}
             {!rows.length ? <tr><td colSpan={3} className="muted">{showing ? "没有持仓中的交易" : "没有已平仓的交易"}</td></tr> : null}
+            {/* 不够十行用空行占着，切页签、换筛选时这一排的高度不跳 */}
+            {Array.from({ length: RECENT - Math.max(rows.length, 1) }, (_, i) => <tr key={i} className="filler" aria-hidden="true"><td colSpan={3}>&nbsp;</td></tr>)}
           </tbody>
         </table>
       </div>

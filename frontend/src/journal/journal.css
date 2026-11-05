@@ -198,7 +198,8 @@
   & .score-rows { display: grid; grid-template-columns: auto auto minmax(60px, 1fr) 28px; gap: 10px 12px; align-items: center; font-size: 13px; }
 
   /* 月历：赚的淡绿、亏的淡红、没数的灰，颜色固定、不分深浅；日期在右上，数靠右；周合计是白卡片 */
-  & .cal-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr); gap: 6px; }
+  /* 第一行是星期，下面每周一样高，卡片比它高时一起撑满 */
+  & .cal-grid { display: grid; flex: 1 1 auto; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr); grid-template-rows: auto; grid-auto-rows: 1fr; gap: 6px; }
   & .cal-grid > .muted.small { padding-bottom: 2px; }
   & .cal-day {
     display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 2px; min-height: 68px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-md);
@@ -288,11 +289,18 @@
   & .win-ring { justify-self: end; width: 54px; }
   & section > .tiles + p { margin: 8px 0 0; }
   & .dash-top { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); }
-  & .dash-mid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr); align-items: start; gap: var(--gap); }
+  & .dash-mid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr); gap: var(--gap); }
   & .dash-account { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
   & :is(.dash-top, .dash-mid, .dash-account) > * { min-width: 0; }
   @media (max-width: 1240px) { & .dash-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } & .dash-score { grid-column: 1 / -1; } }
   @media (max-width: 900px) { & :is(.dash-top, .dash-mid, .dash-account) { grid-template-columns: minmax(0, 1fr); } }
+  /* 同一排的卡片等高：图、月历把剩下的高度占满，底边对齐 */
+  & :is(.grid-2, .dash-top, .dash-mid, .dash-account) > .card { display: flex; flex-direction: column; }
+  & .timechart { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  & .dash-recent .table-wrap { flex: 1 1 auto; }
+  & .dash-recent .table-wrap > table { height: 100%; }
+  & .dash-recent td { vertical-align: middle; }
+  & .dash-recent tr.filler td { border-bottom: 0; }
   & .dash-score { display: flex; flex-direction: column; }
   & .dash-score h3 { display: flex; align-items: center; gap: 4px; }
   & .dash-total { display: flex; align-items: center; gap: 12px; margin-top: auto; }

@@ -216,7 +216,7 @@ export default function Invest({ s }: PageProps) {
           </span>
         </h2>
         {attrRows.length === 0 ? <div className="muted">这段时间没有</div> : (
-          <div className="grid2">
+          <div className={'grid2 attr' + (allAttr ? '' : ' even')}>
             <div>
               <MonthBars months={labels} series={stackSeries} values={stackValues} net={points.map((x) => x.gain)} netLabel="投资涨跌" currency={base} partialLast={partialLast}
                 label="每月投资涨跌，按标的、资产类别或账户叠起来" />

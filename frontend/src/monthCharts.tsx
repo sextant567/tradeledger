@@ -1,5 +1,5 @@
 // 「每月」「投资」页签的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的每个月再画一道短横线
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { niceTicks, useWidth } from './charts'
 import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { compact, money, num } from './fmt'
@@ -33,8 +33,11 @@ export function MonthBars(props: {
 }) {
   const { months, series, values, net, currency } = props
   const [ref, width] = useWidth()
-  const H = net ? 280 : props.showTotals ? 270 : 260
-  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.picked, props.partialLast, width, currency])
+  const own = net ? 280 : props.showTotals ? 270 : 260
+  // 和旁边的卡片等高时图比自己的高度高，头上的数写不写得下要按真实的高度算
+  const [drawn, setDrawn] = useState(0)
+  const H = Math.max(own, drawn)
+  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.picked, props.partialLast, width, H, currency])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
     const m = { l: 56, r: 12, t: 12, b: 28 }
@@ -157,7 +160,7 @@ export function MonthBars(props: {
           {netKey}
         </div>
       )}
-      <EChart build={build} height={H} label={props.label} onPick={props.onPick ? (i) => props.onPick!(Math.round(i)) : undefined} />
+      <EChart build={build} height={own} label={props.label} onSize={setDrawn} onPick={props.onPick ? (i) => props.onPick!(Math.round(i)) : undefined} />
     </div>
   )
 }

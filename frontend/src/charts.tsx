@@ -52,7 +52,7 @@ export function ShareBar({ items, currency }: { items: Share[]; currency: string
   if (!total) return <div className="muted">还没有资产</div>
   const pctOf = (v: number) => (v / total) * 100
   return (
-    <div>
+    <div className="share-wrap">
       <div className="sharebar" role="img" aria-label={shown.map((x) => `${x.label} ${pctOf(x.value).toFixed(0)}%`).join('，')}>
         {shown.map((x) => <span key={x.key} style={{ flexGrow: x.value, background: x.color }} title={`${x.label} ${pctOf(x.value).toFixed(1)}%`} />)}
       </div>

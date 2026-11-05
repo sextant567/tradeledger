@@ -81,10 +81,11 @@ type Handlers = {
   onItem?: (index: number | null) => void;                   // 鼠标放在第几个点上，移开是 null
   onPick?: (value: number) => void;                          // 点了图上哪里（类目轴是第几个）
   onItemClick?: (index: number) => void;                     // 点了第几个点
+  onSize?: (height: number) => void;                         // 图的真实高度：和旁边的卡片等高时比 height 写的高
 };
 
-/** 一张图。build 拿到当前的颜色返回 ECharts 的配置；build 或者深浅色变了就重画。 */
-export function EChart({ build, height, label, onCursor, onItem, onPick, onItemClick, keyboard }: Handlers & {
+/** 一张图。build 拿到当前的颜色返回 ECharts 的配置；build 或者深浅色变了就重画。height 是它自己的高度，放在竖排的卡片里、卡片比它高时往下撑满（styles.css 的 .echart） */
+export function EChart({ build, height, label, onCursor, onItem, onPick, onItemClick, onSize, keyboard }: Handlers & {
   build: (c: ChartColors) => object;
   height: number;
   label: string;
@@ -93,7 +94,7 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, onItemC
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const handlers = useRef<Handlers>({});
-  handlers.current = { onCursor, onItem, onPick, onItemClick };
+  handlers.current = { onCursor, onItem, onPick, onItemClick, onSize };
   const buildRef = useRef(build);
   buildRef.current = build;
 
@@ -128,7 +129,10 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, onItemC
       const at = instance.convertFromPixel("grid", [e.offsetX, e.offsetY]) as number[];
       handlers.current.onPick(at[0]);
     });
-    const resize = new ResizeObserver(() => instance.resize());
+    const resize = new ResizeObserver(() => {
+      instance.resize();
+      handlers.current.onSize?.(node.clientHeight);
+    });
     resize.observe(node);
     // 深浅色在 <html data-theme> 上：一变就按新颜色重画
     const paint = () => instance.setOption(buildRef.current(readColors(node)) as echarts.EChartsCoreOption, { notMerge: true });

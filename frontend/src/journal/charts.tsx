@@ -91,7 +91,7 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
   if (!enough) return <p className="muted">数据太少，画不出来</p>;
   const on = active == null ? null : points[active];
   return (
-    <div>
+    <div className="timechart">
       <Readout>
         {on ? <>{describe(on.t)}{on.clipped ? <span className="muted">超出坐标范围，画在边上</span> : null}</>
           : <span className="muted">{`${points.length} 笔，把鼠标放在点上看是哪一笔` + (clipped ? `；空心的 ${clipped} 个点超出坐标范围，压在边上` : "")}</span>}
@@ -129,7 +129,7 @@ export function HistogramChart({ data, format, tick = format, label }: { data: H
   }, [JSON.stringify(data)]);
   const pick = useCallback((v: number | null) => setActive(v == null ? null : Math.min(count - 1, Math.max(0, Math.floor((v - start) / width)))), [count, start, width]);
   return (
-    <div>
+    <div className="timechart">
       <Readout>
         {active == null ? <span className="muted">{`${total} 笔，把鼠标放在柱子上看`}</span>
           : <><b>{name(active)}</b><span>{`${bins[active].n} 笔（${rate(total ? (100 * bins[active].n) / total : null)}）`}</span></>}
@@ -180,7 +180,7 @@ export function SeriesChart({ series, label, format, xLabel }: {
     <span key={s.name} className="key" style={{ "--key": `var(${s.color})` } as React.CSSProperties}>{`${s.name} `}<span className="num">{text}</span></span>
   );
   return (
-    <div>
+    <div className="timechart">
       <Readout>
         {active == null
           ? <><b>合计</b>{series.map((s) => key(s, s.values.length ? `${format(s.values[s.values.length - 1])}（${s.values.length} 笔）` : "—"))}</>

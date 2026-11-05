@@ -5,6 +5,8 @@
    - 字号：12 说明和表头、13 表格和次要文字、14 正文、15 小节标题；数字块 24，最要紧的那个 34
    - 数字：和正文一个字体，每一位一样宽（tabular-nums）；涨跌只用 --good / --bad
    - 间距：--gap 卡片之间、--pad 卡片里面；同一排控件用同一档高度
+   - 同一排的卡片等高（.grid2.even、.split，交易页的 .grid-2、.dash-*）：图、月历、键值表占满剩下的高度，矮的那张不留空；
+     两张并排的列表长短不一样时不撑行距，短的那张下面空着，撑了两边的行对不齐更难看
    ========================================================================== */
 
 :root {
@@ -307,15 +309,20 @@ a:hover { text-decoration: underline; }
 .grid2 > * { min-width: 0; }
 .grid2 > .card { margin-bottom: 0; }
 .grid2.even { align-items: stretch; }
-/* 主栏 + 侧栏：两栏各排各的，矮的那边下面不留洞；窄了排成一列，还是主栏在前 */
-.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr); gap: var(--gap); align-items: start; margin-bottom: var(--gap); }
-.split > * { min-width: 0; }
+/* 主栏 + 侧栏：一排一排对齐，同一排的卡片等高；窄了主栏的卡片各占一排，侧栏的排到后面、宽度够就两张并排 */
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr); gap: var(--gap); margin-bottom: var(--gap); }
+.split > * { min-width: 0; margin-bottom: 0; }
+.split > .wide { grid-column: 1 / -1; }
 @media (max-width: 1240px) {
-  .split { grid-template-columns: minmax(0, 1fr); }
-  /* 侧栏排到下面以后，宽度够就两张卡片并排 */
-  .split > .stack:last-child { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); align-items: start; }
-  .split > .stack:last-child > * { min-width: 0; }
+  .split { grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
+  .split > .main { grid-column: 1 / -1; }
+  .split > .side { order: 1; }
 }
+/* 同一排的卡片等高，矮的那张不留空：图把剩下的高度占满（.echart），表把行距撑开 */
+:is(.grid2.even, .split) > .card { display: flex; flex-direction: column; }
+:is(.grid2.even, .split) > .card > :is(table, .scroll) { flex: 1 1 auto; }
+:is(.grid2.even, .split) > .card > .scroll > table { height: 100%; }
+:is(.grid2.even, .split) > .card > table td, :is(.grid2.even, .split) > .card > .scroll > table td, .share-wrap > table td { vertical-align: middle; }
 
 /* 一排数字块：一排几个按个数定，放不下换行，换行以后这一排撑满，不留洞；数字不折、不出框，比格子长的那块自己变宽 */
 .tiles { --cols: 5; display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: var(--gap); }
@@ -509,7 +516,10 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .picker-list .mantine-Combobox-empty { grid-column: 1 / -1; padding: 6px 12px; color: var(--text-3); text-align: left; }
 
 /* ---------- 图 ---------- */
-.chart { position: relative; }
+.chart { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.echart { flex: 1 0 auto; }
+.share-wrap { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.share-wrap > table { flex: 1 1 auto; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 10px; font-size: 12px; line-height: 18px; color: var(--text-2); }
 .legend .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .legend .swatch { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
@@ -533,16 +543,26 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 }
 
 /* 投资页：赚亏排名，往右赚、往左亏，都从同一根 0 线出发 */
-@media (min-width: 561px) { .gain-bars { grid-template-columns: fit-content(42%) minmax(80px, 1fr) max-content; } }
+/* 旁边的图更高时行距撑开、合计那行不撑；柱子留在行的中间，行高了稍微粗一点 */
+@media (min-width: 561px) {
+  .gain-bars { grid-template-columns: fit-content(42%) minmax(80px, 1fr) max-content; grid-template-rows: repeat(var(--rows), minmax(auto, 1fr)) auto; }
+  .gain-bars .hbar { align-self: stretch; }
+  .gain-bars .hbar .track { align-self: stretch; height: auto; }
+}
 .gain-bars .track { position: relative; display: block; background: none; border-radius: 0; overflow: visible; }
 .gain-bars .track::before { content: ""; position: absolute; top: -10px; bottom: -10px; left: var(--zero); width: 1px; background: var(--line-strong); }
-.gain-bars .track > span { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; }
+.gain-bars .track > span { position: absolute; top: 50%; height: clamp(10px, 40%, 20px); min-width: 2px; border-radius: 3px; translate: 0 -50%; }
 .gain-bars .track > .up { background: var(--up-soft); }
 .gain-bars .track > .down { background: var(--down-soft); }
 .gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
 /* 投资页：持仓分布。底色是类别的颜色淡一点，字还是正文的颜色，深浅两种底上都看得清 */
 .hmap-chart { margin-bottom: 14px; }
 .hmap-neg { margin: 10px 0 0; }
+/* 投资页：每月的图和排名一起。看全部时排名很长，图不跟着拉，往下翻时钉在上面 */
+.attr > div { display: flex; flex-direction: column; min-width: 0; }
+.attr > div > .gain-bars { flex: 1 1 auto; }
+.attr > div > .btn.link { align-self: flex-start; margin-top: 8px; padding-left: 0; }
+.attr:not(.even) > :first-child { position: sticky; top: var(--gap); }
 .page-tools { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 .card > .grid2:last-child { margin-bottom: 0; }
 

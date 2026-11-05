@@ -243,7 +243,7 @@ function WinLossColumn({ title, side, tone }: { title: string; side: WinLossSide
       <h3>{`${title}（${side.count} 笔）`}</h3>
       <Kv rows={[["净盈亏", <Pnl value={side.net} />], ["合计占净值", signed(side.nav, 2)], ["平均每笔", <Pnl value={side.avg} />], ["最大一笔", money(side.largest)],
         ["平均持仓天数", num(side.hold, 1)], ["平均数量", num(side.avg_quantity, 0)], ["最长连续", `${side.streak} 笔`], ["手续费", money(side.fees)]]} />
-      {side.curve.length > 1 ? <div style={{ marginTop: 12 }}><TimeChart options={chart} /></div> : null}
+      {side.curve.length > 1 ? <div className="timechart" style={{ marginTop: 12 }}><TimeChart options={chart} /></div> : null}
     </div>
   );
 }

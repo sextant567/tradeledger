@@ -94,10 +94,8 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
       <Drawdowns period={period} />
       <Exposure view={view} period={period} />
       <section><PeriodTable title="按月" unit="month" rows={view.months} bench={chosen} /></section>
-      <section className="grid-2">
-        <PeriodTable title="按年" unit="year" rows={view.years} bench={chosen} />
-        <Holdings view={view} />
-      </section>
+      <section><PeriodTable title="按年" unit="year" rows={view.years} bench={chosen} /></section>
+      <section><Holdings view={view} /></section>
       <Flows period={period} />
       <Splits rows={view.splits} />
     </div>

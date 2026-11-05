@@ -139,18 +139,42 @@ export default function Overview({ s, reload, open, go }: PageProps) {
 
       {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
 
-      {/* 左边一栏走势、这个月、按币种，右边一栏资产构成、每月固定出去多少；窄了排成一列 */}
+      {/* 一排一排对齐：走势挨着资产构成，净资产从哪来挨着每月固定出去多少，同一排等高；这个月、按币种占满一排，右边不空一大块 */}
       <div className="split">
-      <div className="stack">
       {/* 走势默认只画到现在；点「以后每个月」才把以后那段虚线和下面的表一起展开（10-26 定的） */}
-      <div className="card">
+      <div className="card main">
         <h2>
           <span className="t">走势<Info>{showFuture ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）' : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天'}</Info></span>
           <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
         </h2>
         <TrendChart points={showFuture ? s.trend : s.trend.filter((p: any) => p.kind !== 'future')} currency={s.base} />
-        {showFuture && (
-          <div className="scroll" style={{ marginTop: 14 }}>
+      </div>
+      <div className="card side">
+        <h2>
+          <span className="t">资产构成
+            {by === 'class' && <Info>按钱是什么分：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金</Info>}
+            {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
+            {by === 'region' && <Info>按账户开在哪分：香港银行里的美股算香港</Info>}
+            {by === 'place' && <Info>看标的：股票看发行人所在国，期权看标的，现金跟账户走；ETF、基金、理财取不到真实分布，手动标，没标的写未知</Info>}
+          </span>
+          <span className="tools">
+            <span className="seg" role="group" aria-label="怎么分">
+              {([['class', '类别'], ['currency', '币种'], ['region', '钱放在哪'], ['place', '资产在哪']] as const).map(([k, label]) => (
+                <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>
+              ))}
+            </span>
+          </span>
+        </h2>
+        <ShareBar items={shares[by]} currency={s.base} />
+        {by === 'place' && s.assets.tag_items.length > 0 && (
+          <div style={{ marginTop: 8 }}><button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标资产在哪</button></div>
+        )}
+        {s.schwab_share !== null && <div className="hint" style={{ marginTop: 8 }}>{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
+      </div>
+      {showFuture && (
+        <div className="card wide">
+          <h2>以后每个月</h2>
+          <div className="scroll">
             <table>
               <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月底的负债</th></tr></thead>
               <tbody>
@@ -163,17 +187,29 @@ export default function Overview({ s, reload, open, go }: PageProps) {
               </tbody>
             </table>
           </div>
-        )}
-      </div>
-
+        </div>
+      )}
       {months.length > 1 && (
-        <div className="card">
+        <div className="card main">
           <h2><span className="t">净资产从哪来<Info>从开始记账累加到每个月底，几块加起来正好是净资产。攒的 = 收入 + 其他进来的 − 花销；利息和路费是贷款利息、换汇和汇款的费用、点差</Info></span></h2>
           <MonthBars months={months.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(months)} legendRows={SOURCES_LEGEND}
             net={months.map((m: any) => m.net_end)} netLabel="净资产" netPlain currency={s.base} partialLast={months[months.length - 1].partial}
             label="每月底的净资产拆成最初记的、攒的、投资、汇率、利息和路费" />
         </div>
       )}
+      <div className={'card side' + (months.length > 1 ? '' : ' wide')}>
+        <h2><span className="t">每月固定出去多少<Info>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</Info></span></h2>
+        <table>
+          <tbody>
+            <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
+            <tr><td>定投</td><td className="num">{B(s.monthly_out.dca)}</td></tr>
+            <tr className="total"><td>合计</td><td className="num">{B(s.monthly_out.total)}</td></tr>
+            <tr><td>内地的现金</td><td className="num">{B(s.cash.amount)}</td></tr>
+            <tr><td>现金够付几个月</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      </div>
 
       <div className="card">
         <h2>这个月</h2>
@@ -258,45 +294,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             </tbody>
           </table>
         </div>}
-      </div>
-      </div>
-
-      <div className="stack">
-        <div className="card">
-          <h2>
-            <span className="t">资产构成
-              {by === 'class' && <Info>按钱是什么分：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金</Info>}
-              {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
-              {by === 'region' && <Info>按账户开在哪分：香港银行里的美股算香港</Info>}
-              {by === 'place' && <Info>看标的：股票看发行人所在国，期权看标的，现金跟账户走；ETF、基金、理财取不到真实分布，手动标，没标的写未知</Info>}
-            </span>
-            <span className="tools">
-              <span className="seg" role="group" aria-label="怎么分">
-                {([['class', '类别'], ['currency', '币种'], ['region', '钱放在哪'], ['place', '资产在哪']] as const).map(([k, label]) => (
-                  <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>
-                ))}
-              </span>
-            </span>
-          </h2>
-          <ShareBar items={shares[by]} currency={s.base} />
-          {by === 'place' && s.assets.tag_items.length > 0 && (
-            <div style={{ marginTop: 8 }}><button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标资产在哪</button></div>
-          )}
-          {s.schwab_share !== null && <div className="hint" style={{ marginTop: 8 }}>{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
-        </div>
-        <div className="card">
-          <h2><span className="t">每月固定出去多少<Info>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</Info></span></h2>
-          <table>
-            <tbody>
-              <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
-              <tr><td>定投</td><td className="num">{B(s.monthly_out.dca)}</td></tr>
-              <tr className="total"><td>合计</td><td className="num">{B(s.monthly_out.total)}</td></tr>
-              <tr><td>内地的现金</td><td className="num">{B(s.cash.amount)}</td></tr>
-              <tr><td>现金够付几个月</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
       </div>
 
     </div>
