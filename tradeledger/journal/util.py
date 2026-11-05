@@ -26,11 +26,6 @@ def pct(x: Any, digits: int = 2) -> float | None:
     return None if value is None else round(value * 100, digits)
 
 
-def billions(x: Any, digits: int = 2) -> float | None:
-    value = clean(x)
-    return None if value is None else round(value / 1e9, digits)
-
-
 def div(a: Any, b: Any) -> float | None:
     a, b = clean(a), clean(b)
     if a is None or b is None or b == 0:

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Hashable, Sequence
-from datetime import date
 
 import numpy as np
 
@@ -20,9 +19,6 @@ T_CONFIDENCE = 0.95
 
 
 # ---------- 分布 ----------
-
-def normal_cdf(x: float) -> float:
-    return 0.5 * math.erfc(-x / math.sqrt(2))
 
 
 def _betacf(a: float, b: float, x: float) -> float:
@@ -88,29 +84,6 @@ def t_critical(df: float, confidence: float = T_CONFIDENCE) -> float:
 
 # ---------- 重叠样本的 t 值 ----------
 
-def newey_west(values: Sequence[float | None], lag: int) -> dict | None:
-    """按交易日排好的序列（没有观测的日子是 None）的均值、Newey–West t 和近似独立的样本数。
-
-    滞后按交易日算：持有 h 天的收益，lag = h − 1。没有观测的日子不参与自协方差（成对都有才算）。独立样本约等于
-    交易日数 ÷ (lag + 1)，t 值按这个自由度判断显著不显著；独立样本不到 3 个时不给 t。"""
-    x = np.array([np.nan if v is None else float(v) for v in values], dtype=float)
-    ok = np.isfinite(x)
-    n = int(ok.sum())
-    if n < 3:
-        return None
-    mean = float(x[ok].mean())
-    e = np.where(ok, x - mean, 0.0)
-    var = float(e @ e) / n
-    for k in range(1, min(lag, len(x) - 1) + 1):
-        var += 2 * (1 - k / (lag + 1)) * float(e[k:] @ e[:-k]) / n
-    span = int(np.flatnonzero(ok)[-1] - np.flatnonzero(ok)[0] + 1)
-    independent = span / (lag + 1)
-    t = mean / math.sqrt(var / n) if var > 0 and independent >= 3 else None
-    df = max(independent - 1, 1.0)
-    return {"mean": mean, "t": t, "observations": n, "independent": round(independent, 1),
-            "p": t_two_sided_p(t, df) if t is not None else None,
-            "critical": t_critical(df) if independent >= 3 else None}
-
 
 # ---------- 自助法、多重比较、二项检验 ----------
 
@@ -172,17 +145,6 @@ def bh_fdr(pvalues: Sequence[float | None]) -> list[float | None]:
     return out
 
 
-def binom_two_sided(k: int, n: int, p: float) -> float | None:
-    """精确的二项检验（双侧，按「不比观测到的结果更可能」的结果求和）：n 次里 k 次成功，基准概率 p。"""
-    if n <= 0 or not 0 < p < 1:
-        return None
-    logs = [math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * math.log(p) + (n - i) * math.log(1 - p)
-            for i in range(n + 1)]
-    observed = logs[k]
-    total = sum(math.exp(v) for v in logs if v <= observed + 1e-7)
-    return min(1.0, total)
-
-
 def spearman(xs: Sequence[float], ys: Sequence[float]) -> dict | None:
     """秩相关（Spearman，同值取平均名次）和按 t = ρ√((n−2)/(1−ρ²))、自由度 n − 2 的双侧 p（当作独立样本，相关时偏乐观）。
     不到 3 对、或有一边全一样时是 None。"""
@@ -214,41 +176,6 @@ def _ranks(values: Sequence[float]) -> np.ndarray:
     return ranks
 
 
-def brier(probs: Sequence[float], outcomes: Sequence[bool]) -> float | None:
-    """Brier 分数：(说的概率 − 实际 0/1)² 的平均，越小越好；一律说 50% 是 0.25。"""
-    pairs = [(p, 1.0 if o else 0.0) for p, o in zip(probs, outcomes) if p is not None and o is not None]
-    return sum((p - o) ** 2 for p, o in pairs) / len(pairs) if pairs else None
-
-
 # ---------- 资金加权收益 ----------
 
-def xirr(flows: Sequence[tuple[date, float]]) -> float | None:
-    """资金加权收益（年化的内部收益率）：flows 是 (日期, 金额)，投入为负、取回为正，最后一笔放期末市值（正）。
-    按日历日 / 365 折现；解不出（现金流全同号、或在 −99.9% ~ 1000% 之外）时是 None。"""
-    rows = sorted((d, float(a)) for d, a in flows if a)
-    if len(rows) < 2 or all(a > 0 for _, a in rows) or all(a < 0 for _, a in rows):
-        return None
-    start = rows[0][0]
-    years = np.array([(d - start).days / 365 for d, _ in rows])
-    amounts = np.array([a for _, a in rows])
 
-    def npv(rate: float) -> float:
-        return float((amounts / (1 + rate) ** years).sum())
-
-    low, high = -0.999, 10.0
-    f_low, f_high = npv(low), npv(high)
-    if f_low * f_high > 0:
-        return None
-    for _ in range(200):
-        mid = (low + high) / 2
-        f_mid = npv(mid)
-        if f_low * f_mid <= 0:
-            high, f_high = mid, f_mid
-        else:
-            low, f_low = mid, f_mid
-    return (low + high) / 2
-
-
-def period_from_annual(rate: float | None, days: int) -> float | None:
-    """年化收益换回 days 个日历日的区间收益（不满一年的资金加权收益只给区间数，不年化）。"""
-    return None if rate is None else (1 + rate) ** (days / 365) - 1

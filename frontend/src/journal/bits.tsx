@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { el } from "./lib/dom";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate, MASK } from "./lib/privacy";
-import type { GroupRow, Inf, SignalView, Trade } from "./types";
+import type { GroupRow, Inf, Trade } from "./types";
 
 export const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const DIRECTION: Record<string, string> = { long: "做多", short: "做空" };
@@ -50,10 +50,6 @@ export const moneyTick = (v: number) => (isPrivate() ? "" : trimZeros(compactMon
 /** 百分比的刻度：1.5%、-2% */
 export const pctTick = (v: number, step: number) => `${trimZeros(num(v, step < 0.1 ? 2 : step < 1 ? 1 : 0))}%`;
 
-export function previousDay(t: Trade): string {
-  if (!isNum(t.previous_day_pnl)) return "前几天没有平仓";
-  return t.previous_day_pnl < 0 ? "前一个交易日亏损" : t.previous_day_pnl > 0 ? "前一个交易日盈利" : "前一个交易日持平";
-}
 export function streakLabel(t: Trade): string {
   const n = t.streak || 0;
   return n <= -3 ? "之前连亏 3 笔以上" : n < 0 ? "之前连亏 1–2 笔" : n === 0 ? "之前没有交易或持平" : n < 3 ? "之前连赚 1–2 笔" : "之前连赚 3 笔以上";
@@ -148,12 +144,6 @@ export function FlagCell({ t }: { t: Trade }) {
   return <span className="badge flag" title={flags.join("、")}>{flags.length === 1 ? flags[0] : `${flags[0]} +${flags.length - 1}`}</span>;
 }
 
-const STANCE_CLASS: Record<string, string> = { 偏多: "bull", 偏空: "bear", 中性: "neutral" };
-export function StancePill({ stance, confidence }: { stance?: string | null; confidence?: number | null }) {
-  if (!stance) return <span className="muted">—</span>;
-  return <span className={`pill ${STANCE_CLASS[stance] || ""}`}>{confidence ? `${stance} ${confidence}/5` : stance}</span>;
-}
-
 /** 一组键值：[名称, 值]，值是空的那一行不显示 */
 export function Kv({ rows }: { rows: [string, ReactNode][] }) {
   return (
@@ -189,17 +179,6 @@ export function Warnings({ items }: { items?: string[] | null }) {
         ))}
       </div>
     </section>
-  );
-}
-
-export function AiCell({ signal }: { signal: SignalView | null | undefined }) {
-  if (!signal) return <span className="muted">—</span>;
-  return (
-    <span style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-      <StancePill stance={signal.swing_stance} confidence={signal.swing_confidence} />
-      <StancePill stance={signal.position_stance} confidence={signal.position_confidence} />
-      <span className="muted small">{signal.as_of}</span>
-    </span>
   );
 }
 

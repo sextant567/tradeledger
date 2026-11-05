@@ -94,14 +94,6 @@ def _atr_stop(text: str) -> float | None:
     return value if 0 < value <= 20 else None
 
 
-def stop_text(stop: str | None) -> str | None:
-    """setup 的 stop 写成页面上的话。"""
-    if not stop:
-        return None
-    multiple = _atr_stop(stop)
-    return f"{multiple:g} 倍 ATR" if multiple else STOP_RULES.get(stop, stop)
-
-
 def annotate(trade: dict | None, raw: dict) -> dict:
     """一条笔记整理成页面用的字段。trade 是交易日志里的一笔（带首日开仓均价 first_price），写了计划止损和目标时算计划的
     风险回报比：plan_rr = |目标 − 首日开仓价| ÷ |首日开仓价 − 计划止损|。R 由 journal.risk_multiples 按止损算。"""

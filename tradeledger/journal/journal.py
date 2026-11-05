@@ -27,11 +27,6 @@ SCALE_THRESHOLD = 0.005
 PREVIOUS_DAY_WINDOW = 4  # 开仓前几天内最近一个有平仓的日子算"前一个交易日"（跨周末、节假日）
 SIZE_UP = trade_tags.SIZE_UP  # 仓位是之前中位数的几倍算"加大仓位"（trade_tags.measure 的 size_ratio）
 REENTRY_DAYS = 3         # 同一个标的亏损平仓后几天内又进场
-# 交易标签在 trade_tags 里按规则打（v2：每个面一个值，加违规清单）。下单前检查用这几个名字；
-# 「亏损后马上再进」交易标签不打，以后做下单前检查时再看
-FLAG_AVERAGING_DOWN = "摊低成本"
-FLAG_SIZE_UP_AFTER_LOSS = "亏损后加大仓位"
-FLAG_REENTRY_AFTER_LOSS = "亏损后马上再进"
 # OCC 期权代码（Yahoo 也用它）：标的 + 到期日 YYMMDD + C/P + 行权价 × 1000（8 位），如 NVDA261121C00220000
 OCC_SYMBOL = re.compile(r"(?P<underlying>[A-Z0-9.]+?)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d{8})")
 STRATEGIES = {("long", None): "做多", ("short", None): "做空", ("long", "C"): "买入看涨", ("long", "P"): "买入看跌",

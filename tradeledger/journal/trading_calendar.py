@@ -49,22 +49,6 @@ def previous_session(day: date) -> date:
     return _calendar().date_to_session(pd.Timestamp(day) - pd.Timedelta(days=1), direction="previous").date()
 
 
-def reaction_day(report: date | str | None, timing: str | None) -> date | None:
-    """财报反映到股价上的那个交易日：盘前（含盘中）发的是公布日当天（当天不开市就是下一个交易日），盘后发的是公布日之后
-    的下一个交易日。时段不明（None、「未知」）时是 None：两天都可能，不替它挑，更不能按哪天跳空大来挑（那是按结果
-    挑日子）。timing 用 config.PRE_OPEN / AFTER_CLOSE 的「盘前」「盘后」。日历范围以外的日子只扣周末，和 busday_* 一样：
-    Yahoo 给有的公司的财报历史早到 2019 年（L、CCEP），以前直接报错，整次扫描跟着失败。"""
-    if not report or timing not in ("盘前", "盘中", "盘后"):
-        return None
-    day = date.fromisoformat(report) if isinstance(report, str) else report
-    if not _calendar().first_session.date() <= day < _calendar().last_session.date():
-        after = timing == "盘后"
-        return busday_offset(day, int(after), roll="backward" if after else "forward").astype(date)
-    if timing == "盘后":
-        return next_session(day)
-    return day if is_session(day) else next_session(day)
-
-
 def sessions_between(start: date, end: date) -> int:
     """start 之后（不含）到 end（含）有几个交易日。"""
     if end <= start:
@@ -95,18 +79,6 @@ def last_closed_session(now: datetime | None = None) -> date:
     return day if is_session(day) and now.time() >= DAY_BAR_FINAL else previous_session(day)
 
 
-def special_days(start: date, end: date) -> list[dict]:
-    """start 到 end（含）之间的工作日里休市和提前收盘的日子：{"day", "closed": True} 或 {"day", "closed": False, "close": "13:00"}。"""
-    found = []
-    for stamp in pd.bdate_range(start, end):
-        day = stamp.date()
-        if not is_session(day):
-            found.append({"day": day, "closed": True, "close": None})
-        elif (at := close(day).time()) != REGULAR_CLOSE:
-            found.append({"day": day, "closed": False, "close": at.strftime("%H:%M")})
-    return found
-
-
 # ---------- 记时间 ----------
 def stamp(now: datetime | None = None) -> str:
     """存档里记「什么时候生成的」：美东时间、带时区（2026-10-22T08:36:12-04:00），网站按美东显示，悬停看本地时间。
@@ -114,14 +86,3 @@ def stamp(now: datetime | None = None) -> str:
     return (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK).isoformat(timespec="seconds")
 
 
-def stamp_text(value: str | None) -> str:
-    """Markdown 里的写法：2026-10-22 08:36 美东。以前存的不带时区（不知道是哪台电脑的本地时间），原样截到分钟。"""
-    if not value:
-        return ""
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:  # 更早的「10-22 08:36」
-        return value
-    if moment.tzinfo is None:
-        return value.replace("T", " ")[:16]
-    return f"{moment.astimezone(NEW_YORK):%Y-%m-%d %H:%M} 美东"

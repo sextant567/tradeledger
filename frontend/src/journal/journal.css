@@ -105,21 +105,14 @@
   & th, & td { text-align: left; white-space: normal; }
   & td.r, & th.r { text-align: right; }
   /* 第一列是名目：不折行，短词、日期不拆开；十个字以上的（.long-name）才折，也只在空格、标点处折。整行的说明和点开的内容除外 */
-  & tbody td:first-child:not(.row-note) { white-space: nowrap; }
+  & tbody td:first-child { white-space: nowrap; }
   & tbody td.long-name:first-child { min-width: 9em; white-space: normal; }
   /* 别的格子能折行，但词不拆开（「入金」不会变成「入 / 金」），只在空格、标点处折 */
-  & td:not(.row-note) { word-break: keep-all; }
+  & td { word-break: keep-all; }
   & td > b { white-space: nowrap; }
   & th { white-space: nowrap; }
   & tbody tr:last-child td { border-bottom: 0; }
   & tbody tr:hover > td { background: var(--hover); }
-  & .row-note { position: sticky; left: 0; max-width: 100cqw; }
-  & th.sortable { cursor: pointer; user-select: none; transition: color 0.12s; }
-  & th.sortable:hover { color: var(--text); }
-  & th.sortable::after { content: " ↕"; color: var(--axis); font-weight: 400; }
-  & th.sorted-asc, & th.sorted-desc { color: var(--accent); }
-  & th.sorted-asc::after { content: " ↑"; color: var(--accent); }
-  & th.sorted-desc::after { content: " ↓"; color: var(--accent); }
   & tr.clickable { cursor: pointer; }
   & .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 14px; font-size: 12px; color: var(--muted); }
   & .filters > span { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; }
@@ -186,8 +179,6 @@
     font-size: 12px; font-variant-numeric: tabular-nums; transition: border-color 0.12s, box-shadow 0.12s;
   }
   & .j-input:hover:not(:focus) { border-color: var(--text-3); }
-  & .w-36 { width: 10.5rem; }
-  & .w-28 { width: 7rem; }
   & select:not(.inline) {
     appearance: none; height: var(--h-sm); max-width: 100%; padding: 0 26px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md);
     background: var(--field) var(--chevron) no-repeat right 8px center; color: var(--text); font-size: 12px; cursor: pointer;
@@ -213,8 +204,6 @@
   & .score { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 14px; }
   & .score .value { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   & .score-rows { display: grid; grid-template-columns: auto auto minmax(60px, 1fr) 28px; gap: 10px 12px; align-items: center; font-size: 13px; }
-  & .score-track { height: 6px; border-radius: 3px; background: var(--surface-3); }
-  & .score-track i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 
   /* 月历：赚的淡绿、亏的淡红、没数的灰，颜色固定、不分深浅；日期在右上，数靠右；周合计是白卡片 */
   & .cal-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1fr); gap: 6px; }
@@ -390,10 +379,6 @@
   & .chart-legend .key { display: inline-flex; align-items: center; gap: 5px; }
   & .chart-legend .key::before { content: ""; width: 12px; height: 0; border-top: 2px solid var(--key); }
   & .chart-legend .key.dashed::before { border-top: 2px dashed var(--text-2); }
-  & .timechart-canvas { position: relative; width: 100%; margin-top: 8px; }
-  & .timechart-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  & .chart-box { margin-top: 8px; font-variant-numeric: tabular-nums; }
-  & .chart-box .recharts-surface:focus { outline: none; }
 
   /* 分组表、对比、透视表 */
   /* 半宽的卡片放不下时：长的分组名字折行，横条收窄，还不够才横着拖 */
@@ -431,26 +416,7 @@
 
   /* 从 Tailwind 换过来的几个，用的地方少 */
   & .flex { display: flex; }
-  & .flex-col { flex-direction: column; }
-  & .flex-wrap { flex-wrap: wrap; }
-  & .items-center { align-items: center; }
-  & .justify-between { justify-content: space-between; }
-  & .justify-center { justify-content: center; }
-  & .gap-2 { gap: 8px; }
-  & .gap-6 { gap: 24px; }
   & .m-0 { margin: 0; }
-  & .mb-1 { margin-bottom: 4px; }
-  & .font-medium { font-weight: 500; }
-  & .text-text-2 { color: var(--text-2); }
-  & .text-muted { color: var(--muted); }
-  & .text-bad-text { color: var(--bad); }
-  & .text-xs { font-size: 12px; }
-  & .text-sm { font-size: 13px; }
-  & .text-base { font-size: 14px; }
-  & .rounded-lg { border-radius: var(--r-md); }
-  & .border { border: 1px solid var(--border); }
-  & .bg-surface-2 { background: var(--surface-2); }
-  & .w-auto { width: auto; }
 }
 
 /* K 线图（lib/kline.ts，Lightweight Charts）：影线细，涨跌用鲜艳的红绿（别的图用柔和的）；均线用分类色，互相分得开，也避开涨跌的红绿 */

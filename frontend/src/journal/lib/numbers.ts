@@ -37,12 +37,6 @@ export function money(x: unknown, sign = false, digits = 0): string {
 /** 盈亏的颜色：涨色、跌色（设置里可以换成红涨绿跌） */
 export const tone = (x: unknown) => (!isNum(x) || Math.abs(x) < 0.005 ? "" : x > 0 ? "text-up" : "text-down");
 
-/** $1.23B、-$0.50B */
-export function billions(x: unknown): string {
-  if (!isNum(x)) return "—";
-  return `${x < 0 ? `-$${num(-x)}` : `$${num(x)}`}B`;
-}
-
 /** 1.2K、3.4M、5.6B */
 export function compact(x: unknown): string {
   if (!isNum(x)) return "—";
@@ -60,7 +54,3 @@ export function direction(x: unknown, digits = 1): "" | "up" | "down" {
   return value > 0 ? "up" : value < 0 ? "down" : "";
 }
 
-/** 10-21 周二 */
-export function shortDay(day: string): string {
-  return `${day.slice(5)} 周${"日一二三四五六"[new Date(`${day}T12:00:00`).getDay()]}`;
-}

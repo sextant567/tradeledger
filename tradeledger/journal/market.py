@@ -328,7 +328,3 @@ def parse_symbol_changes(data: dict | None) -> list[dict]:
 
 # ---------- 新闻 ----------
 
-GOOGLE_NEWS_URL = "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
-# 公司名末尾的法律形式和"控股"，按名字搜新闻时去掉（比较时去掉标点、不分大小写）
-LEGAL_FORMS = {"inc", "incorporated", "corporation", "corp", "company", "companies", "co", "limited", "ltd", "plc",
-               "holding", "holdings", "nv", "sa", "se", "ag"}

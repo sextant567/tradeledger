@@ -799,15 +799,9 @@ def daily_part(data: dict, filters: Filters = Filters(), scope: str = "all") -> 
 WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]  # 和页面上一样周日排第一
 # 持仓天数、当天笔数含上限（up_to）；其余不含上限（below）
 HOLD_BUCKETS = [("当天平仓", 0), ("1–3 天", 3), ("4–14 天", 14), ("15–60 天", 60), ("60 天以上", math.inf)]
-DAY_COUNT_BUCKETS = [("1–2 笔", 2), ("3–5 笔", 5), ("6–10 笔", 10), ("11–20 笔", 20), ("20 笔以上", math.inf)]
-PRICE_BUCKETS = [("$10 以下", 10), ("$10–25", 25), ("$25–50", 50), ("$50–100", 100), ("$100–250", 250), ("$250–500", 500),
-                 ("$500 以上", math.inf)]
 SIZE_RATIO_BUCKETS = [("不到一半", 0.5), ("0.5–1.5 倍", 1.5), ("1.5–3 倍", 3), ("3 倍以上", math.inf)]
 PREVIOUS_ORDER = ["前一个交易日盈利", "前一个交易日持平", "前一个交易日亏损", "前几天没有平仓"]
-STREAK_ORDER = ["之前连亏 3 笔以上", "之前连亏 1–2 笔", "之前没有交易或持平", "之前连赚 1–2 笔", "之前连赚 3 笔以上"]
-REENTRY_ORDER = ["当天就再进", "1 天后再进", "2 天后再进", "3 天后再进", "其他"]
 CHECK_ORDER = ["做了检查", "提醒了还下", "没做"]
-MIN_SAMPLE = 30       # 一组少于这么多笔，页面上标灰：差异多半只是碰巧
 ROLLING = 30          # 滚动统计的笔数
 PIVOT_ROWS, PIVOT_COLS = 30, 12    # 透视表最多几行几列
 FACET_ORDER = {key: order for key, _, order in FACETS}
@@ -952,7 +946,6 @@ DIMENSION_KEYS = [key for key, *_ in dimensions(None)]
 def reports_part(s: dict, trades: list[dict], size, checks_since: str | None = None, sizes: list[dict] | None = None) -> dict:
     """size 是交易 → 开仓时的账户规模（account_sizes）；checks_since 是下单前检查的记录从哪天起才有（交易日志的 checks_since），
     按开仓前做没做检查分组的那张表写明。sizes 是按仓位（B3）分好的组。"""
-    stocks = [t for t in trades if t.get("asset") == "stock"]
     symbols = by_pnl(group_trades(trades, lambda t: t["underlying"]))
     return {
         "distribution": distribution(s, trades, symbols),
@@ -1034,17 +1027,9 @@ def behavior_part(s: dict, trades: list[dict]) -> dict:
     reentry = [t for t in trades if t.get("reentry_days") is not None]
     violated, clean = [t for t in trades if violations_of(t)], [t for t in trades if t.get("facets") and not violations_of(t)]
     winners, losers = [t for t in trades if t["pnl"] > 0], [t for t in trades if t["pnl"] < 0]
-    win_days, loss_days = [d for d in s["days"] if d["pnl"] > 0], [d for d in s["days"] if d["pnl"] < 0]
-    position = {id(d): i for i, d in enumerate(s["days"])}
-    after_red = lambda d: position[id(d)] > 0 and s["days"][position[id(d)] - 1]["pnl"] < 0  # noqa: E731
-    in_days = lambda days: [t for d in days for t in d["trades"]]  # noqa: E731
     contrast_of = lambda group, others: stats.cluster_diff(  # noqa: E731
         [nav_of(t) for t in [*group, *others]], [True] * len(group) + [False] * len(others),
         [week_of(t) for t in [*group, *others]])
-
-    def reentry_label(t: dict) -> str:
-        n = t.get("reentry_days")
-        return "其他" if n is None else "当天就再进" if n == 0 else f"{n} 天后再进"
 
     def side(items: list[dict]) -> dict:
         low, high = nav_interval(items)
@@ -1125,7 +1110,6 @@ def signed(x, digits: int = 1, suffix: str = "%") -> str:
         return "—"
     value = Decimal(x).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
     return f"{'+' if value > 0 else ''}{num(float(value), digits)}{suffix}"
-
 
 
 # ---------- 对比：按一个维度分出 A、B 两组并排比；透视表：两个维度交叉 ----------
