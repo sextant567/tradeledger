@@ -109,7 +109,7 @@ def fetch_prices(
         if got := [s for s in failed if _priced(frames[s])]:
             log.info("重下拿到了：%s", "、".join(got))
     now = datetime.now(NEW_YORK)
-    prices, empty = {}, {}
+    prices, empty, empty_splits = {}, {}, {}
     for symbol in symbols:
         df = frames[symbol]
         if df is None:
@@ -131,6 +131,8 @@ def fetch_prices(
         df.index = index.normalize()
         day = empty_bar_day(df, now)
         volume = df["Volume"].iloc[-1] if day else None
+        if day and as_traded:
+            empty_splits[symbol] = df[SPLIT_COLUMN].iloc[-1]
         df = df.dropna(subset=["Close"])
         df["Volume"] = df["Volume"].fillna(0)
         df = drop_unfinished_bar(df, now)
@@ -148,6 +150,8 @@ def fetch_prices(
         bars = fetch_many(lambda s: fill_bar(s, *empty[s]), list(empty), max_workers=FILL_WORKERS)
         for symbol, bar in bars.items():
             if bar is not None:
+                if as_traded:  # fill_bar 只给价格和成交量，拆股比例用空日线那行自带的
+                    bar[SPLIT_COLUMN] = empty_splits[symbol]
                 prices[symbol] = pd.concat([prices[symbol][prices[symbol].index < bar.index[0]], bar])
         missed = [s for s, bar in bars.items() if bar is None]
         log.warning("Yahoo 的 %s 日线只有成交量、价格是空的：%d 只用 1 分钟线和正式收盘价补上了%s", day,
