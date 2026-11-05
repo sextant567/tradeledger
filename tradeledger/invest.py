@@ -95,6 +95,11 @@ def _bench_at(series: list[tuple[str, Decimal]], d: str) -> Decimal | None:
     return got if got is not None else (series[0][1] if series else None)
 
 
+def _range_end(m: dict) -> Decimal:
+    """这个月底投资范围值多少，按这个月底的汇率。"""
+    return m["range_base"] + m["range_flow"] + m["components"]["invest"]
+
+
 def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Decimal]]) -> dict:
     if key == "ytd":
         picked = [m for m in months if m["month"].startswith(str(today.year))]
@@ -107,15 +112,25 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
     by_group: dict[str, dict] = {}
     by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_account: dict[tuple, dict] = {}
+    # 选的都是最近的几个月：这段开始时的钱是前一个月底的；前面没有月份的从 0 起，第一次记的数算投进去的
+    before = months[len(months) - len(picked) - 1] if picked and len(picked) < len(months) else None
+    end = principal = _range_end(before) if before else ZERO
+    gained = fx = ZERO
     # 从这段开始的那一天起算：两条都从 1 出发
-    series = [{"month": picked[0]["from"].strftime("%Y-%m"), "index": ONE, "bench": ONE if bench else None}] if picked else []
-    index_ = ONE
+    series = [{"month": picked[0]["from"].strftime("%Y-%m"), "index": ONE, "bench": ONE if bench else None, "drawdown": ZERO,
+               "bench_drawdown": ZERO if bench else None, "value": end, "principal": principal, "invest": ZERO, "fx": ZERO}] if picked else []
+    index_ = peak = bench_peak = ONE
     bench_start = _bench_at(bench, picked[0]["from"].isoformat()) if picked and bench else None
     for m in picked:
         for k, v in m["invest_detail"].items():
             detail[k] += v
+        month_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        month_group: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        month_account: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for it in m["invest_items"].values():
             by_class[it["class"]] += it["value"]
+            month_class[it["class"]] += it["value"]
+            month_group[it["group"]] += it["value"]
             g = by_group.setdefault(it["group"], {"key": it["group"], "class": it["class"], "value": ZERO, "accounts": set()})
             g["value"] += it["value"]
             g["accounts"] |= it["accounts"]
@@ -123,14 +138,29 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
             if r["invest_base"]:
                 a = by_account.setdefault(r["account_id"], {"account_id": r["account_id"], "name": r["name"], "value": ZERO})
                 a["value"] += r["invest_base"]
+                month_account[str(r["account_id"])] += r["invest_base"]
         ret = _month_return(m)
         if ret is not None:
             index_ *= ONE + ret
+        peak = max(peak, index_)
         b = _bench_at(bench, m["to"].isoformat()) if bench else None
-        series.append({"month": m["month"], "index": index_, "bench": b / bench_start if b and bench_start else None})
-    gain = sum((m["components"]["invest"] for m in picked), ZERO)
+        b_index = b / bench_start if b and bench_start else None
+        bench_peak = max(bench_peak, b_index) if b_index else bench_peak
+        # 投资的钱的变化拆三块：投进去的（净转入、新记的账户）、投资涨跌、汇率（上个月底的钱换成这个月底的汇率差多少）
+        principal += m["range_flow"] + m["range_new"]
+        fx += m["range_base"] - m["range_new"] - end
+        gained += m["components"]["invest"]
+        end = _range_end(m)
+        series.append({"month": m["month"], "index": index_, "bench": b_index, "drawdown": index_ / peak - 1,
+                       "bench_drawdown": b_index / bench_peak - 1 if b_index else None, "partial": m["partial"], "value": end, "principal": principal,
+                       "invest": gained, "fx": fx, "gain": m["components"]["invest"], "by_class": dict(month_class), "by_group": dict(month_group),
+                       "by_account": dict(month_account)})
     gross = detail["price"] + detail["dividend"] + detail["interest"] + detail["other"]
-    return {"key": key, "label": PERIODS[key], "gain": gain, "return_pct": (index_ - 1) * 100 if picked else None,
+    deepest = min(series, key=lambda x: x["drawdown"], default=None)
+    bench_dd = [x["bench_drawdown"] for x in series if x["bench_drawdown"] is not None]
+    return {"key": key, "label": PERIODS[key], "gain": gained, "return_pct": (index_ - 1) * 100 if picked else None,
+            "max_drawdown": deepest["drawdown"] * 100 if deepest else None, "max_drawdown_month": deepest["month"] if deepest and deepest["drawdown"] else None,
+            "bench_max_drawdown": min(bench_dd) * 100 if bench_dd else None,
             "gross": gross, "net": gross + detail["fees"] + detail["margin_interest"] + detail["tax"], "detail": dict(detail),
             "by_group": sorted(by_group.values(), key=lambda g: -abs(g["value"])),
             "by_class": [{"key": k, "label": assets.CLASSES.get(k, k), "value": by_class[k]} for k in assets.CLASSES if by_class.get(k)],

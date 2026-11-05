@@ -564,6 +564,28 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .hbar { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "name val" "track track"; gap: 4px 10px; }
 }
 
+/* 投资页：赚亏排名，往右赚、往左亏，都从同一根 0 线出发 */
+@media (min-width: 561px) { .gain-bars { grid-template-columns: fit-content(42%) minmax(80px, 1fr) max-content; } }
+.gain-bars .track { position: relative; display: block; background: none; border-radius: 0; overflow: visible; }
+.gain-bars .track::before { content: ""; position: absolute; top: -10px; bottom: -10px; left: var(--zero); width: 1px; background: var(--line-strong); }
+.gain-bars .track > span { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 3px; }
+.gain-bars .track > .up { background: var(--up-soft); }
+.gain-bars .track > .down { background: var(--down-soft); }
+.gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+/* 投资页：持仓分布。底色是类别的颜色淡一点，字还是正文的颜色，深浅两种底上都看得清 */
+.hmap-chart { margin-bottom: 14px; }
+.hmap { position: relative; }
+.hmap-cell {
+  position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; overflow: hidden; border-radius: 4px;
+  background: color-mix(in srgb, var(--c) 42%, var(--surface)); font-size: 12px; line-height: 1.35;
+}
+.hmap-cell:hover { box-shadow: inset 0 0 0 2px var(--c); }
+.hmap-cell .nm { overflow: hidden; color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.hmap-cell .pc { color: var(--text); font-variant-numeric: tabular-nums; }
+.hmap-neg { margin: 10px 0 0; }
+.page-tools { display: flex; justify-content: flex-end; margin-bottom: 14px; }
+.card > .grid2:last-child { margin-bottom: 0; }
+
 /* ---------- 汇率页 ---------- */
 /* 外汇交易中心报的全部：宽的时候几列并排（和它的网页一样），窄的一列；货币对和数都不折行 */
 .rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 36px; font-size: 13px; }

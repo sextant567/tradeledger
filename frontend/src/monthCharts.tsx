@@ -75,7 +75,9 @@ export function MonthBars(props: {
       const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
       const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
       const near = [i - 1, i + 1].filter((j) => j >= 0 && j <= last).map(column)
-      if (box[0] < m.l - 4 || box[1] > width - 2 || near.some((b) => hits(box, b)) || taken.some((b) => hits(box, b))) continue
+      // 数和数之间至少隔 6px，挨着写读不清
+      const spaced: Box = [box[0] - 6, box[1] + 6, box[2], box[3]]
+      if (box[0] < m.l - 4 || box[1] > width - 2 || near.some((b) => hits(box, b)) || taken.some((b) => hits(spaced, b))) continue
       taken.push(box)
       netLabels.push({ i, text, y: ly })
     }
@@ -166,8 +168,9 @@ export function MonthBars(props: {
   )
 }
 
-// 两条线比谁走得高（都从 1 起）：投资页的合起来和基准。一根轴，线 2px，指到哪个月写两边多少
-export function IndexLines(props: { points: { month: string; values: (number | null)[] }[]; series: { label: string; color: string }[]; label: string }) {
+// 两条线比谁走得高（都从 1 起）：投资页的合起来和基准。一根轴，线 2px，指到哪个月写两边多少。
+// area：第一条线和 1 那根线之间铺一层底色（回撤图：水面以下）
+export function IndexLines(props: { points: { month: string; values: (number | null)[] }[]; series: { label: string; color: string }[]; label: string; area?: boolean }) {
   const { points, series } = props
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
@@ -182,7 +185,7 @@ export function IndexLines(props: { points: { month: string; values: (number | n
   const y = (v: number) => m.t + (H - m.t - m.b) * (1 - (v - y0) / (y1 - y0 || 1))
   const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((width - m.l - m.r) / 64))))
   const line = (k: number) => points.map((p, i) => (p.values[k] === null ? null : `${x(i)},${y(p.values[k] as number)}`)).filter(Boolean).join(' ')
-  const pct = (v: number) => `${v >= 1 ? '+' : ''}${((v - 1) * 100).toFixed(1)}%`
+  const pct = (v: number) => (Math.abs(v - 1) < 1e-9 ? '0%' : `${v > 1 ? '+' : ''}${((v - 1) * 100).toFixed(1)}%`)
   const onMove = (e: React.MouseEvent<SVGRectElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
     const i = Math.round(((e.clientX - box.left) / box.width) * (points.length - 1))
@@ -198,9 +201,11 @@ export function IndexLines(props: { points: { month: string; values: (number | n
             <text x={m.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill="var(--text-3)">{pct(t)}</text>
           </g>
         ))}
-        {points.map((p, i) => (i % every === 0 || i === points.length - 1) && (
+        {/* 隔着写月份，最后一个月总写；前一个离它太近就不写，不然叠在一起 */}
+        {points.map((p, i) => ((i % every === 0 && x(points.length - 1) - x(i) > 44) || i === points.length - 1) && (
           <text key={p.month} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--text-3)">{p.month.slice(2)}</text>
         ))}
+        {props.area && <polygon points={`${x(0)},${y(1)} ${line(0)} ${x(points.length - 1)},${y(1)}`} fill="var(--down-soft)" opacity={0.28} />}
         {series.map((s, k) => <polyline key={s.label} points={line(k)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={m.t} y2={H - m.b} stroke="var(--line-strong)" strokeWidth={1} />}
         {hover !== null && series.map((s, k) => points[hover].values[k] !== null && (

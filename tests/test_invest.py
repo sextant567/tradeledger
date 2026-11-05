@@ -79,6 +79,100 @@ def test_merged_return_chains_modified_dietz_without_fx(conn):
     assert r["series"][0]["index"] == 1 and r["series"][-1]["index"] == expect
 
 
+def test_series_splits_the_money_into_principal_gain_and_fx(conn):
+    world(conn)
+    r = report(conn)
+    all_ = r["periods"]["all"]
+    last = all_["series"][-1]
+    assert last["principal"] + last["invest"] + last["fx"] == last["value"]
+    assert last["value"] == r["holdings"]["total"]  # 最后一根就是最上面的投资的钱
+    assert last["invest"] == all_["gain"]
+    # 第一次记的都算投进去的，之后转进来 $1000 和 ¥100；10 月汇率变了的那部分是汇率
+    months = monthly.build_monthly(db.load_all(conn), TODAY)["months"]
+    assert all_["series"][0]["value"] == 0
+    assert last["principal"] == sum(m["range_flow"] + m["range_new"] for m in months)
+
+
+def test_fx_in_the_series_is_last_months_money_at_the_new_rate(conn):
+    world(conn)
+    months = monthly.build_monthly(db.load_all(conn), TODAY)["months"]
+    series = report(conn)["periods"]["all"]["series"]
+    by_month = {x["month"]: x for x in series}
+    sep, oct_ = by_month["2026-09"], by_month["2026-10"]
+    # 9 月底：美元 $1000 现金 + $1000 转入 + 15 股 × 110 = $3650；港币那块只算股票（AAPL 也是美元），人民币不受汇率影响
+    usd = D(1000) + D(1000) + 15 * D(110)
+    assert oct_["fx"] - sep["fx"] == usd * (D("7.2") - D("7.1"))
+    assert [m["month"] for m in months] == [x["month"] for x in series[1:]]
+
+
+def test_a_later_period_starts_from_the_money_at_the_month_before(conn):
+    world(conn)
+    r = invest.build(db.load_all(conn), date(2027, 2, 3), "CNY")
+    ytd = r["periods"]["ytd"]
+    start = ytd["series"][0]
+    assert start["month"] == "2026-12" and start["value"] == start["principal"] and start["invest"] == 0 and start["fx"] == 0
+    assert start["value"] == r["periods"]["all"]["series"][-3]["value"]
+    last = ytd["series"][-1]
+    assert last["principal"] + last["invest"] + last["fx"] == last["value"] == r["periods"]["all"]["series"][-1]["value"]
+
+
+def test_a_new_account_is_money_put_in_not_a_gain(conn):
+    bank, futu, fund = world(conn)
+    other = add(conn, "accounts", name="后来的", region="cn", kind="fund", method="balance")["id"]
+    add(conn, "balances", account_id=other, currency="CNY", on_date="2026-10-15", amount="9000", is_opening=True)
+    r = report(conn)["periods"]["all"]
+    last, prev = r["series"][-1], r["series"][-2]
+    assert last["month"] == "2026-11" and prev["month"] == "2026-10"
+    without = report_without(conn, other)
+    assert prev["principal"] - without["principal"] == 9000
+    assert prev["invest"] == without["invest"] and prev["fx"] == without["fx"]
+
+
+def report_without(conn, account_id):
+    """同一个库去掉一个账户，10 月底的数。"""
+    data = db.load_all(conn)
+    data["accounts"] = [a for a in data["accounts"] if a["id"] != account_id]
+    data["balances"] = [b for b in data["balances"] if b["account_id"] != account_id]
+    return invest.build(data, TODAY, "CNY")["periods"]["all"]["series"][-2]
+
+
+def test_each_month_of_the_series_adds_up_to_its_gain_three_ways(conn):
+    world(conn)
+    for x in report(conn)["periods"]["all"]["series"][1:]:
+        for field in ("by_class", "by_group", "by_account"):
+            assert abs(sum(x[field].values(), D(0)) - x["gain"]) < D("1e-9")
+
+
+def test_drawdown_is_the_distance_from_the_highest_month_end(conn):
+    bank, futu, fund = world(conn)
+    # AAPL 11 月跌回 90：比 10 月底的高点低，10 月底之前一直在涨
+    price(conn, "2026-11-02", "AAPL", "USD", "90")
+    r = report(conn)["periods"]["all"]
+    series = r["series"]
+    high = max(x["index"] for x in series)
+    assert series[-1]["index"] < high
+    assert series[-1]["drawdown"] == series[-1]["index"] / high - 1
+    assert series[-2]["drawdown"] == 0
+    assert r["max_drawdown"] == series[-1]["drawdown"] * 100 and r["max_drawdown_month"] == "2026-11"
+    assert r["bench_max_drawdown"] is None and series[-1]["bench_drawdown"] is None
+
+
+def test_no_drawdown_when_every_month_end_is_a_high(conn):
+    world(conn)
+    r = report(conn)["periods"]["all"]
+    assert r["max_drawdown"] == 0 and r["max_drawdown_month"] is None
+
+
+def test_benchmark_drawdown(conn):
+    bank, futu, fund = world(conn)
+    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, 'ledger', 'x', ?)",
+                 (futu, '{"days": [], "open": [], "benchmark": [["2026-08-31", 100], ["2026-09-30", 120], ["2026-10-30", 90]], "benchmark_name": "SPY"}'))
+    conn.commit()
+    r = report(conn)["periods"]["all"]
+    assert r["bench_max_drawdown"] == pytest.approx(-25)
+    assert r["series"][-1]["bench_drawdown"] == pytest.approx(-0.25)
+
+
 def test_pure_fx_minus_road_is_the_fx_gain_of_section_5(conn):
     bank, futu, fund = world(conn)
     r = report(conn)
