@@ -33,6 +33,13 @@ export function clearCache() {
   changed()
 }
 
+/** 评分、已复盘（不用重算）：存完交易明细和统计再取一次，K 线不用 */
+export async function saveScore(account: number, id: string, patch: { rating?: number | null; reviewed?: boolean }) {
+  await call('PATCH', `/api/journal/notes/${encodeURIComponent(id)}`, { account, ...patch })
+  for (const key of cache.keys()) if (!key.startsWith('["journal-chart"')) cache.delete(key)
+  changed()
+}
+
 /** 打开交易页时：上次没取到的不留着（没算好时取到的是「没有数据」，这期间可能算好了） */
 export function clearErrors() {
   for (const [key, entry] of cache) if (entry.error) cache.delete(key)

@@ -1,8 +1,9 @@
-"""每笔交易的进出场质量和单笔 K 线要的日线，粒度是一天。
+"""每笔交易的进出场质量、按天的盈亏和单笔 K 线要的日线，粒度是一天。
 
 券商导出只有成交日期、没有时间，所以 MAE / MFE（持仓期间最大浮亏、最大浮盈）以首日开仓均价为基准（不被之后的加仓摊薄），
 用持仓期间每天的最高最低价；开仓、平仓当天的高低点可能出现在成交之前或之后，所以是上限；当天开当天平的不算（日线看不出
-日内先后）。价格在拆股复权的日线上比，成交价除以成交那天的拆股因子换到同一口径。期权和还没平仓的不算这些。
+日内先后）。价格在拆股复权的日线上比，成交价除以成交那天的拆股因子换到同一口径。还没平仓的算到最新一根，期权不算这些
+（日线是标的的，不是合约的）。Running P&L 是每天收盘算一次（running_pnl）。
 
 入场环境（大盘、VIX、RSI、均线、52 周高点、财报、行业）11-04 删了：见 docs/tradezella-replace.md 第 3.4 节。
 """
@@ -12,7 +13,7 @@ import logging
 import math
 import time
 from bisect import bisect_left
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -58,26 +59,74 @@ def _adjusted_average(fills: list, bars: pd.DataFrame) -> tuple[float, float] | 
 
 
 def trade_fields(trade: Trade, bars: pd.DataFrame | None, *, profile: dict | None = None) -> dict:
-    """一笔交易的类别和进出场质量。bars 是标的经过 prepare_bars 的日线。还没平仓的、期权只有类别。"""
+    """一笔交易的类别和进出场质量。bars 是标的经过 prepare_bars 的日线。期权只有类别；还没平仓的算到最新一根，没有出场效率。
+    mae_price、mfe_price 是持仓期间朝不利、有利方向走到的价位，写实际成交价（那天的价，不按后来的拆股调）。"""
     fields: dict = {"kind": (profile or {}).get("kind")}
-    if bars is None or not trade.closed or trade.option is not None:
+    if bars is None or trade.option is not None or not len(bars):
         return fields
-    entry, leave = pd.Timestamp(trade.entry_date), pd.Timestamp(trade.exit_date)
+    entry, leave = pd.Timestamp(trade.entry_date), pd.Timestamp(trade.exit_date) if trade.closed else bars.index[-1]
     sign = 1 if trade.direction == "long" else -1
     entry_side, exit_side = ("buy", "sell") if sign > 0 else ("sell", "buy")
     started = _adjusted_average([f for f in trade.fills if f.side == entry_side and f.date == trade.entry_date], bars)
-    left = _adjusted_average([f for f in trade.fills if f.side == exit_side], bars)
     held = bars[(bars.index >= entry) & (bars.index <= leave)]
-    if not started or not left or not len(held) or leave <= entry:
+    if not started or not len(held) or leave <= entry:
         return fields
-    p0, avg_exit = started[0], left[0]
+    p0 = started[0]
     low, high = held["Low"].min() / p0 - 1, held["High"].max() / p0 - 1
     # 盘前盘后的成交可能在常规时段的高低点之外，截到 0
     mae, mfe = min(0.0, low if sign > 0 else -high), max(0.0, high if sign > 0 else -low)
     fields["mae_pct"], fields["mfe_pct"] = num(mae * 100), num(mfe * 100)
-    move = sign * (avg_exit / p0 - 1)
-    fields["efficiency_pct"] = num(min(1.0, move / mfe) * 100, 0) if mfe > 0 else None
+    lowest, highest = _as_traded(held, "Low", held["Low"].idxmin()), _as_traded(held, "High", held["High"].idxmax())
+    fields["mae_price"], fields["mfe_price"] = (lowest, highest) if sign > 0 else (highest, lowest)
+    left = _adjusted_average([f for f in trade.fills if f.side == exit_side], bars) if trade.closed else None
+    if left:
+        move = sign * (left[0] / p0 - 1)
+        fields["efficiency_pct"] = num(min(1.0, move / mfe) * 100, 0) if mfe > 0 else None
     return fields
+
+
+def _as_traded(held: pd.DataFrame, column: str, day: pd.Timestamp) -> float | None:
+    return _price(held.loc[day, column] * held.loc[day, "factor"])
+
+
+def running_pnl(trade: Trade, closes: pd.Series | None) -> list[list]:
+    """按天的盈亏：每个收盘时，已实现（含手续费）+ 当时还拿着的 ×（收盘价 − 成本价）。[[日期, 盈亏]]，已平仓的最后一个点就是这笔的
+    盈亏。closes 是这笔自己的实际成交价收盘（期权是合约的，取不到的日子没有点）。当天开当天平的只有一个点，不给（docs/tradezella-replace.md 4.6）。"""
+    if closes is None or trade.closed and trade.exit_date == trade.entry_date:
+        return []
+    sign = 1 if trade.direction == "long" else -1
+    entry_side = "buy" if sign > 0 else "sell"
+    last = trade.exit_date if trade.closed else None
+    days = closes.dropna().sort_index()
+    days = days[days.index >= pd.Timestamp(trade.entry_date)]
+    if last is not None:
+        days = days[days.index <= pd.Timestamp(last)]
+    fills, splits, lots, out = deque(trade.fills), deque(sorted(trade.splits)), deque(), []
+    for stamp, close in days.items():
+        day = stamp.date()
+        while splits and splits[0][0] <= day:  # 拆股当天开盘前生效，先于当天的成交
+            _, ratio = splits.popleft()
+            for lot in lots:
+                lot[0] *= ratio
+                lot[1] /= ratio
+        while fills and fills[0].date <= day:
+            f = fills.popleft()
+            if f.side == entry_side:
+                lots.append([f.quantity, f.price])
+                continue
+            remaining = f.quantity
+            while remaining > 1e-9 and lots:
+                taken = min(remaining, lots[0][0])
+                lots[0][0] -= taken
+                remaining -= taken
+                if lots[0][0] < 1e-9:
+                    lots.popleft()
+        realized = sum(value for when, value in trade.realized_by_date.items() if when <= day)
+        floating = sign * sum(q * (float(close) - p) for q, p in lots) * trade.multiplier
+        out.append([day.isoformat(), num(realized + floating)])
+    if last is not None and (not out or out[-1][0] != last.isoformat()):
+        out.append([last.isoformat(), num(trade.realized_pnl)])  # 平仓那天没有收盘价（期权过期）
+    return out
 
 
 def chart_bars(trades: list[Trade], bars: dict[str, pd.DataFrame]) -> dict[str, list[list]]:
@@ -98,11 +147,16 @@ def chart_bars(trades: list[Trade], bars: dict[str, pd.DataFrame]) -> dict[str, 
     return out
 
 
-def build_context(trades: list[Trade], ids: list[str], bars: dict[str, pd.DataFrame], profiles: dict[str, dict]) -> dict:
-    """交易日志要的行情部分：{"trades": {编号: 字段}, "bars": 单笔 K 线的日线}。bars 是标的的实际成交价日线（store.BarCache）。"""
+def build_context(trades: list[Trade], ids: list[str], bars: dict[str, pd.DataFrame], profiles: dict[str, dict],
+                  option_bars: dict[str, pd.DataFrame] | None = None) -> dict:
+    """交易日志要的行情部分：{"trades": {编号: 字段}, "bars": 单笔 K 线的日线, "running": {编号: 按天的盈亏}}。bars 是标的的实际成交价
+    日线（store.BarCache），option_bars 是期权合约自己的（按代码，有多少算多少）。"""
     prepared = {symbol: prepare_bars(df) for symbol, df in bars.items() if len(df)}
     fields = {trade_id: trade_fields(t, prepared.get(t.underlying), profile=profiles.get(t.underlying)) for trade_id, t in zip(ids, trades)}
-    return {"trades": fields, "bars": chart_bars(trades, bars)}
+    own = lambda t: (option_bars or {}).get(t.symbol) if t.option else bars.get(t.symbol)  # noqa: E731
+    running = {trade_id: points for trade_id, t in zip(ids, trades)
+               if (df := own(t)) is not None and len(df) and (points := running_pnl(t, df["Close"]))}
+    return {"trades": fields, "bars": chart_bars(trades, bars), "running": running}
 
 
 def _price(x) -> float | None:
@@ -192,6 +246,14 @@ def _profile(info: dict) -> dict:
     return {"kind": "个股" if info.get("type") == "EQUITY" else None, "name": info.get("name")}
 
 
+def option_closes(conn, trades: list[Trade]) -> dict[str, pd.DataFrame]:
+    """期权合约自己的日线：只读缓存（账户估值取过的才有），过期的 Yahoo 已经删了，不去问。"""
+    symbols = sorted({t.symbol for t in trades if t.option})
+    tickers = renames.tickers(store.load_renames(conn), symbols)
+    cache = store.BarCache(conn)
+    return {s: df for s in symbols if (df := cache.load(tickers[s])) is not None and len(df)}
+
+
 def fetch_bars(conn, cache_dir: Path, trades: list[Trade], names: dict[str, str] | None, last_day: date) -> dict[str, pd.DataFrame]:
     """这些交易的标的的日线（trade_bars）；取不到的按成交记录里的公司名找是不是改了代码（names，renames.resolve），找到了按新代码再取。"""
     bars = trade_bars(conn, trades, last_day)
@@ -213,7 +275,7 @@ def gather(conn, cache_dir: Path, trades: list[Trade], ids: list[str], today: da
         return {}
     symbols = sorted({t.underlying for t in trades})
     bars = fetch_bars(conn, cache_dir, trades, names, expected_session())
-    context = build_context(trades, ids, bars, symbol_profiles(conn, symbols, today))
+    context = build_context(trades, ids, bars, symbol_profiles(conn, symbols, today), option_closes(conn, trades))
     notes = []
     renamed = [r for s, r in sorted(store.load_renames(conn).items()) if s in bars]
     if renamed:

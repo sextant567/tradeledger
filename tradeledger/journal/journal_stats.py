@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import macro_events, performance, report, stats
+from . import macro_events, performance, report, stats, trade_marks
 from .etfs import CASH_LIKE
 from .trade_tags import FACETS, VIOLATIONS
 
@@ -86,6 +86,10 @@ class Filters:
     setups: str = ""     # 打法，几个用 | 分开，下面两个一样
     mistakes: str = ""   # 笔记里写的错误
     emotions: str = ""   # 笔记里写的情绪
+    marks: str = ""      # 自动标记（trade_marks.MARKS）
+    reviewed: str = ""   # yes 已复盘 / no 没复盘
+    rating_min: str = ""  # 评分：设了就只看打过分的
+    rating_max: str = ""
 
     def __post_init__(self):
         if self.range not in RANGES:
@@ -268,11 +272,12 @@ def _picker(filters: Filters, end: str):
 
     weekdays = {int(x) for x in filters.weekdays.split(",") if x}
     months = {int(x) for x in filters.months.split(",") if x}
-    setups, mistakes, emotions = (set(x.split("|")) if x else None for x in (filters.setups, filters.mistakes, filters.emotions))
+    setups, mistakes, emotions, marks = (set(x.split("|")) if x else None for x in (filters.setups, filters.mistakes, filters.emotions, filters.marks))
     ranges = [(field, float(low) if low else None, float(high) if high else None) for field, low, high in (
         ("days", filters.hold_min, filters.hold_max), ("avg_entry", filters.entry_min, filters.entry_max),
         ("avg_exit", filters.exit_min, filters.exit_max), ("cost", filters.amount_min, filters.amount_max),
-        ("quantity", filters.qty_min, filters.qty_max), ("r", filters.r_min, filters.r_max)) if low or high]
+        ("quantity", filters.qty_min, filters.qty_max), ("r", filters.r_min, filters.r_max),
+        ("rating", filters.rating_min, filters.rating_max)) if low or high]
 
     def outcome_of(t: dict) -> str:
         total = t["pnl"] if "pnl" in t else (t.get("realized") or 0) + (t.get("unrealized") or 0)
@@ -299,6 +304,10 @@ def _picker(filters: Filters, end: str):
         if setups is not None and (facet(t, "setup") or "没写打法") not in setups:
             return False
         if mistakes is not None and not mistakes & set(note.get("mistakes") or []):
+            return False
+        if marks is not None and not marks & set(t.get("marks") or []):
+            return False
+        if filters.reviewed and bool(t.get("reviewed")) != (filters.reviewed == "yes"):
             return False
         return emotions is None or note.get("emotion") in emotions
 
@@ -544,6 +553,7 @@ def trade_stats(data: dict, filters: Filters = Filters(), parts: tuple[str, ...]
             "setups": sorted({facet(t, "setup") or "没写打法" for t in [*trades, *opens] if t.get("facets")}),
             "mistakes": sorted({m for t in [*trades, *opens] for m in (t.get("note") or {}).get("mistakes") or []}),
             "emotions": sorted({e for t in [*trades, *opens] if (e := (t.get("note") or {}).get("emotion"))}),
+            "marks": [m for m in trade_marks.MARKS if any(m in (t.get("marks") or []) for t in [*trades, *opens])],
         },
         "trade_ids": [t["id"] for t in closed],
         "open_ids": [t["id"] for t in opens if pick(t, end)],
@@ -1478,17 +1488,18 @@ def account_view(account: dict) -> dict | None:
 # ---------- 单笔交易的 K 线 ----------
 
 def trade_chart(data: dict, trade_id: str) -> dict | None:
-    """单笔交易展开时的 K 线：标的从开仓前 CHART_BEFORE 根到平仓后 CHART_AFTER 根的日线、持仓期间的阴影和价位线
-    （股票才画入场、出场、写下的止损和目标）。没有这笔交易时是 None，没有标的的日线时 bars 是空的。"""
+    """单笔页的图：标的从开仓前 CHART_BEFORE 根到平仓后 CHART_AFTER 根的日线、持仓期间的阴影和价位线（股票才画入场、出场、写下的
+    止损和目标），running 是按天的盈亏（trade_context.running_pnl）。没有这笔交易时是 None，没有标的的日线时 bars 是空的。"""
     t = next((t for t in [*(data.get("open_trades") or []), *(data.get("trades") or [])] if t["id"] == trade_id), None)
     if t is None:
         return None
     every = (data.get("bars") or {}).get(t["underlying"]) or []
+    running = (data.get("running") or {}).get(trade_id) or []
     first = next((i for i, b in enumerate(every) if b[0] >= t["entry_date"]), None)
     until = t.get("exit_date") or data["as_of"]
     stock, long = t.get("asset") == "stock", t.get("direction") == "long"
     if first is None:
-        return {"bars": [], "shade": None, "lines": [], "fills_at_price": stock}
+        return {"bars": [], "shade": None, "lines": [], "fills_at_price": stock, "running": running}
     last = first
     while last + 1 < len(every) and every[last + 1][0] <= until:
         last += 1
@@ -1503,7 +1514,7 @@ def trade_chart(data: dict, trade_id: str) -> dict | None:
     ] if stock else []
     return {"bars": every[max(0, first - CHART_BEFORE):min(len(every), last + CHART_AFTER + 1)],
             "shade": {"from": t["entry_date"], "to": until},
-            "lines": [line for line in lines if _is_num(line["price"])], "fills_at_price": stock}
+            "lines": [line for line in lines if _is_num(line["price"])], "fills_at_price": stock, "running": running}
 
 
 def attach(data: dict) -> dict:

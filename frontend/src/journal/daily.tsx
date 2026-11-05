@@ -203,7 +203,7 @@ function DayDetailCard({ day, detail, stats, events, tabUrl }: {
   );
 }
 
-/** 这天涉及的交易（有盈亏的仓位和当天平仓的），点开看 K 线和进出场 */
+/** 这天涉及的交易（有盈亏的仓位和当天平仓的），点一行看预览，再进单笔页 */
 function DayTrades({ detail, byId, day }: { detail: DailyDetail; byId: Map<string, Trade>; day: string }) {
   const ids = [...new Set([...detail.moves.map((m) => m[5]), ...detail.realized.map((r) => r[0])].filter((id): id is string => !!id))];
   const rows = ids.map((id) => byId.get(id)).filter((t): t is Trade => !!t);

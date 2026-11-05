@@ -450,3 +450,57 @@ def test_due_accounts_after_the_close(conn, schwab):
     assert pipeline.due_accounts(conn) == []
     store.save_journal(conn, schwab, {"as_of": "2020-01-01"})
     assert pipeline.due_accounts(conn) == [schwab]
+
+
+def test_rating_and_reviewed_save_without_a_rebuild_and_survive_one(client, conn, schwab, uploaded):
+    """评分、已复盘：带了哪项改哪项，存好的那份当场改，不排重算；写笔记不动它们；全空了这行删掉。"""
+    q = {"account": schwab}
+    tid = client.get("/api/journal/trades", params=q).json()["trades"][0]["id"]
+    built = store.load_journal(conn, schwab)["built_at"]
+    got = client.patch(f"/api/journal/notes/{tid}", json={**q, "rating": 3.5}, headers=JSON)
+    assert got.status_code == 200 and got.json() == {"rating": 3.5, "reviewed": False}
+    assert client.patch(f"/api/journal/notes/{tid}", json={**q, "reviewed": True}, headers=JSON).json() == {"rating": 3.5, "reviewed": True}
+    row = next(t for t in client.get("/api/journal/trades", params=q).json()["trades"] if t["id"] == tid)
+    assert (row["rating"], row["reviewed"]) == (3.5, True) and "note" not in row  # 只打了分不算写过笔记
+    assert store.load_journal(conn, schwab)["built_at"] == built
+    assert store.load_part(conn, schwab, "stats", built) is not None  # 存好的统计还算同一次的
+
+    assert client.put(f"/api/journal/notes/{tid}", json={**q, "note": "按计划"}).status_code == 200  # 写笔记（会重算）
+    row = next(t for t in client.get("/api/journal/trades", params=q).json()["trades"] if t["id"] == tid)
+    assert (row["rating"], row["reviewed"], row["note"]["text"]) == (3.5, True, "按计划")  # 重算以后从库里读回来
+    assert client.put(f"/api/journal/notes/{tid}", json=q).status_code == 200  # 清空笔记，评分还在
+    assert client.get("/api/journal/notes", params=q).json()["notes"][tid]["note"] is None
+
+    client.patch(f"/api/journal/notes/{tid}", json={**q, "rating": None, "reviewed": False}, headers=JSON)
+    assert client.get("/api/journal/notes", params=q).json()["notes"] == {}
+    assert any(c["tbl"] == "trade_notes" and c["op"] == "delete" for c in client.get("/api/changes").json())  # 有修改记录
+
+    assert client.patch(f"/api/journal/notes/{tid}", json={**q, "rating": 5.5}, headers=JSON).status_code == 422
+    assert client.patch(f"/api/journal/notes/{tid}", json={**q, "rating": 0.3}, headers=JSON).status_code == 422
+    assert client.patch(f"/api/journal/notes/{tid}", json={**q, "rating": 1.2}, headers=JSON).status_code == 422
+    assert client.patch("/api/journal/notes/没有这笔", json={**q, "rating": 1}, headers=JSON).status_code == 404
+
+
+def test_filters_for_reviewed_rating_and_marks(client, conn, schwab):
+    trades = [{**t, "marks": ["大仓位"] if i == 2 else []} for i, t in enumerate(JOURNAL["trades"])]
+    store.save_journal(conn, schwab, {**JOURNAL, "trades": trades})
+    q = {"account": schwab}
+    [a, b, c] = [t["id"] for t in trades]
+    client.patch(f"/api/journal/notes/{a}", json={**q, "reviewed": True, "rating": 4}, headers=JSON)
+    client.patch(f"/api/journal/notes/{b}", json={**q, "rating": 1.5}, headers=JSON)
+    ids = lambda **f: client.get("/api/journal/stats", params={**q, **f}).json()["trade_ids"]  # noqa: E731
+    assert ids(reviewed="yes") == [a]
+    assert ids(reviewed="no") == [b, c]
+    assert ids(rating_min="1") == [a, b] and ids(rating_max="2") == [b]  # 没打过分的不算
+    assert client.get("/api/journal/stats", params=q).json()["options"]["marks"] == ["大仓位"]
+    assert ids(marks="大仓位|分批进") == [c]
+    assert ids(marks="分批进") == []
+    assert client.get("/api/journal/stats", params={**q, "reviewed": "也许"}).status_code == 422
+
+
+def test_the_trade_page_gets_its_running_pnl(client, conn, schwab, uploaded):
+    q = {"account": schwab}
+    closed = next(t for t in client.get("/api/journal/trades", params=q).json()["trades"] if t["days"] > 0 and t["asset"] == "stock")
+    chart = client.get(f"/api/journal/trades/{closed['id']}/chart", params=q).json()
+    assert chart["running"] and chart["running"][-1] == [closed["exit_date"], closed["pnl"]]
+    assert closed["gross_pnl"] == round(closed["pnl"] + closed["fees"], 2)

@@ -45,6 +45,7 @@ export type Trade = {
   ai: SignalView | null;
   relation: string;
   scaling: string;
+  entry_style?: string;
   exit_style: string;
   previous_day: string | null;
   previous_day_pnl: number | null;
@@ -86,6 +87,12 @@ export type Trade = {
   mfe_r?: number | null;
   mae_pct?: number | null;
   mfe_pct?: number | null;
+  mae_price?: number | null;    // 持仓期间朝不利、有利方向走到的价位（当时的价）
+  mfe_price?: number | null;
+  gross_pnl?: number | null;    // 不扣手续费的盈亏
+  marks?: string[];             // 自动标记（tradeledger/journal/trade_marks.py）；这版以前算好的没有，重算以后才有
+  rating?: number | null;       // 评分，0.5 到 5
+  reviewed?: boolean;           // 已复盘
   efficiency_pct?: number | null;
   /** 按日期记的已实现盈亏（卖出那天记平掉那部分，手续费记在成交那天） */
   realized_by_day?: [string, number][];
@@ -178,7 +185,7 @@ export type Filters = {
   horizon: string; status: string; outcome: string; weekdays: string; months: string;
   hold_min: string; hold_max: string; entry_min: string; entry_max: string; exit_min: string; exit_max: string;
   amount_min: string; amount_max: string; qty_min: string; qty_max: string; r_min: string; r_max: string;
-  setups: string; mistakes: string; emotions: string;
+  setups: string; mistakes: string; emotions: string; marks: string; reviewed: string; rating_min: string; rating_max: string;
 };
 
 /** 报表模板的显示单位：美元、占开仓时净值、R */
@@ -205,7 +212,7 @@ export type TradeStats = {
   end: string;
   first: string;
   underlyings: string[];
-  options: { setups: string[]; mistakes: string[]; emotions: string[] };  // 筛选面板里列的
+  options: { setups: string[]; mistakes: string[]; emotions: string[]; marks?: string[] };  // 筛选面板里列的
   trade_ids: string[];
   open_ids: string[];
   summary: Summary;
@@ -514,10 +521,11 @@ export type JournalSummary = { unrealized_pnl?: number | null; open_trades?: num
 /** /api/journal/trades：已平仓的和持仓中的交易，哪些算进来看统计的 trade_ids、open_ids */
 export type JournalTrades = { trades: Trade[]; open_trades: Trade[] };
 
-/** /api/journal/trades/<编号>/chart：单笔 K 线。bars 是 [日期, 开, 高, 低, 收]，没有标的的日线时是空的 */
+/** /api/journal/trades/<编号>/chart：单笔页的图。bars 是 [日期, 开, 高, 低, 收]，没有标的的日线时是空的；running 是按天的盈亏 */
 export type TradeChart = {
   bars: [string, number, number, number, number][];
   shade: { from: string; to: string } | null;
   lines: { price: number; title: string; tone: "buy" | "sell" | "warn" | "text2"; style: "solid" | "dotted" | "dashed" }[];
   fills_at_price: boolean;
+  running: [string, number][];
 };

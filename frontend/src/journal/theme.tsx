@@ -18,6 +18,13 @@ import "@mantine/core/styles/PillsInput.css";
 import "@mantine/core/styles/Chip.css";
 import "@mantine/core/styles/Group.css";
 import "@mantine/core/styles/Stack.css";
+import "@mantine/core/styles/Overlay.css";
+import "@mantine/core/styles/ModalBase.css";
+import "@mantine/core/styles/Drawer.css";
+import "@mantine/core/styles/Rating.css";
+import "@mantine/core/styles/InlineInput.css";
+import "@mantine/core/styles/Checkbox.css";
+import "@mantine/core/styles/CheckboxIndicator.css";
 import "@mantine/dates/styles.css";
 
 const theme = createTheme({

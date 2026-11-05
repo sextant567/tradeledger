@@ -9,7 +9,7 @@ import type { Filters, TradeStats } from "./types";
 export const DEFAULT_FILTERS: Filters = {
   range: "all", start: "", end: "", asset: "", direction: "", symbol: "", horizon: "", status: "", outcome: "", weekdays: "", months: "",
   hold_min: "", hold_max: "", entry_min: "", entry_max: "", exit_min: "", exit_max: "", amount_min: "", amount_max: "", qty_min: "", qty_max: "",
-  r_min: "", r_max: "", setups: "", mistakes: "", emotions: "",
+  r_min: "", r_max: "", setups: "", mistakes: "", emotions: "", marks: "", reviewed: "", rating_min: "", rating_max: "",
 };
 const RANGES: [string, string][] = [["all", "全部时间"], ["ytd", "今年"], ["90", "近 90 天"], ["30", "近 30 天"], ["7", "近 7 天"]];
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -18,10 +18,11 @@ const DIRECTION: [string, string][] = [["", "全部"], ["long", "买入开仓"],
 const HORIZON: [string, string][] = [["", "全部"], ["intraday", "当天平"], ["overnight", "隔夜"]];
 const STATUS: [string, string][] = [["", "全部"], ["closed", "已平仓"], ["open", "持仓中"]];
 const OUTCOME: [string, string][] = [["", "全部"], ["win", "赚的"], ["loss", "亏的"], ["flat", "持平"]];
+const REVIEWED: [string, string][] = [["", "全部"], ["yes", "已复盘"], ["no", "没复盘"]];
 // 一对数：键、名字、单位
 const PAIRS: [keyof Filters, keyof Filters, string][] = [
   ["entry_min", "entry_max", "入场均价"], ["exit_min", "exit_max", "出场均价"], ["amount_min", "amount_max", "开仓金额"],
-  ["qty_min", "qty_max", "数量"], ["r_min", "r_max", "R（写了止损的）"],
+  ["qty_min", "qty_max", "数量"], ["r_min", "r_max", "R（写了止损的）"], ["rating_min", "rating_max", "评分（打过分的）"],
 ];
 const HOLD: [keyof Filters, keyof Filters, string] = ["hold_min", "hold_max", "持仓天数"];
 const GROUPS: [string, string][] = [["common", "常用"], ["time", "时间"], ["setup", "策略"], ["mark", "标记"]];
@@ -73,6 +74,7 @@ export function activeFilters(f: Filters, clear: (keys: (keyof Filters)[]) => Fi
   if (f.horizon) add(["horizon"], label(HORIZON, f.horizon));
   if (f.status) add(["status"], label(STATUS, f.status));
   if (f.outcome) add(["outcome"], label(OUTCOME, f.outcome));
+  if (f.reviewed) add(["reviewed"], label(REVIEWED, f.reviewed));
   if (f.weekdays) add(["weekdays"], list(f.weekdays, ",").map((d) => WEEKDAYS[Number(d)]).join("、"));
   if (f.months) add(["months"], `${list(f.months, ",").join("、")} 月`);
   for (const [low, high, name] of [HOLD, ...PAIRS]) {
@@ -81,6 +83,7 @@ export function activeFilters(f: Filters, clear: (keys: (keyof Filters)[]) => Fi
   if (f.setups) add(["setups"], `打法：${list(f.setups, "|").join("、")}`);
   if (f.mistakes) add(["mistakes"], `错误：${list(f.mistakes, "|").join("、")}`);
   if (f.emotions) add(["emotions"], `情绪：${list(f.emotions, "|").join("、")}`);
+  if (f.marks) add(["marks"], `标记：${list(f.marks, "|").join("、")}`);
   return out;
 }
 
@@ -146,6 +149,7 @@ export function FilterButton({ filters, stats, onFilters }: { filters: Filters; 
               <Segment name="日内还是隔夜" value={draft.horizon} options={HORIZON} onChange={(horizon) => set({ horizon })} />
               <Segment name="持仓中还是已平" value={draft.status} options={STATUS} onChange={(status) => set({ status })} />
               <Segment name="盈亏" value={draft.outcome} options={OUTCOME} onChange={(outcome) => set({ outcome })} />
+              <Segment name="复盘" value={draft.reviewed} options={REVIEWED} onChange={(reviewed) => set({ reviewed })} />
               <div className="j-field">
                 <span className="j-field-name">标的</span>
                 <Select size="xs" searchable clearable comboboxProps={{ withinPortal: false }} placeholder="全部" data={stats?.underlyings ?? []} value={draft.symbol || null}
@@ -172,6 +176,7 @@ export function FilterButton({ filters, stats, onFilters }: { filters: Filters; 
               <Multi name="打法" options={options?.setups ?? []} value={draft.setups} sep="|" empty="还没有写过打法" onChange={(setups) => set({ setups })} />
             ) : null}
             {group === "mark" ? <>
+              <Multi name="自动标记" options={options?.marks ?? []} value={draft.marks} sep="|" empty="重算以后才有" onChange={(marks) => set({ marks })} />
               <Multi name="笔记里写的错误" options={options?.mistakes ?? []} value={draft.mistakes} sep="|" empty="笔记里还没写过错误" onChange={(mistakes) => set({ mistakes })} />
               <Multi name="情绪" options={options?.emotions ?? []} value={draft.emotions} sep="|" empty="笔记里还没写过情绪" onChange={(emotions) => set({ emotions })} />
             </> : null}

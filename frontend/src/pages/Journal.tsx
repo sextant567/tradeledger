@@ -1,4 +1,4 @@
-// 交易日志（方案第 21 节）：/journal/<页签>，每日复盘、每日盈亏打开某天是 /journal/days/<日期>、/journal/daily/<日期>。
+// 交易日志（方案第 21 节）：/journal/<页签>，每日复盘、每日盈亏打开某天是 /journal/days/<日期>、/journal/daily/<日期>，单笔页是 /journal/trades/<编号>。
 // 筛选（range、start、end、asset、direction、symbol）、对比页签选的维度（compare、a、b、rows、cols、metric）和散点图的两项（sx、sy）、
 // 每日盈亏的仓位范围（scope）、看哪个账户（account）都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易」）打开上次看的那个。
 // 数据和统计都从 tradeledger/journal/api.py 取，按页签分开：页头一份，正在看的页签要哪几份再取哪几份，取过的留着。不筛选时后端给存好的；
@@ -223,7 +223,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   return (
     <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data} reviews={reviews.data}
       loadError={loadError} filters={filters} computing={stats.isPlaceholderData} statsError={compute ? stats.error : null}
-      tab={tab} sub={sub} unit={unit} onUnit={onUnit} focus={tab === 'days' || tab === 'daily' ? focus ?? null : null} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
+      tab={tab} sub={sub} unit={unit} onUnit={onUnit} focus={tab === 'days' || tab === 'daily' || tab === 'trades' ? focus ?? null : null} accountName={account.name} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
       pickDay={pickDay} scope={scope} onScope={onScope} notices={notices}
       accountRange={accountRange} onAccountRange={setAccountRange} choice={choice} onChoice={onChoice} switcher={switcher} toolbar={toolbar} />
   )

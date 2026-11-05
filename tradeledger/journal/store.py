@@ -161,8 +161,9 @@ def add_renames(conn: sqlite3.Connection, found: list[Rename], today: date) -> l
 # ---------- 笔记和交易策略（读） ----------
 
 def load_notes(conn: sqlite3.Connection, account_id: int) -> dict:
-    """{"trades": {编号: 写过的字段}, "setups": {名字: 规则}, "playbook": {名字: 整理好的字段}}，build_journal 要的样子。"""
-    trades = {}
+    """{"trades": {编号: 写过的字段}, "scores": {编号: 评分和已复盘}, "setups": {名字: 规则}, "playbook": {名字: 整理好的字段}}，
+    build_journal 要的样子。只打了分、标了已复盘的那行不算写过笔记。"""
+    trades, scores = {}, {}
     for r in conn.execute("SELECT * FROM trade_notes WHERE account_id = ?", (account_id,)):
         note = {k: r[k] for k in ("setup", "stop", "target", "emotion", "note") if r[k] not in (None, "")}
         for k in ("stop", "target"):
@@ -171,9 +172,12 @@ def load_notes(conn: sqlite3.Connection, account_id: int) -> dict:
         mistakes = json.loads(r["mistakes"] or "[]")
         if mistakes:
             note["mistakes"] = mistakes
-        trades[r["trade_id"]] = note
+        if note:
+            trades[r["trade_id"]] = note
+        if r["rating"] is not None or r["reviewed"]:
+            scores[r["trade_id"]] = {"rating": r["rating"], "reviewed": bool(r["reviewed"])}
     setups, playbook = load_setups(conn)
-    return {"path": None, "setups": setups, "playbook": playbook, "trades": trades, "errors": []}
+    return {"path": None, "setups": setups, "playbook": playbook, "trades": trades, "scores": scores, "errors": []}
 
 
 def load_setups(conn: sqlite3.Connection) -> tuple[dict, dict]:
@@ -209,7 +213,7 @@ def reviews(conn: sqlite3.Connection, account_id: int, limit: int | None = None)
 
 # ---------- 算好的交易日志 ----------
 
-SPLIT_PARTS = ("stats", "account_view", "bars", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
+SPLIT_PARTS = ("stats", "account_view", "bars", "running", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
 
 
 def save_journal(conn: sqlite3.Connection, account_id: int, data: dict) -> str:

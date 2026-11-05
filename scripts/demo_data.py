@@ -170,8 +170,21 @@ def main(path: str, journal: bool = True) -> None:
     fake_market.install()
     schwab = db.polaris_account(conn)["id"]
     db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
-    pipeline.add_file(conn, schwab, "编的导出.json", fake_market.schwab_export())
+    export = json.loads(fake_market.schwab_export())
+    # 还拿着的期权：单笔页要看这种样子
+    bought = (date.today() - timedelta(days=30)).strftime("%m/%d/%Y")
+    expiry = (date.today() + timedelta(days=60)).strftime("%m/%d/%Y")
+    export["BrokerageTransactions"].insert(0, {"Date": bought, "Action": "Buy to Open", "Symbol": f"AMD {expiry} 150.00 C", "Description": "CALL 编的公司",
+                                               "Quantity": "2", "Price": "$6.40", "Fees & Comm": "$1.30", "Amount": "-$1,281.30"})
+    pipeline.add_file(conn, schwab, "编的导出.json", json.dumps(export, ensure_ascii=False))
     pipeline.update_journal(conn, schwab)
+    # 期权合约自己的日线：账户估值取到过的才有，单笔页才有按天的盈亏。编一只已平的、一只还拿着的，别的还是没有
+    built = store.load_journal(conn, schwab)
+    options = [t for t in [*built["open_trades"], *built["trades"]] if t["asset"] == "option"]
+    for t in [next(x for x in options if x.get("open")), next(x for x in options if not x.get("open"))]:
+        days = pd.bdate_range(t["entry_date"], t.get("exit_date") or date.today())
+        close = [round(t["avg_entry"] * (1 + 0.35 * math.sin(i / 3)) * (0.97 ** i if not t.get("open") else 1.0), 2) for i in range(len(days))]
+        store.BarCache(conn).save(t["symbol"], pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close, "Volume": 10.0, "Split": 1.0}, index=days))
     # 编的笔记：报表的策略、错误、情绪和 R 才有东西看
     setups, mistakes, moods = ["突破", "回踩", "财报后漂移"], [["追高"], ["没等回踩", "仓位太大"], ["拿不住"]], ["平静", "急", "犹豫"]
     done = store.load_journal(conn, schwab)["trades"]
@@ -180,7 +193,8 @@ def main(path: str, journal: bool = True) -> None:
             db.insert(conn, "trade_notes", {
                 "account_id": schwab, "trade_id": t["id"], "setup": setups[i % 9 // 3], "stop": str(round(t["avg_entry"] * 0.96, 2)), "target": None,
                 "mistakes": json.dumps(mistakes[i % 9 // 3], ensure_ascii=False) if i % 2 == 0 else None,
-                "emotion": moods[i % 9 // 3], "note": None})
+                "emotion": moods[i % 9 // 3], "note": "回调到位才进的，第二天放量确认。\n卖早了一点，下次等收盘。" if i % 6 == 0 else None,
+                "rating": 3.5 if i % 6 == 0 else None, "reviewed": 1 if i % 6 == 0 else 0})
     print(pipeline.update_journal(conn, schwab))
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()
