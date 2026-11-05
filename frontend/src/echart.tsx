@@ -1,5 +1,5 @@
 // 全站除 K 线以外的图都走这里（ECharts，按需引入）。这一层定字体、网格、颜色的读法、提示框的样子；页面只给数据和图的类型。
-// 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），右上角换深浅色时重画。
+// 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），换深浅色时重画。
 
 import { useEffect, useRef } from "react";
 import { BarChart, CustomChart, LineChart, RadarChart, ScatterChart, TreemapChart } from "echarts/charts";

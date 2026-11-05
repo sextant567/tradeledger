@@ -173,7 +173,7 @@ def test_refresh_at_most_hourly(tmp_path, monkeypatch):
     first = post()
     assert first["market"]["ok"] == ["USD/CNY", "HKD/CNY"] and rates.calls == 1
     assert post()["cached"] and rates.calls == 1  # 一小时内再问，用上次的
-    assert "cached" not in post("?force=true") and rates.calls == 2  # 点了「刷新汇率」
+    assert "cached" not in post("?force=true") and rates.calls == 2  # 点了汇率页签的「刷新」
     monkeypatch.setattr(server, "REFRESH_SECONDS", 0)
     post()
     assert rates.calls == 3

@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import archive, assets, calc, chat, clock, db, dca, holidays, institutions, invest, market, monthly, transfers
+from . import archive, assets, calc, chat, db, dca, holidays, institutions, invest, market, monthly, transfers
 from .journal import api as journal_api, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
@@ -317,7 +317,7 @@ class DraftSaveIn(BaseModel):
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
-               fetch_chart=None, ask_clock=None, fetch_holidays=None,
+               fetch_chart=None, fetch_holidays=None,
                auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, ask_review=None,
                journal_background: bool | None = None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
@@ -341,7 +341,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         return repr((calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
 
     def do_refresh(force: bool = False) -> dict:
-        """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了「刷新汇率」。
+        """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了汇率页签的「刷新」。
         要取的变了（加了持仓、每个交易日扣的定投）马上取，不等一小时。"""
         with refresh_lock:
             prev = last_refresh["result"]
@@ -414,7 +414,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     async def _rf(_, e):
         return JSONResponse({"detail": str(e)}, status_code=422)
 
-    # 整页的数；base 是汇总、折算用的本位币（页面右上角切换）
+    # 整页的数；base 是汇总、折算用的本位币（页面侧栏上切换）
     @app.get("/api/summary")
     def summary(base: str = "CNY"):
         if base not in BASES:
@@ -487,18 +487,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def institution_list():
         return institutions.INSTITUTIONS
 
-    # 打开页面时问一下（一小时内取过的不再去取）；点「刷新汇率」是 force
+    # 打开页面时问一下（一小时内取过的不再去取）；点汇率页签的「刷新」是 force
     @app.post("/api/refresh")
     def refresh(force: bool = False):
         return do_refresh(force)
-
-    # 右上角的时钟：问授时服务器电脑的时钟差多少（页面打开时问，之后十分钟一次）；没问到不算出错，页面上标一下
-    @app.get("/api/clock")
-    def clock_sync():
-        try:
-            return clock.sync(**({"ask": ask_clock} if ask_clock else {}))
-        except clock.ClockError as e:
-            return {"error": str(e)}
 
     # 还款：点「已还」，或者填实际金额
     @app.post("/api/loans/{id}/confirm")

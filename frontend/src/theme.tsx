@@ -1,4 +1,4 @@
-// 全站的弹层、下拉、多选、日期、对话框这些现成控件都是 Mantine。颜色、字体都接 styles.css 的变量，右上角换深浅色它跟着换。
+// 全站的弹层、下拉、多选、日期、对话框这些现成控件都是 Mantine。颜色、字体都接 styles.css 的变量，换深浅色它跟着换。
 // 样式按组件引入，不引 Mantine 的全局样式（global.css 会改 body，账本别的页面不想跟着变）。
 
 import { type ReactNode, useEffect, useState } from "react";
