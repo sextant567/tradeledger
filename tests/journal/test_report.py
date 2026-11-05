@@ -103,7 +103,7 @@ def test_status_filter_and_options():
     assert js.trade_stats(journal(opens=[held]), js.Filters(status="closed"), parts=())["open_ids"] == []
     assert js.trade_stats(journal(opens=[held]), js.Filters(outcome="loss"), parts=())["open_ids"] == ["H-1"]  # 持仓中按已实现加浮动
     options = js.trade_stats(journal(), parts=())["options"]
-    assert options == {"setups": ["回踩", "没写打法", "突破"], "mistakes": ["太急", "追高"], "emotions": ["急"]}
+    assert options == {"setups": ["回踩", "没写打法", "突破"], "mistakes": ["太急", "追高"], "emotions": ["急"], "marks": []}
 
 
 def test_stats_endpoint_takes_several_parts_and_checks_the_filters(tmp_path):

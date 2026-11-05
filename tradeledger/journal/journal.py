@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from statistics import mean
 
-from . import trade_checks, trade_tags
+from . import trade_checks, trade_marks, trade_tags
 from .etfs import CASH_LIKE
 from .notes import annotate
 from .policy import Policy
@@ -210,15 +210,17 @@ class Trade:
         return "摊低成本" if against else "顺势加仓" if with_trend else "一次建仓"
 
     @property
+    def entry_style(self) -> str:
+        """开仓分了几天、或者价格差 0.5% 以上就算分批建仓。"""
+        entry_side = "buy" if self.direction == "long" else "sell"
+        return _batches([f for f in self.fills if f.side == entry_side], "分批建仓", "一次建仓")
+
+    @property
     def exit_style(self) -> str:
         """平仓分了几天、或者价格差 0.5% 以上就算分批平仓。"""
         exit_side = "sell" if self.direction == "long" else "buy"
         exits = [f for f in self.fills if f.side == exit_side]
-        if not exits:
-            return "未平仓"
-        prices = [f.price for f in exits]
-        spread = max(prices) / min(prices) - 1 if min(prices) > 0 else 0.0
-        return "分批平仓" if len({f.date for f in exits}) > 1 or spread > SCALE_THRESHOLD else "一次平仓"
+        return _batches(exits, "分批平仓", "一次平仓") if exits else "未平仓"
 
     def unrealized_pnl(self, last_price: float | None) -> float | None:
         if self.closed or last_price is None:
@@ -229,6 +231,12 @@ class Trade:
     def _realize(self, day: date, value: float) -> None:
         self.realized_pnl += value
         self.realized_by_date[day] = self.realized_by_date.get(day, 0.0) + value
+
+
+def _batches(fills: list[Fill], many: str, one: str) -> str:
+    prices = [f.price for f in fills]
+    spread = max(prices) / min(prices) - 1 if min(prices) > 0 else 0.0
+    return many if len({f.date for f in fills}) > 1 or spread > SCALE_THRESHOLD else one
 
 
 def execution_ids(executions: list[Execution]) -> list[str]:
@@ -579,13 +587,14 @@ def build_journal(
     entry_signals = {id(t): signal_before(by_symbol.get(t.underlying, []), t.entry_date) for t in trades}
     measured = (context or {}).get("trades", {})
     noted = (notes or {}).get("trades", {})
+    scores = (notes or {}).get("scores", {})
     setups = (notes or {}).get("playbook", {})
     links = assignment_links(trades, ids)
 
     def details(i: int, t: Trade) -> dict:
         """编号、加减仓方式、开仓时的处境（含当天的处境、账户净值、交易计划和开仓前的下单前检查）、行情算出来的字段。"""
-        view = {"id": ids[i], "scaling": t.scaling, "exit_style": t.exit_style, **situations[i], **days[i],
-                **measured.get(ids[i], {})}
+        view = {"id": ids[i], "scaling": t.scaling, "entry_style": t.entry_style, "exit_style": t.exit_style, "rating": None, "reviewed": False,
+                **scores.get(ids[i], {}), **situations[i], **days[i], **measured.get(ids[i], {})}
         started = first_entry(t)
         if started:
             view["first_price"], view["first_quantity"] = num(started[0], 4), num(started[1], 4)
@@ -669,6 +678,10 @@ def build_journal(
         equity = view.get("account_equity")
         total = view["pnl"] if "pnl" in view else (view.get("realized") or 0) + (view.get("unrealized") or 0)
         view["nav_pct"] = num(total / equity * 100, 4) if equity and not view.get("cash_like") else None
+        view["gross_pnl"] = num(total + (view.get("fees") or 0))
+        if view.get("open"):  # 已平仓的 return_pct 上面给了；持仓中的按收盘估值
+            view["return_pct"] = pct(div(total, view.get("cost")))
+    trade_marks.attach([*views, *holding], (context or {}).get("running") or {})
 
     positions = []
     for i, view in zip(held, holding):
@@ -706,6 +719,7 @@ def build_journal(
         "trades": views,
         "open_trades": sorted(holding, key=lambda t: (t["entry_date"], t["symbol"]), reverse=True),
         "bars": (context or {}).get("bars", {}),
+        "running": (context or {}).get("running", {}),
         "context_note": (context or {}).get("note"),
         "notes": {"path": (notes or {}).get("path"), "setups": (notes or {}).get("setups", {}),
                   "warnings": note_warnings},

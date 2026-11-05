@@ -159,6 +159,13 @@ class NoteIn(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
 
 
+class ScoreIn(BaseModel):
+    """单笔页上的评分和已复盘：带了哪项改哪项。"""
+    account: int
+    rating: float | None = Field(default=None, ge=0.5, le=5, multiple_of=0.5)
+    reviewed: bool | None = None
+
+
 class SetupIn(BaseModel):
     rules: str | None = Field(default=None, max_length=4000)
     hold_days: int | None = Field(default=None, gt=0, le=2000)
@@ -175,6 +182,9 @@ class ReviewIn(BaseModel):
     end: date | None = None
 
 
+NOTE_TEXT = ("setup", "stop", "target", "mistakes", "emotion", "note")  # trade_notes 里写的那几项
+
+
 def _setups(c) -> list[dict]:
     return list(store.load_setups(c)[1].values())
 
@@ -184,22 +194,39 @@ def _note_row(r: dict) -> dict:
             "mistakes": json.loads(r["mistakes"] or "[]"), "emotion": r["emotion"], "note": r["note"]}
 
 
-def save_note(c, trade_id: str, body: NoteIn) -> None:
+def _write_note(c, account: int, trade_id: str, row, values: dict) -> None:
     """一笔交易一行；全空的删掉。走 db.py 的增改删，有修改记录、能放回去。"""
+    if row is None:
+        if any(values.values()):
+            db.insert(c, "trade_notes", {"account_id": account, "trade_id": trade_id, **values})
+    elif not any(values.values()):
+        db.delete(c, "trade_notes", row["id"])
+    else:
+        db.update(c, "trade_notes", row["id"], {"account_id": account, "trade_id": trade_id, **values}, row["version"])
+
+
+def save_note(c, trade_id: str, body: NoteIn) -> None:
+    """写的笔记；评分和已复盘留着（save_score）。"""
     mistakes = [m.strip() for m in body.mistakes if m.strip()]
     values = {"setup": (body.setup or "").strip() or None, "stop": str(body.stop) if body.stop is not None else None,
               "target": str(body.target) if body.target is not None else None,
               "mistakes": json.dumps(mistakes, ensure_ascii=False) if mistakes else None,
               "emotion": (body.emotion or "").strip() or None, "note": (body.note or "").strip() or None}
     row = c.execute("SELECT * FROM trade_notes WHERE account_id = ? AND trade_id = ?", (body.account, trade_id)).fetchone()
-    empty = not any(values.values())
-    if row is None:
-        if not empty:
-            db.insert(c, "trade_notes", {"account_id": body.account, "trade_id": trade_id, **values})
-    elif empty:
-        db.delete(c, "trade_notes", row["id"])
-    else:
-        db.update(c, "trade_notes", row["id"], {"account_id": body.account, "trade_id": trade_id, **values}, row["version"])
+    kept = {"rating": row["rating"], "reviewed": row["reviewed"]} if row else {}
+    _write_note(c, body.account, trade_id, row, {**values, **kept})
+
+
+def save_score(c, trade_id: str, body: ScoreIn) -> dict:
+    """评分、已复盘，只改带了的那项；返回改完的两项。"""
+    row = c.execute("SELECT * FROM trade_notes WHERE account_id = ? AND trade_id = ?", (body.account, trade_id)).fetchone()
+    now = {k: row[k] for k in (*NOTE_TEXT, "rating", "reviewed")} if row else {**dict.fromkeys(NOTE_TEXT), "rating": None, "reviewed": 0}
+    if "rating" in body.model_fields_set:
+        now["rating"] = body.rating
+    if "reviewed" in body.model_fields_set:
+        now["reviewed"] = int(bool(body.reviewed))
+    _write_note(c, body.account, trade_id, row, now)
+    return {"rating": now["rating"], "reviewed": bool(now["reviewed"])}
 
 
 def save_setup(c, name: str, body: SetupIn) -> None:
@@ -265,13 +292,16 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
                 qty_min: str = Query("", pattern=NUMBER), qty_max: str = Query("", pattern=NUMBER),
                 r_min: str = Query("", pattern=NUMBER), r_max: str = Query("", pattern=NUMBER),
                 setups: str = Query("", max_length=2000), mistakes: str = Query("", max_length=2000),
-                emotions: str = Query("", max_length=2000)) -> journal_stats.Filters:
+                emotions: str = Query("", max_length=2000), marks: str = Query("", max_length=2000),
+                reviewed: Literal["", "yes", "no"] = "",
+                rating_min: str = Query("", pattern=NUMBER), rating_max: str = Query("", pattern=NUMBER)) -> journal_stats.Filters:
         return journal_stats.Filters(range=range, start=start, end=end, asset=asset, direction=direction, symbol=symbol.strip().upper(),
                                      horizon=horizon, status=status, outcome=outcome, weekdays=weekdays, months=months,
                                      hold_min=hold_min, hold_max=hold_max, entry_min=entry_min, entry_max=entry_max,
                                      exit_min=exit_min, exit_max=exit_max, amount_min=amount_min, amount_max=amount_max,
                                      qty_min=qty_min, qty_max=qty_max, r_min=r_min, r_max=r_max,
-                                     setups=setups, mistakes=mistakes, emotions=emotions)
+                                     setups=setups, mistakes=mistakes, emotions=emotions, marks=marks, reviewed=reviewed,
+                                     rating_min=rating_min, rating_max=rating_max)
 
     def choice(key: str = "", a: str = "", b: str = "", rows: str = "hold", cols: str = "scaling") -> journal_stats.Choice:
         """对比、透视表选的维度。"""
@@ -355,8 +385,8 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
 
     @app.get("/api/journal/trades/{trade_id}/chart", response_model=dict[str, Any])
     def journal_trade_chart(trade_id: str, journal: Journal = Depends(latest)):
-        """单笔交易展开时的 K 线（journal_stats.trade_chart）。"""
-        chart = journal_stats.trade_chart({**journal.data, "bars": journal.saved("bars") or {}}, trade_id)
+        """单笔页的 K 线和按天的盈亏（journal_stats.trade_chart）。"""
+        chart = journal_stats.trade_chart({**journal.data, "bars": journal.saved("bars") or {}, "running": journal.saved("running") or {}}, trade_id)
         if chart is None:
             raise HTTPException(404, f"交易日志里没有 {trade_id} 这笔交易")
         return chart
@@ -375,6 +405,18 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         save_note(c, trade_id, body)
         jobs.rebuild(body.account)
         return {"ok": True}
+
+    @app.patch("/api/journal/notes/{trade_id}")
+    def journal_save_score(trade_id: str, body: ScoreIn, c=Depends(conn)):
+        """评分、已复盘：不影响别的数，不用重算，存好的那份直接改（重算时从库里读，这里漏了也会补回来）。"""
+        _has_account(c, body.account)
+        data = store.load_journal(c, body.account)
+        view = next((t for t in [*((data or {}).get("trades") or []), *((data or {}).get("open_trades") or [])] if t["id"] == trade_id), None)
+        if view is None:
+            raise HTTPException(404, f"交易日志里没有 {trade_id} 这笔交易")
+        view.update(save_score(c, trade_id, body))
+        store.update_journal_body(c, body.account, data)
+        return {"rating": view["rating"], "reviewed": view["reviewed"]}
 
     @app.put("/api/journal/setups/{name}")
     def journal_save_setup(name: str, body: SetupIn, c=Depends(conn)):

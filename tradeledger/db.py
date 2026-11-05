@@ -608,6 +608,10 @@ ALTER TABLE symbol_profiles DROP COLUMN sector;
 ALTER TABLE symbol_profiles DROP COLUMN earnings;
 ALTER TABLE symbol_profiles DROP COLUMN earnings_on;
 """),
+    (23, """
+ALTER TABLE trade_notes ADD COLUMN rating REAL CHECK (rating IS NULL OR (rating >= 0.5 AND rating <= 5));
+ALTER TABLE trade_notes ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0, 1));
+"""),
 ]
 
 # 10-28 晚上那版设置页：智谱、千问云分开填，接口地址没改过的不存（用下面这两个），没挑过模型的用那家的这个
@@ -628,7 +632,7 @@ COLUMNS: dict[str, list[str]] = {
     "dca_skips": ["plan_id", "due", "note"],
     "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
               "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
-    "trade_notes": ["account_id", "trade_id", "setup", "stop", "target", "mistakes", "emotion", "note"],
+    "trade_notes": ["account_id", "trade_id", "setup", "stop", "target", "mistakes", "emotion", "note", "rating", "reviewed"],
     "setups": ["name", "rules", "hold_days", "stop", "risk_pct", "entry", "exit", "position"],
     "asset_tags": ["key", "region"],
     "transfer_links": ["move_id", "account_id", "flow_id", "other_account_id", "other_flow_id"],

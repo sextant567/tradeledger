@@ -26,7 +26,7 @@ def stock_bars() -> pd.DataFrame:
 def test_trade_fields_measure_mae_mfe_and_nothing_else():
     [trade] = match_trades([ex(DAYS[250], "ACME", "buy", 10, 100.0), ex(DAYS[252], "ACME", "sell", 10, 104.0)])
     f = trade_fields(trade, prepare_bars(stock_bars()), profile={"kind": "个股"})
-    assert f == {"kind": "个股", "mae_pct": -8.0, "mfe_pct": 10.0, "efficiency_pct": 40}  # 赚到 4%，最多浮盈 10%
+    assert f == {"kind": "个股", "mae_pct": -8.0, "mfe_pct": 10.0, "mae_price": 92.0, "mfe_price": 110.0, "efficiency_pct": 40}  # 赚到 4%，最多浮盈 10%
 
 
 def test_short_trades_measure_the_other_way():
@@ -35,12 +35,75 @@ def test_short_trades_measure_the_other_way():
     assert (f["mae_pct"], f["mfe_pct"]) == (-10.0, 8.0)
 
 
-def test_options_and_open_trades_only_get_the_kind():
+def test_options_only_get_the_kind():
     [option] = match_trades([ex(DAYS[250], "ACME260116C00100000", "buy", 1, 2.0, 100.0),
                              ex(DAYS[252], "ACME260116C00100000", "sell", 1, 3.0, 100.0)])
     assert trade_fields(option, prepare_bars(stock_bars()), profile={"kind": "个股"}) == {"kind": "个股"}
+
+
+def test_open_trades_measure_up_to_the_latest_bar_and_have_no_efficiency():
     [held] = match_trades([ex(DAYS[250], "ACME", "buy", 10, 100.0), ex(DAYS[252], "ACME", "sell", 5, 104.0)])
-    assert trade_fields(held, prepare_bars(stock_bars())) == {"kind": None}
+    f = trade_fields(held, prepare_bars(stock_bars()))
+    assert (f["mae_pct"], f["mfe_pct"], f["mae_price"], f["mfe_price"]) == (-8.0, 10.0, 92.0, 110.0)
+    assert "efficiency_pct" not in f
+
+
+def test_mae_and_mfe_prices_are_as_traded_on_that_day():
+    """拆股前的高低点写当时的价，不按后来的拆股调。"""
+    df = stock_bars()
+    df["Split"] = 1.0
+    df.iloc[:200, :4] *= 10
+    df.iloc[200, df.columns.get_loc("Split")] = 10.0
+    [before] = match_trades([ex(DAYS[150], "ACME", "buy", 1, 1000.0), ex(DAYS[160], "ACME", "sell", 1, 1000.0)])
+    f = trade_fields(before, prepare_bars(df))
+    assert (f["mae_price"], f["mfe_price"]) == (990.0, 1010.0)
+    [short] = match_trades([ex(DAYS[150], "ACME", "sell", 1, 1000.0), ex(DAYS[160], "ACME", "buy", 1, 1000.0)])
+    f = trade_fields(short, prepare_bars(df))
+    assert (f["mae_price"], f["mfe_price"]) == (1010.0, 990.0)
+
+
+def closes(*values: float, start: int = 250) -> pd.Series:
+    return pd.Series(values, index=DAYS[start:start + len(values)])
+
+
+def test_running_pnl_is_marked_at_each_close_and_ends_on_the_trade_pnl():
+    [t] = match_trades([ex(DAYS[250], "ACME", "buy", 10, 100.0), ex(DAYS[252], "ACME", "sell", 10, 104.0)])
+    points = trade_context.running_pnl(t, closes(101.0, 95.0, 104.5, 110.0))
+    assert [p[1] for p in points] == [10.0, -50.0, 40.0]  # 平仓那天是实际的盈亏，不是收盘价；平仓后的不要
+    assert points[0][0] == DAYS[250].date().isoformat() and points[-1][1] == t.realized_pnl
+
+
+def test_running_pnl_counts_what_was_sold_and_what_is_still_held_with_fees():
+    [t] = match_trades([Execution(DAYS[250].date(), "ACME", "buy", 10, 100.0, fees=1.0),
+                        ex(DAYS[251], "ACME", "sell", 4, 110.0)])
+    points = trade_context.running_pnl(t, closes(100.0, 120.0, 90.0))
+    assert [p[1] for p in points] == [-1.0, 159.0, -21.0]  # 第二天卖 4 股赚 40，剩 6 股浮盈 120；第三天剩 6 股浮亏 60
+
+
+def test_running_pnl_follows_a_short_and_a_split():
+    [short] = match_trades([ex(DAYS[250], "ACME", "sell", 10, 100.0), ex(DAYS[252], "ACME", "buy", 10, 90.0)])
+    assert [p[1] for p in trade_context.running_pnl(short, closes(105.0, 95.0, 90.0))] == [-50.0, 50.0, 100.0]
+    # 第二天 2 拆 1：10 股变 20 股，成本价减半；收盘价是拆股后的
+    executions = [ex(DAYS[250], "ACME", "buy", 10, 100.0), Execution(DAYS[251].date(), "ACME", "split", 2.0, 0.0),
+                  ex(DAYS[252], "ACME", "sell", 20, 60.0)]
+    [split] = match_trades(executions)
+    assert [p[1] for p in trade_context.running_pnl(split, closes(110.0, 55.0, 60.0))] == [100.0, 100.0, 200.0]
+
+
+def test_running_pnl_of_same_day_round_trips_and_missing_closes():
+    [quick] = match_trades([ex(DAYS[251], "ACME", "buy", 10, 100.0), ex(DAYS[251], "ACME", "sell", 10, 101.0)])
+    assert trade_context.running_pnl(quick, closes(100.0, 100.0)) == []
+    [t] = match_trades([ex(DAYS[250], "ACME", "buy", 10, 100.0), ex(DAYS[252], "ACME", "sell", 10, 104.0)])
+    assert trade_context.running_pnl(t, None) == []
+    # 过期的期权：平仓那天没有收盘价，最后一个点还是这笔的盈亏
+    option = "ACME260116C00100000"
+    [expired] = match_trades([ex(DAYS[250], option, "buy", 1, 2.0, 100.0), Execution(DAYS[252].date(), option, "close", 1, 0.0, multiplier=100.0)])
+    assert trade_context.running_pnl(expired, closes(1.0)) == [[DAYS[250].date().isoformat(), -100.0], [DAYS[252].date().isoformat(), -200.0]]
+
+
+def test_open_trades_run_up_to_the_latest_close():
+    [held] = match_trades([ex(DAYS[250], "ACME", "buy", 10, 100.0)])
+    assert [p[1] for p in trade_context.running_pnl(held, closes(101.0, 103.0))] == [10.0, 30.0]
 
 
 def test_same_day_round_trips_have_no_mae_and_later_adds_do_not_dilute_it():

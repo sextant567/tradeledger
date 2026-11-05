@@ -16,6 +16,7 @@ import { OverviewTab } from "./overview";
 import { PlaybookTab } from "./playbook";
 import { ReportPage, UNITS, WinLossPage, YearCalendar } from "./report";
 import { ReportsTab } from "./reports";
+import { TradePage } from "./trade-page";
 import { TradesTab } from "./trades";
 import type { AccountView, Filters, JournalHead, JournalTrades, Review, Trade, TradeStats, Unit } from "./types";
 
@@ -52,7 +53,8 @@ export type JournalViewProps = {
   sub: string | null;          // 报表的子页签
   unit: Unit;                  // 报表模板的显示单位
   onUnit: (unit: Unit) => void;
-  focus: string | null;        // 日记、每日盈亏要打开的那天
+  focus: string | null;        // 日记、每日盈亏要打开的那天，交易记录要打开的那笔
+  accountName: string;
   tabUrl: (tab: string, focus?: string) => string;
   onFilters: (filters: Filters) => void;
   openDay: (day: string) => void;      // 打开每日复盘的那天
@@ -85,7 +87,8 @@ export function JournalView(props: JournalViewProps) {
   const known = TABS.some(([key]) => key === tab);
   const groups = GROUPS.map(([name, tabs]): [string, string[]] => [name, tabs.filter((key) => hasTab(key, head))]).filter(([, tabs]) => tabs.length > 0);
   const group = groups.find(([, tabs]) => tabs.includes(tab));
-  const filterable = !UNFILTERED.has(tab) && known;
+  const single = tab === "trades" && !!focus;  // 单笔页：筛选不显示，还带着（上一笔、下一笔在筛选以内走）
+  const filterable = !UNFILTERED.has(tab) && known && !single;
   const count = tab === "daily" && stats?.daily && "days" in stats.daily ? `${stats.daily.days.length} 个有盈亏的交易日`
     : `${closed} 笔已平仓` + (listedOpens ? `，另有 ${listedOpens} 笔持仓中` : "");
   const label = (key: string) => TABS.find(([k]) => k === key)?.[1] ?? key;
@@ -101,7 +104,7 @@ export function JournalView(props: JournalViewProps) {
     content = props.account === undefined ? loading : <AccountTab view={props.account} range={props.accountRange} onRange={props.onAccountRange} />;
   } else if (!stats) {
     content = loading;
-  } else if (!closed && !listedOpens && sub !== "review" && tab !== "daily") {
+  } else if (!closed && !listedOpens && sub !== "review" && tab !== "daily" && tab !== "trades") {
     content = <div className="card"><p className="muted">这个筛选条件下没有已平仓的交易</p></div>;
   } else if (usesTrades(tab, sub) && !byId) {
     content = loading;
@@ -117,7 +120,9 @@ export function JournalView(props: JournalViewProps) {
   } else if (tab === "days") {
     content = <DaysTab key={JSON.stringify(stats.filters)} stats={stats} byId={byId!} focus={focus} />;
   } else if (tab === "trades") {
-    content = <TradesTab trades={trades} opens={opens} />;
+    content = focus
+      ? <TradePage id={focus} byId={byId!} order={[...opens, ...trades]} head={head} accountName={props.accountName} tabUrl={tabUrl} />
+      : <TradesTab trades={trades} opens={opens} stats={stats} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
   } else if (tab === "reports") {
     if (sub === "stats") content = stats.reports ? <ReportsTab stats={stats} /> : pending;
     else if (sub === "winloss") content = stats.winloss ? <WinLossPage part={stats.winloss} /> : pending;
