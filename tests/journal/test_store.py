@@ -173,6 +173,35 @@ def test_bar_cache_roundtrip_and_incremental_update(db, monkeypatch):
     assert cache.missing() == {"XYZ": "2026-10-20"}
 
 
+@pytest.mark.parametrize("yahoo_split, ratio, closes", [(0.0, 1.0, [10.0, 11.0, 12.0, 13.0]),
+                                                        (2.0, 2.0, [20.0, 22.0, 24.0, 13.0])])
+def test_bar_filled_from_minutes_has_a_split_ratio_and_can_be_stored(db, monkeypatch, yahoo_split, ratio, closes):
+    """收盘后 Yahoo 偶尔把当天的日线只给成交量、价格是空的，用 1 分钟线补（fill_bar）。补的这行也要有拆股比例：没有的话存日线
+    报 NOT NULL，整次重算没成。比例用空日线那行自带的：当天正好拆股时，前面几天的价格已经按它还原了，两边要对得上。"""
+    import pandas as pd
+
+    from tradeledger.journal import market
+    days = pd.bdate_range(end=market.expected_session(), periods=4)
+
+    def download(symbols, **kw):
+        prices = [10.0, 11.0, 12.0, None]
+        frame = pd.DataFrame({"Open": prices, "High": prices, "Low": prices, "Close": prices, "Volume": 100.0,
+                              "Dividends": 0.0, "Stock Splits": [0.0, 0.0, 0.0, yahoo_split]}, index=days, dtype=float)
+        return pd.concat({s: frame for s in symbols}, axis=1)
+
+    def fill_bar(symbol, day, volume):
+        return pd.DataFrame({"Open": [13.0], "High": [13.0], "Low": [13.0], "Close": [13.0], "Volume": [volume]},
+                            index=pd.DatetimeIndex([pd.Timestamp(day)]))
+
+    monkeypatch.setattr(market.yf, "download", download)
+    monkeypatch.setattr(market, "fill_bar", fill_bar)
+    cache = store.BarCache(db)
+    cache.save("ABC", cache.fetch(["ABC"], period="5y")["ABC"])
+    loaded = cache.load("ABC")
+    assert loaded["Close"].tolist() == closes
+    assert loaded["Split"].tolist() == [1.0, 1.0, 1.0, ratio]
+
+
 def test_yahoo_is_asked_three_at_a_time_with_a_pause(monkeypatch):
     """批量取数最多 3 只一批，批和批之间隔 1 秒。"""
     import pandas as pd
