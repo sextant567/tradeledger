@@ -74,12 +74,12 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
           <Tile label="账户净值" value={money(last.equity, 0)} note={`现金 ${money(last.cash, 0)} · 持仓 ${money(last.invested, 0)}`} />
           <Tile label={period.all ? "累计盈亏" : "区间盈亏"} value={<Pnl value={period.pnl} digits={0} />}
             note={period.all ? `净入金 ${money(last.deposits, 0)}` : `期间出入金 ${signedMoney(period.flow, 0)}`} />
-          <Tile label="收益率" value={<Delta value={period.ret} />} note={`资金加权 ${signed(period.mwr, 1)}`} />
+          <Tile label="收益率" value={<Delta value={period.mwr} />} note={`时间加权 ${signed(period.ret, 1)}`} />
           {chosen ? <>
+            <Tile label={`同样出入金买 ${bench}`} value={<Delta value={versus?.shadow_mwr} />}
+              note={isNum(versus?.gap) ? `现值 ${money(versus.shadow_end, 0)}，账户${versus.gap >= 0 ? "多" : "少"} ${money(Math.abs(versus.gap), 0)}` : undefined} />
             <Tile label={`${bench} 同期`} value={<Delta value={versus?.ret} />}
-              note={isNum(versus?.excess) ? `账户相对${versus.excess >= 0 ? "多" : "少"} ${num(Math.abs(versus.excess), 1)}%（几何超额）` : "含分红"} />
-            <Tile label={`同样出入金买 ${bench}`} value={money(versus?.shadow_end, 0)}
-              note={isNum(versus?.gap) ? `账户${versus.gap >= 0 ? "多" : "少"} ${money(Math.abs(versus.gap), 0)}；它的资金加权 ${signed(versus.shadow_mwr, 1)}` : undefined} />
+              note={isNum(versus?.excess) ? `按时间加权账户${versus.excess >= 0 ? "多" : "少"} ${num(Math.abs(versus.excess), 1)}%` : "含分红"} />
           </> : null}
           <Tile label="最大回撤" value={<Delta value={period.drawdown} />}
             note={period.drawdown_from ? `${period.drawdown_from} 高点 → ${period.drawdown_to}` : "区间内没有回撤"} />
@@ -123,19 +123,19 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
       multiLine(days, [
         { name: "账户", color: "--accent", values: period.account_curve },
         ...(chosen ? [{ name: bench, color: "--bench", values: benchCurve(chosen.index, period.start) }] : []),
-      ], { label: `账户和 ${bench} 的累计收益率`, format: (x) => signed(x, 2), tick: (v, step) => `${num(v, step < 1 ? 1 : 0)}%` }),
+      ], { label: `账户和 ${bench} 的时间加权收益率`, format: (x) => signed(x, 2), tick: (v, step) => `${num(v, step < 1 ? 1 : 0)}%` }),
     ];
   }, [view, period, chosen, bench]);
   return (
     <section className="grid-2">
       {isPrivate() ? (
-        <Card title="净值和净入金"><p className="muted">隐私模式下不画金额的图，看旁边的累计收益率。</p></Card>
+        <Card title="净值和净入金"><p className="muted">隐私模式下不画金额的图，看旁边的时间加权收益率。</p></Card>
       ) : (
         <Card title="净值和净入金">
           <TimeChart options={worth} />
         </Card>
       )}
-      <Card title="累计收益率">
+      <Card title="时间加权收益率">
         <TimeChart options={returns} />
       </Card>
     </section>
@@ -219,7 +219,7 @@ function Exposure({ view, period }: { view: AccountView; period: AccountRange })
 }
 
 function PeriodTable({ title, unit, rows, bench }: { title: string; unit: "month" | "year"; rows: PeriodRow[]; bench?: Benchmark }) {
-  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "收益率", ...(bench ? [benchLabel(bench), "账户相对"] : []), "出入金", unit === "month" ? "月末净值" : "年末净值"];
+  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "时间加权", ...(bench ? [benchLabel(bench), "账户相对"] : []), "出入金", unit === "month" ? "月末净值" : "年末净值"];
   return (
     <Card title={title}>
       <div className="table-wrap">
