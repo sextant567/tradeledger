@@ -493,7 +493,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .form .cards label:hover:not(.on) { border-color: var(--text-3); }
 .form .cards label.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .form .cards label:has(:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--focus); }
-.cards input:focus { box-shadow: none; }
+.cards input { outline: none; }
 .cards b { font-weight: 500; }
 .cards small { grid-column: 2; font-size: 12px; color: var(--text-2); }
 .number-in .mantine-Input-input { font-variant-numeric: tabular-nums; }
@@ -630,11 +630,13 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 780px; margin: 0 auto; padding: 12px 0 16px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
 /* 照 Gemini 一行：左边说的话，右边挑模型、发出去；一行的时候两头是圆的。字多了框往上长，右边那组贴着底；
-   窄的时候（说的话不到 280 宽）右边那组挪到下一行靠右 */
+   窄的时候（说的话不到 280 宽）右边那组挪到下一行靠右。
+   只有外面这一圈框：说的话那格不画自己的框（浏览器自带的聚焦框也去掉），在打字时外圈变紫；
+   挑模型、发出去聚焦时画它们自己的圈，外圈不跟着亮，不套两层 */
 .composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; padding: 8px 8px 8px 20px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: var(--shadow-card); transition: border-color 0.12s, box-shadow 0.12s; }
-.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
-.composer textarea { flex: 1 1 280px; min-width: 0; max-height: 200px; padding: 6px 0; border: none; background: none; resize: none; font-size: 14px; line-height: 1.55; }
-.composer textarea:focus { border: none; box-shadow: none; }
+.composer:has(> textarea:focus) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+/* 右边留 12：窄的时候说的话自己占一行，字离右边的框和左边一样远 */
+.composer textarea { flex: 1 1 280px; min-width: 0; max-height: 200px; padding: 6px 12px 6px 0; border: none; outline: none; background: none; resize: none; font-size: 14px; line-height: 1.55; }
 .composer-bar { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
 /* 挑模型：框里是现在用的那个（跟着字宽，太长的省略），点开往上弹一张圆角卡片、靠右对齐，一行一个、指着的那行底色深一点、现在用的打勾；
    默认模型后面淡淡写「默认」 */
@@ -655,8 +657,9 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .model-item .tick { flex: none; color: var(--accent); }
 .model-none { padding: 8px 10px; color: var(--text-3); font-size: 13px; }
 .model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--warn); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
-.send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; transition: box-shadow 0.12s; }
-.send:hover:not(:disabled) { box-shadow: 0 0 0 3px var(--focus); }
+/* 指着的时候和别的主按钮一样亮一点，不再画一圈（外圈正亮着，圈里套圈） */
+.send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; transition: box-shadow 0.12s, filter 0.12s; }
+.send:hover:not(:disabled) { filter: brightness(1.1); }
 .send:disabled { background: var(--surface-3); color: var(--text-3); cursor: default; }
 .send:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 .chat-err { margin: 0 0 8px; }
