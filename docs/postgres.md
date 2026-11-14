@@ -1,6 +1,6 @@
 # 换成 PostgreSQL：存储迁移方案
 
-11-13 写，当天定了放在 Postgres.app 上（第 2 节）。11-14 第 0 到 2 步做完，演过两遍；5432 上建好了角色和库、`pg_hba.conf` 加好了（第 11 节）。等切真库。真库从 SQLite 换成本机的 PostgreSQL（下面叫 PG）。这里写要改成什么样、为什么；做完一步，定下来的搬回 [design.md](design.md) 第 13、14、15 节和 CLAUDE.md。
+11-13 写，当天定了放在 Postgres.app 上（第 2 节）。11-14 第 0 到 3 步做完：真库已经在 PG 上了（第 11 节）。还差一个月以后的清理（第 8 节 6）。真库从 SQLite 换成本机的 PostgreSQL（下面叫 PG）。这里写要改成什么样、为什么；做完一步，定下来的搬回 [design.md](design.md) 第 13、14、15 节和 CLAUDE.md。
 
 ## 1. 目标和规矩
 
@@ -136,7 +136,7 @@ PG 和 SQLite 不一样、但不报错的，要知道：
 | 0 | `dump_api.py`，打标签 `sqlite-final`（第 8 节 1） | 编的库上跑两次，结果一样 | 脚本做了，两次一样（191 个接口）；还没提交、没打标签 |
 | 1 | `db.py`、全部 SQL、测试换成 PG（第 3、4、5 节） | 全部测试在临时 PG 上过；老库升级的测试删了，建表对照测试加了 | 做完：470 个过；删了 9 个老库升级的，加了 `tests/test_pg_schema.py` |
 | 2 | 脚本：`pg_setup.sh`、`demo_data.py`、`chat_eval.py`、`compare_tradezella.py`、`install-launchd.sh`、`backup.sh`、`sqlite_to_pg.py`（第 2、6、7 节） | 编的库在 5432 上连得上、不弹框；编的库从 SQLite 搬到 PG，对数、对接口都一样 | 做完，在临时实例上演过（下面）；5432 上也做完了（下面） |
-| 3 | 切真库（第 8 节 4） | 对数、对接口都一样；常驻起来，页面打开 | 没做 |
+| 3 | 切真库（第 8 节 4） | 对数、对接口都一样；常驻起来，页面打开 | 11-14 做完（下面） |
 | 4 | 清理（第 8 节 6） | 删完；design.md、CLAUDE.md 改完 | design.md、CLAUDE.md 已经按换完的写了（这个分支和切真库同一天合进 main） |
 
 11-14 在临时实例上演的两遍（编的数，没碰 5432）：
@@ -151,3 +151,12 @@ PG 和 SQLite 不一样、但不报错的，要知道：
 - `pg_setup.sh` 建了两个角色和 `tradeledger` 库（空的，表等搬家时建），`~/.pgpass` 是新建的，只有这两行；`tradeledger` 库里排序按字节。
 - `pg_hba.conf` 在第一条 trust 前面加了三行，加之前的备份在旁边（`pg_hba.conf.before-tradeledger-20261114`）。重新载入以后：两个角色带密码连都不弹框，密码不对、没密码都连不上，`tradeledger_demo` 连不了真库，你自己的用户照旧 trust。
 - 编的库建在 5432 上：全部 191 个 GET、页面、加改删、拿旧版本改（409）、放回删掉的（编号不变）、删有记录的账户（拒绝）都对；看完删了。
+
+11-14 切真库：
+
+- 常驻那会儿本来就没在跑（launchd 里没有、8100 没人听，日志停在前一天 22:54 正常退出），不用停。main 没往前走，`sqlite-final` 标签打在 `5d026c9`。
+- 快照 `data/tradeledger-before-pg-20261114.db`（`.backup` 出来的，完整性 ok、第 24 版，设成只读）。`data/tradeledger.db` 没动过。
+- `sqlite_to_pg.py`：33 张表逐行逐列对上，提交了。
+- 对接口：`--now` 钉在北京 11-14 13:37，`sqlite-final` 对快照、新代码对 PG 各跑一遍，954 个接口 0 处不一样（两份结果有真实的数，比完删了）。
+- 分支快进合进本机的 main（没推）。main 那边的 `.venv` 指着另一个用户目录下的 Python、用不了，`install-launchd.sh` 用这台机器的 Python 3.13 重建了；
+  第一次起来编译要四十秒左右，之后全部接口 200、页面打开、浏览器没报错，读写的是 PG，SQLite 文件没再动。
