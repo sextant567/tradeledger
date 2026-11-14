@@ -1,9 +1,7 @@
 """每月对账：收入、每个账户每月的账、净资产的变化拆开（方案第 10 节）。数都是编的。"""
 
-import sqlite3
 from datetime import date
 
-import pytest
 from fastapi.testclient import TestClient
 
 from tradeledger import db, monthly
@@ -11,6 +9,7 @@ from tradeledger.calc import index
 from tradeledger.server import create_app
 
 from .conftest import add, d, rate
+from tests.pgtest import testdb
 
 
 def report(conn, today=date(2026, 11, 3)):
@@ -37,7 +36,7 @@ def bank(conn, name="招行", region="cn"):
 
 
 def test_income_is_a_move_from_outside_with_a_name(tmp_path):
-    db_file = tmp_path / "t.db"
+    db_file = testdb(tmp_path / "t.db")
     client = TestClient(create_app(db_file, static_dir=None), base_url="http://127.0.0.1:8100")
     j = lambda r: (r.raise_for_status(), r.json())[1]
     cmb = j(client.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank", "method": "balance"}))
@@ -78,46 +77,6 @@ def test_income_alert_when_last_month_has_none(conn):
     assert monthly.income_alerts(data, date(2026, 9, 3)) == []  # 7 月也没有：不知道该有，不提醒
     inc("2026-10-15", "19650")
     assert monthly.income_alerts(db.load_all(conn), date(2026, 11, 3)) == []
-
-
-def test_upgrade_from_income_plans_keeps_the_name(tmp_path):
-    """第 3 版的库（有收入计划）升级以后：按计划确认过的流水名目用计划的名称，计划那张表没了，定投一期一条还管用。"""
-    path = tmp_path / "v3.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS[:3]:
-        old.executescript(sql)
-        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    old.execute("INSERT INTO accounts (id, name, region, kind, method) VALUES (1, '招行', 'cn', 'bank', 'balance')")
-    old.execute("INSERT INTO income_plans (id, account_id, name, amount, currency, freq, day, start_on) "
-                "VALUES (5, 1, '工资', '20000', 'CNY', 'monthly', 15, '2026-09-01')")
-    old.execute("INSERT INTO dca_plans (id, account_id, name, amount, currency, freq, day, start_on) "
-                "VALUES (3, 1, '沪深300', '1000', 'CNY', 'monthly', 8, '2026-09-01')")
-    old.execute("INSERT INTO moves (id, on_date, from_currency, from_amount, to_account, to_currency, to_amount, "
-                "income_plan_id, income_due, version) VALUES (9, '2026-09-15', 'CNY', '18200', 1, 'CNY', '18200', 5, '2026-09-15', 2)")
-    old.execute("INSERT INTO moves (on_date, from_currency, from_amount, to_account, to_currency, to_amount, note) "
-                "VALUES ('2026-09-20', 'CNY', '300', 1, 'CNY', '300', '退款')")
-    old.execute("INSERT INTO moves (on_date, from_account, from_currency, from_amount, to_account, to_currency, to_amount, "
-                "dca_plan_id, dca_due) VALUES ('2026-09-08', 1, 'CNY', '1000', 1, 'CNY', '1000', 3, '2026-09-08')")
-    old.execute("INSERT INTO changes (tbl, pk, op, before, after, at) VALUES ('income_plans', '5', 'insert', NULL, '{}', 'x')")
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        mv = db.get(conn, "moves", 9)
-        assert (mv["income_name"], mv["to_amount"], mv["version"]) == ("工资", "18200", 2)
-        assert "income_plan_id" not in mv
-        assert [m["income_name"] for m in db.rows(conn, "SELECT * FROM moves ORDER BY id")] == ["工资", None, None]
-        assert not db.rows(conn, "SELECT name FROM sqlite_master WHERE name = 'income_plans'")
-        assert db.list_changes(conn) == []
-        with pytest.raises(sqlite3.IntegrityError):
-            with conn:
-                conn.execute("INSERT INTO moves (on_date, from_account, from_currency, from_amount, to_account, to_currency, "
-                             "to_amount, dca_plan_id, dca_due) VALUES ('2026-09-08', 1, 'CNY', '1', 1, 'CNY', '1', 3, '2026-09-08')")
-        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    finally:
-        conn.close()
 
 
 def test_bank_left_over_is_spending_and_fund_is_investment(conn):
@@ -310,7 +269,7 @@ def test_schwab_moves_follow_polaris_deposits(conn):
     for day_, equity, deposits, source in (("2026-09-01", "10000", "10000", "history"),
                                            ("2026-09-30", "7400", "7000", "history"),  # 9 月转出 $3,000，流水里没有
                                            ("2026-10-31", "9700", "9000", "polaris")):
-        conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, ?)",
+        conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, %s)",
                      ("2026-10-31T09:00:00+08:00", day_, equity, deposits, source))
     conn.commit()
     add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-09-30", amount="5000", is_opening=True)
@@ -391,7 +350,7 @@ def test_invest_split_for_a_hand_kept_account(conn):
         add(conn, "balances", account_id=aid, currency="HKD", on_date="2026-09-30", amount="10000", is_opening=True)
         add(conn, "positions", account_id=aid, on_date="2026-09-30", symbol="0700.HK", quantity="100", avg_cost="100")
     for symbol_day, close in (("2026-09-30", "100"), ("2026-10-31", "120")):
-        conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, '0700.HK', 'HKD', ?)", (symbol_day, close))
+        conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (%s, '0700.HK', 'HKD', %s)", (symbol_day, close))
     conn.commit()
     # 卖 50 股到手 5,500，转出成本 5,000，落袋 500
     add(conn, "trades", account_id=futu["id"], on_date="2026-10-10", symbol="0700.HK", side="sell", quantity="50",

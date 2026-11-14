@@ -8,6 +8,21 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 cd "$ROOT"
 uv sync
+# 库在本机 Postgres.app 的 tradeledger（docs/postgres.md）。SQLite 的库还在、PG 里还没有数据的，是还没搬家：不装，
+# 不然常驻连到一个空库上
+if [ -f data/tradeledger.db ] && ! .venv/bin/python - <<'PY'
+import sys
+from tradeledger import db
+try:
+    c = db.connect(upgrade=False, readonly=True)
+    sys.exit(0 if c.execute("SELECT count(*) FROM changes").fetchone()[0] else 1)
+except Exception:
+    sys.exit(1)
+PY
+then
+  echo "data/tradeledger.db 还在，PG 的 tradeledger 里还没有数据：先搬家（docs/postgres.md 第 8 节），再装" >&2
+  exit 1
+fi
 (cd frontend && npm ci --no-audit --no-fund && npm run build)
 mkdir -p data/logs "$HOME/Library/LaunchAgents"
 

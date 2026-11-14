@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -100,7 +99,7 @@ Fetch = Callable[[str, date, date], dict]
 FetchRates = Callable[[], dict]
 
 
-def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = fetch_chart,
+def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch_chart,
             pause: float = PAUSE, fetch_rates: FetchRates = fetch_rates) -> dict:
     """汇率取外汇交易中心现在的报价，每个代码的价格补到今天。返回取到了哪些、哪些没取到。"""
     today = today or calc.today_bj()
@@ -124,7 +123,7 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
         quotes, rates_error = None, f"外汇交易中心：{e}"
 
     ok, errors = [], []
-    with conn:
+    with conn.transaction():
         if quotes:
             # 报价那天的；比今天晚的（电脑的钟慢了）算今天的
             on = min(quotes["at"].date(), today) if quotes["at"] else today
@@ -154,23 +153,23 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
 def _start(conn, symbol: str, first: date, today: date) -> date:
     """从库里最后一天重取；库里没有，或者最早的一天比 first 晚（first 往前挪了），从 first 起补；
     往前多取几天，周末节假日也有个数。"""
-    r = conn.execute("SELECT min(on_date), max(on_date) FROM prices WHERE symbol = ?", (symbol,)).fetchone()
+    r = conn.execute("SELECT min(on_date), max(on_date) FROM prices WHERE symbol = %s", (symbol,)).fetchone()
     covered = r and r[0] and calc.dayn(r[0]) <= first
     start = (calc.dayn(r[1]) if covered else first) - timedelta(days=7)
     return min(start, today - timedelta(days=7))
 
 
-def upsert_rate(conn: sqlite3.Connection, d: date, currency: str, quote: str, value) -> None:
+def upsert_rate(conn: db.Connection, d: date, currency: str, quote: str, value) -> None:
     """一天存一个，那天后来取到的盖掉先存的（先存的是 Yahoo 的也盖掉）。"""
     conn.execute(
-        "INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, ?, ?, 'cfets') "
+        "INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, %s, %s, 'cfets') "
         "ON CONFLICT (on_date, currency, quote) DO UPDATE SET rate = excluded.rate, source = excluded.source",
         (d.isoformat(), currency, quote, _num(value)))
 
 
-def upsert_price(conn: sqlite3.Connection, d: date, symbol: str, currency: str, value) -> None:
+def upsert_price(conn: db.Connection, d: date, symbol: str, currency: str, value) -> None:
     conn.execute(
-        "INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, ?, ?, ?) "
+        "INSERT INTO prices (on_date, symbol, currency, close) VALUES (%s, %s, %s, %s) "
         "ON CONFLICT (on_date, symbol) DO UPDATE SET close = excluded.close, currency = excluded.currency",
         (d.isoformat(), symbol, currency, _num(value)))
 

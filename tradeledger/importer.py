@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
@@ -70,20 +69,19 @@ def load(path: str | Path) -> dict:
     return data
 
 
-def run(conn: sqlite3.Connection, checklist: dict, dry_run: bool = False) -> dict:
+def run(conn: db.Connection, checklist: dict, dry_run: bool = False) -> dict:
     """按顺序写进库，返回每一类写了几条。dry_run 时写完整个回滚，只用来检查。"""
     counts = {k: 0 for k in ORDER}
     refs: dict[str, dict[str, int]] = {k: {} for k in REFS.values()}
     refs["accounts"]["schwab"] = db.polaris_account(conn)["id"]
     through: list[tuple[int, str]] = []  # 贷款的 confirmed_through，等提前还款都写进去以后再按计划确认
-    conn.execute("BEGIN")
-    try:
+    with conn.transaction():
         for kind in ORDER:
             for n, item in enumerate(checklist.get(kind, []), start=1):
                 where = f"{kind} 第 {n} 条"
                 try:
                     _one(conn, kind, dict(item), refs, through)
-                except (db.Refused, ImportError_, ValueError, sqlite3.IntegrityError) as e:
+                except (db.Refused, ImportError_, ValueError, db.IntegrityError) as e:
                     raise ImportError_(f"{where}：{e}") from e
                 except Exception as e:
                     detail = getattr(e, "detail", None) or str(e)
@@ -92,12 +90,7 @@ def run(conn: sqlite3.Connection, checklist: dict, dry_run: bool = False) -> dic
         for loan_id, until in through:
             _confirm_through(conn, loan_id, calc.day(until))
         if dry_run:
-            conn.rollback()
-        else:
-            conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+            raise db.Rollback()
     return counts
 
 
@@ -130,7 +123,7 @@ def _one(conn, kind: str, item: dict, refs: dict, pending: list) -> None:
 def _confirm_through(conn, loan_id: int, until: date) -> None:
     """「到那天都按计划还了」：没确认的各期按计划的金额和日期记上（提前还款已经算在计划里）。"""
     loan = db.get(conn, "loans", loan_id)
-    pays = db.rows(conn, "SELECT * FROM loan_payments WHERE loan_id = ?", (loan_id,))
+    pays = db.rows(conn, "SELECT * FROM loan_payments WHERE loan_id = %s ORDER BY id", (loan_id,))
     for p in calc.loan_schedule(loan, pays)["periods"]:
         if p["due"] <= until and not p["confirmed"]:
             db.insert_in_tx(conn, "loan_payments", {
@@ -142,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="第一次导入：把确认过的清单写进库")
     ap.add_argument("checklist")
     ap.add_argument("--dry-run", action="store_true", help="只检查，不写")
-    ap.add_argument("--db", default=None, help="库文件，默认 data/tradeledger.db")
+    ap.add_argument("--db", default=None, help="库的连接串，默认 TRADELEDGER_DB，没写是本机的 tradeledger")
     args = ap.parse_args(argv)
     conn = db.connect(args.db)
     try:

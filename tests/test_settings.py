@@ -1,5 +1,5 @@
 """设置页（方案第 20 节）：对话用的一个接口地址、一个 key（不分是哪家的）、默认模型，都存在库里。
-key 填了以后不再整个给页面；以前智谱、千问云分开存的升级成一个。key 都是编的，不联网。"""
+key 填了以后不再整个给页面。key 都是编的，不联网。"""
 
 import json
 
@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from tradeledger import chat, db
 from tradeledger.server import create_app
+from tests.pgtest import testdb
 
 KEY = "sk-made-up-0000000000-WXYZ"  # 编的
 MODELS = [{"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "text-embedding-v4"}]
@@ -18,7 +19,7 @@ def ok(r):
 
 
 def client(tmp_path, **kw):
-    return TestClient(create_app(tmp_path / "t.db", static_dir=None, **kw), base_url="http://127.0.0.1:8100")
+    return TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None, **kw), base_url="http://127.0.0.1:8100")
 
 
 def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
@@ -58,7 +59,7 @@ def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
     r = c.put("/api/settings/llm", json={"base": "https://other.example.com/v1"})
     assert r.status_code == 422 and "key 也要重新填" in r.json()["detail"]
     ok(c.put("/api/settings/llm", json={"base": "https://other.example.com/v1", "key": "sk-made-up-other-00000001"}))
-    assert json.loads(db.setting(db.connect(tmp_path / "t.db"), "llm")) == {
+    assert json.loads(db.setting(db.connect(testdb(tmp_path / "t.db")), "llm")) == {
         "base": "https://other.example.com/v1", "key": "sk-made-up-other-00000001"}
 
     # 清掉 key：又说不了话了
@@ -124,37 +125,3 @@ def test_check_fetches_model_list_now(tmp_path):
     assert p["error"] is None and p["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"] and p["fetched_at"]
     # 对话页的下拉跟着是新的列表
     assert ok(c.get("/api/chat/models"))["models"] == ["deepseek-v4.1-flash", "qwen3.7-plus"]
-
-
-def test_old_per_platform_settings_become_one(tmp_path):
-    """10-28 晚上那版智谱、千问云分开存的：升级时留现在用的那家（对话页上挑过、还有 key 的；没挑过的先智谱后千问云），
-    接口地址没改过的写上那家默认的，挑的模型（没挑过的是那家默认的）成了默认模型；哪家都没 key 的清掉。"""
-    def old(name, **settings):
-        path = tmp_path / f"{name}.db"
-        with db.connect(path) as conn:
-            conn.execute("DELETE FROM schema_migrations WHERE version = 16")
-            for k, v in settings.items():
-                db.set_setting(conn, k, json.dumps(v))
-        conn.close()
-        conn = db.connect(path)
-        got = {k: db.setting(conn, k) for k in ("llm", "chat_model", "chat_models")}
-        conn.close()
-        return {**got, "llm": json.loads(got["llm"]) if got["llm"] else None}
-
-    keys = {"glm": {"key": "glm-made-up-000000000001", "base": "https://open.bigmodel.cn/api/coding/paas/v4"},
-            "qianwen": {"key": "qw-made-up-0000000000002"}}
-    lists = {"glm": {"ids": ["glm-5.3-flashx"], "at": "2026-10-28T09:00:00+08:00"},
-             "qianwen": {"ids": ["deepseek-v4.1-flash", "qwen3.7-plus"], "at": "2026-10-28T10:00:00+08:00"}}
-    got = old("picked", llm=keys, chat_model={"platform": "qianwen", "model": "deepseek-v4.1-flash"}, chat_models=lists)
-    assert got["llm"] == {"base": "https://maas.qianwenaiapi.com/compatible-mode/v1", "key": "qw-made-up-0000000000002"}
-    assert got["chat_model"] == "deepseek-v4.1-flash" and json.loads(got["chat_models"]) == lists["qianwen"]
-    got = old("not-picked", llm=keys)
-    assert got["llm"] == keys["glm"] and got["chat_model"] == "glm-5.3-flashx" and got["chat_models"] is None
-    got = old("picked-no-key", llm={"glm": keys["glm"]}, chat_model={"platform": "qianwen", "model": "qwen3.7-plus"},
-              chat_models=lists)
-    assert got["llm"] == keys["glm"] and got["chat_model"] == "glm-5.3-flashx"
-    assert old("no-key", llm={"glm": {"base": "https://x.example.com/v1"}}, chat_model={"platform": "glm"}) == \
-        {"llm": None, "chat_model": None, "chat_models": None}
-    assert old("fresh") == {"llm": None, "chat_model": None, "chat_models": None}
-
-

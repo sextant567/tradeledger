@@ -1,17 +1,38 @@
-"""测试里的数都是编的。每个测试一个临时库，不碰 data/tradeledger.db。"""
+"""测试里的数都是编的。每个测试一个临时库（tests/pgtest.py 起的临时 PG 上），不碰真库。"""
 
+import os
 from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
+from tests import pgtest
+from tests.pgtest import testdb
 from tradeledger import calc, db
 from tradeledger.server import to_row
 
 
+@pytest.fixture(scope="session", autouse=True)
+def pg_cluster():
+    pgtest.CLUSTER = pgtest.Cluster()
+    # 没给库的代码连到这个不存在的库上，当场报错，不会连到真库
+    os.environ["TRADELEDGER_DB"] = pgtest.CLUSTER.dsn("no_database_given")
+    yield pgtest.CLUSTER
+    pgtest.CLUSTER.stop()
+    pgtest.CLUSTER = None
+
+
+@pytest.fixture(autouse=True)
+def _fresh_databases(tmp_path, monkeypatch):
+    """每个测试：交易日志的缓存放这个测试的临时目录（以前在库的旁边）；测完删掉这个测试建的库。"""
+    monkeypatch.setenv("TRADELEDGER_CACHE", str(tmp_path / "journal_cache"))
+    yield
+    pgtest.CLUSTER.drop_made()
+
+
 @pytest.fixture
 def conn(tmp_path):
-    c = db.connect(tmp_path / "test.db")
+    c = db.connect(testdb(tmp_path / "test.db"))
     yield c
     c.close()
 
@@ -23,9 +44,9 @@ def add(conn, table, **fields):
 
 def rate(conn, on_date, currency, value, source="yahoo", quote="CNY"):
     """1 currency 合多少 quote，默认是对人民币的。"""
-    conn.execute("INSERT OR REPLACE INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, ?, ?, ?)",
+    conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, %s, %s, %s) "
+                 "ON CONFLICT (on_date, currency, quote) DO UPDATE SET rate = excluded.rate, source = excluded.source",
                  (on_date, currency, quote, str(value), source))
-    conn.commit()
 
 
 def fake_rates(usd="6.66", hkd="0.849", at=datetime(2026, 10, 24, 15, 0), more=None):
@@ -41,9 +62,9 @@ def fake_rates(usd="6.66", hkd="0.849", at=datetime(2026, 10, 24, 15, 0), more=N
 
 
 def price(conn, on_date, symbol, currency, close):
-    conn.execute("INSERT OR REPLACE INTO prices (on_date, symbol, currency, close) VALUES (?, ?, ?, ?)",
+    conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (%s, %s, %s, %s) "
+                 "ON CONFLICT (on_date, symbol) DO UPDATE SET currency = excluded.currency, close = excluded.close",
                  (on_date, symbol, currency, str(close)))
-    conn.commit()
 
 
 def summary(conn, today=date(2026, 10, 24)):

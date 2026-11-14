@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -33,7 +32,7 @@ def _due(m: dict, today: date) -> bool:
     return not m["missing_fills"] or today > grace
 
 
-def sync(conn: sqlite3.Connection, data: dict, today: date) -> list[str]:
+def sync(conn: db.Connection, data: dict, today: date) -> list[str]:
     """该存的存上；第一次跑记下从哪个月开始（上线那个月，以前的不存）。返回这次存了哪几个月。"""
     start = db.setting(conn, FROM_KEY)
     if not start:
@@ -47,20 +46,20 @@ def sync(conn: sqlite3.Connection, data: dict, today: date) -> list[str]:
     return due
 
 
-def _store(conn: sqlite3.Connection, data: dict, today: date, months: list[str]) -> None:
+def _store(conn: db.Connection, data: dict, today: date, months: list[str]) -> None:
     at = db.now_bj().isoformat(timespec="seconds")
-    with conn:
+    with conn.transaction():
         for base in BASES:
             for m in monthly.build_monthly(data, today, base)["months"]:
                 if m["month"] in months:
-                    conn.execute("""INSERT INTO monthly_archive (month, base, body, archived_at) VALUES (?, ?, ?, ?)
+                    conn.execute("""INSERT INTO monthly_archive (month, base, body, archived_at) VALUES (%s, %s, %s, %s)
                                     ON CONFLICT (month, base) DO UPDATE SET body = excluded.body, archived_at = excluded.archived_at""",
                                  (m["month"], base, _body(m), at))
 
 
-def accept(conn: sqlite3.Connection, data: dict, today: date, month: str) -> None:
+def accept(conn: db.Connection, data: dict, today: date, month: str) -> None:
     """按现在的存：认了现在的数。"""
-    if not conn.execute("SELECT 1 FROM monthly_archive WHERE month = ?", (month,)).fetchone():
+    if not conn.execute("SELECT 1 FROM monthly_archive WHERE month = %s", (month,)).fetchone():
         raise db.NotFound(f"{month} 还没有存档")
     _store(conn, data, today, [month])
 
@@ -74,7 +73,7 @@ def _when(x: str) -> datetime:
     return d if d.tzinfo else d.replace(tzinfo=db.BJ)
 
 
-def _record_changes(conn: sqlite3.Connection, month: str, at: datetime) -> list[dict]:
+def _record_changes(conn: db.Connection, month: str, at: datetime) -> list[dict]:
     """存档以后改过的、日子在这个月或以前的记录。"""
     end = month_end(date(int(month[:4]), int(month[5:7]), 1))
     out = []
@@ -88,12 +87,12 @@ def _record_changes(conn: sqlite3.Connection, month: str, at: datetime) -> list[
     return out
 
 
-def attach(conn: sqlite3.Connection, report: dict) -> dict:
+def attach(conn: db.Connection, report: dict) -> dict:
     """每个存过的月份和现在比；不一样的那个月加 archive：差多少、为什么。"""
-    saved = {r["month"]: r for r in db.rows(conn, "SELECT month, body, archived_at FROM monthly_archive WHERE base = ?", (report["base"],))}
+    saved = {r["month"]: r for r in db.rows(conn, "SELECT month, body, archived_at FROM monthly_archive WHERE base = %s ORDER BY month", (report["base"],))}
     if not saved:
         return report
-    imports = [_when(r[0]) for r in conn.execute("SELECT uploaded_at FROM journal_files")]
+    imports = [_when(r[0]) for r in conn.execute("SELECT uploaded_at FROM journal_files ORDER BY id")]
     for m in report["months"]:
         s = saved.get(m["month"])
         if not s:

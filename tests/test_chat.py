@@ -13,6 +13,7 @@ from tradeledger import calc, chat, db
 from tradeledger.server import create_app, to_row
 
 from .conftest import add, price
+from tests.pgtest import testdb
 
 
 def call(name, cid="c1", **args):
@@ -45,7 +46,7 @@ class Model:
 @pytest.fixture
 def setup(tmp_path):
     model = Model()
-    app = create_app(tmp_path / "t.db", static_dir=None, ask_llm=model)
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None, ask_llm=model)
     c = TestClient(app, base_url="http://127.0.0.1:8100")
     ids = {
         "cmb": ok(c.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank", "method": "balance"}))["id"],
@@ -72,7 +73,7 @@ def test_model_is_picked_per_chat(tmp_path, monkeypatch):
              {"id": "qwen3.7-plus"}, {"id": "deepseek-v4.1-flash"}, {"id": "deepseek-v4.1-flash-1017"},
              {"id": "text-embedding-v4"}, {"id": "wan2.5-t2v"}, {"id": "qwen3-vl-plus"}]
     monkeypatch.setattr(chat, "ask_model", lambda msgs, tools_, llm: used.append(llm.model) or say("好"))
-    c = TestClient(create_app(tmp_path / "t.db", static_dir=None, fetch_models=lambda llm: asked.append(llm.key) or items),
+    c = TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None, fetch_models=lambda llm: asked.append(llm.key) or items),
                    base_url="http://127.0.0.1:8100")
     m = ok(c.get("/api/chat/models"))
     assert not m["ready"] and m["models"] == [] and asked == []
@@ -113,7 +114,7 @@ def test_model_is_picked_per_chat(tmp_path, monkeypatch):
 
 def test_model_list_is_fetched_once_a_day(tmp_path):
     """模型列表一天取一次；没取到的留着上次的、写上原因，一小时以后再试；设置页上点「试一下」的马上取。"""
-    conn = db.connect(tmp_path / "t.db")
+    conn = db.connect(testdb(tmp_path / "t.db"))
     chat.save_llm(conn, base="https://llm.example.com/v1", key="g.key")
     calls = []
 
@@ -278,7 +279,7 @@ def test_balances_refuses_auto_synced_account(setup):
 
 
 def make_data(tmp_path):
-    conn = db.connect(tmp_path / "b.db")
+    conn = db.connect(testdb(tmp_path / "b.db"))
     a = add(conn, "accounts", name="富途", region="hk", kind="broker", method="holdings")
     fund = add(conn, "accounts", name="基金", region="cn", kind="fund", method="balance")
     bank = add(conn, "accounts", name="工资卡", region="cn", kind="bank", method="balance")
@@ -738,8 +739,8 @@ def test_undo_saved_draft(setup, tmp_path):
     model.replies.append(tools(call("record_move", "m3", **withdraw, from_amount=500, to_amount=500)))
     legacy = first_draft(send(c, "取了 500", cid))
     saved = save(c, legacy)["saved"]
-    conn = db.connect(tmp_path / "t.db")
-    conn.execute("UPDATE chat_drafts SET saved = ? WHERE id = ?",
+    conn = db.connect(testdb(tmp_path / "t.db"))
+    conn.execute("UPDATE chat_drafts SET saved = %s WHERE id = %s",
                  (json.dumps([{"table": "moves", "id": saved[0]["id"]}]), legacy["id"]))
     conn.commit()
     model.replies.append(tools(call("undo_saved", "u4", draft=legacy["id"])))

@@ -184,8 +184,8 @@ def pick_model(c, chat_id: int, model: str) -> dict:
     if chat is None:
         raise db.NotFound(f"没有编号 {chat_id} 的对话")
     _check_model(c, model, chat["model"])
-    with c:
-        c.execute("UPDATE chats SET model = ? WHERE id = ?", (model, chat_id))
+    with c.transaction():
+        c.execute("UPDATE chats SET model = %s WHERE id = %s", (model, chat_id))
     return get_chat_row(c, chat_id)
 
 
@@ -1364,18 +1364,18 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
         msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base))
 
     now = db.now_bj().isoformat(timespec="seconds")
-    with c:
+    with c.transaction():
         if chat_id is None:
-            chat_id = c.execute("INSERT INTO chats (title, model, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                                (_title(text), model, now, now)).lastrowid
+            chat_id = c.execute("INSERT INTO chats (title, model, created_at, updated_at) VALUES (%s, %s, %s, %s) RETURNING id",
+                                (_title(text), model, now, now)).fetchone()[0]
         else:
-            c.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (now, chat_id))
-        ids = [c.execute("INSERT INTO chat_messages (chat_id, role, content, tool_calls, at) VALUES (?, 'user', ?, NULL, ?)",
-                         (chat_id, text, now)).lastrowid]
-        ids.append(c.execute("INSERT INTO chat_messages (chat_id, role, content, tool_calls, at) VALUES (?, 'assistant', ?, ?, ?)",
-                             (chat_id, content, _dumps(calls) if calls else None, now)).lastrowid)
+            c.execute("UPDATE chats SET updated_at = %s WHERE id = %s", (now, chat_id))
+        ids = [c.execute("INSERT INTO chat_messages (chat_id, role, content, tool_calls, at) VALUES (%s, 'user', %s, NULL, %s) RETURNING id",
+                         (chat_id, text, now)).fetchone()[0]]
+        ids.append(c.execute("INSERT INTO chat_messages (chat_id, role, content, tool_calls, at) VALUES (%s, 'assistant', %s, %s, %s) RETURNING id",
+                             (chat_id, content, _dumps(calls) if calls else None, now)).fetchone()[0])
         for call, d in zip(calls, drafts):
-            c.execute("INSERT INTO chat_drafts (message_id, call_id, kind, data, at) VALUES (?, ?, ?, ?, ?)",
+            c.execute("INSERT INTO chat_drafts (message_id, call_id, kind, data, at) VALUES (%s, %s, %s, %s, %s)",
                       (ids[1], call["id"], d["kind"],
                        _dumps({"payload": d["payload"], "info": d["info"], "problems": d["problems"]}), now))
     msgs_out = {m["id"]: m for m in get_chat(c, chat_id)["messages"]}
@@ -1443,12 +1443,12 @@ def _title(text: str) -> str:
 
 def history(c, chat_id: int) -> list[dict]:
     """这个会话最近的话，按模型认的格式：调过的工具后面跟一条它的结果（草稿现在存了没有）。"""
-    rows = db.rows(c, "SELECT * FROM (SELECT * FROM chat_messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+    rows = db.rows(c, "SELECT * FROM (SELECT * FROM chat_messages WHERE chat_id = %s ORDER BY id DESC LIMIT %s) ORDER BY id",
                    (chat_id, HISTORY))
     while rows and rows[0]["role"] != "user":
         rows.pop(0)
     drafts = {(d["message_id"], d["call_id"]): d for d in
-              db.rows(c, "SELECT d.* FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE m.chat_id = ?", (chat_id,))}
+              db.rows(c, "SELECT d.* FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE m.chat_id = %s ORDER BY d.id", (chat_id,))}
     out = []
     for m in rows:
         calls = json.loads(m["tool_calls"]) if m["tool_calls"] else []
@@ -1498,7 +1498,7 @@ def list_chats(c) -> list[dict]:
 
 
 def get_chat_row(c, chat_id: int) -> dict | None:
-    rows = db.rows(c, "SELECT * FROM chats WHERE id = ?", (chat_id,))
+    rows = db.rows(c, "SELECT * FROM chats WHERE id = %s", (chat_id,))
     return rows[0] if rows else None
 
 
@@ -1506,9 +1506,9 @@ def get_chat(c, chat_id: int) -> dict:
     chat = get_chat_row(c, chat_id)
     if chat is None:
         raise db.NotFound(f"没有编号 {chat_id} 的对话")
-    msgs = db.rows(c, "SELECT id, role, content, at FROM chat_messages WHERE chat_id = ? ORDER BY id", (chat_id,))
+    msgs = db.rows(c, "SELECT id, role, content, at FROM chat_messages WHERE chat_id = %s ORDER BY id", (chat_id,))
     drafts = db.rows(c, "SELECT d.* FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
-                        "WHERE m.chat_id = ? ORDER BY d.id", (chat_id,))
+                        "WHERE m.chat_id = %s ORDER BY d.id", (chat_id,))
     for m in msgs:
         m["drafts"] = [draft_out(d) for d in drafts if d["message_id"] == m["id"]]
     return {**chat, "messages": msgs}
@@ -1518,20 +1518,20 @@ def rename_chat(c, chat_id: int, title: str) -> dict:
     title = title.strip()
     if not title:
         raise db.Refused("名字不能空着")
-    with c:
-        if c.execute("UPDATE chats SET title = ? WHERE id = ?", (title[:60], chat_id)).rowcount == 0:
+    with c.transaction():
+        if c.execute("UPDATE chats SET title = %s WHERE id = %s", (title[:60], chat_id)).rowcount == 0:
             raise db.NotFound(f"没有编号 {chat_id} 的对话")
     return get_chat_row(c, chat_id)
 
 
 def delete_chat(c, chat_id: int) -> None:
-    with c:
-        if c.execute("DELETE FROM chats WHERE id = ?", (chat_id,)).rowcount == 0:
+    with c.transaction():
+        if c.execute("DELETE FROM chats WHERE id = %s", (chat_id,)).rowcount == 0:
             raise db.NotFound(f"没有编号 {chat_id} 的对话")
 
 
 def get_draft(c, draft_id: int) -> dict:
-    rows = db.rows(c, "SELECT * FROM chat_drafts WHERE id = ?", (draft_id,))
+    rows = db.rows(c, "SELECT * FROM chat_drafts WHERE id = %s", (draft_id,))
     if not rows:
         raise db.NotFound(f"没有编号 {draft_id} 的草稿")
     return draft_out(rows[0])
@@ -1539,12 +1539,12 @@ def get_draft(c, draft_id: int) -> dict:
 
 def mark_draft(c, draft_id: int, status: str, final: dict | None = None, saved: list[dict] | None = None) -> dict:
     """存了（saved 是记进了哪张表的哪几条；final 是页面上改过的）、不要了。"""
-    row = db.rows(c, "SELECT * FROM chat_drafts WHERE id = ?", (draft_id,))[0]
+    row = db.rows(c, "SELECT * FROM chat_drafts WHERE id = %s", (draft_id,))[0]
     data = json.loads(row["data"])
     if final is not None:
         data["final"] = final
-    with c:
-        c.execute("UPDATE chat_drafts SET status = ?, data = ?, saved = ? WHERE id = ?",
+    with c.transaction():
+        c.execute("UPDATE chat_drafts SET status = %s, data = %s, saved = %s WHERE id = %s",
                   (status, _dumps(data), _dumps(saved) if saved is not None else None, draft_id))
     return get_draft(c, draft_id)
 
@@ -1560,13 +1560,13 @@ def draft_out(d: dict) -> dict:
 def chat_drafts(c, chat_id: int) -> dict[int, dict]:
     """这个会话里的草稿（改、撤销刚才那张时按编号找）；存过的记进账本的那几条带上改之前的样子（修改记录里的 before）。"""
     out = {}
-    for d in db.rows(c, "SELECT d.* FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE m.chat_id = ?",
+    for d in db.rows(c, "SELECT d.* FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE m.chat_id = %s ORDER BY d.id",
                      (chat_id,)):
         x = draft_out(d)
         refs = x["saved"] or []
         ids = [r["change"] for r in refs if r.get("change")]
         before = {r["id"]: json.loads(r["before"]) if r["before"] else None for r in
-                  db.rows(c, f"SELECT id, before FROM changes WHERE id IN ({', '.join('?' for _ in ids)})", ids)} if ids else {}
+                  db.rows(c, f"SELECT id, before FROM changes WHERE id IN ({', '.join('%s' for _ in ids)})", ids)} if ids else {}
         x["saved"] = [{**r, "before": before.get(r.get("change"))} for r in refs]
         out[d["id"]] = x
     return out
@@ -1576,7 +1576,7 @@ def target_of(c, draft_id: int, target_id) -> dict | None:
     """改、撤销的是哪一张：要和这一张在同一个会话里。"""
     if target_id in (None, "", 0):
         return None
-    sql = "SELECT d.*, m.chat_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE d.id = ?"
+    sql = "SELECT d.*, m.chat_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id WHERE d.id = %s"
     me, it = db.rows(c, sql, (draft_id,)), db.rows(c, sql, (_int(target_id),))
     if not me or not it or it[0]["chat_id"] != me[0]["chat_id"]:
         raise db.NotFound(f"这个会话里没有草稿 {target_id}")
@@ -1587,17 +1587,17 @@ def mark_saved_in_tx(c, draft_id: int, final: dict | None, saved: list[dict], ta
                      effect: str | None = None) -> None:
     """存了（在存账本的那个事务里一起写）。effect 是对改的、撤销的那一张做了什么：replaced（存过的改成了这张）、
     dropped（还没存的换成了这张）、undone（撤销了）。"""
-    data = json.loads(c.execute("SELECT data FROM chat_drafts WHERE id = ?", (draft_id,)).fetchone()[0])
+    data = json.loads(c.execute("SELECT data FROM chat_drafts WHERE id = %s", (draft_id,)).fetchone()[0])
     if final is not None:
         data["final"] = final
-    c.execute("UPDATE chat_drafts SET status = 'saved', data = ?, saved = ? WHERE id = ?",
+    c.execute("UPDATE chat_drafts SET status = 'saved', data = %s, saved = %s WHERE id = %s",
               (_dumps(data), _dumps(saved), draft_id))
     if target is None or effect is None:
         return
-    row = c.execute("SELECT status, data FROM chat_drafts WHERE id = ?", (target["id"],)).fetchone()
+    row = c.execute("SELECT status, data FROM chat_drafts WHERE id = %s", (target["id"],)).fetchone()
     t = json.loads(row[1])
     t["undone_by" if effect == "undone" else "replaced_by"] = draft_id
-    c.execute("UPDATE chat_drafts SET status = ?, data = ? WHERE id = ?",
+    c.execute("UPDATE chat_drafts SET status = %s, data = %s WHERE id = %s",
               ("dropped" if effect == "dropped" else row[0], _dumps(t), target["id"]))
 
 

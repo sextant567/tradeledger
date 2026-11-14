@@ -1,18 +1,21 @@
-"""造一个全是编的数的库，用来在浏览器里检查页面（不碰 data/tradeledger.db）。
+"""造一个全是编的数的库，用来在浏览器里检查页面（不碰真库）。库在本机 PG 上，叫 tradeledger_demo，归 tradeledger_demo 角色
+（它能建库、连不了真库；scripts/pg_setup.sh 建的，docs/postgres.md 第 6 节）。
 
-用法：uv run python scripts/demo_data.py data/demo.db
-看交易页哪个账户都没传过的样子：uv run python scripts/demo_data.py data/demo-empty.db --no-journal
-然后：TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1 uv run uvicorn tradeledger.server:app --host 127.0.0.1 --port 8100
-用完删掉 data/demo.db。
+用法：uv run python scripts/demo_data.py                     删掉重建 tradeledger_demo、造编的数
+看交易页哪个账户都没传过的样子：uv run python scripts/demo_data.py --no-journal
+然后：.claude/launch.json 的 tradeledger-demo（TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1，8101 端口）
+用完：uv run python scripts/demo_data.py --drop
+--db 换一个库（只认 tradeledger_demo、tradeledger_demo_…、tradeledger_eval_… 这几种名字，别的不删不建）。
 """
 
+import argparse
 import json
 import math
-import sys
 from datetime import date, timedelta
-from pathlib import Path
 
 import pandas as pd
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tradeledger import calc, db, importer
 from tradeledger.journal import fake_market, pipeline, store
@@ -131,38 +134,60 @@ CHECKLIST = {
 }
 
 
-def main(path: str, journal: bool = True) -> None:
-    p = Path(path)
-    if p.exists():
-        p.unlink()
-    conn = db.connect(p)
+DEMO = "dbname=tradeledger_demo user=tradeledger_demo"
+
+
+def _name(target: str) -> str:
+    name = conninfo_to_dict(target).get("dbname") or ""
+    if not (name == "tradeledger_demo" or name.startswith(("tradeledger_demo_", "tradeledger_eval_"))):
+        raise SystemExit(f"只删、建编的库（tradeledger_demo、tradeledger_demo_…、tradeledger_eval_…），不碰「{name}」")
+    return name
+
+
+def drop(target: str = DEMO) -> None:
+    name = _name(target)
+    with psycopg.connect(make_conninfo(target, dbname="postgres"), autocommit=True) as c:
+        c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def recreate(target: str = DEMO) -> None:
+    """删掉重建一个空库：排序按字节（和真库一样，docs/postgres.md 第 2 节）。"""
+    drop(target)
+    with psycopg.connect(make_conninfo(target, dbname="postgres"), autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{_name(target)}" TEMPLATE template0 ENCODING \'UTF8\' '
+                  "LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'")
+
+
+def main(target: str = DEMO, journal: bool = True) -> None:
+    recreate(target)
+    conn = db.connect(target)
     print(importer.run(conn, CHECKLIST))
-    with conn:
+    with conn.transaction():
         # 以前每天的汇率（编的，当作 10-28 以前从 Yahoo 取的收盘价）；外汇交易中心只给现在的，服务起来再取今天的
         first = date(2025, 1, 1)
         for k in range((date(2026, 10, 27) - first).days + 1):
             usd = 7.3 - 0.6 * k / 665 + 0.02 * math.sin(k / 9)
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
-                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (?, ?, 'CNY', ?, 'yahoo')",
+                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
         # 手记账户的股票：港股每周一个编的收盘价；汇丰港币里还买了美股（和嘉信有同一只），落袋、合并持仓才看得到
         start = date(2026, 8, 31)
         for k in range(0, (date.today() - start).days + 1, 7):
             on = (start + timedelta(days=k)).isoformat()
             for sym, level in (("0005.HK", 90), ("0700.HK", 385), ("2800.HK", 25.3)):
-                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, ?, 'HKD', ?)",
+                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (%s, %s, 'HKD', %s)",
                              (on, sym, str(round(level * (1 + 0.004 * k / 7 + 0.01 * math.sin(k / 11)), 2))))
         amd = fake_market.bars("AMD")["Close"]
         for k in range(0, (date.today() - start).days + 1):
             d = start + timedelta(days=k)
             if d.weekday() < 5:
-                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (?, 'AMD', 'USD', ?)",
+                conn.execute("INSERT INTO prices (on_date, symbol, currency, close) VALUES (%s, 'AMD', 'USD', %s)",
                              (d.isoformat(), str(round(float(amd.asof(pd.Timestamp(d))), 2))))
         hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]
         bought = date(2026, 9, 9)
         cost = round(10 * float(amd.asof(pd.Timestamp(bought))) + 5, 2)
-        conn.execute("INSERT INTO balances (account_id, currency, on_date, amount, is_opening) VALUES (?, 'USD', '2026-09-01', '5000', 1)", (hsbc,))
-        conn.execute("INSERT INTO trades (account_id, on_date, symbol, side, quantity, amount, currency) VALUES (?, ?, 'AMD', 'buy', '10', ?, 'USD')",
+        conn.execute("INSERT INTO balances (account_id, currency, on_date, amount, is_opening) VALUES (%s, 'USD', '2026-09-01', '5000', 1)", (hsbc,))
+        conn.execute("INSERT INTO trades (account_id, on_date, symbol, side, quantity, amount, currency) VALUES (%s, %s, 'AMD', 'buy', '10', %s, 'USD')",
                      (hsbc, bought.isoformat(), str(cost)))
     if not journal:
         return
@@ -217,5 +242,12 @@ def main(path: str, journal: bool = True) -> None:
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--no-journal"]
-    main(args[0] if args else "data/demo.db", "--no-journal" not in sys.argv)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--db", default=DEMO, help="编的库的连接串")
+    ap.add_argument("--no-journal", action="store_true", help="哪个账户都没传过交易记录")
+    ap.add_argument("--drop", action="store_true", help="删掉编的库")
+    a = ap.parse_args()
+    if a.drop:
+        drop(a.db)
+    else:
+        main(a.db, not a.no_journal)

@@ -70,7 +70,7 @@ def test_alerts_leave_this_month_rows_to_the_table(conn):
     late = add(conn, "loans", name="消费贷", first_due="2026-09-10", method="annuity", **LOAN)
     car = add(conn, "loans", name="车贷", first_due="2026-08-01", method="annuity", **LOAN)
     for k in (1, 2, 3):
-        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (?, ?, ?, '8496.73', 'scheduled')",
+        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (%s, %s, %s, '8496.73', 'scheduled')",
                      (car["id"], k, f"2026-{7 + k:02d}-01"))
     conn.commit()
     s = summary(conn, date(2026, 10, 30))
@@ -89,7 +89,7 @@ def test_trend_and_future(conn):
     a = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")
     add(conn, "balances", account_id=a["id"], currency="USD", on_date="2026-07-20", amount="10000", is_opening=True)
     for k in (1, 2):
-        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (?, ?, ?, '8496.73', 'scheduled')",
+        conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (%s, %s, %s, '8496.73', 'scheduled')",
                      (loan["id"], k, f"2026-{7 + k:02d}-15"))
     conn.commit()
     s = summary(conn)

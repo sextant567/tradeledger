@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import time
 from datetime import date, datetime, timedelta
 
@@ -39,118 +38,118 @@ def _text(x: float | None) -> str | None:
 
 # ---------- 成交和资金流水 ----------
 
-def save_executions(conn: sqlite3.Connection, account_id: int, executions: list[Execution], ids: list[str], source: str) -> int:
+def save_executions(conn: db.Connection, account_id: int, executions: list[Execution], ids: list[str], source: str) -> int:
     """存进库，已经有的跳过（id 是成交的指纹，journal.execution_ids）。返回新增了几笔。"""
     stamp, added = _now(), 0
-    with conn:
+    with conn.transaction():
         for e, id_ in zip(executions, ids):
             added += conn.execute(
                 """INSERT INTO executions (account_id, id, trade_date, sequence, symbol, side, quantity, price, fees, amount,
                                            action, description, multiplier, source, imported_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                 (account_id, id_, e.trade_date.isoformat(), e.sequence, e.symbol, e.side, _text(e.quantity), _text(e.price),
                  _text(e.fees), _text(e.amount), e.action, e.description, _text(e.multiplier), source, stamp)).rowcount
     return added
 
 
-def executions(conn: sqlite3.Connection, account_id: int) -> list[Execution]:
-    rows = conn.execute("SELECT * FROM executions WHERE account_id = ? ORDER BY trade_date, sequence", (account_id,))
+def executions(conn: db.Connection, account_id: int) -> list[Execution]:
+    rows = conn.execute("SELECT * FROM executions WHERE account_id = %s ORDER BY trade_date, sequence", (account_id,))
     return [Execution(date.fromisoformat(r["trade_date"]), r["symbol"], r["side"], float(r["quantity"]), float(r["price"]),
                       float(r["fees"]), None if r["amount"] is None else float(r["amount"]), r["action"],
                       r["description"] or "", r["sequence"], float(r["multiplier"])) for r in rows]
 
 
-def save_cash_flows(conn: sqlite3.Connection, account_id: int, flows: list[CashFlow], ids: list[str], source: str) -> int:
+def save_cash_flows(conn: db.Connection, account_id: int, flows: list[CashFlow], ids: list[str], source: str) -> int:
     stamp, added = _now(), 0
-    with conn:
+    with conn.transaction():
         for f, id_ in zip(flows, ids):
             added += conn.execute(
                 """INSERT INTO cash_flows (account_id, id, flow_date, action, symbol, description, amount, source, imported_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                 (account_id, id_, f.flow_date.isoformat(), f.action, f.symbol, f.description, _text(f.amount), source, stamp)).rowcount
     return added
 
 
-def cash_flows(conn: sqlite3.Connection, account_id: int) -> list[CashFlow]:
-    rows = conn.execute("SELECT * FROM cash_flows WHERE account_id = ? ORDER BY flow_date, rowid", (account_id,))
+def cash_flows(conn: db.Connection, account_id: int) -> list[CashFlow]:
+    rows = conn.execute("SELECT * FROM cash_flows WHERE account_id = %s ORDER BY flow_date, seq", (account_id,))
     return [CashFlow(date.fromisoformat(r["flow_date"]), r["action"], float(r["amount"]), r["symbol"] or "", r["description"] or "")
             for r in rows]
 
 
-def clear_records(conn: sqlite3.Connection, account_id: int) -> None:
+def clear_records(conn: db.Connection, account_id: int) -> None:
     """删掉一份导出以后重新导入用：成交和流水都是从上传的文件来的，能重新解析出来。"""
-    with conn:
-        conn.execute("DELETE FROM executions WHERE account_id = ?", (account_id,))
-        conn.execute("DELETE FROM cash_flows WHERE account_id = ?", (account_id,))
+    with conn.transaction():
+        conn.execute("DELETE FROM executions WHERE account_id = %s", (account_id,))
+        conn.execute("DELETE FROM cash_flows WHERE account_id = %s", (account_id,))
 
 
 # ---------- 上传的文件 ----------
 
-def add_file(conn: sqlite3.Connection, account_id: int, name: str, sha: str, content: str) -> bool:
+def add_file(conn: db.Connection, account_id: int, name: str, sha: str, content: str) -> bool:
     """存一份（content 已经去掉账号那几行）。一模一样的已经有了返回 False。"""
-    with conn:
+    with conn.transaction():
         return conn.execute(
-            "INSERT INTO journal_files (account_id, name, sha256, content, uploaded_at) VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO journal_files (account_id, name, sha256, content, uploaded_at) VALUES (%s, %s, %s, %s, %s) "
             "ON CONFLICT DO NOTHING", (account_id, name, sha, content, _now())).rowcount > 0
 
 
-def files(conn: sqlite3.Connection, account_id: int) -> list[dict]:
-    return db.rows(conn, "SELECT * FROM journal_files WHERE account_id = ? ORDER BY id", (account_id,))
+def files(conn: db.Connection, account_id: int) -> list[dict]:
+    return db.rows(conn, "SELECT * FROM journal_files WHERE account_id = %s ORDER BY id", (account_id,))
 
 
-def delete_file(conn: sqlite3.Connection, account_id: int, file_id: int) -> bool:
-    with conn:
-        return conn.execute("DELETE FROM journal_files WHERE id = ? AND account_id = ?", (file_id, account_id)).rowcount > 0
+def delete_file(conn: db.Connection, account_id: int, file_id: int) -> bool:
+    with conn.transaction():
+        return conn.execute("DELETE FROM journal_files WHERE id = %s AND account_id = %s", (file_id, account_id)).rowcount > 0
 
 
 # ---------- 账户快照 ----------
 
-def snapshots(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+def snapshots(conn: db.Connection, account_id: int) -> list[dict]:
     """每个交易日一行：{"date", "equity", "cash", "net_deposits", "positions"}，按日期。"""
-    rows = conn.execute("SELECT * FROM account_snapshots WHERE account_id = ? ORDER BY day", (account_id,))
+    rows = conn.execute("SELECT * FROM account_snapshots WHERE account_id = %s ORDER BY day", (account_id,))
     return [{"date": r["day"], "equity": r["equity"], "cash": r["cash"], "net_deposits": r["net_deposits"],
              "positions": json.loads(r["positions"])} for r in rows]
 
 
-def save_snapshots(conn: sqlite3.Connection, account_id: int, history: list[dict]) -> int:
+def save_snapshots(conn: db.Connection, account_id: int, history: list[dict]) -> int:
     """account.account_history 的每一天存一行（没变的不改写），history 里没有的日子删掉（开户第一条记录变了才会有）。
     返回改了几天。"""
     stamp, changed = _now(), 0
     days = [row["date"] for row in history]
-    with conn:
+    with conn.transaction():
         have = {r["day"]: (r["equity"], r["cash"], r["net_deposits"], r["positions"])
-                for r in conn.execute("SELECT * FROM account_snapshots WHERE account_id = ?", (account_id,))}
+                for r in conn.execute("SELECT * FROM account_snapshots WHERE account_id = %s ORDER BY day", (account_id,))}
         for row in history:
             values = (row["equity"], row["cash"], row["net_deposits"], _dumps(row["positions"]))
             if have.get(row["date"]) != values:
                 conn.execute(
                     """INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT (account_id, day) DO UPDATE SET equity = excluded.equity, cash = excluded.cash,
                            net_deposits = excluded.net_deposits, positions = excluded.positions, updated_at = excluded.updated_at""",
                     (account_id, row["date"], *values, stamp))
                 changed += 1
         for day in set(have) - set(days):
-            conn.execute("DELETE FROM account_snapshots WHERE account_id = ? AND day = ?", (account_id, day))
+            conn.execute("DELETE FROM account_snapshots WHERE account_id = %s AND day = %s", (account_id, day))
             changed += 1
     return changed
 
 
 # ---------- 改过代码的股票 ----------
 
-def load_renames(conn: sqlite3.Connection) -> dict[str, Rename]:
+def load_renames(conn: db.Connection) -> dict[str, Rename]:
     return {r["old"]: Rename(r["old"], r["new"], date.fromisoformat(r["effective"]) if r["effective"] else None,
                              r["name"] or "", r["source"] or "")
-            for r in conn.execute("SELECT * FROM symbol_renames")}
+            for r in conn.execute("SELECT * FROM symbol_renames ORDER BY old")}
 
 
-def add_renames(conn: sqlite3.Connection, found: list[Rename], today: date) -> list[Rename]:
+def add_renames(conn: db.Connection, found: list[Rename], today: date) -> list[Rename]:
     """自动找到的记进去，已经有的不动。返回真记下的。"""
     added = []
-    with conn:
+    with conn.transaction():
         for r in found:
             cur = conn.execute(
-                "INSERT INTO symbol_renames (old, new, effective, name, source, added) VALUES (?, ?, ?, ?, ?, ?) "
+                "INSERT INTO symbol_renames (old, new, effective, name, source, added) VALUES (%s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT DO NOTHING",
                 (r.old, r.new, r.effective.isoformat() if r.effective else None, r.name, r.source, today.isoformat()))
             if cur.rowcount:
@@ -160,11 +159,11 @@ def add_renames(conn: sqlite3.Connection, found: list[Rename], today: date) -> l
 
 # ---------- 笔记和交易策略（读） ----------
 
-def load_notes(conn: sqlite3.Connection, account_id: int) -> dict:
+def load_notes(conn: db.Connection, account_id: int) -> dict:
     """{"trades": {编号: 写过的字段}, "scores": {编号: 评分和已复盘}, "setups": {名字: 规则}, "playbook": {名字: 整理好的字段}}，
     build_journal 要的样子。只打了分、标了已复盘的那行不算写过笔记。"""
     trades, scores = {}, {}
-    for r in conn.execute("SELECT * FROM trade_notes WHERE account_id = ?", (account_id,)):
+    for r in conn.execute("SELECT * FROM trade_notes WHERE account_id = %s ORDER BY id", (account_id,)):
         note = {k: r[k] for k in ("setup", "stop", "target", "emotion", "note") if r[k] not in (None, "")}
         for k in ("stop", "target"):
             if k in note:
@@ -180,7 +179,7 @@ def load_notes(conn: sqlite3.Connection, account_id: int) -> dict:
     return {"path": None, "setups": setups, "playbook": playbook, "trades": trades, "scores": scores, "errors": []}
 
 
-def load_setups(conn: sqlite3.Connection) -> tuple[dict, dict]:
+def load_setups(conn: db.Connection) -> tuple[dict, dict]:
     """交易策略：({名字: 规则}, {名字: 整理好的字段})。"""
     setups, playbook = {}, {}
     for r in conn.execute("SELECT * FROM setups ORDER BY position, id"):
@@ -195,18 +194,18 @@ def load_setups(conn: sqlite3.Connection) -> tuple[dict, dict]:
 
 # ---------- AI 复盘 ----------
 
-def save_review(conn: sqlite3.Connection, account_id: int, doc: dict) -> None:
-    with conn:
+def save_review(conn: db.Connection, account_id: int, doc: dict) -> None:
+    with conn.transaction():
         conn.execute(
-            """INSERT INTO trade_reviews (account_id, period_end, period_start, model, body, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO trade_reviews (account_id, period_end, period_start, model, body, updated_at) VALUES (%s, %s, %s, %s, %s, %s)
                ON CONFLICT (account_id, period_end) DO UPDATE SET period_start = excluded.period_start, model = excluded.model,
                    body = excluded.body, updated_at = excluded.updated_at""",
             (account_id, doc["period"]["to"], doc["period"]["from"], doc.get("model"), _dumps(doc), _now()))
 
 
-def reviews(conn: sqlite3.Connection, account_id: int, limit: int | None = None) -> list[dict]:
+def reviews(conn: db.Connection, account_id: int, limit: int | None = None) -> list[dict]:
     """复盘的整份（含输入），新的在前。"""
-    rows = conn.execute("SELECT body FROM trade_reviews WHERE account_id = ? ORDER BY period_end DESC LIMIT ?",
+    rows = conn.execute("SELECT body FROM trade_reviews WHERE account_id = %s ORDER BY period_end DESC LIMIT %s",
                         (account_id, -1 if limit is None else limit))
     return [json.loads(r["body"]) for r in rows]
 
@@ -216,10 +215,10 @@ def reviews(conn: sqlite3.Connection, account_id: int, limit: int | None = None)
 SPLIT_PARTS = ("stats", "account_view", "bars", "running", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
 
 
-def save_journal(conn: sqlite3.Connection, account_id: int, data: dict) -> str:
+def save_journal(conn: db.Connection, account_id: int, data: dict) -> str:
     """整体重写，只留最新的一份。几行记着同一个 built_at，接口据此认出是同一次写的（对不上就现算）。返回 built_at。"""
     built = datetime.now().astimezone().isoformat(timespec="seconds")
-    with conn:
+    with conn.transaction():
         for key in SPLIT_PARTS:
             if key in data:
                 _put_part(conn, account_id, key, built, data[key])
@@ -227,53 +226,54 @@ def save_journal(conn: sqlite3.Connection, account_id: int, data: dict) -> str:
     return built
 
 
-def _put_part(conn: sqlite3.Connection, account_id: int, part: str, built: str, body) -> None:
+def _put_part(conn: db.Connection, account_id: int, part: str, built: str, body) -> None:
     conn.execute(
-        """INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, ?, ?, ?)
+        """INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (%s, %s, %s, %s)
            ON CONFLICT (account_id, part) DO UPDATE SET built_at = excluded.built_at, body = excluded.body""",
         (account_id, part, built, _dumps(body)))
 
 
-def load_journal(conn: sqlite3.Connection, account_id: int) -> dict | None:
-    r = conn.execute("SELECT body FROM journal_cache WHERE account_id = ? AND part = 'journal'", (account_id,)).fetchone()
+def load_journal(conn: db.Connection, account_id: int) -> dict | None:
+    r = conn.execute("SELECT body FROM journal_cache WHERE account_id = %s AND part = 'journal'", (account_id,)).fetchone()
     return json.loads(r["body"]) if r else None
 
 
-def load_part(conn: sqlite3.Connection, account_id: int, part: str, built: str | None):
+def load_part(conn: db.Connection, account_id: int, part: str, built: str | None):
     """拆出去存的一部分：和 journal 同一次写的才用（built 是 journal 的 built_at），否则是 None。"""
-    r = conn.execute("SELECT built_at, body FROM journal_cache WHERE account_id = ? AND part = ?", (account_id, part)).fetchone()
+    r = conn.execute("SELECT built_at, body FROM journal_cache WHERE account_id = %s AND part = %s", (account_id, part)).fetchone()
     return json.loads(r["body"]) if r and built and r["built_at"] == built else None
 
 
-def update_journal_body(conn: sqlite3.Connection, account_id: int, data: dict) -> None:
+def update_journal_body(conn: db.Connection, account_id: int, data: dict) -> None:
     """只改 journal 那一行（AI 复盘存完放进去），built_at 不变，拆出去的几份还算同一次写的。"""
-    with conn:
-        conn.execute("UPDATE journal_cache SET body = ? WHERE account_id = ? AND part = 'journal'",
+    with conn.transaction():
+        conn.execute("UPDATE journal_cache SET body = %s WHERE account_id = %s AND part = 'journal'",
                      (_dumps(data), account_id))
 
 
-def clear_journal(conn: sqlite3.Connection, account_id: int) -> None:
-    with conn:
-        conn.execute("DELETE FROM journal_cache WHERE account_id = ?", (account_id,))
-        conn.execute("DELETE FROM account_snapshots WHERE account_id = ?", (account_id,))
+def clear_journal(conn: db.Connection, account_id: int) -> None:
+    with conn.transaction():
+        conn.execute("DELETE FROM journal_cache WHERE account_id = %s", (account_id,))
+        conn.execute("DELETE FROM account_snapshots WHERE account_id = %s", (account_id,))
 
 
 # ---------- 标的的类别 ----------
 
-def profiles(conn: sqlite3.Connection) -> dict[str, dict]:
+def profiles(conn: db.Connection) -> dict[str, dict]:
     """Yahoo 代码 → {"type", "name", "missing", "country"}。"""
     return {r["symbol"]: {"type": r["type"], "name": r["name"], "missing": r["missing_on"], "country": r["country"]}
-            for r in conn.execute("SELECT * FROM symbol_profiles")}
+            for r in conn.execute("SELECT * FROM symbol_profiles ORDER BY symbol")}
 
 
-def save_profile(conn: sqlite3.Connection, symbol: str, *, type: str | None = None,  # noqa: A002
+def save_profile(conn: db.Connection, symbol: str, *, type: str | None = None,  # noqa: A002
                  name: str | None = None, missing: str | None = None, country: str | None = None) -> None:
     """取不到的（missing）只记哪天没取到，以前取到的类别、所在国留着。"""
-    with conn:
+    with conn.transaction():
         conn.execute(
-            """INSERT INTO symbol_profiles (symbol, type, name, missing_on, country) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT (symbol) DO UPDATE SET type = COALESCE(excluded.type, type),
-                   name = COALESCE(excluded.name, name), missing_on = excluded.missing_on, country = COALESCE(excluded.country, country)""",
+            """INSERT INTO symbol_profiles (symbol, type, name, missing_on, country) VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (symbol) DO UPDATE SET type = COALESCE(excluded.type, symbol_profiles.type),
+                   name = COALESCE(excluded.name, symbol_profiles.name), missing_on = excluded.missing_on,
+                   country = COALESCE(excluded.country, symbol_profiles.country)""",
             (symbol, type, name, missing, country))
 
 
@@ -295,14 +295,14 @@ class BarCache:
     BATCH = 50
     PAUSE = 5.0        # 没拿到的隔多少秒再试
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: db.Connection):
         self.conn = conn
 
     def fetch(self, symbols: list[str], **window) -> dict[str, pd.DataFrame]:
         return market.fetch_prices(symbols, as_traded=True, **window)
 
     def load(self, symbol: str) -> pd.DataFrame | None:
-        rows = self.conn.execute("SELECT day, open, high, low, close, volume, split FROM journal_bars WHERE symbol = ? ORDER BY day",
+        rows = self.conn.execute("SELECT day, open, high, low, close, volume, split FROM journal_bars WHERE symbol = %s ORDER BY day",
                                  (symbol,)).fetchall()
         if not rows:
             return None
@@ -313,10 +313,10 @@ class BarCache:
         splits = df[SPLIT_COLUMN] if SPLIT_COLUMN in df else pd.Series(1.0, index=df.index)
         rows = [(symbol, d.date().isoformat(), float(o), float(h), float(l), float(c), float(v), float(s))
                 for d, o, h, l, c, v, s in zip(df.index, df["Open"], df["High"], df["Low"], df["Close"], df["Volume"], splits)]
-        with self.conn:
-            self.conn.execute("DELETE FROM journal_bars WHERE symbol = ?", (symbol,))
-            self.conn.executemany("INSERT INTO journal_bars (symbol, day, open, high, low, close, volume, split) "
-                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        with self.conn.transaction():
+            self.conn.execute("DELETE FROM journal_bars WHERE symbol = %s", (symbol,))
+            self.conn.cursor().executemany("INSERT INTO journal_bars (symbol, day, open, high, low, close, volume, split) "
+                                  "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", rows)
 
     def missing(self) -> dict[str, str]:
         return json.loads(db.setting(self.conn, BARS_MISSING) or "{}")

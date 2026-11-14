@@ -40,7 +40,7 @@ def test_executions_are_deduplicated_across_imports(db, account):
     ]
     assert saved[1].amount == -520.65 and saved[1].fees == 0.65
     # 数照账本的规矩按字符串存
-    assert db.execute("SELECT typeof(quantity) t FROM executions LIMIT 1").fetchone()["t"] == "text"
+    assert db.execute("SELECT pg_typeof(quantity)::text t FROM executions LIMIT 1").fetchone()["t"] == "text"
 
 
 def test_import_reads_csv_and_json_once(db, account):

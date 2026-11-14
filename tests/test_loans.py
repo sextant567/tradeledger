@@ -1,11 +1,8 @@
-"""还款计划对上方案第 6 节的表；少还、多还、两种提前还款；按天计息、首末两期不满一个月；加计息以前的库升级。"""
+"""还款计划对上方案第 6 节的表；少还、多还、两种提前还款；按天计息、首末两期不满一个月。"""
 
-import json
-import sqlite3
 from datetime import date
 from decimal import Decimal
 
-from tradeledger import db
 from tradeledger.calc import due_date, loan_schedule, loan_status, remaining_as_of
 
 LOAN = {"id": 1, "principal": "100000", "annual_rate_pct": "3.6", "months": 12, "first_due": "2026-01-15",
@@ -205,37 +202,6 @@ def test_remaining_starts_on_disbursed_on():
     assert remaining_as_of(l, s, date(2025, 11, 30)) == Decimal("100000")
     plain = loan("annuity")
     assert remaining_as_of(plain, loan_schedule(plain, []), date(2025, 11, 30)) == 0
-
-
-def test_upgrade_old_loans_count_monthly(tmp_path):
-    """加计息以前的库：升级以后贷款的计息是空的，按月算；以前记的修改还能放回去。"""
-    path = tmp_path / "old.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS:
-        if v < 8:
-            old.executescript(sql)
-            old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    cols = ("name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method")
-    vals = ("车贷", "CNY", "100000", "3.6", 12, "2026-01-15", "annuity")
-    old.execute(f"INSERT INTO loans (id, {', '.join(cols)}, version) VALUES (3, ?, ?, ?, ?, ?, ?, ?, 2)", vals)
-    before = {"id": 3, **dict(zip(cols, vals)), "contract_payment": None, "account_id": None, "note": None,
-              "settled_on": None, "version": 1}
-    old.execute("INSERT INTO changes (tbl, pk, op, before, after, at) VALUES ('loans', '3', 'update', ?, ?, 'x')",
-                (json.dumps({**before, "name": "老名字"}, ensure_ascii=False),
-                 json.dumps({**before, "version": 2}, ensure_ascii=False)))
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        l = db.get(conn, "loans", 3)
-        assert (l["disbursed_on"], l["matures_on"], l["interest_basis"]) == (None, None, None)
-        assert loan_schedule(l, [])["periods"] == loan_schedule(loan("annuity"), [])["periods"]
-        db.revert(conn, next(c["id"] for c in db.list_changes(conn) if c["tbl"] == "loans"))
-        assert db.get(conn, "loans", 3)["name"] == "老名字"
-    finally:
-        conn.close()
 
 
 def test_given_principal_splits_payment():

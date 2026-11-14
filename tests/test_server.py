@@ -8,11 +8,12 @@ from fastapi.testclient import TestClient
 
 from tradeledger import calc, db, importer
 from tradeledger.server import create_app
+from tests.pgtest import testdb
 
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(tmp_path / "t.db", static_dir=None), base_url="http://127.0.0.1:8100")
+    return TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None), base_url="http://127.0.0.1:8100")
 
 
 def ok(r):
@@ -26,7 +27,7 @@ LOAN = {"name": "消费贷", "currency": "CNY", "principal": "100000", "annual_r
 
 
 def test_only_local_host_and_json(tmp_path):
-    app = create_app(tmp_path / "t.db", static_dir=None)
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None)
     evil = TestClient(app, base_url="http://evil.example:8100")
     assert evil.get("/api/summary").status_code == 403
     c = TestClient(app, base_url="http://localhost:8100")
@@ -112,7 +113,7 @@ CHECKLIST = {
 def test_importer_writes_checklist(tmp_path):
     path = tmp_path / "checklist.json"
     path.write_text(json.dumps(CHECKLIST, ensure_ascii=False), encoding="utf-8")
-    conn = db.connect(tmp_path / "i.db")
+    conn = db.connect(testdb(tmp_path / "i.db"))
     counts = importer.run(conn, importer.load(path), dry_run=True)
     assert counts["accounts"] == 2
     assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []  # 只检查，不写
@@ -120,12 +121,13 @@ def test_importer_writes_checklist(tmp_path):
     assert counts == {"accounts": 2, "loans": 1, "loan_payments": 1, "balances": 1, "positions": 1, "trades": 0,
                       "dca_plans": 1, "moves": 1}
     loan = db.rows(conn, "SELECT * FROM loans")[0]
-    assert loan["note"] == "来源：合同.pdf 第 2 页" and loan["account_id"] == 2  # 1 号是建库就有的嘉信
+    cmb = db.rows(conn, "SELECT id FROM accounts WHERE name = %s", (CHECKLIST["accounts"][0]["name"],))[0]["id"]
+    assert loan["note"] == "来源：合同.pdf 第 2 页" and loan["account_id"] == cmb  # 编号不一定是 2：dry-run 回滚了也占号
     assert len(db.rows(conn, "SELECT * FROM loan_payments WHERE kind = 'scheduled'")) == 6
 
 
 def test_importer_all_or_nothing_and_refuses_ids(tmp_path):
-    conn = db.connect(tmp_path / "i.db")
+    conn = db.connect(testdb(tmp_path / "i.db"))
     bad = {"accounts": [CHECKLIST["accounts"][0], {**CHECKLIST["accounts"][1], "note": "身份证 11010519491231002X"}]}
     with pytest.raises(importer.ImportError_, match="accounts 第 2 条"):
         importer.run(conn, bad)

@@ -1,6 +1,5 @@
 """汇率只从外汇交易中心取、价格缺天补（方案第 9 节）数（第 2 节）。"""
 
-import sqlite3
 from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -201,53 +200,3 @@ def test_usd_hkd_divides(conn):
     rate(conn, "2026-10-23", "CNY", "1.2153", source="cfets", quote="MOP")
     m = calc.Market(db.load_all(conn)["rates"], [])
     assert m.rate("MOP", d) == 1 / Decimal("1.2153") and m.rate("MOP", d, "USD") == 1 / Decimal("1.2153") / Decimal("6.66")
-
-
-def test_rates_upgrade_keeps_stored(tmp_path):
-    """第 12 版的库升级：以前存的汇率都是对人民币的，一条不少地变成对人民币的那一对。"""
-    path = tmp_path / "v12.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS[:12]:
-        old.executescript(sql)
-        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    old.execute("INSERT INTO rates VALUES ('2026-10-20', 'USD', '6.66', 'yahoo')")
-    old.execute("INSERT INTO rates VALUES ('2026-10-20', 'HKD', '0.849', 'manual')")
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        assert db.rows(conn, "SELECT * FROM rates ORDER BY currency") == [
-            {"on_date": "2026-10-20", "currency": "HKD", "quote": "CNY", "rate": "0.849", "source": "manual"},
-            {"on_date": "2026-10-20", "currency": "USD", "quote": "CNY", "rate": "6.66", "source": "yahoo"}]
-        assert calc.Market(db.load_all(conn)["rates"], []).rate("USD", date(2026, 10, 20)) == Decimal("6.66")
-    finally:
-        conn.close()
-
-
-def test_rates_upgrade_drops_other_pairs(tmp_path):
-    """第 13 版的库升级：只留和人民币之间的（以前从 Yahoo 取的留着），美元兑港币删掉；来源能存 cfets。"""
-    path = tmp_path / "v13.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS[:13]:
-        old.executescript(sql)
-        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    for cur, quote, v in (("USD", "CNY", "6.66"), ("HKD", "CNY", "0.849"), ("USD", "HKD", "7.84"), ("EUR", "CNY", "7.7"),
-                          ("CNY", "MOP", "1.21")):
-        old.execute("INSERT INTO rates VALUES ('2026-10-20', ?, ?, ?, 'yahoo')", (cur, quote, v))
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        assert [(r["currency"], r["quote"]) for r in db.rows(conn, "SELECT * FROM rates ORDER BY currency, quote")] == [
-            ("CNY", "MOP"), ("EUR", "CNY"), ("HKD", "CNY"), ("USD", "CNY")]
-        with conn:
-            market.upsert_rate(conn, date(2026, 10, 20), "USD", "CNY", Decimal("6.6670"))
-        assert db.rows(conn, "SELECT rate, source FROM rates WHERE currency = 'USD'") == [{"rate": "6.667", "source": "cfets"}]
-    finally:
-        conn.close()
-
-

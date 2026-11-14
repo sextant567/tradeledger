@@ -5,7 +5,7 @@
       "name": "tradeledger-demo",
       "runtimeExecutable": "/usr/bin/env",
       "runtimeArgs": [
-        "TRADELEDGER_DB=data/demo.db",
+        "TRADELEDGER_DB=dbname=tradeledger_demo user=tradeledger_demo",
         "TRADELEDGER_FAKE_MARKET=1",
         "TRADELEDGER_PORT=8101",
         ".venv/bin/uvicorn",

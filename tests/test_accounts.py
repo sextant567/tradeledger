@@ -15,7 +15,7 @@ def acct(conn, name, region, kind, method):
 
 
 def polaris_read(conn, day, equity, deposits, id_=None):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, 'polaris')",
                  (day + "T09:00:00+08:00", day, str(equity), str(deposits)))
     conn.commit()
 
@@ -111,7 +111,7 @@ def test_in_transit_counts_as_asset_and_alerts(conn):
 
 def flow(conn, account, day_, amount, action="Wire Funds", id_=None):
     conn.execute("INSERT INTO cash_flows (account_id, id, flow_date, action, symbol, description, amount, source, imported_at) "
-                 "VALUES (?, ?, ?, ?, '', '', ?, 'x', '2026-10-30')", (account, id_ or f"{day_}-{amount}", day_, action, amount))
+                 "VALUES (%s, %s, %s, %s, '', '', %s, 'x', '2026-10-30')", (account, id_ or f"{day_}-{amount}", day_, action, amount))
     conn.commit()
 
 

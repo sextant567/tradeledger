@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -333,7 +332,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     stop = threading.Event()
 
     def conn():
-        return db.connect(db_path or db.db_path())
+        return db.connect(str(db_path) if db_path else None)
 
     def wanted(c) -> str:
         """要取哪些：代码各从哪天起，要哪几年的放假安排（汇率总是那两个）。"""
@@ -781,12 +780,12 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             if table == "dca_plans":
                 plan = db.get(c, "dca_plans", id)
                 if plan and plan["freq"] == "daily" and (version is None or plan["version"] == version):
-                    if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = ? AND version != 1", (id,)):
+                    if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = %s AND version != 1", (id,)):
                         raise db.Refused("这个计划有单改过金额的流水，删不了；不用了填「结束」的日期")
                     # 自动记的流水（没改过的）跟着删，不进修改记录；把计划放回去时会再记上
-                    with c:
+                    with c.transaction():
                         for m in dca.auto_moves(c, id):
-                            c.execute("DELETE FROM moves WHERE id = ?", (m["id"],))
+                            c.execute("DELETE FROM moves WHERE id = %s", (m["id"],))
             db.delete(c, table, id, version)
             return {"ok": True}
         finally:
@@ -821,7 +820,7 @@ def _schedule(c, loan_id: int):
     loan = db.get(c, "loans", loan_id)
     if loan is None:
         raise db.NotFound(f"没有编号 {loan_id} 的贷款")
-    pays = db.rows(c, "SELECT * FROM loan_payments WHERE loan_id = ?", (loan_id,))
+    pays = db.rows(c, "SELECT * FROM loan_payments WHERE loan_id = %s ORDER BY id", (loan_id,))
     return loan, calc.loan_schedule(loan, pays, calc.today_bj())
 
 
@@ -837,7 +836,7 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
         raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")
     if table != "trades":
         return
-    p = db.rows(c, "SELECT currency FROM prices WHERE symbol = ? ORDER BY on_date DESC LIMIT 1", (row["symbol"],))
+    p = db.rows(c, "SELECT currency FROM prices WHERE symbol = %s ORDER BY on_date DESC LIMIT 1", (row["symbol"],))
     if p and p[0]["currency"] != row["currency"]:
         cur = calc.currency_name(p[0]["currency"])
         raise db.Refused(f"{row['symbol']}是用{cur}买卖的，金额写{cur}")
@@ -880,8 +879,8 @@ def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
     """按月、按周的定投点「已扣」：记一条从扣款账户到定投账户的流水。"""
     try:
         return db.insert(c, "moves", dca_move_row(c, id, body))
-    except sqlite3.IntegrityError as e:
-        if "UNIQUE" in str(e):
+    except db.IntegrityError as e:
+        if isinstance(e, db.UniqueViolation):
             raise db.Conflict("这一期已经确认过了")
         raise
 
@@ -909,7 +908,7 @@ def skip_dca_day(c, id: int, body: SkipDcaIn) -> None:
     if plan["freq"] != "daily":
         raise HTTPException(422, "只有每个交易日扣的定投标没扣；别的没扣就别点「已扣」")
     due = body.due.isoformat()
-    row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = ? AND due = ?", (id, due))), None)
+    row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = %s AND due = %s", (id, due))), None)
     if body.skipped and row is None:
         cal = calc.trading_days(db.load_all(c))
         if body.due not in calc.dca_dues(plan, body.due, body.due, cal):
@@ -951,7 +950,7 @@ def save_draft(c, draft_id: int, edited: dict | None = None) -> dict:
     if plans:
         dca.sync(c, today)  # 每个交易日扣的：先按改以前的记到今天
     try:
-        with c:
+        with c.transaction():
             start = _last_change(c)
             if effect in ("replaced", "undone"):
                 _undo_in_tx(c, target)
@@ -961,12 +960,12 @@ def save_draft(c, draft_id: int, edited: dict | None = None) -> dict:
             # 这张记进账本的：撤销的是撤掉的那几条，别的是这张自己写的（不含撤掉刚才那张的）
             lo, hi = (start, mid) if kind == "undo" else (mid, _last_change(c))
             refs = [{"table": r["tbl"], "id": int(r["pk"]), "op": r["op"], "change": r["id"]}
-                    for r in db.rows(c, "SELECT id, tbl, pk, op FROM changes WHERE id > ? AND id <= ? ORDER BY id", (lo, hi))]
+                    for r in db.rows(c, "SELECT id, tbl, pk, op FROM changes WHERE id > %s AND id <= %s ORDER BY id", (lo, hi))]
             chat.mark_saved_in_tx(c, draft_id, edited, refs, target, effect)
     except KeyError:
         raise HTTPException(422, "这张草稿缺了东西，再说一次让它重新填")
-    except sqlite3.IntegrityError as e:
-        if "UNIQUE" in str(e):
+    except db.IntegrityError as e:
+        if isinstance(e, db.UniqueViolation):
             raise db.Conflict("这一期已经确认过了")
         raise db.Refused("账户、贷款或者定投计划对不上（可能刚删掉了），改一下再存")
     if plans:
@@ -976,11 +975,11 @@ def save_draft(c, draft_id: int, edited: dict | None = None) -> dict:
 
 def _save_draft(c, kind: str, p: dict) -> list[dict]:
     """不经过对话、直接把一张草稿的内容记进账本（测试里用），返回记进了哪张表的哪几条。"""
-    with c:
+    with c.transaction():
         start = _last_change(c)
         _write(c, kind, p, replacing=False)
         return [{"table": r["tbl"], "id": int(r["pk"])}
-                for r in db.rows(c, "SELECT tbl, pk FROM changes WHERE id > ? ORDER BY id", (start,))]
+                for r in db.rows(c, "SELECT tbl, pk FROM changes WHERE id > %s ORDER BY id", (start,))]
 
 
 def _why_not_undo(t: dict) -> str:
@@ -1090,15 +1089,15 @@ def _undo_in_tx(c, target: dict) -> None:
             # 按月、按周的点过「已扣」的，或者单改过金额的，撤销不了
             plan = db.get(c, "dca_plans", ref["id"])
             auto = plan is not None and plan["freq"] == "daily"
-            if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = ?" + (" AND version != 1" if auto else ""), (ref["id"],)):
+            if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = %s" + (" AND version != 1" if auto else ""), (ref["id"],)):
                 raise db.Refused("恢复以后已经记过扣款（或者单改过金额），在这里撤销不了，去账户里改")
-            c.execute("DELETE FROM moves WHERE dca_plan_id = ?", (ref["id"],))
+            c.execute("DELETE FROM moves WHERE dca_plan_id = %s", (ref["id"],))
         db.revert_in_tx(c, cid, strict=True)
 
 
 def _insert_change(c, ref: dict) -> int:
     """以前存的草稿只记了是哪张表的哪一条（都是新加的）：在修改记录里找加它的那一条。"""
-    r = c.execute("SELECT id FROM changes WHERE tbl = ? AND pk = ? AND op = 'insert' ORDER BY id DESC LIMIT 1",
+    r = c.execute("SELECT id FROM changes WHERE tbl = %s AND pk = %s AND op = 'insert' ORDER BY id DESC LIMIT 1",
                   (ref["table"], str(ref["id"]))).fetchone()
     if r is None:
         raise db.Conflict("找不到那一条存的时候的记录，去页面上改")
@@ -1116,7 +1115,7 @@ def _save_skip(c, d: dict, p: dict, target: dict | None, edited: dict | None, ef
         ref = target["saved"][0]
         skip_dca_day(c, ref["plan_id"], _parse(SkipDcaIn, {"due": ref["due"], "skipped": False}))
         refs = [{"table": "dca_skips", "plan_id": ref["plan_id"], "due": ref["due"], "op": "unskip"}]
-    with c:
+    with c.transaction():
         chat.mark_saved_in_tx(c, d["id"], edited, refs, target, effect)
     return chat.get_draft(c, d["id"])
 

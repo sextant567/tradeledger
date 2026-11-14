@@ -9,6 +9,7 @@ from tradeledger import calc, db as ledger_db, transfers
 from tradeledger.journal import fake_market, journal_stats, pipeline, store
 from tradeledger.journal.journal import Execution
 from tradeledger.server import create_app
+from tests.pgtest import testdb
 
 
 def trade(id_: str, exit_date: str, pnl: float, asset: str = "stock") -> dict:
@@ -32,12 +33,12 @@ JSON = {"content-type": "application/json"}  # 改东西的请求都要是 JSON
 
 
 def client_for(tmp_path, **kw) -> TestClient:
-    return TestClient(create_app(tmp_path / "t.db", static_dir=None, **kw), base_url="http://127.0.0.1:8100")
+    return TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None, **kw), base_url="http://127.0.0.1:8100")
 
 
 @pytest.fixture
 def conn(tmp_path):
-    c = ledger_db.connect(tmp_path / "t.db")
+    c = ledger_db.connect(testdb(tmp_path / "t.db"))
     yield c
     c.close()
 
@@ -115,7 +116,7 @@ def test_stored_stats_are_returned_as_saved(client, conn, loaded):
     assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == JOURNAL["bars"]["NVDA"]
     # journal 那一行换了一次写的，拆出去的还是上一次的（不是同一次写的）：不用，现算
     conn.execute("UPDATE journal_cache SET built_at = '2099-01-01T00:00:00+00:00' WHERE part = 'journal'")
-    conn.execute("UPDATE journal_cache SET body = json_set(body, '$.built_at', '2099-01-01T00:00:00+00:00') WHERE part = 'journal'")
+    conn.execute("UPDATE journal_cache SET body = jsonb_set(body::jsonb, '{built_at}', '\"2099-01-01T00:00:00+00:00\"')::text WHERE part = 'journal'")
     conn.commit()
     assert not client.get("/api/journal", params=q).json()["stats_saved"]
     assert client.get("/api/journal/stats", params=q).json()["insights"] != ["存好的"]
@@ -240,7 +241,7 @@ def test_a_daily_pnl_splits_into_positions_and_adds_up(client, schwab, uploaded)
 def test_schwab_equity_comes_from_the_journal_and_replaces_old_reads(tmp_path, client, conn, schwab, monkeypatch):
     """嘉信的净值和累计入金从交易日志算：写进 polaris_reads（来源 journal），以前从 Polaris 读到的删掉，手填的留着，账本照旧读这张表。"""
     fake_market.install(monkeypatch.setattr)
-    insert = "INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2025-03-20T00:00:00', ?, ?, ?, ?)"
+    insert = "INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2025-03-20T00:00:00', %s, %s, %s, %s)"
     conn.execute(insert, ("2025-03-04", "9000", "9000", "history"))
     conn.execute(insert, ("2025-03-20", "9500", "9000", "polaris"))
     conn.execute(insert, ("2025-03-21", "1", "1", "manual"))

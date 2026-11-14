@@ -10,7 +10,6 @@ NateScarlet/holiday-cn 这个公开的项目把国务院的通知整理成一年
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date, datetime
 from typing import Callable
 
@@ -55,7 +54,7 @@ def years_needed(data: dict, today: date) -> list[int]:
 Fetch = Callable[[int], list[dict]]
 
 
-def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = fetch_year) -> dict:
+def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch_year) -> dict:
     """把要用的几年补齐。返回取到了哪几年、哪几年没取到。"""
     today = today or calc.today_bj()
     data = db.load_all(conn)
@@ -74,8 +73,8 @@ def refresh(conn: sqlite3.Connection, today: date | None = None, fetch: Fetch = 
             continue
         if not days and old and json.loads(old["days"]):
             days = json.loads(old["days"])
-        with conn:
-            conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (?, ?, ?) "
+        with conn.transaction():
+            conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (%s, %s, %s) "
                          "ON CONFLICT (year) DO UPDATE SET days = excluded.days, fetched_at = excluded.fetched_at",
                          (year, json.dumps(days), stamp))
         ok.append(year)

@@ -227,14 +227,14 @@ def save_note(c, trade_id: str, body: NoteIn) -> None:
               "target": str(body.target) if body.target is not None else None,
               "mistakes": json.dumps(mistakes, ensure_ascii=False) if mistakes else None,
               "emotion": (body.emotion or "").strip() or None, "note": (body.note or "").strip() or None}
-    row = c.execute("SELECT * FROM trade_notes WHERE account_id = ? AND trade_id = ?", (body.account, trade_id)).fetchone()
+    row = c.execute("SELECT * FROM trade_notes WHERE account_id = %s AND trade_id = %s", (body.account, trade_id)).fetchone()
     kept = {"rating": row["rating"], "reviewed": row["reviewed"]} if row else {}
     _write_note(c, body.account, trade_id, row, {**values, **kept})
 
 
 def save_score(c, trade_id: str, body: ScoreIn) -> dict:
     """评分、已复盘，只改带了的那项；返回改完的两项。"""
-    row = c.execute("SELECT * FROM trade_notes WHERE account_id = ? AND trade_id = ?", (body.account, trade_id)).fetchone()
+    row = c.execute("SELECT * FROM trade_notes WHERE account_id = %s AND trade_id = %s", (body.account, trade_id)).fetchone()
     now = {k: row[k] for k in (*NOTE_TEXT, "rating", "reviewed")} if row else {**dict.fromkeys(NOTE_TEXT), "rating": None, "reviewed": 0}
     if "rating" in body.model_fields_set:
         now["rating"] = body.rating
@@ -248,13 +248,13 @@ DIARY_MAX = 1_000_000  # 一天的日记最长多少字符（存的是 JSON）
 
 
 def diary_of(c, day: str) -> dict:
-    row = c.execute("SELECT * FROM journal_days WHERE day = ?", (day,)).fetchone()
+    row = c.execute("SELECT * FROM journal_days WHERE day = %s", (day,)).fetchone()
     return {"day": day, "body": json.loads(row["body"]) if row else None, "updated_at": row["updated_at"] if row else None}
 
 
 def save_diary(c, day: str, body: dict | None) -> dict:
     """一天一行，不分账户；空的删掉，没改的不记。走 db.py 的增改删，有修改记录、能放回去。"""
-    row = c.execute("SELECT * FROM journal_days WHERE day = ?", (day,)).fetchone()
+    row = c.execute("SELECT * FROM journal_days WHERE day = %s", (day,)).fetchone()
     text = json.dumps(body, ensure_ascii=False) if body else None
     if text and len(text) > DIARY_MAX:
         raise db.Refused("这一天的日记太长了，存不下")
@@ -278,19 +278,19 @@ def save_setup(c, name: str, body: SetupIn) -> None:
               "risk_pct": str(body.risk_pct) if body.risk_pct is not None else None,
               "entry": (body.entry or "").strip() or None, "exit": (body.exit or "").strip() or None}
     previous = (body.previous or name).strip()
-    row = c.execute("SELECT * FROM setups WHERE name = ?", (previous,)).fetchone()
-    with c:
+    row = c.execute("SELECT * FROM setups WHERE name = %s", (previous,)).fetchone()
+    with c.transaction():
         if row is None:
-            if c.execute("SELECT 1 FROM setups WHERE name = ?", (name,)).fetchone():
+            if c.execute("SELECT 1 FROM setups WHERE name = %s", (name,)).fetchone():
                 raise db.Refused(f"已经有叫「{name}」的策略了")
             last = c.execute("SELECT COALESCE(MAX(position), 0) FROM setups").fetchone()[0]
             db.insert_in_tx(c, "setups", {"name": name, **values, "position": last + 1})
             return
-        if name != previous and c.execute("SELECT 1 FROM setups WHERE name = ?", (name,)).fetchone():
+        if name != previous and c.execute("SELECT 1 FROM setups WHERE name = %s", (name,)).fetchone():
             raise db.Refused(f"已经有叫「{name}」的策略了")
         db.update_in_tx(c, "setups", row["id"], {"name": name, **values, "position": row["position"]}, row["version"])
         if name != previous:
-            for n in db.rows(c, "SELECT * FROM trade_notes WHERE setup = ?", (previous,)):
+            for n in db.rows(c, "SELECT * FROM trade_notes WHERE setup = %s ORDER BY id", (previous,)):
                 db.update_in_tx(c, "trade_notes", n["id"], {**{k: n[k] for k in db.COLUMNS["trade_notes"]}, "setup": name}, n["version"])
 
 
@@ -441,7 +441,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
     def journal_notes(account: int, c=Depends(conn)):
         """笔记的表单：交易策略和写过的笔记。"""
         _has_account(c, account)
-        rows = db.rows(c, "SELECT * FROM trade_notes WHERE account_id = ?", (account,))
+        rows = db.rows(c, "SELECT * FROM trade_notes WHERE account_id = %s ORDER BY id", (account,))
         return {"setups": _setups(c), "notes": {r["trade_id"]: _note_row(r) for r in rows}}
 
     @app.put("/api/journal/notes/{trade_id}")
@@ -482,7 +482,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
     def journal_trend(period: Literal[trend.PERIODS] = "day", keys: str = Query("", max_length=2000), chosen: journal_stats.Filters = Depends(filters),
                       journal: Journal = Depends(latest), c=Depends(conn)):
         """指标走势（trend.py）：keys 是要哪几条，逗号分开。写了日记的天数是这里才有的，别的都从交易日志算。"""
-        diary = [r["day"] for r in c.execute("SELECT day FROM journal_days")]
+        diary = [r["day"] for r in c.execute("SELECT day FROM journal_days ORDER BY id")]
         return trend.series(journal.data, chosen, period, [k for k in keys.split(",") if k], diary)
 
     @app.put("/api/journal/setups/{name}")
@@ -492,7 +492,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
 
     @app.delete("/api/journal/setups/{name}")
     def journal_delete_setup(name: str, c=Depends(conn)):
-        row = c.execute("SELECT id FROM setups WHERE name = ?", (name,)).fetchone()
+        row = c.execute("SELECT id FROM setups WHERE name = %s", (name,)).fetchone()
         if row is None:
             raise db.NotFound(f"没有叫「{name}」的策略")
         db.delete(c, "setups", row["id"])

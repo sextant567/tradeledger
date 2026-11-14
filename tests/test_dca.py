@@ -8,6 +8,7 @@ from tradeledger.calc import dca_dues
 from tradeledger.server import create_app
 
 from .conftest import summary
+from tests.pgtest import testdb
 
 PLAN = {"id": 1, "start_on": "2026-01-01", "end_on": None, "paused_on": None, "amount": "1000"}
 
@@ -32,7 +33,7 @@ def test_pause_and_end():
 
 
 def test_confirm_records_move_and_adds_invested(tmp_path):
-    db_file = tmp_path / "t.db"
+    db_file = testdb(tmp_path / "t.db")
     client = TestClient(create_app(db_file, static_dir=None), base_url="http://127.0.0.1:8100")
     j = lambda r: (r.raise_for_status(), r.json())[1]
     cmb = j(client.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank", "method": "balance"}))
@@ -59,7 +60,6 @@ def test_confirm_records_move_and_adds_invested(tmp_path):
 # ---------- 每个交易日扣的（10-25 加的） ----------
 
 import json
-import sqlite3
 
 import pytest
 
@@ -75,7 +75,8 @@ HOLIDAYS_2026 = ([{"date": f"2026-09-{d}", "off": True} for d in (25, 26, 27)]
 
 
 def put_holidays(conn, year, days):
-    conn.execute("INSERT OR REPLACE INTO cn_holidays (year, days, fetched_at) VALUES (?, ?, '2026-10-01T09:00:00+08:00')",
+    conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (%s, %s, '2026-10-01T09:00:00+08:00') "
+                 "ON CONFLICT (year) DO UPDATE SET days = excluded.days, fetched_at = excluded.fetched_at",
                  (year, json.dumps(days)))
     conn.commit()
 
@@ -110,7 +111,7 @@ def test_us_holidays_by_rule_and_index():
 def app(tmp_path, monkeypatch):
     today = {"d": date(2026, 10, 12)}
     monkeypatch.setattr(calc, "today_bj", lambda now=None: today["d"])
-    db_file = tmp_path / "t.db"
+    db_file = testdb(tmp_path / "t.db")
     client = TestClient(create_app(db_file, static_dir=None), base_url="http://127.0.0.1:8100")
     c = db.connect(db_file)
     put_holidays(c, 2026, HOLIDAYS_2026)
@@ -129,7 +130,7 @@ def j(r):
 
 
 def auto(c, plan_id):
-    return {m["dca_due"]: m for m in db.rows(c, "SELECT * FROM moves WHERE dca_plan_id = ? ORDER BY dca_due", (plan_id,))}
+    return {m["dca_due"]: m for m in db.rows(c, "SELECT * FROM moves WHERE dca_plan_id = %s ORDER BY dca_due", (plan_id,))}
 
 
 def daily_plan(client, cmb, nf, **kw):
@@ -281,34 +282,3 @@ def test_holidays_refresh(conn):
         == [{"date": "2026-10-01", "off": True}]
     with pytest.raises(ValueError):
         holidays.parse({"year": 2025, "days": []}, 2026)
-
-
-def test_upgrade_keeps_plans_and_allows_daily(tmp_path):
-    """第 9 版的库升级以后：以前的定投计划和确认过的那一期都在，能加每个交易日的计划。"""
-    path = tmp_path / "v9.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS[:9]:
-        old.executescript(sql)
-        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    old.execute("INSERT INTO accounts (id, name, region, kind, method) VALUES (7, '招行', 'cn', 'bank', 'balance')")
-    old.execute("INSERT INTO dca_plans (id, account_id, name, amount, currency, freq, day, start_on, version) "
-                "VALUES (3, 7, '沪深300', '1000', 'CNY', 'monthly', 8, '2026-09-01', 2)")
-    old.execute("INSERT INTO moves (on_date, from_currency, from_amount, to_account, to_currency, to_amount, "
-                "dca_plan_id, dca_due) VALUES ('2026-09-08', 'CNY', '1000', 7, 'CNY', '1000', 3, '2026-09-08')")
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        p = db.get(conn, "dca_plans", 3)
-        assert (p["freq"], p["day"], p["version"], p["skip_us_holidays"]) == ("monthly", 8, 2, None)
-        assert db.rows(conn, "SELECT dca_plan_id FROM moves") == [{"dca_plan_id": 3}]
-        db.insert(conn, "dca_plans", {"account_id": 7, "name": "纳斯达克", "amount": "200", "currency": "CNY",
-                                      "freq": "daily", "day": None, "start_on": "2026-10-26"})
-        with pytest.raises(sqlite3.IntegrityError):
-            db.insert(conn, "dca_plans", {"account_id": 7, "name": "x", "amount": "1", "currency": "CNY",
-                                          "freq": "monthly", "day": None, "start_on": "2026-10-26"})
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-    finally:
-        conn.close()

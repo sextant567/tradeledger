@@ -9,14 +9,13 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from datetime import date
 
 from . import calc, db
 
 
-def sync(conn: sqlite3.Connection, today: date) -> int:
+def sync(conn: db.Connection, today: date) -> int:
     """记上、删掉了几条。打开页面（GET /api/summary、/api/monthly）和改计划、标没扣时跑。"""
     data = db.load_all(conn)
     plans = [p for p in data["dca_plans"] if p["freq"] == "daily"]
@@ -29,7 +28,7 @@ def sync(conn: sqlite3.Connection, today: date) -> int:
         if m.get("dca_plan_id"):
             have[m["dca_plan_id"]][m["dca_due"]] = m
     n = 0
-    with conn:
+    with conn.transaction():
         for p in plans:
             dues = {d.isoformat() for d in calc.dca_dues(p, calc.day(p["start_on"]), today, cal)} - \
                    {d for pid, d in skipped if pid == p["id"]}
@@ -37,16 +36,16 @@ def sync(conn: sqlite3.Connection, today: date) -> int:
             for d in sorted(dues - set(mine)):
                 conn.execute(
                     "INSERT INTO moves (on_date, from_account, from_currency, from_amount, to_account, to_currency, "
-                    "to_amount, fees, is_opening, dca_plan_id, dca_due) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 0, ?, ?)",
+                    "to_amount, fees, is_opening, dca_plan_id, dca_due) VALUES (%s, %s, %s, %s, %s, %s, %s, '[]', 0, %s, %s)",
                     (d, p["from_account"], p["currency"], p["amount"], p["account_id"], p["currency"], p["amount"], p["id"], d))
                 n += 1
             for d, m in mine.items():
                 if d not in dues and (m["version"] == 1 or (p["id"], d) in skipped):
-                    conn.execute("DELETE FROM moves WHERE id = ?", (m["id"],))
+                    conn.execute("DELETE FROM moves WHERE id = %s", (m["id"],))
                     n += 1
     return n
 
 
-def auto_moves(conn: sqlite3.Connection, plan_id: int) -> list[dict]:
+def auto_moves(conn: db.Connection, plan_id: int) -> list[dict]:
     """一个计划自动记的、没改过的流水（删计划时一起删）。"""
-    return db.rows(conn, "SELECT * FROM moves WHERE dca_plan_id = ? AND version = 1", (plan_id,))
+    return db.rows(conn, "SELECT * FROM moves WHERE dca_plan_id = %s AND version = 1 ORDER BY id", (plan_id,))

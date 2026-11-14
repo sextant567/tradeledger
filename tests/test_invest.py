@@ -165,7 +165,7 @@ def test_no_drawdown_when_every_month_end_is_a_high(conn):
 
 def test_benchmark_drawdown(conn):
     bank, futu, fund = world(conn)
-    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, 'ledger', 'x', ?)",
+    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (%s, 'ledger', 'x', %s)",
                  (futu, '{"days": [], "open": [], "benchmark": [["2026-08-31", 100], ["2026-09-30", 120], ["2026-10-30", 90]], "benchmark_name": "SPY"}'))
     conn.commit()
     r = report(conn)["periods"]["all"]
@@ -198,14 +198,14 @@ def test_groups_split_dca_and_active_and_purpose_overrides(conn):
     assert set(rows["active"]["accounts"]) == {"汇丰", "富途"}
     assert rows["dca"]["invested"] == 5100 and rows["dca"]["value"] == 5300 and rows["dca"]["gain"] == 200
     assert rows["dca"]["shadow"] is None  # 没导入过交易记录，没有基准
-    db.update(conn, "accounts", futu, {c: db.rows(conn, "SELECT * FROM accounts WHERE id = ?", (futu,))[0][c] for c in db.COLUMNS["accounts"]} | {"purpose": "dca"}, 1)
+    db.update(conn, "accounts", futu, {c: db.rows(conn, "SELECT * FROM accounts WHERE id = %s", (futu,))[0][c] for c in db.COLUMNS["accounts"]} | {"purpose": "dca"}, 1)
     rows = {g["key"]: g for g in report(conn)["groups"]}
     assert set(rows["dca"]["accounts"]) == {"蚂蚁", "富途"}
 
 
 def test_same_money_in_the_benchmark(conn):
     bank, futu, fund = world(conn)
-    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, 'ledger', 'x', ?)",
+    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (%s, 'ledger', 'x', %s)",
                  (futu, '{"days": [], "open": [], "benchmark": [["2026-08-31", 100], ["2026-10-30", 110]], "benchmark_name": "SPY"}'))
     conn.commit()
     g = {x["key"]: x for x in report(conn)["groups"]}["dca"]

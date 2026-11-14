@@ -1,6 +1,6 @@
 # TradeLedger
 
-个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在 `data/tradeledger.db`（SQLite）。方案见 [docs/design.md](docs/design.md)。
+个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在本机 Postgres.app（5432）的 `tradeledger` 库，角色 `tradeledger`、密码在 `~/.pgpass`（从 SQLite 换过来的，[docs/postgres.md](docs/postgres.md)）。方案见 [docs/design.md](docs/design.md)。
 
 ## 规矩
 
@@ -8,8 +8,8 @@
 - **和 Polaris 隔离**（`~/projects/polaris`）：不读写那个文件夹，不 import 它的代码。交易日志 11-03 从 Polaris 搬过来了（方案第 21 节），成交、持仓、账户、净值都只在这里；
   以后可以单向读 Polaris 的研究结论（`GET http://127.0.0.1:8000/api/research/{symbol}/model/as-of?day=`，第一版还没用），持仓、账户、成交不往 Polaris 写，也不写进它的代码、库、文档、记忆
 - **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
-- 数据、原始文件不出这个文件夹：`data/`、`inbox/` 永远不进 git，备份只拷到移动硬盘。代码推到 GitHub 私有仓库，里面只有代码、
-  方案和编的例子（10-24 定的）。临时文件用完就删
+- 数据、原始文件不进 git：`data/`、`inbox/` 永远不进 git。代码推到 GitHub 私有仓库，里面只有代码、
+  方案和编的例子（10-24 定的）。临时文件用完就删。数据目录放哪、备份拷到哪不设规矩（11-13 定的）
 - 例外：「对话」页签把用户说的话、账户和贷款的名称发给「设置」页签上填的接口地址（10-26 定的发给智谱，10-28 加了千问云，
   10-28 夜里改成只填一个接口地址和 key、不分是哪家的，方案第 19、20 节；发给哪家用户定）。接口地址和 key 存在库里，不进 git。测试和检查页面用编好的模型回答，不调真模型；只有比模型的 `scripts/chat_eval.py` 真调，发出去的只有编的库和编的话
 - 第二个例外：「交易」页签点了 AI 复盘才把那段时间每笔交易的代码、盈亏、标签和笔记发给同一个接口（11-03 定的）。导入、重算都不发
@@ -20,12 +20,12 @@
 
 ## 怎么跑
 
-- 测试：`uv run pytest`（每个测试用临时库，不碰 `data/tradeledger.db`）
+- 测试：`uv run pytest`（一次起一个临时的 PG 实例，用 Postgres.app 的 `initdb`，不用开着 5432；每个测试一个库，测完删，不碰真库）
 - 页面：`cd frontend && npm run build`，打包到 `frontend/dist`，由 `tradeledger/server.py` 在 8100 端口一起给出去；
   开发时 `npm run dev`（5173，接口转给 8100）
 - 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
-- 检查页面别用真库：`uv run python scripts/demo_data.py data/demo.db`（交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
-  （`TRADELEDGER_DB=data/demo.db TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，8100 是常驻服务的真库），用完删掉 `data/demo.db`
+- 检查页面别用真库：`uv run python scripts/demo_data.py`（删掉重建 5432 上的 `tradeledger_demo`，归 `tradeledger_demo` 角色，它连不了真库；交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
+  （`TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，8100 是常驻服务的真库），用完 `uv run python scripts/demo_data.py --drop`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
   Polaris 文档和研究里有真实盈亏，要参考时别抄进来。AMP 的导出还没人看过，解析没做
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m tradeledger.importer inbox/清单.json --dry-run`，用户确认后再去掉 `--dry-run`
@@ -36,4 +36,6 @@
   换的只换那一个会话（`chats` 的 `model`）；模型列表服务一天取一次。key 是用户自己填的，别在对话里要、别读出来（别查真库 settings 的 `llm`）；检查页面要下拉、要「试一下」的，
   在编的库的设置页填假 key，接口地址填本机的（连不上的 `http://127.0.0.1:9/v1`，或者本机起一个假的 `/models`），别往真的平台发
 - 比模型：`uv run python scripts/chat_eval.py [--model deepseek-v4.1-flash] [--reasoning low]`，21 句编的话一句一个新会话，
-  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的，worktree 里没有 `data/` 的加 `--db ~/projects/tradeledger/data/tradeledger.db`
+  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的（只读连接，不升级），编的库是 5432 上的临时库、跑完删
+- 备份：`scripts/backup.sh <目录>`（`pg_dump`，只导 `tradeledger`，服务开着也能跑）。库的角色、库是 `scripts/pg_setup.sh` 建的；
+  `psql`、`pg_dump` 在 `/Applications/Postgres.app/Contents/Versions/18/bin`，不在 PATH 上

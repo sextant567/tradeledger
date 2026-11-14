@@ -1,17 +1,16 @@
-"""常用机构清单（写在代码里，不在库里）；挑了机构的账户按机构填名称、地区、类型、记法；新加坡算境外；旧库升级不丢数据。"""
+"""常用机构清单（写在代码里，不在库里）；挑了机构的账户按机构填名称、地区、类型、记法；新加坡算境外。"""
 
-import json
 import re
-import sqlite3
 from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
 
 from tradeledger import db, importer, institutions
-from tradeledger.server import AccountIn, create_app, to_row
+from tradeledger.server import AccountIn, create_app
 
 from .conftest import add, rate, summary
+from tests.pgtest import testdb
 
 
 def _options(field: str) -> set[str]:
@@ -62,7 +61,7 @@ def test_pinyin_for_search():
 
 @pytest.fixture
 def client(tmp_path):
-    return TestClient(create_app(tmp_path / "t.db", static_dir=None), base_url="http://127.0.0.1:8100")
+    return TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None), base_url="http://127.0.0.1:8100")
 
 
 def test_account_from_institution(client):
@@ -102,74 +101,3 @@ def test_importer_fills_from_institution(conn):
     assert counts["accounts"] == 1
     a = db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'")[0]
     assert (a["name"], a["region"], a["kind"], a["method"], a["institution"]) == ("富途", "hk", "broker", "balance", "futu")
-
-
-def test_upgrade_from_first_version_keeps_data(tmp_path):
-    """第 1 版的库（没有机构那一列、地区不能写新加坡）升级以后数据、外键都在，修改记录还能放回去。"""
-    path = tmp_path / "old.db"
-    old = sqlite3.connect(path)
-    old.execute("PRAGMA foreign_keys = ON")
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    old.executescript(db.MIGRATIONS[0][1])
-    old.execute("INSERT INTO schema_migrations VALUES (1, '2026-10-24T10:00:00+08:00')")
-    old.execute("INSERT INTO accounts (id, name, region, kind, method, version) VALUES (7, '招行', 'cn', 'bank', 'balance', 2)")
-    old.execute("INSERT INTO balances (account_id, currency, on_date, amount) VALUES (7, 'CNY', '2026-10-01', '100')")
-    before = {"id": 7, "name": "招行老名字", "region": "cn", "kind": "bank", "method": "balance", "last4": None,
-              "note": None, "closed_on": None, "version": 1}
-    after = {**before, "name": "招行", "version": 2}
-    old.execute("INSERT INTO changes (tbl, pk, op, before, after, at) VALUES ('accounts', '7', 'update', ?, ?, 'x')",
-                (json.dumps(before, ensure_ascii=False), json.dumps(after, ensure_ascii=False)))
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        assert [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [
-            v for v, _ in db.MIGRATIONS]
-        a = db.get(conn, "accounts", 7)
-        assert (a["name"], a["version"], a["institution"]) == ("招行", 2, None)
-        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-        with pytest.raises(sqlite3.IntegrityError):  # 外键还管用
-            with conn:
-                conn.execute("INSERT INTO balances (account_id, currency, on_date, amount) VALUES (99, 'CNY', '2026-10-01', '1')")
-        add(conn, "accounts", name="星展", region="sg", kind="bank", method="balance")
-        # 加列以前记的修改，放回去时新列按空的
-        change = next(c for c in db.list_changes(conn) if c["tbl"] == "accounts" and c["op"] == "update")
-        db.revert(conn, change["id"])
-        assert db.get(conn, "accounts", 7)["name"] == "招行老名字"
-        assert summary(conn)["accounts"][0]["name"] == "招行老名字"
-        # 境外收益不做了：表删了
-        assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'foreign_income'").fetchone() is None
-    finally:
-        conn.close()
-
-
-def test_upgrade_adds_futures_kind(tmp_path, monkeypatch):
-    """第 17 版的库升级（类型加期货，重建账户这张表）：账户一条不少，编号、机构、版本、下面的余额都在，外键对得上；
-    升级以后能加期货户；升级以前记的修改还能放回去。"""
-    path = tmp_path / "v16.db"
-    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:16])
-    monkeypatch.setitem(db.COLUMNS, "accounts", [c for c in db.COLUMNS["accounts"] if c != "purpose"])  # 第 20 版才有用途
-    old = db.connect(path)
-    a = db.insert(old, "accounts", {k: v for k, v in to_row("accounts", {"institution": "hsbc_hk"}).items() if k != "purpose"})
-    add(old, "balances", account_id=a["id"], currency="HKD", on_date="2026-10-01", amount="100")
-    db.update(old, "accounts", a["id"], {c: a[c] for c in db.COLUMNS["accounts"]} | {"name": "某港银"}, a["version"])
-    with pytest.raises(sqlite3.IntegrityError):  # 升级以前记不了期货
-        with old:
-            old.execute("INSERT INTO accounts (name, region, kind, method) VALUES ('某期货公司', 'cn', 'futures', 'balance')")
-    before = db.rows(old, "SELECT * FROM accounts ORDER BY id")
-    old.close()
-    monkeypatch.undo()
-
-    conn = db.connect(path)
-    try:
-        assert [{k: v for k, v in r.items() if k != "purpose"} for r in db.rows(conn, "SELECT * FROM accounts ORDER BY id")] == before
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert db.rows(conn, "SELECT account_id FROM balances") == [{"account_id": a["id"]}]
-        f = add(conn, "accounts", institution="citic_fut")
-        assert (f["name"], f["region"], f["kind"]) == ("中信期货", "cn", "futures")
-        change = next(c for c in db.list_changes(conn) if c["tbl"] == "accounts" and c["op"] == "update")
-        db.revert(conn, change["id"])
-        assert db.get(conn, "accounts", a["id"])["name"] == a["name"]
-    finally:
-        conn.close()

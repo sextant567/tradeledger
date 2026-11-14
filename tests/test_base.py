@@ -12,10 +12,11 @@ from tradeledger import calc, db, server
 from tradeledger.server import create_app
 
 from .conftest import add, fake_rates, rate, summary
+from tests.pgtest import testdb
 
 
 def polaris_read(conn, day, equity, deposits):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, 'polaris')",
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, 'polaris')",
                  (day + "T09:00:00+08:00", day, str(equity), str(deposits)))
     conn.commit()
 
@@ -149,7 +150,7 @@ def counting_fetch():
 
 
 def make_client(tmp_path, fetch, rates=None, **kw):
-    path = tmp_path / "t.db"
+    path = testdb(tmp_path / "t.db")
     c = db.connect(path)
     cmb = add(c, "accounts", name="招行", region="cn", kind="bank", method="balance")["id"]
     add(c, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="1000")

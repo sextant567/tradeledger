@@ -1,7 +1,6 @@
 """股票（方案第 5 节「股票」，10-28 定的）：任何账户都能有持仓，银行里的股票也算；买卖时现金和股数一起变；
-平均成本、落袋的赚亏；改持仓（和 App 对一下）的成本怎么算；买卖存之前的检查；第 11 版的库升级。数都是编的。"""
+平均成本、落袋的赚亏；改持仓（和 App 对一下）的成本怎么算；买卖存之前的检查。数都是编的。"""
 
-import sqlite3
 from datetime import date
 from decimal import Decimal
 
@@ -11,6 +10,7 @@ from tradeledger import db
 from tradeledger.server import create_app
 
 from .conftest import add, price, rate, summary
+from tests.pgtest import testdb
 
 
 def account(s, aid):
@@ -138,7 +138,7 @@ def ok(r):
 def test_trade_checks(tmp_path):
     """买卖存之前：代码存成 Yahoo 的写法；卖的不能比那天有的多（改的那一条不算它自己）；取到价格以后币种要一样；
     净值从交易日志算的那条、期货户不记持仓、买卖。"""
-    path = tmp_path / "t.db"
+    path = testdb(tmp_path / "t.db")
     c = TestClient(create_app(path, static_dir=None), base_url="http://127.0.0.1:8100")
     hk = ok(c.post("/api/accounts", json={"name": "某港银", "region": "hk", "kind": "bank"}))["id"]
     buy = {"account_id": hk, "on_date": "2026-10-08", "symbol": "02800.HK", "side": "buy", "quantity": "100",
@@ -167,33 +167,3 @@ def test_trade_checks(tmp_path):
                         ("trades", {**buy, "account_id": fut, "symbol": "AAPL", "currency": "USD"})):
         r = c.post(f"/api/{table}", json=body)
         assert r.status_code == 422 and r.json()["detail"].startswith("AMP是期货户，不记股票的持仓、买卖")
-
-
-def test_upgrade_merges_methods_and_fixes_codes(tmp_path):
-    """第 11 版的库升级以后：按持仓、按余额都存成 balance；五位的港股代码改成 Yahoo 的四位，.SH 改成 .SS；
-    以前的持仓没有平均成本；能记买卖。"""
-    path = tmp_path / "v11.db"
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    for v, sql in db.MIGRATIONS[:11]:
-        old.executescript(sql)
-        old.execute("INSERT INTO schema_migrations VALUES (?, 'x')", (v,))
-    old.execute("INSERT INTO accounts (id, name, region, kind, method) VALUES (7, '某港银', 'hk', 'bank', 'balance')")
-    old.execute("INSERT INTO accounts (id, name, region, kind, method) VALUES (8, '某券商', 'cn', 'broker', 'holdings')")
-    for aid, sym in ((7, "02800.HK"), (7, "AAPL"), (8, "510300.SH"), (8, "00005.HK"), (8, "80737.HK")):
-        old.execute("INSERT INTO positions (account_id, on_date, symbol, quantity) VALUES (?, '2026-10-25', ?, '100')",
-                    (aid, sym))
-    old.commit()
-    old.close()
-
-    conn = db.connect(path)
-    try:
-        assert [r["method"] for r in db.rows(conn, "SELECT method FROM accounts ORDER BY id")] == [
-            "polaris", "balance", "balance"]
-        assert [(r["symbol"], r["avg_cost"]) for r in db.rows(conn, "SELECT * FROM positions ORDER BY id")] == [
-            ("2800.HK", None), ("AAPL", None), ("510300.SS", None), ("0005.HK", None), ("80737.HK", None)]
-        add(conn, "trades", account_id=7, on_date="2026-10-26", symbol="2800.HK", side="sell", quantity="50",
-            amount="1300", currency="HKD")
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-    finally:
-        conn.close()

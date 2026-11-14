@@ -3,7 +3,7 @@
 
 用法：uv run python scripts/chat_eval.py                    默认模型（接口地址、key、默认模型用真库设置页上填的）
       uv run python scripts/chat_eval.py --model deepseek-v4.1-flash --reasoning low
-      --only 到账    只跑句子里有「到账」的；--db 别的库    worktree 里没有 data/ 的，指到 ~/projects/tradeledger/data/tradeledger.db
+      --only 到账    只跑句子里有「到账」的；--db 读设置的库（连接串，默认本机的 tradeledger，只读）
 """
 
 import argparse
@@ -11,15 +11,15 @@ import contextlib
 import dataclasses
 import io
 import json
-import sqlite3
+import os
 import statistics
-import tempfile
 import time
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 import demo_data
+import psycopg
+from psycopg.conninfo import make_conninfo
 from tradeledger import chat, db
 from tradeledger.server import save_draft, to_row
 
@@ -113,15 +113,15 @@ def main() -> None:
     ap.add_argument("--reasoning", choices=["model", *chat.REASONING],
                     help="想多想少：model 是按模型自己的；没写就是设置页上挑的")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
-    ap.add_argument("--db", type=lambda s: Path(s).expanduser(), default=db.DEFAULT_PATH, help="接口地址、key 从哪个库的设置里读（只读，不升级、不改）")
+    ap.add_argument("--db", help="接口地址、key 从哪个库的设置里读（连接串，默认本机的 tradeledger；只读，不升级、不改）")
     a = ap.parse_args()
 
     # 只读打开：worktree 里的代码可能比常驻的服务新，不能顺手把真库升级了
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)) as real:
+        with contextlib.closing(db.connect(a.db, readonly=True)) as real:
             llm = chat.chosen(real, a.model)
-    except sqlite3.Error:
-        raise SystemExit(f"打不开 {a.db}；worktree 里加 --db ~/projects/tradeledger/data/tradeledger.db")
+    except psycopg.Error as e:
+        raise SystemExit(f"连不上真库（{a.db or db.target()}）：{e}")
     if a.reasoning:
         llm = dataclasses.replace(llm, reasoning=None if a.reasoning == "model" else a.reasoning)
     if llm.base is None or llm.key is None:
@@ -131,14 +131,16 @@ def main() -> None:
         raise SystemExit("没挑模型：加 --model，或者在页面的「设置」页签挑默认模型")
     print(f"{llm.model}（{llm.base}，{chat.REASONING.get(llm.reasoning or '', '想多想少按模型自己的')}），今天当 {TODAY}")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "eval.db"
+    fake = make_conninfo(demo_data.DEMO, dbname=f"tradeledger_eval_{os.getpid()}")  # 编的库：用完删
+    try:
         with contextlib.redirect_stdout(io.StringIO()):
-            demo_data.main(str(path))
-        c = db.connect(path)
+            demo_data.main(fake)
+        c = db.connect(fake)
         cases = [x for x in CASES if not a.only or a.only in "".join(_turns(x[0]))]
         right, secs = run(c, lambda m, tools: chat.ask_model(m, tools, llm), cases)
         c.close()
+    finally:
+        demo_data.drop(fake)
     if secs:
         print(f"\n对的 {right}/{len(cases)}，一句中位 {statistics.median(secs):.1f} 秒（{min(secs):.1f}–{max(secs):.1f}）")
 

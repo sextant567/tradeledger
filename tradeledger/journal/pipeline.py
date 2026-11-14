@@ -29,12 +29,6 @@ US_3M = "^IRX"  # 13 周国债贴现率：无风险利率
 CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（sync_reads）
 
 
-def cache_dir(conn) -> Path:
-    """Nasdaq 代码变更这种当天取过不再取的小文件放哪：库的旁边（不进 git）。"""
-    path = conn.execute("PRAGMA database_list").fetchone()[2]
-    return Path(path).parent / "journal_cache" if path else Path("data/journal_cache")
-
-
 def account_of(conn, account_id: int) -> dict:
     row = db.get(conn, "accounts", account_id)
     if row is None:
@@ -49,10 +43,10 @@ def journal_accounts(conn) -> list[dict]:
         broker = brokers.of(a)
         if broker is None:
             continue
-        files = conn.execute("SELECT count(*) FROM journal_files WHERE account_id = ?", (a["id"],)).fetchone()[0]
+        files = conn.execute("SELECT count(*) FROM journal_files WHERE account_id = %s", (a["id"],)).fetchone()[0]
         if a["closed_on"] and not files:
             continue
-        built = conn.execute("SELECT built_at FROM journal_cache WHERE account_id = ? AND part = 'journal'", (a["id"],)).fetchone()
+        built = conn.execute("SELECT built_at FROM journal_cache WHERE account_id = %s AND part = 'journal'", (a["id"],)).fetchone()
         out.append({"id": a["id"], "name": a["name"], "broker": broker.name, "can_import": broker.parse is not None,
                     "files": files, "built_at": built[0] if built else None})
     return out
@@ -150,7 +144,7 @@ def file_rows(conn, account_id: int) -> list[dict]:
 def check_renames(conn, account_id: int) -> list[str]:
     """对一遍 Nasdaq 的代码变更记录（一天取一次）：交易过的股票改了代码就记进改代码记录，返回这次新记的旧代码。"""
     today = datetime.now(NEW_YORK).date()
-    found = renames.check(store.load_renames(conn), cache_dir(conn), store.executions(conn, account_id), today)
+    found = renames.check(store.load_renames(conn), db.cache_dir(), store.executions(conn, account_id), today)
     return [r.old for r in store.add_renames(conn, found, today)]
 
 
@@ -264,7 +258,7 @@ def fetch_trade_bars(conn, account_id: int) -> None:
         return
     names = {e.symbol: e.description for e in raw if e.description}
     try:
-        trade_context.fetch_bars(conn, cache_dir(conn), match_trades(raw), names, expected_session())
+        trade_context.fetch_bars(conn, db.cache_dir(), match_trades(raw), names, expected_session())
     except Exception as e:  # noqa: BLE001
         log.warning("交易过的标的的日线没取到：%s: %s", type(e).__name__, e)
 
@@ -353,7 +347,7 @@ def journal_data(conn, account_id: int, executions: list[Execution], last_prices
     交易笔记、AI 复盘存档。"""
     trades = match_trades(executions)
     try:
-        context = trade_context.gather(conn, cache_dir(conn), trades, trade_ids(trades), today,
+        context = trade_context.gather(conn, db.cache_dir(), trades, trade_ids(trades), today,
                                        names={e.symbol: e.description for e in executions if e.description})
     except Exception as e:  # noqa: BLE001  行情取不到不影响交易日志的其他部分
         log.warning("交易日志的进出场和 K 线没算出来：%s: %s", type(e).__name__, e)
@@ -401,9 +395,9 @@ def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
     if not check_from:
         check_from = conn.execute("SELECT min(day) FROM polaris_reads WHERE source = 'polaris'").fetchone()[0] or series[-1][0]
         db.set_setting(conn, CHECK_FROM, check_from)
-    with conn:
+    with conn.transaction():
         conn.execute("DELETE FROM polaris_reads WHERE source IN ('polaris', 'history', 'journal')")
-        conn.executemany("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (?, ?, ?, ?, ?)",
+        conn.cursor().executemany("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, %s)",
                          [(stamp, row[0], repr(float(row[1])), repr(float(row[3])), "history" if row[0] < check_from else "journal")
                           for row in series])
     return {"synced": True, "days": len(series), "last": series[-1][0]}
@@ -419,7 +413,7 @@ def due_accounts(conn, now: datetime | None = None) -> list[int]:
 
     closed = trading_calendar.last_closed_session(now).isoformat()
     out = []
-    for r in db.rows(conn, "SELECT DISTINCT account_id FROM journal_files"):
+    for r in db.rows(conn, "SELECT DISTINCT account_id FROM journal_files ORDER BY account_id"):
         data = store.load_journal(conn, r["account_id"])
         if data is None or (data.get("as_of") or "") < closed:
             out.append(r["account_id"])

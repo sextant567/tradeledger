@@ -9,7 +9,7 @@ from .conftest import add, rate
 
 
 def read(conn, day_, equity, deposits, source="journal"):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-10-01T00:00:00', ?, ?, ?, ?)",
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-10-01T00:00:00', %s, %s, %s, %s)",
                  (day_, equity, deposits, source))
     conn.commit()
 
@@ -17,7 +17,7 @@ def read(conn, day_, equity, deposits, source="journal"):
 def flow(conn, schwab, day_, amount, action="MoneyLink Transfer"):
     n = conn.execute("SELECT count(*) FROM cash_flows").fetchone()[0]
     conn.execute("INSERT INTO cash_flows (id, account_id, flow_date, action, symbol, description, amount, source, imported_at) "
-                 "VALUES (?, ?, ?, ?, '', '', ?, 'test', '2026-10-01')", (f"f{n}", schwab, day_, action, amount))
+                 "VALUES (%s, %s, %s, %s, '', '', %s, 'test', '2026-10-01')", (f"f{n}", schwab, day_, action, amount))
     conn.commit()
 
 
@@ -160,7 +160,7 @@ def test_still_in_transit_remit_stays_in_transit(conn):
     assert state(conn, schwab, date(2026, 10, 25))["pending"] == 0
     r = report(conn, date(2026, 10, 25))
     assert month(r, "2026-10")["unexplained"] == 0
-    conn.execute("UPDATE moves SET arrived_on = '2026-10-24' WHERE id = ?", (mid,))
+    conn.execute("UPDATE moves SET arrived_on = '2026-10-24' WHERE id = %s", (mid,))
     conn.commit()
     assert state(conn, schwab, date(2026, 10, 25))["pending"] == 4000
 
@@ -168,7 +168,7 @@ def test_still_in_transit_remit_stays_in_transit(conn):
 def test_items_and_invest_page_follow(conn):
     schwab, bank = world(conn)
     conn.execute("INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at) "
-                 "VALUES (?, '2026-10-20', 10500, 500, 10000, '[{\"symbol\": \"AAPL\", \"quantity\": 10, \"value\": 10000}]', '2026-10-20')", (schwab,))
+                 "VALUES (%s, '2026-10-20', 10500, 500, 10000, '[{\"symbol\": \"AAPL\", \"quantity\": 10, \"value\": 10000}]', '2026-10-20')", (schwab,))
     conn.commit()
     transfer(conn, bank, schwab, "2026-10-25")
     data = db.load_all(conn)

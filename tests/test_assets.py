@@ -12,15 +12,15 @@ TODAY = date(2026, 11, 3)
 
 
 def profile(conn, symbol, type_="EQUITY", country="United States"):
-    conn.execute("INSERT INTO symbol_profiles (symbol, type, country) VALUES (?, ?, ?)", (symbol, type_, country))
+    conn.execute("INSERT INTO symbol_profiles (symbol, type, country) VALUES (%s, %s, %s)", (symbol, type_, country))
     conn.commit()
 
 
 def sync(conn, account, day_, equity, cash, positions, source="journal"):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-11-01T00:00:00', ?, ?, ?, ?)",
+    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-11-01T00:00:00', %s, %s, %s, %s)",
                  (day_, equity, equity, source))
     conn.execute("INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at) "
-                 "VALUES (?, ?, ?, ?, ?, ?, '2026-11-01')", (account, day_, float(equity), cash, float(equity), json.dumps(positions)))
+                 "VALUES (%s, %s, %s, %s, %s, %s, '2026-11-01')", (account, day_, float(equity), cash, float(equity), json.dumps(positions)))
     conn.commit()
 
 
@@ -161,7 +161,7 @@ def test_month_detail_says_where_each_number_came_from(conn):
 def test_month_detail_of_an_imported_account_comes_from_the_broker(conn):
     _, _, schwab = setup(conn)
     conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-11-01', '2026-09-30', '9000', '10000', 'journal')")
-    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (?, 'ledger', 'x', ?)", (schwab, json.dumps({"days": [
+    conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (%s, 'ledger', 'x', %s)", (schwab, json.dumps({"days": [
         {"date": "2026-10-20", "moves": [["NVDA", 990.0]], "income": [["dividend", "NVDA", 11.0], ["tax", "NVDA", -1.0]], "fees": 0.0, "realized": 0.0}]})))
     conn.commit()
     r = monthly.account_detail(db.load_all(conn), TODAY, "2026-10", schwab, "USD")

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from tradeledger import db as ledger_db
 from tradeledger.journal import journal_stats as js, report, store
 from tradeledger.server import create_app
+from tests.pgtest import testdb
 
 
 def t(id_, exit_date, pnl, entry=None, days=0, underlying="AAA", asset="stock", symbol=None, direction="long", quantity=10, cost=1000.0, avg_entry=100.0, avg_exit=101.0,
@@ -107,10 +108,10 @@ def test_status_filter_and_options():
 
 
 def test_stats_endpoint_takes_several_parts_and_checks_the_filters(tmp_path):
-    conn = ledger_db.connect(tmp_path / "t.db")
+    conn = ledger_db.connect(testdb(tmp_path / "t.db"))
     account = ledger_db.polaris_account(conn)["id"]
     store.save_journal(conn, account, js.attach(journal()))
-    client = TestClient(create_app(tmp_path / "t.db", static_dir=None), base_url="http://127.0.0.1:8100")
+    client = TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None), base_url="http://127.0.0.1:8100")
     got = client.get("/api/journal/stats", params={"account": account, "tab": "report,behavior"}).json()
     assert "report" in got and "behavior" in got and "compare" not in got
     filtered = client.get("/api/journal/stats", params={"account": account, "tab": "report", "horizon": "intraday", "setups": "突破"}).json()

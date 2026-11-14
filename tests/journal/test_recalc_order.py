@@ -6,6 +6,7 @@ import pytest
 
 from tradeledger import db as ledger_db
 from tradeledger.journal import fake_market, journal_stats, pipeline, schwab, store
+from tests.pgtest import testdb
 
 
 def row(day, action, symbol, quantity, price, amount):
@@ -40,7 +41,7 @@ def conn(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fake_market, "bars", bars)
     fake_market.install(monkeypatch.setattr)
-    c = ledger_db.connect(tmp_path / "t.db")
+    c = ledger_db.connect(testdb(tmp_path / "t.db"))
     yield c
     c.close()
 
@@ -51,7 +52,7 @@ def account(conn):
 
 
 def test_symbol_profiles_no_longer_keep_sector_and_earnings(conn):
-    columns = {r["name"] for r in conn.execute("PRAGMA table_info(symbol_profiles)")}
+    columns = {r["name"] for r in conn.execute("SELECT column_name AS name FROM information_schema.columns WHERE table_name = 'symbol_profiles'")}
     assert {"symbol", "type", "name", "missing_on", "country"} == columns
 
 

@@ -8,7 +8,6 @@
 只读库，不改东西。默认读嘉信那条（--account 换一个）、data/tradeledger.db（--db 换一个）。对完连 tradeledger/journal/tz_compare.py 一起删。
 """
 import argparse
-import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
@@ -25,14 +24,13 @@ def main() -> int:
     parser.add_argument("--pnl", help="净盈亏那一列")
     parser.add_argument("--until", type=date.fromisoformat, default=date(2026, 8, 21))
     parser.add_argument("--account", type=int)
-    parser.add_argument("--db", type=Path, default=db.db_path())
+    parser.add_argument("--db", help="库的连接串，默认本机的 tradeledger（只读）")
     args = parser.parse_args()
     text = args.file.read_text(encoding="utf-8")
     if not (args.close and args.symbol and args.pnl):
         print("\n".join(tz_compare.columns(text)))
         return 0
-    conn = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
+    conn = db.connect(args.db, readonly=True)
     account = args.account or conn.execute("SELECT id FROM accounts WHERE method = 'polaris'").fetchone()[0]
     data = store.load_journal(conn, account)
     if data is None:
