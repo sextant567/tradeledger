@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { api, Row } from '../api'
 import { accountOptions, incomeNames, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
-import { FREQ, WEEKDAY, curName, md, money, moveKind, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
+import { FREQ, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
@@ -652,8 +652,17 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
 
 const ANSWER_GO: Record<string, [string, string]> = {
   loans: ['loans', '贷款'], upcoming: ['overview', '总览'], transit: ['moves', '流水'], accounts: ['accounts', '账户'],
-  month: ['monthly', '每月'],
+  month: ['monthly', '每月'], trades: ['journal', '交易'], invest: ['invest', '投资'], moves: ['moves', '流水'], rates: ['rates', '汇率'],
 }
+// 问流水时只看的那一种（和 chat.MOVE_TOPICS 一样）
+const MOVE_TOPIC: Record<string, string> = {
+  exchange: '换汇', transfer: '转账', remit: '跨境汇款', deposit: '存入', withdraw: '取出', income: '收入', dca: '定投',
+}
+// 交易日志的金额都是美元、不带分（和交易页一样）；盈亏比、利润因子没有亏的那笔时是无穷大
+const usd = (x: any, sign = false) => (sign ? signed : money)(Number(x), 'USD', 0)
+const ratio = (x: any) => (x === 'inf' ? '∞' : x == null ? '—' : Number(x).toFixed(2))
+// 草稿里存的数是字符串（金额不经过浮点数），百分比先转成数
+const pctOf = (x: any) => (x == null || x === '' ? '—' : pct(Number(x)))
 
 // 2026-10 写成「10 月」，不是今年的带上年
 const monthName = (m: string) => (m.slice(0, 4) === todayBJ().slice(0, 4) ? '' : `${m.slice(0, 4)} 年 `) + `${Number(m.slice(5, 7))} 月`
@@ -801,6 +810,96 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
           <dt>汇率涨跌</dt><dd>{signed(n('fx'), base, 0)}</dd>
           <dt>利息和费用</dt><dd>{signed(n('interest') + n('costs'), base, 0)}</dd>
           <dt>净资产</dt><dd>{signed(Number(p.change), base, 0)}<span className="muted">，{p.partial ? '现在' : '月底'} {b(p.net_end)}</span></dd>
+        </dl>
+      )]
+    }
+    case 'trades': {
+      const rows: Row[] = p.rows ?? []
+      return [`${day(p.from)} 到 ${day(p.to)} 平掉的交易${p.symbol ? `（只看 ${p.symbol}）` : ''}`, (
+        <>
+          {rows.map((r) => r.empty ? <div key={r.account_id} className="muted">{r.name}：还没有交易日志，先在「设置」页签导入</div> : (
+            <Fragment key={r.account_id}>
+              {rows.length > 1 && <div><b>{r.name}</b></div>}
+              {!r.count ? <div className="muted">这段日子没有平掉的交易{r.open ? `，还拿着 ${r.open} 笔` : ''}</div> : (
+                <dl className="draft-lines">
+                  <dt>平了</dt><dd>{r.count} 笔：赚 {r.wins} 笔、亏 {r.losses} 笔，胜率 {pctOf(r.win_rate)}</dd>
+                  <dt>净盈亏</dt><dd>{usd(r.net, true)}{Number(r.fees) > 0 && <span className="muted">（手续费 {usd(r.fees)}）</span>}</dd>
+                  <dt>盈亏比</dt><dd>{ratio(r.payoff)}<span className="muted">，利润因子 {ratio(r.profit_factor)}</span></dd>
+                  {r.largest_win && <><dt>最大的一笔赚</dt><dd><span className="nw">{r.largest_win.label} {usd(r.largest_win.pnl, true)}</span> <span className="muted nw">{day(r.largest_win.exit_date)}</span></dd></>}
+                  {r.largest_loss && <><dt>最大的一笔亏</dt><dd><span className="nw">{r.largest_loss.label} {usd(r.largest_loss.pnl, true)}</span> <span className="muted nw">{day(r.largest_loss.exit_date)}</span></dd></>}
+                  {r.open > 0 && <><dt>还拿着</dt><dd>{r.open} 笔</dd></>}
+                </dl>
+              )}
+              <div className="muted">交易日志到 {day(r.as_of)}</div>
+            </Fragment>
+          ))}
+        </>
+      )]
+    }
+    case 'invest': {
+      const rows: Row[] = p.rows ?? []
+      return ['投资收益', (
+        <table className="mini">
+          <thead><tr><th></th><th className="num">投资涨跌</th><th className="num">收益率</th><th className="num">最大回撤</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td className="nw">{r.label}</td>
+                <td className="num">{signed(Number(r.gain), base, 0)}</td>
+                <td className="num">
+                  {pctOf(r.return_pct)}
+                  {p.bench && r.bench_return_pct != null && <div className="muted nw">{p.bench} {pctOf(r.bench_return_pct)}</div>}
+                </td>
+                <td className="num">{pctOf(r.max_drawdown)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )]
+    }
+    case 'moves': {
+      const rows: Row[] = p.rows ?? []
+      const what = (r: Row) => (r.kind === 'income' ? `收入${r.income_name ? ` · ${r.income_name}` : ''}`
+        : r.kind === 'dca' ? '定投' : moveKind({ kind: r.kind, with_fx: r.with_fx }))
+      return [`${day(p.from)} 到 ${day(p.to)} ${p.account ? `${accName(s, p.account)}的` : ''}${MOVE_TOPIC[p.kind] ?? ''}流水`, rows.length === 0 ? empty(`这段日子没有${MOVE_TOPIC[p.kind] ?? '流水'}`) : (
+        <>
+          <table className="mini">
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="nw">{md(r.on_date)}</td>
+                  <td className="wrap">
+                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag kind="warn">在路上</Tag></>}
+                    <div className="muted">
+                      {r.from_account != null && <span className="nw">{accName(s, r.from_account)}</span>}
+                      {r.from_account != null && r.to_account != null && ' → '}
+                      {r.to_account != null && <span className="nw">{accName(s, r.to_account)}</span>}
+                    </div>
+                  </td>
+                  <td className="num">
+                    {r.from_account != null && <div className="nw">{amt(r.from_amount, r.from_currency)}</div>}
+                    {r.to_account != null && (r.from_account == null || r.from_currency !== r.to_currency || Number(r.from_amount) !== Number(r.to_amount)) && (
+                      <div className={r.from_account != null ? 'muted nw' : 'nw'}>{r.from_account != null && '→ '}{amt(r.to_amount, r.to_currency)}</div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {p.more > 0 && <div className="muted">还有 {p.more} 条，去流水页签看</div>}
+        </>
+      )]
+    }
+    case 'rates': {
+      const rows: Row[] = p.rows ?? []
+      return [`${day(p.on_date)} 的汇率`, (
+        <dl className="draft-lines">
+          {rows.map((r) => (
+            <Fragment key={r.currency}>
+              <dt>1 {curName(r.currency)}</dt>
+              <dd>{r.rate == null ? <span className="muted">还没取到</span> : <>{rate(Number(r.rate))} 人民币{r.date && r.date.slice(0, 10) !== String(p.on_date).slice(0, 10) && <span className="muted">（用的 {day(r.date)} 的）</span>}</>}</dd>
+            </Fragment>
+          ))}
         </dl>
       )]
     }

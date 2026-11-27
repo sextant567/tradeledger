@@ -679,6 +679,9 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; }
 .settings-save .neg { overflow-wrap: anywhere; }
 .kv.settings-more { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+/* 设置页 QQ 那一块：没认人时发过消息的几个人，一行一个，后面是「是我」 */
+.qq-candidates { display: flex; flex-direction: column; gap: 8px; }
+.qq-candidates > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .import-card { scroll-margin-top: var(--gap); }
 .import-account + .import-account { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
 .import-account > * + * { margin-top: 10px; }

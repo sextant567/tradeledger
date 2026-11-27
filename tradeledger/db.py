@@ -563,8 +563,10 @@ def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
     # 导入账户每天的明细，每月拆投资涨跌用（第 22 节）：只读账本要的这一份，不读整份交易日志
     out["journal_ledger"] = {r["account_id"]: json.loads(r["body"]) for r in
                              conn.execute("SELECT account_id, body FROM journal_cache WHERE part = 'ledger' ORDER BY account_id")}
-    # 对话的 key（settings 的 llm）只在调模型时读（chat.config），不跟着整页的数走
-    out["settings"] = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings WHERE key != 'llm' ORDER BY key")}
+    # 对话的 key（settings 的 llm）只在调模型时读（chat.config），QQ 机器人的 AppSecret（settings 的 qq）只在连 QQ 时读（qq.config），
+    # 都不跟着整页的数走
+    out["settings"] = {r["key"]: r["value"] for r in
+                       conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('llm', 'qq') ORDER BY key")}
     return out
 
 

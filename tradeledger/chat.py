@@ -47,7 +47,12 @@ SYNC_NOTE = "净值和入金从交易日志算（不填余额、不记持仓和�
 FREQ_DAYS = "一二三四五六日"
 FEE_KINDS = ["汇出行", "电报费", "中转行", "收款行", "其他"]
 DCA_ACTIONS = {"pause": "暂停", "resume": "恢复", "stop": "停掉", "amount": "改金额"}
-TOPICS = {"loans": "贷款", "upcoming": "要还要扣的", "transit": "在路上的汇款", "accounts": "账户", "month": "每月的账"}
+TOPICS = {"loans": "贷款", "upcoming": "要还要扣的", "transit": "在路上的汇款", "accounts": "账户", "month": "每月的账",
+          "trades": "交易", "invest": "投资", "moves": "流水", "rates": "汇率"}
+# 问流水时能只看哪一种（income 是带名目的进账，dca 是定投扣的；不说的不列定投和期初）
+MOVE_TOPICS = {"exchange": "换汇", "transfer": "转账", "remit": "跨境汇款", "deposit": "存入", "withdraw": "取出",
+               "income": "收入", "dca": "定投"}
+MOVES_SHOWN = 30  # 问流水时最多列几条（新的在前），再多的去流水页签看
 _CURRENCY_WORDS = {"人民币": "CNY", "元": "CNY", "块": "CNY", "rmb": "CNY", "美元": "USD", "美金": "USD", "港币": "HKD",
                    "港元": "HKD", "欧元": "EUR", "英镑": "GBP", "日元": "JPY", "新加坡元": "SGD", "新币": "SGD",
                    "澳元": "AUD", "加元": "CAD", "澳门元": "MOP"}
@@ -331,7 +336,8 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 缺了非知道不可的（金额、哪个账户）就问一句；能空着的空着。贷款还了一期、定投扣了一期，没说哪天、多少的就是按计划，
   不用问
 - 调完工具不用把内容再复述一遍；有要用户留意的说一句就行（比如跨境汇款没说到没到，先算在路上）
-- 问账本里的数（还欠多少、这个月要还多少、在路上的钱、某个账户有多少、一共多少、某个月收入和花销）调 ask_ledger：
+- 问账本里的数（还欠多少、这个月要还多少、在路上的钱、某个账户有多少、一共多少、某个月收入和花销、交易赚了多少和胜率、
+  投资收益和回撤、某段时间的流水、汇率）调 ask_ledger：
   数是账本算好直接给用户看的，你看不到，不要自己编数、不要复述
 - 用中文，简短，不用 Markdown
 
@@ -612,12 +618,22 @@ TOOLS = [
     _fn("ask_ledger", "问账本里的数：账本算好直接给用户看，你看不到。", {
         "topic": {"type": "string", "enum": list(TOPICS), "description":
                   "loans 贷款还欠多少、下一期哪天还多少；upcoming 一段日子里要还的贷款、要扣的定投（这个月要还多少、这周要扣什么）；"
-                  "transit 在路上还没到的汇款；accounts 账户现在有多少、一共多少、净资产；month 某个月的收入、花销、净资产涨跌"},
+                  "transit 在路上还没到的汇款；accounts 账户现在有多少、一共多少、净资产；month 某个月的收入、花销、净资产涨跌；"
+                  "trades 交易日志里一段日子平掉的交易：几笔、赚了多少、胜率、盈亏比、最大的一笔；"
+                  "invest 投资收益：今年、近 12 个月、全部的投资涨跌、收益率、最大回撤，和基准比；"
+                  "moves 一段日子的流水：换汇、汇款、转账、收入、存取现金；rates 汇率：1 美元、1 港币（或者问的那种）合多少人民币"},
         "loan": _id("只问某一笔贷款的写编号"),
-        "account": _id("只问某个账户的写编号"),
-        "from_date": _date("upcoming 从哪天起；没说的不写，按这个月 1 号"),
-        "to_date": _date("upcoming 到哪天；没说的不写，按这个月底"),
+        "account": _id("只问某个账户的写编号（trades、moves、accounts）"),
+        "from_date": _date("upcoming、trades、moves 从哪天起；没说的不写，按这个月 1 号"),
+        "to_date": _date("upcoming 到哪天（没说按这个月底）；trades、moves 到哪天（没说按今天）"),
         "month": {"type": "string", "description": "month 问哪个月，写成 2026-09；没说的不写，按这个月"},
+        "symbol": {"type": "string", "description": "trades 只看某一只（美股代码，比如 NVDA）；没说的不写"},
+        "kind": {"type": "string", "enum": list(MOVE_TOPICS), "description":
+                 "moves 只看哪一种：exchange 换汇、transfer 转账、remit 跨境汇款、deposit 存入、withdraw 取出、income 收入、"
+                 "dca 定投；没说的不写（不列定投）"},
+        "period": {"type": "string", "enum": ["ytd", "12m", "all"], "description": "invest 只问今年（ytd）、近 12 个月（12m）、全部（all）；没说的不写，三个都给"},
+        "currency": _cur("rates 问哪种货币合多少人民币；没说的不写，给美元和港币"),
+        "on_date": _date("rates 问哪天的；没说的不写，按今天"),
     }, ["topic"]),
 ]
 
@@ -629,8 +645,9 @@ class _Fill:
     drafts 是这个会话里的草稿（改、撤销刚才那张时找它）；base 是页面上的本位币（问数时折算用）。"""
 
     def __init__(self, data: dict, today: date, check: Check, said: str = "", drafts: dict | None = None,
-                 base: str = "CNY"):
+                 base: str = "CNY", journal: Callable[[int], dict | None] | None = None):
         self.data, self.today, self.check, self.said = data, today, check, said
+        self.journal = journal or (lambda _account_id: None)  # 问交易时读一个账户的交易日志
         self.accounts = {a["id"]: a for a in data["accounts"]}
         self.drafts, self.base = drafts or {}, base
         self.target: dict | None = None  # 改的是哪一张
@@ -1154,7 +1171,7 @@ def _undo(x: _Fill, a: dict):
 def _ask(x: _Fill, a: dict):
     topic = a.get("topic")
     if topic not in TOPICS:
-        x.bad("没说问什么：贷款、要还要扣的、在路上的汇款、账户、某个月的账")
+        x.bad("没说问什么：" + "、".join(TOPICS.values()))
         return "answer", {}, {}
     out = ANSWERS[topic](x, a)
     # 缺汇率的币种：折成本位币的数不全，卡片上写出来（和总览一样）；只算这张卡片上用到的币种
@@ -1275,8 +1292,126 @@ def _ask_month(x: _Fill, a: dict) -> dict:
             "missing": report["missing_rates"]}
 
 
+def _span(x: _Fill, a: dict) -> tuple[date, date] | None:
+    """交易、流水问的一段日子：没说的从这个月 1 号到今天。"""
+    start = x.day(a.get("from_date"), "从哪天起", x.today.replace(day=1))
+    end = x.day(a.get("to_date"), "到哪天", x.today)
+    if not (start and end):
+        return None
+    s, e = calc.day(start), calc.day(end)
+    if s > e:
+        x.bad("从哪天起比到哪天还晚")
+        return None
+    return s, e
+
+
+def _load_journal(c, account_id: int) -> dict | None:
+    from .journal import store
+    return store.load_journal(c, account_id)
+
+
+def _ask_trades(x: _Fill, a: dict) -> dict:
+    """交易日志里一段日子平掉的交易（按平仓日，和交易页的概览同一个函数）：一个能看交易日志的账户一行。
+    交易日志的金额都是美元（和交易页一样）。"""
+    from .journal import brokers, journal_stats
+    span = _span(x, a)
+    if span is None:
+        return {}
+    s, e = span
+    mine = [acc for acc in x.data["accounts"] if brokers.of(acc) and not (_closed(acc, x.today) and x.journal(acc["id"]) is None)]
+    if a.get("account") not in (None, "", 0):
+        aid = x.account(a.get("account"), "账户", required=False)
+        if aid is None:
+            return {}
+        if not any(acc["id"] == aid for acc in mine):
+            x.bad(f"{x.accounts[aid]['name']}没有交易日志")
+            return {}
+        mine = [acc for acc in mine if acc["id"] == aid]
+    symbol = str(a.get("symbol") or "").strip().upper()[:20]
+    asked = a.get("account") not in (None, "", 0)
+    rows = []
+    for acc in mine:
+        data = x.journal(acc["id"])
+        if not data or not data.get("as_of"):
+            if asked:  # 没点名的不列还没导入过的账户（AMP 这种还不能导入的每次都列一行太吵）
+                rows.append({"account_id": acc["id"], "name": acc["name"], "empty": True})
+            continue
+        got = journal_stats.trade_stats(data, journal_stats.Filters(range="custom", start=s.isoformat(), end=e.isoformat(),
+                                                                    symbol=symbol), ())
+        v = got["summary"]
+        rows.append({"account_id": acc["id"], "name": acc["name"], "empty": False, "as_of": data["as_of"],
+                     **{k: v.get(k) for k in ("count", "wins", "losses", "net", "win_rate", "payoff", "profit_factor", "fees",
+                                              "largest_win", "largest_loss")},
+                     "open": len(got["open_ids"])})
+    if not rows:
+        x.bad("还没有导入过交易记录：在「设置」页签导入券商的导出" if mine else "还没有能看交易日志的账户")
+        return {}
+    return {"from": s, "to": e, "symbol": symbol or None, "rows": rows, "missing": []}
+
+
+def _ask_invest(x: _Fill, a: dict) -> dict:
+    """投资收益（和投资页同一个函数）：今年、近 12 个月、全部，各一行；基准是投资页上比的那个。"""
+    from . import invest
+    period = a.get("period")
+    if period not in (None, "") and period not in invest.PERIODS:
+        x.bad(f"看不懂问的是哪一段：{period}")
+        return {}
+    report = invest.build(x.data, x.today, x.base)
+    rows = []
+    for key in [period] if period else list(invest.PERIODS):
+        p = report["periods"][key]
+        last = p["series"][-1] if p["series"] else None
+        rows.append({"key": key, "label": p["label"], "gain": p["gain"], "return_pct": p["return_pct"],
+                     "max_drawdown": p["max_drawdown"], "bench_max_drawdown": p["bench_max_drawdown"],
+                     "bench_return_pct": (last["bench"] - 1) * 100 if last and last.get("bench") is not None else None})
+    return {"rows": rows, "bench": report["bench"], "missing": report["missing_rates"]}
+
+
+def _ask_moves(x: _Fill, a: dict) -> dict:
+    """一段日子的流水（新的在前），能只看某个账户、某一种；不说的不列定投、期初。"""
+    span = _span(x, a)
+    kind = a.get("kind") or None
+    if kind is not None and kind not in MOVE_TOPICS:
+        x.bad(f"看不懂要哪一种流水：{kind}")
+        return {}
+    aid = x.account(a.get("account"), "账户", required=False) if a.get("account") not in (None, "", 0) else None
+    if span is None or x.problems:
+        return {}
+    s, e = span
+    rows = []
+    for m in x.summary()["moves"]:
+        k = "income" if m["kind"] == "deposit" and m.get("income_name") else m["kind"]
+        if not (s <= calc.day(m["on_date"]) <= e) or k in ("opening", "invalid") or (k == "dca" and kind != "dca"):
+            continue
+        if (kind and k != kind) or (aid is not None and aid not in (m["from_account"], m["to_account"])):
+            continue
+        rows.append({"id": m["id"], "on_date": m["on_date"], "kind": k, "with_fx": m["with_fx"], "income_name": m.get("income_name"),
+                     **{f: m[f] for f in ("from_account", "from_currency", "from_amount", "to_account", "to_currency", "to_amount")},
+                     "in_transit": m["in_transit"]})
+    return {"from": s, "to": e, "kind": kind, "account": aid, "rows": rows[:MOVES_SHOWN], "more": max(0, len(rows) - MOVES_SHOWN),
+            "missing": []}
+
+
+def _ask_rates(x: _Fill, a: dict) -> dict:
+    """汇率：那天（没说是今天）1 美元、1 港币（或者问的那种）合多少人民币，中国外汇交易中心的；那天没有的用之前最近的。"""
+    on = x.day(a.get("on_date"), "哪天", x.today)
+    wanted = [x.currency(a["currency"], "货币")] if a.get("currency") not in (None, "") else ["USD", "HKD"]
+    if on is None or None in wanted:
+        return {}
+    if wanted == ["CNY"]:
+        x.bad("问的是人民币自己，问别的货币合多少人民币")
+        return {}
+    market = calc.Market(x.data["rates"], x.data["prices"])
+    rows = []
+    for cur in wanted:
+        info = market.rate_info(cur, calc.day(on))
+        rows.append({"currency": cur, "rate": info["rate"] if info else None, "date": info["date"] if info else None,
+                     "source": info["source"] if info else None})
+    return {"on_date": on, "rows": rows, "missing": []}  # 没取到的那种 rate 是 None，卡片上写「还没取到」
+
+
 ANSWERS = {"loans": _ask_loans, "upcoming": _ask_upcoming, "transit": _ask_transit, "accounts": _ask_accounts,
-           "month": _ask_month}
+           "month": _ask_month, "trades": _ask_trades, "invest": _ask_invest, "moves": _ask_moves, "rates": _ask_rates}
 
 BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _balances, "pay_loan": _pay_loan,
             "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions,
@@ -1315,7 +1450,7 @@ def _without(data: dict, t: dict) -> dict:
 
 
 def build(data: dict, today: date, call: dict, check: Check, said: str = "", drafts: dict | None = None,
-          base: str = "CNY") -> dict:
+          base: str = "CNY", journal: Callable[[int], dict | None] | None = None) -> dict:
     """模型调的一次工具 → 一张草稿：kind、payload（点「存」时存的）、info（页面上写的名称、计划的数）、problems（存不了的原因）。"""
     name = (call.get("function") or {}).get("name")
     fn = BUILDERS.get(name)
@@ -1327,7 +1462,7 @@ def build(data: dict, today: date, call: dict, check: Check, said: str = "", dra
     except ValueError:
         return {"kind": "unknown", "payload": {}, "info": {}, "problems": ["填的内容看不懂"]}
     args = args if isinstance(args, dict) else {}
-    x = _Fill(data, today, check, said, drafts, base)
+    x = _Fill(data, today, check, said, drafts, base, journal)
     replaces = args.pop("replaces", None) if name in CAN_REPLACE else None
     if replaces not in (None, "", 0):
         x.replacing(replaces)
@@ -1361,7 +1496,8 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     msgs.append({"role": "user", "content": text})
     mine = chat_drafts(c, chat_id) if chat_id is not None else {}
     content, calls, drafts = _ask_until_filled(
-        msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base))
+        msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base,
+                                      journal=lambda account_id: _load_journal(c, account_id)))
 
     now = db.now_bj().isoformat(timespec="seconds")
     with c.transaction():
