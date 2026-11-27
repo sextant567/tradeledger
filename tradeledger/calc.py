@@ -1384,7 +1384,11 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         checks = fill_checks(a["id"], ix)
         balances = [{**b, "check": checks.get(b["id"])}
                     for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
-        accounts_out.append({**a, "rows": rows_, "updated_on": st["updated_on"], "filled_on": filled, "stale": stale,
+        # 上次更新：上次填余额、改持仓，和那以后算进现值的流水、买卖里最晚的一天（余额很少填，多是记流水，11-28 定的）；
+        # 净值从交易日志算的不跟流水，是日志算到哪天。filled_on 只是上次填余额，看多久没填
+        updated = max([d for d in [st["updated_on"], *(e["date"] for e in st["events"] if e["status"] == "counted")] if d],
+                      default=None)
+        accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled, "stale": stale,
                              "closed": st.get("closed", False), "positions": st["positions"], "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": st["missing_prices"],
