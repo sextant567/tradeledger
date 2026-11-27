@@ -29,7 +29,6 @@ export default defineConfig({
           if (/node_modules\/(echarts|zrender)\//.test(id)) return 'echarts'
           if (/node_modules\/@mantine\//.test(id)) return 'mantine'
           if (/node_modules\/(@tiptap|prosemirror-[^/]+)\//.test(id)) return 'tiptap'
-          if (/node_modules\/(lightweight-charts|fancy-canvas)\//.test(id)) return 'kline'
         },
       },
     },

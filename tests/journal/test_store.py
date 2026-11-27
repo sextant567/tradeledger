@@ -162,15 +162,58 @@ def test_bar_cache_roundtrip_and_incremental_update(db, monkeypatch):
         return {"ABC": frame.iloc[15:]}
 
     monkeypatch.setattr(market, "fetch_prices", fetch)
-    got = cache.update(["ABC"])
-    assert len(got["ABC"]) == 30 and "start" in seen[0]  # 只拉最近几天接上
+    got = cache.update(["ABC"], start=days[0].date())
+    assert len(got["ABC"]) == 30 and seen[0]["start"] > days[0].date()  # 只拉最近几天接上
     assert len(cache.load("ABC")) == 30
     # Yahoo 回头改了历史：整段重下
     changed = frame.assign(Close=frame["Close"] * 1.5)
     monkeypatch.setattr(market, "fetch_prices", lambda symbols, **window: {"ABC": changed})
-    assert cache.update(["ABC"])["ABC"]["Close"].iloc[0] == 15.0
+    assert cache.update(["ABC"], start=days[0].date())["ABC"]["Close"].iloc[0] == 15.0
     cache.save_missing({"XYZ": "2026-10-20"})
     assert cache.missing() == {"XYZ": "2026-10-20"}
+
+
+def test_bar_cache_keeps_bars_from_the_first_trade_on(db, account, monkeypatch):
+    """日线每只只存第一笔成交那天起的（所有账户，期权的也算到标的上）；以前存的整段历史 prune 删掉；后来导入了更早的成交，
+    缓存的开头晚了，整段从新的第一笔成交起重下。第一笔成交在周末的（编的），下一个交易日的日线就算接上了。"""
+    import pandas as pd
+
+    from tradeledger.journal import market
+    days = pd.bdate_range("2026-03-02", periods=30)
+    frame = pd.DataFrame({"Open": 10.0, "High": 11.0, "Low": 9.0, "Close": 10.0, "Volume": 100.0, "Split": 1.0}, index=days)
+    store.BarCache(db).save("ABC", frame)  # 还没有成交时存的：整段
+    store.BarCache(db).save("DEF", frame)
+
+    def buy(day, symbol: str, multiplier: float = 1.0) -> list[Execution]:
+        fills = [Execution(day, symbol, "buy", 1, 10.0, 0.0, -10.0, "Buy", "", 0, multiplier=multiplier)]
+        store.save_executions(db, account, fills, execution_ids(fills), "x.csv")
+        return fills
+
+    buy(days[10].date(), "ABC")
+    buy(days[12].date(), "DEF")
+    buy(days[5].date(), "DEF260619C00010000", multiplier=100.0)  # DEF 的期权更早：DEF 从这天起
+    cache = store.BarCache(db)
+    assert cache.first_days() == {"ABC": days[10].date(), "DEF": days[5].date(), "DEF260619C00010000": days[5].date()}
+    assert cache.prune() == 10 + 5
+    assert cache.load("ABC").index[0] == days[10] and cache.load("DEF").index[0] == days[5]
+    assert cache.save("ABC", frame).index[0] == days[10] and len(cache.load("ABC")) == 20
+    assert not cache.starts_late("ABC", cache.load("ABC"))
+
+    buy(days[3].date(), "ABC")  # 后来导入了更早的成交
+    cache, seen = store.BarCache(db), []
+    assert cache.starts_late("ABC", cache.load("ABC"))
+
+    def fetch(symbols, **window):
+        seen.append(window)
+        return {"ABC": frame}
+
+    monkeypatch.setattr(market, "fetch_prices", fetch)
+    assert cache.update(["ABC"], start=days[20].date())["ABC"].index[0] == days[3]
+    assert seen == [{"as_traded": True, "start": days[3].date()}] and cache.load("ABC").index[0] == days[3]
+
+    buy(date(2026, 2, 28), "GHI")  # 周六
+    cache = store.BarCache(db)
+    assert not cache.starts_late("GHI", frame) and cache.starts_late("GHI", frame.iloc[1:])
 
 
 @pytest.mark.parametrize("yahoo_split, ratio, closes", [(0.0, 1.0, [10.0, 11.0, 12.0, 13.0]),

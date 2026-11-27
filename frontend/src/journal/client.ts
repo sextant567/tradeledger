@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api as call } from '../api'
-import type { AccountView, Diary, JournalHead, JournalTrades, Review, TradeChart, TradeStats, TrendData } from './types'
+import type { AccountView, Diary, JournalHead, JournalTrades, Review, TradeStats, TrendData } from './types'
 
 export type JournalAccount = { id: number; name: string; broker: string; can_import: boolean; files: number; built_at: string | null }
 export type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; earliest?: string; negative?: string } } } | null }
@@ -17,7 +17,6 @@ export const api = {
   journalTrades: (account: number) => call<JournalTrades>('GET', withAccount('/api/journal/trades', account)),
   journalAccount: (account: number) => call<AccountView | null>('GET', withAccount('/api/journal/account', account)),
   journalReviews: (account: number) => call<Review[]>('GET', withAccount('/api/journal/reviews', account)),
-  journalChart: (account: number, id: string) => call<TradeChart>('GET', withAccount(`/api/journal/trades/${encodeURIComponent(id)}/chart`, account)),
   journalTrend: (account: number, query: Record<string, string>) => call<TrendData>('GET', withAccount('/api/journal/trend', account, query)),
   diaryDays: () => call<{ day: string; updated_at: string }[]>('GET', '/api/journal/diary'),
   diary: (day: string) => call<Diary>('GET', `/api/journal/diary/${day}`),

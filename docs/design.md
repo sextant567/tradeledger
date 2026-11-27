@@ -828,9 +828,10 @@ Polaris 那边看不到这些（第 2 节）。口径和页面写在 [journal.md
 | 哪些账户能看 | 机构在 `brokers.py` 里的：嘉信能导入，AMP 只有入口（等样本）；导入在「设置」页签（第 20 节） | 不针对某一家写特例，一家一条 |
 | 存法 | 成交、流水的金额和数量按字符串存（账本的规矩），读出来转浮点数算；日线按 REAL 存（行情不是账） | 计算是搬过来的，不重写；存的还是准的 |
 | 原文件 | 去掉账号再存（CSV 从表头那行起，JSON 只留起止日期和交易记录） | 账本不存完整账号（第 15 节）；留着才能删一份以后重新解析 |
-| 依赖 | 加 `pandas`、`numpy`、`exchange_calendars`、`yfinance`、`curl_cffi`；不加 `psycopg`、`anthropic`、`pyarrow`。页面加 `lightweight-charts`（K 线）；11-04 起交易页、11-05 起全站用 ECharts、Mantine，排序的表用 TanStack Table，日记用 Tiptap，React 升到 19，`recharts` 删了（[tradezella-replace.md](tradezella-replace.md) 第 5 节）；不带 Tailwind、react-query、react-router | 计算和 Yahoo 的那些细节都靠它们；能用现成的不手写，颜色、字体接账本的变量 |
+| 依赖 | 加 `pandas`、`numpy`、`exchange_calendars`、`yfinance`、`curl_cffi`；不加 `psycopg`、`anthropic`、`pyarrow`。页面加过 `lightweight-charts`（K 线，11-27 和日线分析一起删了）；11-04 起交易页、11-05 起全站用 ECharts、Mantine，排序的表用 TanStack Table，日记用 Tiptap，React 升到 19，`recharts` 删了（[tradezella-replace.md](tradezella-replace.md) 第 5 节）；不带 Tailwind、react-query、react-router | 计算和 Yahoo 的那些细节都靠它们；能用现成的不手写，颜色、字体接账本的变量 |
 | 取数 | Yahoo 3 只一批、批和批之间隔 1 秒；`info` 被封时返回空、不报错，所以空的也当没取到，当天不再问 | 4 并发几千次会被封 |
 | 财报日、行业 | 11-04 删了，入场环境也一起删（[tradezella-replace.md](tradezella-replace.md) 第 3.4 节） | TradeZella 没有这些，它们要长历史日线和额外的 Yahoo 请求 |
+| 日线分析 | 11-27 删了：单笔 K 线、MAE / MFE、出场效率、按天的盈亏和靠它打的六种自动标记。日线（`journal_bars`）只留给净值、拆股、行权那天的收盘价，每只从第一笔成交那天起存 | 这个账本不做日线分析；第一笔成交以前的历史占了日线表七成，哪儿都不用 |
 | 账户规矩 | 全部用默认值，第一版没有页面 | 标签 v2 的线要有数 |
 | 标签 | v2。错误标签按事先写下的过程规则定义，和结果分开，不拿「在历史交易上赚不赚」来挑。下单前准备、想法来源、和 AI 观点这三个面第一版没有数据，代码留着，页面上不显示；「没写失效价」「回撤期没收手」两条只查开始日期以后的，第一版没有开始日期，不触发 | 口径别改回去 |
 | R | 只在写了止损时算，按首笔仓位的初始风险；没写的没有 R（11-04 删了 2ATR 波动单位） | 同上 |

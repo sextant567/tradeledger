@@ -210,13 +210,6 @@ def main(target: str = DEMO, journal: bool = True) -> None:
                                                "Quantity": "2", "Price": "$6.40", "Fees & Comm": "$1.30", "Amount": "-$1,281.30"})
     pipeline.add_file(conn, schwab, "编的导出.json", json.dumps(export, ensure_ascii=False))
     pipeline.update_journal(conn, schwab)
-    # 期权合约自己的日线：账户估值取到过的才有，单笔页才有按天的盈亏。编一只已平的、一只还拿着的，别的还是没有
-    built = store.load_journal(conn, schwab)
-    options = [t for t in [*built["open_trades"], *built["trades"]] if t["asset"] == "option"]
-    for t in [next(x for x in options if x.get("open")), next(x for x in options if not x.get("open"))]:
-        days = pd.bdate_range(t["entry_date"], t.get("exit_date") or date.today())
-        close = [round(t["avg_entry"] * (1 + 0.35 * math.sin(i / 3)) * (0.97 ** i if not t.get("open") else 1.0), 2) for i in range(len(days))]
-        store.BarCache(conn).save(t["symbol"], pd.DataFrame({"Open": close, "High": close, "Low": close, "Close": close, "Volume": 10.0, "Split": 1.0}, index=days))
     # 编的笔记：报表的策略、错误、情绪和 R 才有东西看
     setups, mistakes, moods = ["突破", "回踩", "财报后漂移"], [["追高"], ["没等回踩", "仓位太大"], ["拿不住"]], ["平静", "急", "犹豫"]
     done = store.load_journal(conn, schwab)["trades"]

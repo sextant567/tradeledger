@@ -197,8 +197,6 @@ def review_input(data: dict, start: date, end: date) -> dict:
                                      "的 95% 区间（按开仓那一周整块重抽），包含 0 就是和 0 分不开",
             "r": "真正的 R：盈亏 ÷ 开仓时写下的风险（首日开仓的数量 × |首日开仓价 − 止损|，止损来自笔记、交易计划或下单前检查）；"
                  "没写止损的没有 R",
-            "mae_pct / mfe_pct": "持仓期间最大浮亏、最大浮盈，占首日开仓价的百分比（按日线高低点，是上限；当天开当天平的没有）",
-            "efficiency_pct": "平仓均价比首日开仓价赚到的 ÷ 持仓期间最大浮盈",
             "size_ratio": "开仓当天的仓位占净值 ÷ 之前 20 笔同一类品种（股票和 ETF、杠杆 ETF、买期权、卖期权）的中位数",
             "facets": "交易标签 v2：每个面一个值。A 为什么做（打法、下单前准备、想法来源、和 AI），B 下单时就知道的（品种、加仓方式、"
                       "仓位占净值、开仓风险占净值、账户回撤、近况），C 违规项数，D 平仓后（持有周期、结果）。D 组是看结果的，只用来复盘，"
@@ -211,8 +209,8 @@ def review_input(data: dict, start: date, end: date) -> dict:
 
 def _trade_row(t: dict) -> dict:
     note = t.get("note") or {}
-    keys = ("label", "strategy", "entry_date", "exit_date", "days", "pnl", "nav_pct", "return_pct", "r", "mae_pct",
-            "mfe_pct", "efficiency_pct", "scaling", "size_ratio", "facets", "violations",
+    keys = ("label", "strategy", "entry_date", "exit_date", "days", "pnl", "nav_pct", "return_pct", "r",
+            "scaling", "size_ratio", "facets", "violations",
             "relation", "cash_like")
     row = {k: t.get(k) for k in keys if t.get(k) not in (None, [], {})}
     row.update({k: v for k, v in {"stop": (t.get("stop") or {}).get("source"), "mistakes": note.get("mistakes"),

@@ -432,20 +432,19 @@ def test_build_journal_merges_context_and_notes():
 
     executions = [ex("2026-09-01", "NVDA", "buy", 10, 100.0), ex("2026-09-10", "NVDA", "sell", 10, 90.0),
                   ex("2026-10-01", "AMD", "buy", 5, 200.0)]
-    context = {"trades": {"NVDA-2026-09-01": {"mae_pct": -12.0}}, "bars": {"NVDA": [["2026-09-01", 1, 2, 0.5, 1.5]]},
-               "note": "1 个标的拿不到日线"}
+    context = {"trades": {"NVDA-2026-09-01": {"kind": "个股"}}, "note": "1 个标的拿不到日线"}
     notes = {"path": "journal/notes.toml", "setups": {"突破": "放量突破"}, "errors": [],
              "trades": {"NVDA-2026-09-01": {"setup": "突破", "stop": 95, "mistakes": ["追高"]},
                         "AMD-2026-10-01": {"note": "还拿着"}, "TSLA-2026-01-01": {"setup": "突破"}}}
     data = build_journal(executions, [], {"AMD": 210.0}, date(2026, 10, 20), context=context, notes=notes,
                          reviews=[{"period": {"from": "2026-09-01", "to": "2026-09-30"}}], system_start="2026-10-20")
     [trade] = data["trades"]
-    # 笔记写了止损 95，首日开仓 100：风险 10 股 × 5 = 50，亏 100，R = -2；MAE 按同一个风险换算
+    # 笔记写了止损 95，首日开仓 100：风险 10 股 × 5 = 50，亏 100，R = -2
     assert (trade["id"], trade["scaling"], trade["exit_style"], trade["r"]) == ("NVDA-2026-09-01", "一次建仓", "一次平仓", -2.0)
-    assert trade["stop"] == {"price": 95.0, "source": "笔记"} and trade["mae_r"] == -2.4
+    assert trade["stop"] == {"price": 95.0, "source": "笔记"} and trade["kind"] == "个股"
     assert (trade["note"]["setup"], trade["note"]["mistakes"]) == ("突破", ["追高"]) and trade["facets"]["setup"] == "突破"
     assert data["positions"][0]["id"] == "AMD-2026-10-01" and data["positions"][0]["note"]["text"] == "还拿着"
-    assert data["bars"] == context["bars"] and data["context_note"] == "1 个标的拿不到日线"
+    assert "bars" not in data and "running" not in data and data["context_note"] == "1 个标的拿不到日线"
     assert data["notes"]["setups"] == {"突破": "放量突破"}
     assert len(data["notes"]["warnings"]) == 1 and "TSLA-2026-01-01" in data["notes"]["warnings"][0]
     assert data["reviews"][0]["period"]["to"] == "2026-09-30" and data["system_start"] == "2026-10-20"
