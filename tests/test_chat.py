@@ -879,6 +879,8 @@ def test_looking_at_numbers_then_answering(setup):
     assert [p["period"] for p in sched["schedule"]] == list(range(1, 13))
     [row] = acc["rows"]
     assert row["name"] == "招行" and [(r["currency"], r["value"]) for r in row["rows"]] == [("CNY", 14000)]
+    # 10-01 填的，今天又转出去了：上次更新是今天（算上之后的流水），上次填余额还是 10-01
+    assert (row["updated_on"], row["filled_on"]) == (today.isoformat(), "2026-10-01")
     assert [(e["amount"], e["role"]) for e in acc["detail"]["recent"]][:1] == [(-1000, "out")]
 
     model.replies += [tools(call("get_transit", "q4"), call("get_upcoming", "q5"), call("get_month", "q6")), say("好")]
