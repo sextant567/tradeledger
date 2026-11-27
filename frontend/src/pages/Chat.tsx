@@ -1,16 +1,16 @@
 import { Fragment, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, Row } from '../api'
-import { accountOptions, incomeNames, moveFields } from '../forms'
+import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
-import { FREQ, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
+import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
 // 中间说过的话，底下一个圆角的输入框（照 Gemini、ChatGPT 的样子）；地址 /chat#c12 是第 12 个会话
 type Draft = {
   id: number; kind: string; status: 'pending' | 'saved' | 'dropped'; payload: Row; info: Row; problems: string[]; edited: boolean
-  saved: Row[] | null; replaced_by: number | null; undone_by: number | null
+  saved: Row[] | null; replaced_by: number | null; undone_by: number | null; result?: Row | null
 }
 type Msg = { id: number; role: 'user' | 'assistant'; content: string; at: string; drafts: Draft[] }
 type ChatRow = { id: number; title: string; model: string | null; created_at: string; updated_at: string } // model 空着是用默认模型
@@ -367,6 +367,24 @@ type Find = (id: number) => Draft | undefined
 
 const line = (k: string, v: ReactNode): [string, ReactNode][] => [[k, v]]
 const DCA_ACTION: Record<string, string> = { pause: '暂停', resume: '恢复', stop: '停掉', amount: '改金额' }
+const RECORD: Record<string, string> = { move: '流水', balance: '余额', trade: '买卖' }
+const RECORD_FIELD: Record<string, string> = { on_date: '日期', from_amount: '付出', to_amount: '到账', amount: '金额', quantity: '股数', arrived_on: '到账日期', note: '备注' }
+const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他进来的', spend: '花销', invest: '投资涨跌', fx: '汇率涨跌', interest: '利息', costs: '费用' }
+// 草稿上「存」按钮写什么；能「改一下」的几种（和 editDraft 里的一样）
+const SAVE_LABEL: Record<string, string> = { review: '开始复盘', month_accept: '确认' }
+const EDITABLE = new Set(['move', 'income', 'balances', 'positions', 'pay_loan', 'prepay', 'dca', 'dca_skip', 'trade', 'arrive', 'dca_change',
+  'close_account', 'account_new', 'account_edit', 'loan_new', 'plan_new', 'diary', 'trade_note', 'record_edit'])
+
+// 以前记的一条（改、删的那一条，对上的几条）写成一行
+function recordLine(s: S, r: Row): string {
+  if (r.what === 'balance') return `${day(r.on_date)} ${accName(s, r.account_id)} 余额 ${amt(r.amount, r.currency)}`
+  if (r.what === 'trade') return `${day(r.on_date)} ${accName(s, r.account_id)} ${r.side === 'sell' ? '卖了' : '买了'} ${r.symbol} ${Number(r.quantity).toLocaleString('en-US')} 股 ${amt(r.amount, r.currency)}`
+  if (r.income_name) return `${day(r.on_date)} ${r.income_name} ${accName(s, r.to_account)} ${amt(r.to_amount, r.to_currency)}`
+  if (r.from_account == null) return `${day(r.on_date)} 存入 ${accName(s, r.to_account)} ${amt(r.to_amount, r.to_currency)}`
+  if (r.to_account == null) return `${day(r.on_date)} 取出 ${accName(s, r.from_account)} ${amt(r.from_amount, r.from_currency)}`
+  if (r.from_account === r.to_account) return `${day(r.on_date)} 换汇 ${accName(s, r.from_account)} ${amt(r.from_amount, r.from_currency)} → ${amt(r.to_amount, r.to_currency)}`
+  return `${day(r.on_date)} ${accName(s, r.from_account)} ${amt(r.from_amount, r.from_currency)} → ${accName(s, r.to_account)} ${amt(r.to_amount, r.to_currency)}`
+}
 
 // 定投什么时候扣：每月 8 号、每周三、每个交易日
 function dcaWhen(i: Row): string {
@@ -574,6 +592,147 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
     }
+    case 'account_new': {
+      const r = p.row ?? {}
+      return {
+        title: '新账户', sub: r.name,
+        lines: [
+          ...(d.info.institution ? line('机构', d.info.institution) : []),
+          ['地区和类型', `${REGION[r.region] ?? ''}${ACCOUNT_KIND[r.kind] ?? ''}`],
+          ...(r.last4 ? line('尾号', r.last4) : []),
+          ...note(r.note),
+        ],
+        go: ['accounts', '账户'],
+      }
+    }
+    case 'account_edit': {
+      const ch: Row = p.changes ?? {}
+      const before: Row = d.info.before ?? {}
+      return {
+        title: '改账户', sub: d.info.name,
+        lines: [
+          ...('name' in ch ? line('改名', <span className="nw">{before.name} → {ch.name}</span>) : []),
+          ...('tucked' in ch ? line(ch.tucked ? '收起来' : '放回来', ch.tucked ? '问数时不列，照样算进资产' : '账户表里照常列') : []),
+          ...('last4' in ch ? line('尾号', ch.last4) : []),
+          ...('note' in ch ? line('备注', ch.note) : []),
+          ...('purpose' in ch ? line('用途', ch.purpose === 'dca' ? '长期定投' : ch.purpose === 'active' ? '主动交易' : '不写') : []),
+          ...('closed_on' in ch ? line('重新打开', '关掉的账户重新算进资产') : []),
+        ],
+        go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'loan_new': {
+      const r = p.row ?? {}
+      const cur = r.currency ?? 'CNY'
+      const i = d.info
+      return {
+        title: '新贷款', sub: r.name,
+        lines: [
+          ['借了', <span className="nw">{amt(r.principal, cur)}，{r.months} 期，年利率 {r.annual_rate_pct}%</span>],
+          ['还款方式', <>{LOAN_METHOD[r.method] ?? r.method}{!i.method_said && <span className="muted">（没说，先按这个算）</span>}{r.interest_basis === 'daily' && <span className="muted">，按天计息</span>}</>],
+          ...(i.first_payment != null ? line('第一期', <span className="nw">{day(i.first_due)} 还 {amt(i.first_payment, cur)}</span>) : []),
+          ...(i.interest_total != null ? line('一共利息', <>{amt(i.interest_total, cur)}{i.last_due && <span className="muted">，{day(i.last_due)} 还完</span>}</>) : []),
+          ...(r.account_id ? line('扣款账户', accName(s, r.account_id)) : []),
+          ...note(r.note),
+        ],
+        go: ['loans', '贷款'],
+      }
+    }
+    case 'plan_new': {
+      const r = p.row ?? {}
+      return {
+        title: '新定投', sub: r.name,
+        lines: [
+          ['每期', <span className="nw">{dcaWhen(r)} {amt(r.amount, r.currency ?? 'CNY')}</span>],
+          ['从哪到哪', <span className="nw">{r.from_account ? `${accName(s, r.from_account)} → ` : ''}{accName(s, r.account_id)}</span>],
+          ...(r.symbol && r.symbol !== r.name ? line('代码', r.symbol) : []),
+          ['从哪天起', day(r.start_on)],
+          ...(r.skip_us_holidays ? line('美股休市', '那天也不扣') : []),
+          ...note(r.note),
+        ],
+        go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'diary':
+      return {
+        title: '记日记', sub: p.day && p.day !== todayBJ() ? day(p.day) : undefined,
+        lines: [['写', <span className="draft-text">{p.text}</span>], ...(d.info.exists ? line('', <span className="muted">接在那天的日记后面</span>) : [])],
+        go: ['journal', '交易'],
+      }
+    case 'trade_note': {
+      const add: Row = p.add ?? {}
+      const i = d.info
+      return {
+        title: '交易笔记', sub: i.label ?? i.symbol,
+        lines: [
+          ...(i.entry_date ? line('哪一笔', <span className="nw">{day(i.entry_date)} 开{i.exit_date ? `，${day(i.exit_date)} 平` : '，还拿着'}{i.account_name ? ` · ${i.account_name}` : ''}</span>) : []),
+          ...(add.note ? line('笔记', <span className="draft-text">{add.note}</span>) : []),
+          ...(add.setup ? line('打法', add.setup) : []),
+          ...(add.mistakes?.length ? line('犯的错', <Names items={add.mistakes} />) : []),
+          ...(add.emotion ? line('情绪', add.emotion) : []),
+          ...(add.stop ? line('止损', add.stop) : []),
+          ...(add.target ? line('目标价', add.target) : []),
+        ],
+        go: ['journal', '交易'],
+      }
+    }
+    case 'review': {
+      const r: Row | null | undefined = d.result
+      return {
+        title: 'AI 复盘', sub: d.info.name,
+        lines: p.start ? [['哪段', <span className="nw">{day(p.start)} 到 {day(p.end)}，平掉的 {r?.count ?? d.info.count} 笔</span>]] : [],
+        table: r ? (
+          <div className="draft-result">
+            {r.headline && <b>{r.headline}</b>}
+            {r.summary && <p>{r.summary}</p>}
+            {([['问题', r.problems], ['做得好的', r.went_well], ['下一段可以试的', r.rules]] as [string, string[]][]).filter(([, xs]) => xs?.length).map(([t, xs]) => (
+              <Fragment key={t}><div className="muted">{t}</div><ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul></Fragment>
+            ))}
+          </div>
+        ) : undefined,
+        warn: !r && d.status === 'pending' && p.start ? '点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型' : undefined,
+        go: ['journal', '交易'],
+      }
+    }
+    case 'record_edit':
+    case 'record_delete': {
+      const i = d.info
+      const r: Row | undefined = i.row
+      const label = RECORD[r?.what ?? i.candidates?.[0]?.what] ?? '记录'
+      const title = (d.kind === 'record_edit' ? '改' : '删掉') + label
+      if (!r) {
+        const cands: Row[] = i.candidates ?? []
+        return {
+          title,
+          lines: cands.length ? [['对上的', <div>{cands.map((x, k) => <div key={k} className="nw">{recordLine(s, x)}</div>)}{i.more > 0 && <div className="muted">还有 {i.more} 条</div>}</div>]] : [],
+        }
+      }
+      const ch: Row = p.changes ?? {}
+      const cur = (k: string) => (k === 'from_amount' ? r.from_currency : k === 'to_amount' ? r.to_currency : r.currency)
+      const show = (k: string, x: any) => (x == null || x === '' ? '没有' : ['from_amount', 'to_amount', 'amount'].includes(k) ? amt(x, cur(k))
+        : ['on_date', 'arrived_on'].includes(k) ? day(x) : String(x))
+      return {
+        title,
+        lines: [['哪一条', <span className="nw">{recordLine(s, r)}</span>],
+          ...Object.entries(ch).map(([k, x]) => [RECORD_FIELD[k] ?? k, <span className="nw">{show(k, r[k])} → {show(k, x)}</span>] as [string, ReactNode])],
+        go: r.what === 'move' ? ['moves', '流水'] : r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
+      }
+    }
+    case 'month_accept': {
+      const i = d.info
+      const base = i.base ?? s.base
+      const comps = Object.entries(i.components ?? {}) as [string, any][]
+      return {
+        title: '确认这个月的账', sub: p.month ? monthName(p.month) : undefined,
+        lines: p.month ? [
+          ['月底净资产', <>按现在算的变了 {signed(Number(i.net_end), base, 0)}</>],
+          ...comps.map(([k, x]) => [COMPONENT[k] ?? k, signed(Number(x), base, 0)] as [string, ReactNode]),
+          ...(i.records_total ? line('为什么', `那以后改过 ${i.records_total} 条记录${i.imported ? '，导入过交易记录' : ''}`) : []),
+        ] : [],
+        warn: p.month && d.status === 'pending' ? '点「确认」按现在算的重新存这个月' : undefined,
+        go: ['monthly', '每月'],
+      }
+    }
     case 'undo': {
       const t = p.draft_id != null ? find(p.draft_id) : undefined
       const v = t ? view(s, t, find) : null
@@ -591,6 +750,8 @@ function statusTag(d: Draft): ReactNode {
   if (d.undone_by != null) return <Tag>撤销了</Tag>
   if (d.replaced_by != null) return <Tag>改成了下面那张</Tag>
   if (d.kind === 'undo') return <Tag kind="good">撤销了</Tag>
+  if (d.kind === 'review') return <Tag kind="good">复盘好了</Tag>
+  if (d.kind === 'month_accept') return <Tag kind="good">确认了</Tag>
   if (d.payload.replaces != null) return <Tag kind="good">改好了</Tag>
   return <Tag kind="good">{d.edited ? '改过以后存了' : '存了'}</Tag>
 }
@@ -635,8 +796,10 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
       {err && <div className="error">{err}</div>}
       {d.status === 'pending' && (
         <div className="draft-actions">
-          <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>{undo ? '撤销' : '存'}</button>
-          {d.kind !== 'unknown' && !undo && <button className="btn" disabled={busy} onClick={edit}>改一下</button>}
+          <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>
+            {undo ? '撤销' : busy && d.kind === 'review' ? '复盘中…' : SAVE_LABEL[d.kind] ?? '存'}
+          </button>
+          {EDITABLE.has(d.kind) && <button className="btn" disabled={busy} onClick={edit}>改一下</button>}
           <button className="btn link" disabled={busy} onClick={() => run(drop)}>不要了</button>
           {d.problems.length > 0 && <span className="hint">改好了才能存；也可以直接跟它说哪里不对</span>}
         </div>
@@ -1030,6 +1193,49 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
+    case 'loan_new':
+      fields = loanFields(s).filter((f) => !['settled_on', 'matures_on'].includes(f.key))
+      initial = p.row ?? {}
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
+      break
+    case 'plan_new':
+      fields = dcaFields(s, p.row)
+      initial = p.row ?? {}
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
+      break
+    case 'diary':
+      fields = [{ key: 'text', label: '日记', type: 'note', required: true, full: true }, { key: 'day', label: '哪天的', type: 'date', required: true }]
+      initial = p
+      toPayload = (v) => ({ ...p, ...v })
+      break
+    case 'trade_note':
+      fields = [{ key: 'note', label: '笔记', type: 'note', full: true }, { key: 'setup', label: '打法' }, { key: 'emotion', label: '情绪' },
+        { key: 'stop', label: '止损价', type: 'money' }, { key: 'target', label: '目标价', type: 'money' }]
+      initial = p.add ?? {}
+      toPayload = (v) => ({ ...p, add: { ...p.add, ...v } })
+      break
+    case 'record_edit': {
+      const keys = Object.keys(p.changes ?? {})
+      const type = (k: string): Field['type'] => (['on_date', 'arrived_on'].includes(k) ? 'date' : k === 'note' ? 'note' : 'money')
+      fields = keys.map((k) => ({ key: k, label: RECORD_FIELD[k] ?? k, type: type(k) }))
+      initial = p.changes ?? {}
+      toPayload = (v) => ({ ...p, changes: { ...p.changes, ...v } })
+      break
+    }
+    case 'account_new':
+      // 和账户页「加一个账户」一样的几项
+      fields = accountFields.filter((f) => !['closed_on', 'tucked', 'purpose'].includes(f.key))
+      initial = p.row ?? {}
+      toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
+      break
+    case 'account_edit': {
+      // 只改说了的那几项
+      const keys = Object.keys(p.changes ?? {})
+      fields = accountFields.filter((f) => keys.includes(f.key))
+      initial = p.changes ?? {}
+      toPayload = (v) => ({ ...p, changes: { ...p.changes, ...v } })
+      break
+    }
     default:
       return
   }

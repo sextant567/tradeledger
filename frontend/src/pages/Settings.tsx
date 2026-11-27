@@ -150,7 +150,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 }
 
 // QQ 机器人（方案第 25 节）：AppID、AppSecret（填了以后只写最后 4 位）；连着没有；认人（没认人时发过消息的列出来，点「是我」）；
-// 问数按哪种本位币折。连上、有人发消息都是后台的事，开着这一页时隔几秒再读一次
+// 要换算时折成哪种（问数按原来的币种列，说了才折）。连上、有人发消息都是后台的事，开着这一页时隔几秒再读一次
 const QQ_STATE: Record<Qq['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
 const QQ_BASES: [string, string][] = [['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币']]
 
@@ -252,9 +252,9 @@ function QqCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                   </span>
                 )}
               </dd>
-              <dt className="seg-row">问数按</dt>
+              <dt className="seg-row">换算成<Info>问数按原来的币种列；你说了「换算一下」、问每月的账和投资收益时折成这种。说了「以美元展示」的按说的</Info></dt>
               <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="问数按哪种本位币折">
+                <span className="seg" role="group" aria-label="换算成哪种货币">
                   {QQ_BASES.map(([v, label]) => (
                     <button key={v} type="button" className={v === qq.base ? 'on' : ''} aria-pressed={v === qq.base}
                       onClick={() => v !== qq.base && void call('PUT', '/api/settings/qq', { base: v })}>{label}</button>
