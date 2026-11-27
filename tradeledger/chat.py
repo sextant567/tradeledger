@@ -737,7 +737,7 @@ TOOLS = [
     # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
     _fn("get_overview", "看总览：净资产、资产、负债、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
         "各币种、各地区有多少；现金够花几个月；近两年每月底的净资产。", {"base": _BASE}, []),
-    _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少、是不是很久没填，各币种的合计。"
+    _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
         "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 polaris）updated_on 是日志算到哪天。"
         "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。收起来的账户点了名才给。", {
@@ -1742,7 +1742,7 @@ def _ask_accounts(x: _Fill, a: dict) -> dict:
         if aid is None and not cur_rows:
             continue
         rows.append({"account_id": v["id"], "name": v["name"], "method": v["method"], "updated_on": v["updated_on"],
-                     "filled_on": v["filled_on"], "stale": v["stale"], "value_base": v["value_base"], "rows": cur_rows})
+                     "filled_on": v["filled_on"], "value_base": v["value_base"], "rows": cur_rows})
     out = {"rows": sorted(rows, key=lambda r: -r["value_base"]) if aid is None else rows,
            "totals": _by_currency((x_["currency"], x_["value"]) for r in rows for x_ in r["rows"])}
     if aid is None:

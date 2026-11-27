@@ -17,7 +17,6 @@ const hashId = () => {
   return m ? Number(m[1]) : null
 }
 
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000)
 const clean = (x: string) => x.replace(/,/g, '').trim()
 
 // 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写；
@@ -125,8 +124,7 @@ export default function Accounts(props: PageProps) {
       </>
     )
     const updated = (
-      <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}
-        {a.stale && <div><Tag kind="warn" solo>{daysBetween(a.filled_on, s.today)} 天没填</Tag></div>}</td>
+      <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}</td>
     )
     return (
       <Fragment key={a.id}>
@@ -187,7 +185,7 @@ export default function Accounts(props: PageProps) {
         {s.accounts.length > 0 && (
           <div className="scroll">
             <table>
-              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新<Info>填余额、改持仓、记的流水和买卖里最晚的一天；按交易日志算的写日志算到哪天。很久没填余额的另外标几天没填</Info></th></tr></thead>
+              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新<Info>填余额、改持仓、记的流水和买卖里最晚的一天；按交易日志算的写日志算到哪天</Info></th></tr></thead>
               <tbody>
                 {front.map(accountRows)}
                 {back.length > 0 && (

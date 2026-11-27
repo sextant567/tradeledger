@@ -429,7 +429,7 @@ def test_nothing_to_remind_pushes_nothing(setup):
     pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
     with pusher.open_conn() as conn:
         feishu.set_user(conn, ME)
-        conn.execute("UPDATE accounts SET tucked = 1")  # 收起来的不提醒多久没填
+        conn.execute("UPDATE accounts SET tucked = 1")  # 收起来的不提醒月底没填
     assert pusher.tick() is False and pushed == []
     assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
 

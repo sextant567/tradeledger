@@ -128,8 +128,10 @@ def test_moves_before_opening_not_invested_twice(conn):
 def test_account_alerts_link_to_account(conn):
     cmb = acct(conn, "招行", "cn", "bank", "balance")
     add(conn, "balances", account_id=cmb, currency="CNY", on_date="2026-08-01", amount="100", is_opening=True)
+    add(conn, "moves", on_date="2026-08-02", from_account=cmb, from_currency="CNY", from_amount="300",
+        to_account=None, to_currency="CNY", to_amount="300")
     s = summary(conn)
-    assert any(a.get("account_id") == cmb and "没更新" in a["text"] for a in s["alerts"])
+    assert any(a.get("account_id") == cmb and "算成了负数" in a["text"] for a in s["alerts"])
 
 
 def test_loan_payments_come_out_of_paying_account(conn):
