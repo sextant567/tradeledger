@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:18.7-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_admin
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    secrets:
+      - pg_admin
+    volumes:
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  app:
+    image: "tradeledger:${TRADELEDGER_IMAGE_TAG:-initial}"
+    restart: unless-stopped
+    environment:
+      TRADELEDGER_DB: "host=db port=5432 dbname=tradeledger user=tradeledger"
+      TRADELEDGER_PUBLIC_URL: "http://192.168.2.1:8100"
+      PGPASSFILE: /run/secrets/app_pgpass
+    secrets:
+      - app_pgpass
+    volumes:
+      - journal_cache:/app/data/journal_cache
+    ports:
+      - "8100:8100"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8100/api/settings', timeout=4).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+secrets:
+  pg_admin:
+    file: ./secrets/pg_admin
+  app_pgpass:
+    file: ./secrets/app_pgpass
+volumes:
+  pgdata:
+  journal_cache:

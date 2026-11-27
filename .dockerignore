@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!frontend/
+!frontend/**
+frontend/dist
+frontend/node_modules
+!tradeledger/
+!tradeledger/**
+**/__pycache__
