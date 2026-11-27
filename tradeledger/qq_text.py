@@ -5,6 +5,7 @@
 - 几张草稿的标上 ①②③，按钮照着写「存①」；不写草稿的编号（按钮里带着，点了发过来的是「存 12」）
 - 问数一条一行，不用表格；金额是整数的不写 .00
 - QQ 不认 HTML，也不认反斜杠转义：名称里的 markdown 记号换成全角的
+- 美元、港币这些的 $ 写成全角的 ＄：一段里有两个 $ 时（「HK$10,323、$456」）QQ 把中间当成公式，两个 $ 都不显示了（11-27 你看到的）
 11-27 晚上又改了：今天的不写日期（昨天、前天写字）；问数不写「几号填的」「交易日志到哪天」；按原来的币种列、一种货币一个合计，
 说了「以人民币展示」才折算（payload 的 converted）；「这个月」「今年」不写成起止日期
 """
@@ -32,7 +33,7 @@ SAVE_LABEL = {"review": "开始复盘", "month_accept": "确认"}  # 一张草�
 QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "JPY"]
 MAX_ROWS = 4  # 一条回复里最多给几张草稿各一行「存」「不要」，再多的只有「全存」「都不要」
 MARKS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
-_FULL = str.maketrans({"*": "＊", "_": "＿", "`": "'", "|": "｜", "#": "＃", ">": "＞", "[": "［", "]": "］", "\\": "＼"})
+_FULL = str.maketrans({"*": "＊", "_": "＿", "`": "'", "|": "｜", "#": "＃", ">": "＞", "[": "［", "]": "］", "\\": "＼", "$": "＄"})
 
 
 class Names:
@@ -114,11 +115,11 @@ def _int(x) -> int | None:
 
 
 def amt(x, cur: str, sign: bool = False) -> str:
-    """¥68,000、$10,000.50：整数的不写 .00。sign 时进来的带 +。"""
+    """¥68,000、＄10,000.50：整数的不写 .00，$ 写成全角的。sign 时进来的带 +。"""
     n = _dec(x)
     if n is None:
         return "—"
-    text = calc.money(n, cur)
+    text = plain(calc.money(n, cur))
     if text.endswith(".00"):
         text = text[:-3]
     return "+" + text if sign and n > 0 else text
@@ -129,7 +130,7 @@ def base_money(x, base: str) -> str:
     n = _dec(x)
     if n is None:
         return "—"
-    return ("-" if n < 0 else "") + calc.SYMBOLS.get(base, base + " ") + f"{abs(n):,.0f}"
+    return ("-" if n < 0 else "") + plain(calc.SYMBOLS.get(base, base + " ")) + f"{abs(n):,.0f}"
 
 
 def signed(x, base: str) -> str:
@@ -360,7 +361,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
                     ["点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型"] if p else [])
     if kind in ("record_edit", "record_delete"):
         r = i.get("row") or {}
-        label = RECORD_NAMES.get(r.get("what"), "记录")
+        label = RECORD_NAMES.get(r.get("what") or ((i.get("candidates") or [{}])[0]).get("what"), "记录")
         title = ("改" if kind == "record_edit" else "删掉") + label
         if not r:
             extra = [f"- {record_line(x, n)}" for x in i.get("candidates") or []]
@@ -462,7 +463,7 @@ STATUS_KIND = {"month_accept": "✅ 确认了"}
 
 
 def draft(d: dict, n: Names, find=lambda _id: None, mark: str = "") -> list[str]:
-    """一张草稿的几行 markdown：「**① 换汇** ¥68,000 → $10,000」，下一行灰的引用是日期、汇率这些；有问题、要留意的另起一段。"""
+    """一张草稿的几行 markdown：「**① 换汇** ¥68,000 → ＄10,000」，下一行灰的引用是日期、汇率这些；有问题、要留意的另起一段。"""
     v = view(d, n, find)
     head = f"**{mark}{v.title}**"
     out = [f"{head} {v.main[0]}" if len(v.main) == 1 else head]
@@ -600,11 +601,11 @@ def _month(p: dict, n: Names, base: str) -> list[str]:
 
 
 def usd(x, sign: bool = False) -> str:
-    """交易日志的金额：美元，不带分（和交易页一样）。"""
+    """交易日志的金额：美元，不带分（和交易页一样），$ 写成全角的。"""
     v = _dec(x)
     if v is None:
         return "—"
-    text = f"${abs(v):,.0f}"
+    text = f"＄{abs(v):,.0f}"
     return f"-{text}" if v < 0 and round(v) != 0 else f"+{text}" if sign and round(v) > 0 else text
 
 
