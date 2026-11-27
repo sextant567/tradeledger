@@ -681,6 +681,11 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; }
 .settings-save .neg { overflow-wrap: anywhere; }
 .kv.settings-more { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+/* 对话页的草稿：照原话写的（日记、笔记）保留换行；AI 复盘的结论 */
+.draft .draft-text { white-space: pre-wrap; }
+.draft-result { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
+.draft-result p, .draft-result ul { margin: 0; }
+.draft-result ul { padding-left: 18px; }
 .import-card { scroll-margin-top: var(--gap); }
 .import-account + .import-account { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
 .import-account > * + * { margin-top: 10px; }

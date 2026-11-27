@@ -439,8 +439,7 @@ def resolve_stop(view: dict) -> dict | None:
 
 def risk_multiples(view: dict) -> dict:
     """真正的 R（Van Tharp：盈亏 ÷ 开仓时定下的风险）：正股有写下的止损时，风险 = 首日开仓的数量 × |首日开仓均价 − 止损|，
-    不被之后的加仓摊薄；买入期权的风险是首日付的权利金。另按同一个风险把 MAE、MFE 换成 R。没有止损的正股不算 R。还没平仓的
-    只算 MAE、MFE 这一侧（没有）。止损在开仓价错误一侧的写进 problems。"""
+    不被之后的加仓摊薄；买入期权的风险是首日付的权利金。没有止损的正股、还没平仓的不算 R。止损在开仓价错误一侧的写进 problems。"""
     first, quantity = view.get("first_price"), view.get("first_quantity")
     if not first or not quantity:
         return {}
@@ -456,13 +455,9 @@ def risk_multiples(view: dict) -> dict:
     per_share = sign * (first - stop)
     if per_share <= 0:
         return {"stop_problem": f"止损 {stop:g} 在首日开仓价 {first:g} 的{'上方' if sign > 0 else '下方'}，算不了 R"}
-    out = {}
     if "pnl" in view and not view.get("open"):
-        out["r"] = num(view["pnl"] / (quantity * per_share * multiplier))
-    for key, name in (("mae_pct", "mae_r"), ("mfe_pct", "mfe_r")):
-        if isinstance(view.get(key), (int, float)):
-            out[name] = num(view[key] / 100 * first / per_share)
-    return out
+        return {"r": num(view["pnl"] / (quantity * per_share * multiplier))}
+    return {}
 
 
 def _add_fill(trade: Trade, e: Execution, side: str, quantity: float, fee_per_share: float) -> None:
@@ -560,9 +555,8 @@ def build_journal(
     按它的逐日净值取每笔开仓那天的账户规模（journal_stats.account_sizes），没有逐日净值时才用 account_size（第一版不填
     的 [account] size）。
 
-    context 是 trade_context.build_context 用行情算的每笔交易的类别和进出场质量（按交易编号），以及单笔
-    K 线用的日线；notes 是 store.load_notes 读到的交易笔记；reviews 是存档的 AI 复盘；system_start 是
-    开始使用的日期，对比页签用它分出上线前后；checks 是库里的下单前检查（trade_checks.load），每笔开仓配上那之前的
+    context 是 trade_context.gather 取的每笔交易标的的类别（按交易编号）和取行情的说明；notes 是 store.load_notes
+    读到的交易笔记；reviews 是存档的 AI 复盘；system_start 是开始使用的日期，对比页签用它分出上线前后；checks 是库里的下单前检查（trade_checks.load），每笔开仓配上那之前的
     检查（check），没读到时是 None，都不配。
 
     plans 是交易计划（plans.Plan），开仓时有效的那份配到交易上；policy 是账户规矩（违规的线：单只、杠杆 ETF、回撤、单笔风险、
@@ -676,7 +670,7 @@ def build_journal(
         view["gross_pnl"] = num(total + (view.get("fees") or 0))
         if view.get("open"):  # 已平仓的 return_pct 上面给了；持仓中的按收盘估值
             view["return_pct"] = pct(div(total, view.get("cost")))
-    trade_marks.attach([*views, *holding], (context or {}).get("running") or {})
+    trade_marks.attach([*views, *holding])
 
     positions = []
     for i, view in zip(held, holding):
@@ -713,8 +707,6 @@ def build_journal(
         "warnings": warnings,
         "trades": views,
         "open_trades": sorted(holding, key=lambda t: (t["entry_date"], t["symbol"]), reverse=True),
-        "bars": (context or {}).get("bars", {}),
-        "running": (context or {}).get("running", {}),
         "context_note": (context or {}).get("note"),
         "notes": {"path": (notes or {}).get("path"), "setups": (notes or {}).get("setups", {}),
                   "warnings": note_warnings},

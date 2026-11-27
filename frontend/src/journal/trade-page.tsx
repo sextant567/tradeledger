@@ -1,21 +1,16 @@
-// 单笔页 /journal/trades/<编号>（docs/tradezella-replace.md 第 4.6 节）：左边数据、策略、成交明细，右边日 K、按天的盈亏、笔记；顶上上一笔、
-// 下一笔、已复盘、自动标记。数都是后端算好的；右边滑出的预览（trades.tsx）也用这里的图和数据。
+// 单笔页 /journal/trades/<编号>（docs/tradezella-replace.md 第 4.6 节）：左边数据、策略、成交明细，右边笔记；顶上上一笔、下一笔、
+// 已复盘、自动标记。数都是后端算好的；右边滑出的预览（trades.tsx）也用这里的标记和状态。日 K 和按天的盈亏 11-27 删了。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { Rating } from "@mantine/core";
-import { api, saveScore, useQuery } from "./client";
+import { saveScore } from "./client";
 import { useJournal } from "./context";
 import { NoteDialog } from "./forms";
 import { Link } from "./router";
 import { Delta, Time } from "./ui";
-import { el } from "./lib/dom";
-import { klineChart } from "./lib/kline";
-import type { Bar } from "./lib/kline";
-import { direction, isNum, num, rate, signed } from "./lib/numbers";
-import { isPrivate } from "./lib/privacy";
-import { amount, dayLabel, FACET_GROUPS, flagsOf, GOOD_VALUES, Kv, money, pctTick, Pnl, pnlNode, RMultiple, strategy, streakLabel } from "./bits";
-import { lineChart, TimeChart } from "./time-chart";
-import type { JournalHead, Trade, TradeChart as TradeChartData, TradeCheck } from "./types";
+import { isNum, num } from "./lib/numbers";
+import { amount, FACET_GROUPS, flagsOf, GOOD_VALUES, Kv, money, Pnl, RMultiple, strategy, streakLabel } from "./bits";
+import type { JournalHead, Trade, TradeCheck } from "./types";
 
 /** 这笔现在的盈亏：已平的是实际的，持仓中的是已实现加浮动 */
 export const totalPnl = (t: Trade) => (t.open ? (t.realized ?? 0) + (t.unrealized ?? 0) : t.pnl ?? 0);
@@ -37,59 +32,6 @@ export function MarkBadges({ t }: { t: Trade }) {
     </div>
   );
 }
-
-export const useTradeChart = (t: Trade) => {
-  const { account } = useJournal();
-  return useQuery({ queryKey: ["journal-chart", account, t.id], queryFn: () => api.journalChart(account, t.id) });
-};
-
-/** 按天的盈亏：每天收盘算一次；少于两个点（当天开平、期权取不到合约的日线）不画。隐私模式下按占开仓金额的百分比画 */
-export function RunningChart({ data, cost, height }: { data?: TradeChartData; cost: number | null; height?: number }) {
-  const points = data?.running;
-  const options = useMemo(() => {
-    if (!points || points.length < 2) return null;
-    const size = height ? { height } : {};
-    if (isPrivate() && cost) {
-      const pct = points.map(([day, value]): [string, number] => [day, (value / cost) * 100]);
-      return { ...lineChart(pct, {
-        label: "按天的盈亏占开仓金额", pnl: true, tick: pctTick,
-        describe: (i) => [el("b", {}, dayLabel(pct[i][0])), el("span", { class: `num ${direction(pct[i][1], 2)}` }, signed(pct[i][1], 2))],
-      }), ...size };
-    }
-    return { ...lineChart(points, {
-      label: "按天的盈亏", pnl: true,
-      describe: (i) => [el("b", {}, dayLabel(points[i][0])), pnlNode(points[i][1])],
-    }), ...size };
-  }, [points, cost, height]);
-  return options ? <TimeChart options={options} /> : null;
-}
-
-/** 单笔 K 线：后端截好了开仓前后的日线和价位线（journal_stats.trade_chart），交给 lib/kline.ts 画，箭头标在成交那天 */
-function TradeKline({ t, data, error }: { t: Trade; data?: TradeChartData; error: Error | null }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!data?.bars.length || !box.current) return;
-    const { node, destroy } = klineChart({
-      symbol: t.underlying, chart: { bars: data.bars as unknown as Bar[] }, fills: t.fills, fillsAtPrice: data.fills_at_price, lines: data.lines,
-      ranges: null, lastPrice: false, height: 340, shade: data.shade,
-      describeFill: (side, quantity, price) => `${side === "buy" ? "买" : "卖"} ${amount(t, quantity)} @ ${num(price)}`,
-    });
-    box.current.replaceChildren(node);
-    return () => {
-      destroy();
-      node.remove();
-    };
-    // 打分、标已复盘以后 t 是新的一份，图不用重画
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, t.id]);
-  if (error) return <p className="muted small">{`K 线没取到：${error.message}`}</p>;
-  if (!data) return <p className="muted small">K 线加载中…</p>;
-  if (!data.bars.length) return <p className="muted small">没有这个标的的日线</p>;
-  return <div ref={box} />;
-}
-
-/** 价位和百分比：92.00（-8.0%） */
-const extreme = (price: unknown, pct: unknown) => (isNum(pct) ? `${isNum(price) ? `${num(price)} · ` : ""}${signed(pct, 1)}` : null);
 
 /** 开仓前的下单前检查：查过的写哪一次、记下的决定、「要停下来想一想」几条；不知道查没查过的这一行不写 */
 function CheckCell({ c }: { c: TradeCheck }) {
@@ -116,9 +58,6 @@ function Facts({ t, accountName, onScore }: { t: Trade; accountName: string; onS
       ["毛盈亏", <Pnl value={t.gross_pnl} />],
       ["成本", money(t.cost)],
       ["策略", note?.setup ?? null],
-      ["价位 MAE", extreme(t.mae_price, t.mae_pct)],
-      ["价位 MFE", extreme(t.mfe_price, t.mfe_pct)],
-      ["出场效率", rate(t.efficiency_pct, 0)],
       ["止损", t.stop ? `${num(t.stop.price)}（${t.stop.source}）` : null],
       ["目标", isNum(note?.target) ? num(note.target) : null],
       ["计划 R", isNum(note?.plan_rr) ? num(note.plan_rr) : null],
@@ -217,7 +156,6 @@ function TradeBody({ t, order, head, accountName, tabUrl, back }: {
   const { account, open } = useJournal();
   const [side, setSide] = useState("facts");
   const [saveError, setSaveError] = useState<string | null>(null);
-  const chart = useTradeChart(t);
   const at = order.findIndex((x) => x.id === t.id);
   const older = at >= 0 ? order[at + 1] : undefined, newer = at > 0 ? order[at - 1] : undefined;
   const score = (patch: { rating?: number | null; reviewed?: boolean }) => {
@@ -257,8 +195,6 @@ function TradeBody({ t, order, head, accountName, tabUrl, back }: {
           {side === "fills" ? <Fills t={t} /> : null}
         </aside>
         <div className="tp-main">
-          <div className="card"><TradeKline t={t} data={chart.data} error={chart.error} /></div>
-          {(chart.data?.running.length ?? 0) > 1 ? <div className="card"><h3>按天的盈亏</h3><RunningChart data={chart.data} cost={t.cost} /></div> : null}
           <div className="card">
             <div className="tp-side-row">
               <h3>笔记</h3>

@@ -190,9 +190,6 @@ export function JournalView(props: JournalViewProps) {
           <div key={privacy ? "private" : "public"}>{content}</div>
         </ErrorBoundary>
       </>}
-      <footer>
-        K 线图使用 <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> 的 Lightweight Charts™（Copyright (c) 2026 TradingView, Inc.，Apache-2.0）。
-      </footer>
     </div>
   );
 }

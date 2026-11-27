@@ -150,8 +150,9 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   )
 }
 
-// 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推；问数按哪种本位币折。
-// 不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，开着这一页时隔几秒再读一次
+// 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推；要换算时折成哪种
+// （问数按原来的币种列，说了才折）。不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，
+// 开着这一页时隔几秒再读一次
 const FEISHU_STATE: Record<Feishu['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
 const FEISHU_BASES: [string, string][] = [['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币']]
 
@@ -247,9 +248,9 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                   ? <span className="muted">推给最近给账房说话的人（{fs.user}…）{fs.pushed === ymd(s.today) && '，今天推过了'}</span>
                   : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
               </dd>
-              <dt className="seg-row">问数按</dt>
+              <dt className="seg-row">换算成<Info>问数按原来的币种列；你说了「换算一下」、问每月的账和投资收益时折成这种。说了「以美元展示」的按说的</Info></dt>
               <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="问数和提醒按哪种本位币折">
+                <span className="seg" role="group" aria-label="换算成哪种货币">
                   {FEISHU_BASES.map(([v, label]) => (
                     <button key={v} type="button" className={v === fs.base ? 'on' : ''} aria-pressed={v === fs.base}
                       onClick={() => v !== fs.base && void call('PUT', '/api/settings/feishu', { base: v })}>{label}</button>

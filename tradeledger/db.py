@@ -410,8 +410,10 @@ INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信',
 """),
     # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行、图上不画、不提醒多久没填；照样算进资产
     (2, "ALTER TABLE accounts ADD COLUMN tucked integer NOT NULL DEFAULT 0 CHECK (tucked IN (0, 1))"),
+    # 单笔 K 线和按天的盈亏删了（11-27）：交易日志里存着的这两份不再用
+    (3, "DELETE FROM journal_cache WHERE part IN ('bars', 'running')"),
     # QQ 机器人换成飞书（11-27，方案第 25、26 节）：QQ 的 AppID、AppSecret、当前对话删掉，不留在库里
-    (3, "DELETE FROM settings WHERE key IN ('qq', 'qq_chat')"),
+    (4, "DELETE FROM settings WHERE key IN ('qq', 'qq_chat')"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串

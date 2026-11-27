@@ -14,9 +14,9 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from .. import db
-from . import market
+from . import market, renames, trading_calendar
 from .account import CashFlow
-from .journal import Execution
+from .journal import Execution, parse_option
 from .market import SPLIT_COLUMN
 from .notes import parse_setup
 from .renames import Rename
@@ -212,7 +212,7 @@ def reviews(conn: db.Connection, account_id: int, limit: int | None = None) -> l
 
 # ---------- 算好的交易日志 ----------
 
-SPLIT_PARTS = ("stats", "account_view", "bars", "running", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
+SPLIT_PARTS = ("stats", "account_view", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
 
 
 def save_journal(conn: db.Connection, account_id: int, data: dict) -> str:
@@ -283,7 +283,9 @@ BARS_MISSING = "journal_bars_missing"  # settings 里：取过没取到的 {代�
 
 
 class BarCache:
-    """实际成交价日线（journal_bars）：账户估值、进出场和环境、拆股调整共用。第一次下载完整历史，之后只拉最近几天接上。
+    """实际成交价日线（journal_bars）：账户估值、拆股调整、行权那天的收盘价共用。每只只存第一笔成交那天起的（first_days）：
+    估值从持有起、拆股看第一笔成交以后的、行权在持有期间，更早的哪儿都不用（11-27 起，以前存的是整段历史，prune 删掉）。
+    第一次从那天起下载，之后只拉最近几天接上。
 
     分红不影响实际成交价，拆股有 Split 列；新旧数据重叠的几天对不上时（Yahoo 回头改过历史），重新下载这只的全部历史。
     已经不交易的代码不删：Yahoo 往往会删掉退市的历史，期权过期就没有了。
@@ -297,6 +299,30 @@ class BarCache:
 
     def __init__(self, conn: db.Connection):
         self.conn = conn
+        self._first: dict[str, date] | None = None
+
+    def first_days(self) -> dict[str, date]:
+        """Yahoo 代码 → 所有账户里这只第一笔成交那天：正股按自己，期权按合约和标的各算一次，改过代码的算在新代码上。"""
+        if self._first is None:
+            renamed, first = load_renames(self.conn), {}
+            for r in self.conn.execute("SELECT symbol, min(trade_date) AS day FROM executions GROUP BY symbol"):
+                day, option = date.fromisoformat(r["day"]), parse_option(r["symbol"])
+                symbols = [r["symbol"], option.underlying] if option else [r["symbol"]]
+                for ticker in renames.tickers(renamed, symbols).values():
+                    first[ticker] = min(first.get(ticker, day), day)
+            self._first = first
+        return self._first
+
+    def starts_late(self, symbol: str, df: pd.DataFrame) -> bool:
+        """日线的第一根比这只第一笔成交晚，中间隔着交易日（后来导入了更早的成交）：要往前补。"""
+        since = self.first_days().get(symbol)
+        return since is not None and trading_calendar.busday_count(since, df.index[0].date()) > 0
+
+    def prune(self) -> int:
+        """删掉每只第一笔成交那天以前的日线，返回删了几行。"""
+        with self.conn.transaction():
+            return sum(self.conn.execute("DELETE FROM journal_bars WHERE symbol = %s AND day < %s",
+                                         (symbol, day.isoformat())).rowcount for symbol, day in self.first_days().items())
 
     def fetch(self, symbols: list[str], **window) -> dict[str, pd.DataFrame]:
         return market.fetch_prices(symbols, as_traded=True, **window)
@@ -309,7 +335,11 @@ class BarCache:
         return pd.DataFrame([tuple(r)[1:] for r in rows], index=pd.DatetimeIndex([r[0] for r in rows]),
                             columns=["Open", "High", "Low", "Close", "Volume", SPLIT_COLUMN], dtype=float)
 
-    def save(self, symbol: str, df: pd.DataFrame) -> None:
+    def save(self, symbol: str, df: pd.DataFrame) -> pd.DataFrame:
+        """整只重写，只存第一笔成交那天起的；返回存下的那段。"""
+        since = self.first_days().get(symbol)
+        if since is not None:
+            df = df[df.index >= pd.Timestamp(since)]
         splits = df[SPLIT_COLUMN] if SPLIT_COLUMN in df else pd.Series(1.0, index=df.index)
         rows = [(symbol, d.date().isoformat(), float(o), float(h), float(l), float(c), float(v), float(s))
                 for d, o, h, l, c, v, s in zip(df.index, df["Open"], df["High"], df["Low"], df["Close"], df["Volume"], splits)]
@@ -317,6 +347,7 @@ class BarCache:
             self.conn.execute("DELETE FROM journal_bars WHERE symbol = %s", (symbol,))
             self.conn.cursor().executemany("INSERT INTO journal_bars (symbol, day, open, high, low, close, volume, split) "
                                   "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", rows)
+        return df
 
     def missing(self) -> dict[str, str]:
         return json.loads(db.setting(self.conn, BARS_MISSING) or "{}")
@@ -324,11 +355,13 @@ class BarCache:
     def save_missing(self, missing: dict[str, str]) -> None:
         db.set_setting(self.conn, BARS_MISSING, _dumps(missing))
 
-    def update(self, symbols: list[str], period: str = "2y") -> dict[str, pd.DataFrame]:
-        """更新并返回这些代码的日线。这次没拿到但缓存里有的，用缓存（记警告）。"""
+    def update(self, symbols: list[str], start: date) -> dict[str, pd.DataFrame]:
+        """更新并返回这些代码的日线，start 是调用的这边最早要哪天。没有缓存、比最新的落后一个月以上、开头比第一笔成交晚的
+        完整下载，从这几只的第一笔成交和 start 里最早的那天起。这次没拿到但缓存里有的，用缓存（记警告）。"""
         cached = {s: df for s in symbols if (df := self.load(s)) is not None and len(df)}
         newest = max((df.index[-1] for df in cached.values()), default=None)
-        incremental = [s for s, df in cached.items() if newest - df.index[-1] <= timedelta(days=self.STALE_DAYS)]
+        incremental = [s for s, df in cached.items()
+                       if newest - df.index[-1] <= timedelta(days=self.STALE_DAYS) and not self.starts_late(s, df)]
         full = [s for s in symbols if s not in incremental]
         readjusted: list[str] = []
         result: dict[str, pd.DataFrame] = {}
@@ -342,14 +375,14 @@ class BarCache:
                 elif _readjusted(cached[s], new, self.TOLERANCE):
                     readjusted.append(s)
                 else:
-                    merged = pd.concat([cached[s][cached[s].index < new.index[0]], new])
-                    self.save(s, merged)
-                    result[s] = merged
+                    result[s] = self.save(s, pd.concat([cached[s][cached[s].index < new.index[0]], new]))
         if readjusted:
-            start = min(cached[s].index[0] for s in readjusted)  # 从缓存的第一天开始重下，比 period 更早的历史不会丢
+            start = min(cached[s].index[0] for s in readjusted)  # 从缓存的第一天开始重下，存着的历史不会丢
             self._store(readjusted, self._fetch(readjusted, start=start.date()), cached, result)
         if full:
-            self._store(full, self._fetch(full, period=period), cached, result)
+            first = self.first_days()
+            since = min([start, *(first[s] for s in full if s in first)])
+            self._store(full, self._fetch(full, start=since), cached, result)
         log.info("日线：增量更新 %d 只，改过历史的重下 %d 只，完整下载 %d 只",
                  len(incremental) - len(readjusted), len(readjusted), len(full))
         return result
@@ -357,8 +390,7 @@ class BarCache:
     def _store(self, symbols: list[str], got: dict[str, pd.DataFrame], cached: dict, result: dict) -> None:
         for s in symbols:
             if s in got:
-                self.save(s, got[s])
-                result[s] = got[s]
+                result[s] = self.save(s, got[s])
             elif s in cached:
                 result[s] = cached[s]
 

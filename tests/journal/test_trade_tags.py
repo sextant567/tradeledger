@@ -134,8 +134,8 @@ def test_drawdown_rules_are_checked_after_the_system_start_only():
 
 def test_risk_multiples_use_the_first_day_position_and_the_written_stop():
     view = {"asset": "stock", "direction": "long", "first_price": 100.0, "first_quantity": 10, "multiplier": 1.0,
-            "pnl": 200.0, "mae_pct": -3.0, "mfe_pct": 8.0, "stop": {"price": 95.0, "source": "笔记"}}
-    assert risk_multiples(view) == {"r": 4.0, "mae_r": -0.6, "mfe_r": 1.6}  # 首日 10 股 × 5 = 风险 50，后来加的仓不摊薄
+            "pnl": 200.0, "stop": {"price": 95.0, "source": "笔记"}}
+    assert risk_multiples(view) == {"r": 4.0}  # 首日 10 股 × 5 = 风险 50，后来加的仓不摊薄
     assert "stop_problem" in risk_multiples({**view, "stop": {"price": 101.0, "source": "笔记"}})
     assert risk_multiples({**view, "stop": None}) == {}
     option = {"asset": "option", "direction": "long", "first_price": 2.0, "first_quantity": 3, "multiplier": 100.0, "pnl": -300.0}

@@ -22,9 +22,6 @@ export const SCATTER_METRICS: Metric[] = [
   { key: "share_pct", label: "最大持仓占净值（%）", value: (t) => t.measures?.share_pct, tick: pct },
   { key: "size_ratio", label: "仓位倍数（相对之前 20 笔同类）", value: (t) => t.size_ratio, tick: plain },
   { key: "day_entries", label: "当天开仓笔数", value: (t) => t.day_entries, tick: plain },
-  { key: "mae_pct", label: "最大浮亏 MAE（%）", value: (t) => t.mae_pct, tick: pct },
-  { key: "mfe_pct", label: "最大浮盈 MFE（%）", value: (t) => t.mfe_pct, tick: pct },
-  { key: "efficiency_pct", label: "出场效率（%）", value: (t) => t.efficiency_pct, tick: pct },
   { key: "previous_day_pnl", label: "开仓前一个交易日盈亏（美元）", value: (t) => t.previous_day_pnl, tick: moneyTick },
 ];
 export const SCATTER_DEFAULT = { sx: "days", sy: "nav_pct" };

@@ -239,7 +239,7 @@ def as_traded_closes(conn, windows: dict[str, tuple[date, date]], today: date) -
     if need:
         first = min(windows[s][0] for s in need)
         log.info("账户估值：获取 %d 个持仓的实际收盘价…", len(need))
-        got = cache.update(sorted({tickers[s] for s in need}), period=f"{today.year - first.year + 1}y")
+        got = cache.update(sorted({tickers[s] for s in need}), start=first)
         for symbol in need:
             df = got.get(tickers[symbol])
             if df is not None and len(df):
@@ -252,7 +252,7 @@ def as_traded_closes(conn, windows: dict[str, tuple[date, date]], today: date) -
 
 def fetch_trade_bars(conn, account_id: int) -> None:
     """先把交易过的标的的日线取好：拆股比例、行权那天的收盘价都从日线读（load_executions），取晚了第一次重算股数就不对。
-    这里只看日期，配对还没算上拆股也不碍事。取不到的这次补不上，不影响别的。"""
+    这里只看日期，配对还没算上拆股也不碍事。取不到的这次补不上，不影响别的。顺带删掉每只第一笔成交以前的日线（BarCache.prune）。"""
     raw = renames.apply(store.executions(conn, account_id), store.load_renames(conn))
     if not raw:
         return
@@ -261,6 +261,8 @@ def fetch_trade_bars(conn, account_id: int) -> None:
         trade_context.fetch_bars(conn, db.cache_dir(), match_trades(raw), names, expected_session())
     except Exception as e:  # noqa: BLE001
         log.warning("交易过的标的的日线没取到：%s: %s", type(e).__name__, e)
+    if pruned := store.BarCache(conn).prune():
+        log.info("日线：删了 %d 行第一笔成交以前的", pruned)
 
 
 def account_data(conn, account_id: int, executions: list[Execution], flows: list[account.CashFlow], imported: dict,
@@ -343,15 +345,15 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
 
 def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date, equity: dict,
                  policy: Policy) -> dict:
-    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易的进出场质量（要取行情）、
+    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易标的的类别（要取行情）、
     交易笔记、AI 复盘存档。"""
     trades = match_trades(executions)
     try:
         context = trade_context.gather(conn, db.cache_dir(), trades, trade_ids(trades), today,
                                        names={e.symbol: e.description for e in executions if e.description})
     except Exception as e:  # noqa: BLE001  行情取不到不影响交易日志的其他部分
-        log.warning("交易日志的进出场和 K 线没算出来：%s: %s", type(e).__name__, e)
-        context = {"note": f"这次没有取到行情，进出场的数据缺失（{type(e).__name__}）"}
+        log.warning("交易日志的标的类别没取到：%s: %s", type(e).__name__, e)
+        context = {"note": f"这次没有取到行情，标的的类别（个股 / ETF）缺失（{type(e).__name__}）"}
     return build_journal(executions, [], last_prices, today, account=equity, context=context,
                          notes=store.load_notes(conn, account_id), reviews=review.load_reviews(conn, account_id),
                          policy=policy)

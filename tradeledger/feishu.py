@@ -246,6 +246,10 @@ class Link:
                          json={"receive_id": open_id, "msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)})
         return data.get("message_id")
 
+    def patch(self, message_id: str, card: dict) -> None:
+        """换掉发出去的一张卡片（14 天以内的；卡片要是 update_multi 的）。"""
+        self.call("PATCH", f"/open-apis/im/v1/messages/{message_id}", json={"content": json.dumps(card, ensure_ascii=False)})
+
 
 def sdk_session(conf: dict, on_message: Callable, on_card: Callable, alive: Callable[[], bool], set_state: Callable) -> None:
     """用飞书官方 SDK 连一次长连接，连着直到 alive() 是 False；中间断了 SDK 自己接回去。
@@ -327,11 +331,13 @@ def _why(e: Exception) -> str:
 class Bot:
     """收到的一句话：单聊里说的交给对话，回一张卡片；按钮：存、不要，回一张按库里现在的样子重画的卡片。
     ask_for(model) 给出问模型的函数（对话页同一个）；check 是存草稿前的字段检查；save(c, draft_id) 和页面上点「存」一样。
-    send(open_id, card) 发一张卡片。today、now 是测试换成固定的日子用的。"""
+    send(open_id, card) 发一张卡片，patch(message_id, card) 换掉发出去的一张。today、now 是测试换成固定的日子用的。"""
 
     def __init__(self, open_conn: Callable, send: Callable, ask_for: Callable, check: chat.Check, save: Callable,
-                 today: Callable[[], date] = calc.today_bj, now: Callable[[], datetime] = db.now_bj):
+                 today: Callable[[], date] = calc.today_bj, now: Callable[[], datetime] = db.now_bj,
+                 patch: Callable | None = None):
         self.open_conn, self.send, self.ask_for, self.check, self.save = open_conn, send, ask_for, check, save
+        self.patch = patch
         self.today, self.now = today, now
         self.lock = threading.Lock()
         self.seen: deque[str] = deque(maxlen=500)
@@ -346,6 +352,9 @@ class Bot:
             if mid in self.seen:
                 return
             self.seen.append(mid)
+        self._enqueue(d)
+
+    def _enqueue(self, d: dict) -> None:
         self.queue.put(d)
         if self.worker is None:
             self.worker = threading.Thread(target=self._drain, name="tradeledger-feishu-bot", daemon=True)
@@ -355,7 +364,7 @@ class Bot:
         while True:
             d = self.queue.get()
             try:
-                self.handle(d)
+                self.later(d) if d.get("job") else self.handle(d)
             except Exception:  # noqa: BLE001  这一句出错不影响下一句
                 log.exception("飞书上的一句没处理成")
 
@@ -404,12 +413,15 @@ class Bot:
                 ids = self._latest_pending(c, today)
                 if not ids:
                     return feishu_card.text_card("没有等着存的草稿；要记什么直接说")
-            return feishu_card.text_card("\n".join(self.act(c, cmd.group(1), ids, today)))
+            lines, rich = self.act(c, cmd.group(1), ids, today)
+            # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
+            return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
         chat_id = current_chat(c, today)
         row = chat.get_chat_row(c, chat_id) if chat_id else None
         try:
+            # 问数按原来的币种列，说了「以人民币展示」才折（11-27 定的）；每月的账、投资收益按设置页上挑的折
             got = chat.reply(c, chat_id, text, self.ask_for(row["model"] if row else None), self.check, today=today,
-                             base=conf["base"])
+                             base=conf["base"], convert=False)
         except chat.LLMError as e:
             return feishu_card.text_card(f"没回成：{e}")
         except HTTPException as e:  # 没填模型的接口地址、key，没挑默认模型
@@ -433,7 +445,12 @@ class Bot:
         today = self.today()
         c = self.open_conn()
         try:
-            lines = self.act(c, "存" if act == "save" else "不要", ids, today)
+            if act == "save" and db.rows(c, "SELECT id FROM chat_drafts WHERE id = ANY(%s) AND kind = 'review' AND status = 'pending'",
+                                         (ids,)):
+                # AI 复盘要等模型一阵子，飞书 3 秒就不等了：先回一句，后台跑完把结论接在这张卡片上
+                self._enqueue({"job": "save", "ids": ids, "message_id": d.get("message_id"), "open_id": d.get("open_id")})
+                return {"toast": {"type": "info", "content": "在复盘，要一会儿，好了结论接在这张卡片上"}}
+            lines, _ = self.act(c, "存" if act == "save" else "不要", ids, today)
             got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
                              "WHERE d.id = %s", (ids[0],))
             card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
@@ -442,17 +459,43 @@ class Bot:
             return {"toast": {"type": "error", "content": "账本这边出错了，没存成，再点一次试试"}}
         finally:
             c.close()
-        good = all(x.startswith(("✅", "不要了")) for x in lines)
-        tip = lines[0] if len(lines) == 1 else (f"{'存了' if act == 'save' else '不要了'} {len(lines)} 张" if good else "；".join(lines))
+        good = not any(x.startswith(("没存成", "⚠️", "已经", "没复盘成", "没有")) or "不用存" in x for x in lines)
+        tip = lines[0] if len(ids) == 1 else (f"{'存了' if act == 'save' else '不要了'} {len(lines)} 张" if good else "；".join(lines))
         out = {"toast": {"type": "success" if good else "warning", "content": tip[:120]}}
         if card:
             out["card"] = {"type": "raw", "data": card}
         return out
 
-    def act(self, c, verb: str, ids: list[int], today: date) -> list[str]:
-        """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果。"""
+    def later(self, job: dict) -> None:
+        """点了按钮、要跑一阵子的（AI 复盘）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
+        today = self.today()
+        c = self.open_conn()
+        try:
+            lines, rich = self.act(c, "存", job["ids"], today)
+            got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
+                             "WHERE d.id = %s", (job["ids"][0],))
+            card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
+        finally:
+            c.close()
+        try:
+            if card is None or not job.get("message_id") or self.patch is None:
+                raise SendError("没有原来那张卡片")
+            self.patch(job["message_id"], card)
+            if not rich:  # 没复盘成：卡片还是原来的样子，另外说一句为什么
+                self.send(job["open_id"], feishu_card.text_card("\n".join(lines)))
+        except Exception as e:  # noqa: BLE001  换不了原来那张：另发一张
+            log.warning("飞书改卡片没成：%r", e)
+            try:
+                self.send(job["open_id"], card or feishu_card.card([feishu_card.md("\n".join(lines))]))
+            except Exception as e2:  # noqa: BLE001
+                with self.lock:
+                    self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
+
+    def act(self, c, verb: str, ids: list[int], today: date) -> tuple[list[str], bool]:
+        """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果；AI 复盘是点了才跑，结论接在后面
+        （几行 markdown，第二个回的是 True）。"""
         names = self._names(c, today)
-        lines = []
+        lines, rich = [], False
         for i in ids:
             try:
                 d = chat.get_draft(c, i)
@@ -471,13 +514,19 @@ class Bot:
                 lines.append(f"⚠️ 还没填好：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者去页面上改一下")
             else:
                 try:
-                    self.save(c, i)
-                    lines.append(f"✅ 存了：{what}")
+                    done = self.save(c, i) or {}
+                    if done.get("result"):  # AI 复盘：结论接在后面
+                        lines += feishu_card.review_result(done["result"])
+                        rich = True
+                    else:
+                        lines.append(f"✅ 存了：{what}")
                 except (db.Refused, db.Conflict, db.NotFound) as e:
                     lines.append(f"没存成：{what}，{e}")
                 except HTTPException as e:
                     lines.append(f"没存成：{what}，{e.detail}")
-        return lines
+                except chat.LLMError as e:
+                    lines.append(f"没复盘成：{e}")
+        return lines, rich
 
     def _names(self, c, today: date) -> feishu_card.Names:
         return feishu_card.Names(db.rows(c, "SELECT id, name, region FROM accounts"), today)
@@ -580,7 +629,7 @@ class Service:
                  transport: httpx.BaseTransport | None = None, session: Session | None = None, base: str = BASE):
         self.open_conn = open_conn
         self.link = Link(open_conn, self._message, self._card, base=base, transport=transport, session=session)
-        self.bot = Bot(open_conn, self.link.send, ask_for, check, save)
+        self.bot = Bot(open_conn, self.link.send, ask_for, check, save, patch=self.link.patch)
         self.pusher = Pusher(open_conn, self.link.send)
         self.started = False
         self.stopping = threading.Event()

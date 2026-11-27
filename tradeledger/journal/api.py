@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 # 页头用不着、各页签另取的部分；account 是原始账户数据，账户页签看算好的 account_view
 SEPARATE = ("trades", "open_trades", "positions", "put_risk", "reviews", "account", "stats_code", *store.SPLIT_PARTS)
-COMPUTED = ("stats", "account_view")  # journal_stats 算的，要是存的时候的代码算的才用；bars 是行情，不看代码
+COMPUTED = ("stats", "account_view")  # journal_stats 算的，要是存的时候的代码算的才用
 
 
 # ---------- 后台任务 ----------
@@ -428,14 +428,6 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         ask = ask_review or (lambda payload: review.ask_review(payload, llm))
         jobs.add("review", body.account, lambda conn_: pipeline.trade_review(conn_, body.account, ask, llm.model, body.start, body.end))
         return jobs.view(body.account)
-
-    @app.get("/api/journal/trades/{trade_id}/chart", response_model=dict[str, Any])
-    def journal_trade_chart(trade_id: str, journal: Journal = Depends(latest)):
-        """单笔页的 K 线和按天的盈亏（journal_stats.trade_chart）。"""
-        chart = journal_stats.trade_chart({**journal.data, "bars": journal.saved("bars") or {}, "running": journal.saved("running") or {}}, trade_id)
-        if chart is None:
-            raise HTTPException(404, f"交易日志里没有 {trade_id} 这笔交易")
-        return chart
 
     @app.get("/api/journal/notes")
     def journal_notes(account: int, c=Depends(conn)):

@@ -217,24 +217,6 @@ def test_account_range_starts_from_the_close_before():
     assert recent["ret"] == pytest.approx((2.0 / 1.7 - 1) * 100) and recent["account_curve"][0] == 0
 
 
-def test_trade_chart_slices_bars_and_draws_price_lines():
-    bars = [[f"2026-{m:02d}-{d:02d}", 10, 11, 9, 10] for m in (8, 9, 10) for d in range(1, 29)]
-    t = trade("NVDA-2026-09-10", "2026-09-12", 10, entry="2026-09-10", avg_entry=100.0, avg_exit=105.0,
-              fills=[["2026-09-10", "buy", 10, 100.0], ["2026-09-12", "sell", 10, 105.0]], first_price=100.0,
-              stop={"price": 96.0, "source": "笔记"})
-    data = journal([t], bars={"NVDA": bars})
-    chart = js.trade_chart(data, "NVDA-2026-09-10")
-    assert chart["bars"][0][0] == "2026-08-08" and chart["bars"][-1][0] == "2026-09-27"  # 前 30 根、后 15 根
-    assert chart["shade"] == {"from": "2026-09-10", "to": "2026-09-12"} and chart["fills_at_price"]
-    assert [(line["title"], line["price"]) for line in chart["lines"]] == [("入场", 100.0), ("出场", 105.0), ("止损（笔记）", 96.0)]
-    option = trade("NVDA261121C00220000-2026-09-10", "2026-09-12", 10, entry="2026-09-10", asset="option", underlying="NVDA",
-                   fills=[["2026-09-10", "buy", 1, 2.0]])
-    chart = js.trade_chart(journal([option], bars={"NVDA": bars}), option["id"])
-    assert chart["lines"] == [] and not chart["fills_at_price"] and chart["bars"]
-    assert js.trade_chart(journal([t]), t["id"])["bars"] == []  # 没有标的的日线
-    assert js.trade_chart(data, "AMD-2026-09-10") is None
-
-
 def test_saved_journal_keeps_the_stats_apart(db, account):
     data = js.attach(journal([trade("A-1", "2026-10-20", 10)], account=account_view_input()))
     assert data["stats"]["summary"]["count"] == 1 and data["account_view"]["ranges"]["all"]
@@ -264,7 +246,7 @@ def many(n: int, start_pnl: float = 10.0) -> list[dict]:
                   "outcome": "持平 ±0.1%"}
         out.append(trade(f"S{i % 7}-{day}", day, pnl, days=i % 5, cost=500.0 * (1 + i % 4), avg_entry=20.0 + i,
                          relation=facets["ai"], scaling=facets["scaling"], facets=facets, violations=["摊低成本"] if down else [],
-                         exit_style="一次平仓", mae_pct=-2.0, mfe_pct=4.0, nav_pct=pnl / 10,
+                         exit_style="一次平仓", nav_pct=pnl / 10,
                          account_equity=1000.0, measures={"share_pct": 5.0, "risk_pct": 0.3},
                          previous_day_pnl=-1.0 if i % 4 == 0 else 2.0, spy_trend="MA50 和 MA200 上方", vix=18.0, rsi=55.0,
                          sector="Energy", earnings="离财报较远",
