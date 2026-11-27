@@ -316,9 +316,9 @@ def test_pictures_are_read_then_go_to_the_chat(setup):
     bot.fetch = lambda mid, key, kind: (b"\0\0\0 ftypheic", "image/heic")
     sends(bot, "image", {"image_key": "img_v3_h"})
     assert "格式看不了" in text_of(last(sent)) and "image/heic" in text_of(last(sent))
-    bot.fetch = lambda mid, key, kind: (_ for _ in ()).throw(feishu.Unreadable(feishu.NEED_RESOURCE))
+    bot.fetch = lambda mid, key, kind: (_ for _ in ()).throw(feishu.Unreadable(feishu.need_scope(NO_SCOPE_MSG)))
     sends(bot, "image", {"image_key": "img_v3_x"})
-    assert "im:resource" in text_of(last(sent)) and "新版本" in text_of(last(sent))
+    assert "im:message:readonly" in text_of(last(sent)) and "新版本" in text_of(last(sent))
     bot.fetch = lambda mid, key, kind: (PNG, "image/png")
     bot.see = lambda images: (_ for _ in ()).throw(chat.LLMError("glm-5.3-flashx 好像看不了图：在「设置」页签挑一个看图的模型"))
     sends(bot, "image", {"image_key": "img_v3_y"})
@@ -384,23 +384,42 @@ def test_files_ask_which_account_then_import(setup):
     assert bot.click({"open_id": ME, "value": {**value, "account": 9999}, "message_id": "om_card"})["toast"]["content"] == "没有这个账户了"
 
 
+# 11-28 在 r76s 上调真的飞书拿到的报错（链接里的 App ID 换成编的）：取消息里的图、文件要的是读消息的权限，不是 im:resource
+NO_SCOPE_MSG = ("Access denied. One of the following scopes is required: [im:message.history:readonly, im:message:readonly, "
+                "im:message].应用尚未开通所需的应用身份权限：[im:message.history:readonly, im:message:readonly, im:message]，"
+                f"点击链接申请并开通任一权限即可：https://open.feishu.cn/app/{APP_ID}/auth?q=im:message.history:readonly")
+
+
 def test_link_fetches_pictures_and_files(tmp_path):
-    """从飞书取你发的图、文件：GET 消息的 resources，带调用凭证；没开 im:resource 的说去开，别的写飞书说的；key 不对的不发。"""
+    """从飞书取你发的图、文件：GET 消息的 resources，带调用凭证。飞书说缺权限的换个新凭证再试一次（刚开了权限，手里还是旧凭证），
+    还缺的照飞书的原话说开哪几个（只读的放前面）；别的写飞书说的；key 不对的不发。"""
     fake = FakeFeishu()
-    fake.files = {"img_ok": httpx.Response(200, content=PNG, headers={"content-type": "image/png"}),
-                  "img_noscope": httpx.Response(400, json={"code": 99991672, "msg": "Access denied. One of the following "
-                                                           "scopes is required: [im:resource]"}),
-                  "img_gone": httpx.Response(400, json={"code": 234003, "msg": "File not in msg."})}
+
+    def png():
+        return httpx.Response(200, content=PNG, headers={"content-type": "image/png"})
+
+    def no_scope():
+        return httpx.Response(400, json={"code": 99991672, "msg": NO_SCOPE_MSG})
+
+    fake.files = {"img_ok": png, "img_noscope": no_scope, "img_late": [no_scope, png],
+                  "img_gone": lambda: httpx.Response(400, json={"code": 234003, "msg": "File not in msg."})}
     app = create_app(testdb(tmp_path / "t.db"), static_dir=None, feishu_options={"transport": fake.transport()})
     c = TestClient(app, base_url="http://127.0.0.1:8100")
     ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
     link = app.state.feishu.link
+    tokens = lambda: sum(p.endswith("/tenant_access_token/internal") for _, p, *_ in fake.http)  # noqa: E731
     assert link.resource("om_1", "img_ok", "image") == (PNG, "image/png")
     method, path, params, _, auth = fake.http[-1]
     assert (method, path, params, auth) == ("GET", "/open-apis/im/v1/messages/om_1/resources/img_ok", {"type": "image"},
                                             "Bearer t-made-up")
-    with pytest.raises(feishu.Unreadable, match="im:resource"):
+    assert tokens() == 1
+    # 刚开了权限：旧凭证还说缺，换个新的就成了
+    assert link.resource("om_1", "img_late", "image") == (PNG, "image/png") and tokens() == 2
+    with pytest.raises(feishu.Unreadable) as e:
         link.resource("om_1", "img_noscope", "image")
+    assert str(e.value) == ("飞书说账房缺权限：到飞书开放平台「权限管理」里搜，下面开任一个就行：「获取单聊、群组消息」（im:message:readonly）、"
+                            "im:message.history:readonly、「获取与发送单聊、群组消息」（im:message）；开了发布一个新版本以后再发")
+    assert tokens() == 3
     with pytest.raises(feishu.Unreadable, match=r"从飞书取文件没成（234003 File not in msg\.）"):
         link.resource("om_1", "img_gone", "file")
     n = len(fake.http)
@@ -679,8 +698,9 @@ class FakeFeishu:
             body = json.loads(request.content or b"{}")
             self.http.append((request.method, request.url.path, dict(request.url.params), body,
                               request.headers.get("authorization")))
-            if "/resources/" in request.url.path:
-                return self.files[request.url.path.rsplit("/", 1)[1]]
+            if "/resources/" in request.url.path:  # 一个 key 一个函数（每次新的回答）；几个的一次用掉一个
+                got = self.files[request.url.path.rsplit("/", 1)[1]]
+                return (got.pop(0) if isinstance(got, list) else got)()
             if request.url.path.endswith("/tenant_access_token/internal"):
                 if self.token_code:
                     return httpx.Response(200, json={"code": self.token_code, "msg": "app secret invalid"})
