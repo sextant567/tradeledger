@@ -605,7 +605,7 @@ Python + FastAPI + PostgreSQL（psycopg 3，手写 SQL），页面 React + Vite�
 
 ## 15. 隐私
 
-- 数据在家里的 r76s（局域网里的路由器）上 Docker 里的 PostgreSQL（11-27 从 Mac 搬过去，账本自己的角色和库），不上云、不进 git；网站、库的端口只绑局域网的地址，没有登录，局域网里的设备都打得开；Mac 上留着搬家那一刻的旧副本
+- 数据在家里的 r76s（局域网里的路由器）上 Docker 里的 PostgreSQL（11-27 从 Mac 搬过去，账本自己的角色和库），不上云、不进 git；网站、库的端口只绑局域网的地址，没有登录，局域网里的设备都打得开；Mac 上的副本搬完删了，备份在 `data/backups/`
 - 代码在 GitHub 私有仓库，里面只有代码、方案和编的例子；`data/`、`inbox/` 被 `.gitignore` 挡住
 - 不存完整账号、卡号，账户只记名称和可选的后四位
 - 第一次导入时文件内容会发给 Claude 解析
