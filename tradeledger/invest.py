@@ -23,8 +23,9 @@ def in_range(acct: dict, it: dict) -> bool:
     return acct["kind"] != "bank" or "symbol" in it
 
 
-def holdings(data: dict, today: date, base: str) -> dict:
-    """合并持仓：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。"""
+def holdings(data: dict, today: date, base: str, account_id: int | None = None) -> dict:
+    """合并持仓：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
+    account_id：只算这一个账户的（对话里问某个账户的持仓）。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
@@ -34,6 +35,8 @@ def holdings(data: dict, today: date, base: str) -> dict:
     rows: dict[str, dict] = {}
     balances: list[dict] = []
     for aid, acct in ix["accounts"].items():
+        if account_id is not None and aid != account_id:
+            continue
         for it in assets.account_items(acct, now["states"][aid], ix, tags, today):
             if not in_range(acct, it):
                 continue

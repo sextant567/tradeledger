@@ -16,7 +16,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -40,6 +40,7 @@ LIST_TIMEOUT = 15
 LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
 HISTORY = 40  # 最近多少条话发给模型
 RETRIES = 2  # 填的对不上（没有这个账户、缺了金额）时把问题告诉模型，让它改或者问你，最多几次
+STEPS = 6  # 一句话最多问模型几次：看了数再说（可以连着看几块）、填错了的让它改
 CALENDAR_BACK, CALENDAR_AHEAD = 42, 7  # 日历给前 6 周、后 1 周：「上个月底」「上周五」「下周一」都查得到
 
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "其他"}
@@ -339,11 +340,18 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 一句话说了几件事就调几次工具，一件事一次
 - 缺了非知道不可的（金额、哪个账户）就问一句；能空着的空着。贷款还了一期、定投扣了一期，没说哪天、多少的就是按计划，
   不用问
-- 调完工具不用把内容再复述一遍；有要用户留意的说一句就行（比如跨境汇款没说到没到，先算在路上）
-- 问账本里的数（还欠多少、这个月要还多少、在路上的钱、某个账户有多少、一共多少、某个月收入和花销、交易赚了多少和胜率、
-  投资收益和回撤、某段时间的流水、汇率）调 ask_ledger：
-  数是账本算好直接给用户看的，你看不到，不要自己编数、不要复述。用户说了「以人民币展示」「换算成美元」「折成港币」才写 show_in，
-  没说的按原来的币种列；账户列表里标着收起来的，用户点了名才问
+- 记账的工具调完不用把内容再复述一遍；有要用户留意的说一句就行（比如跨境汇款没说到没到，先算在路上）
+
+问账本里的数（有多少、还欠多少、要还要扣的、持仓、收入花销、投资收益、交易、流水、汇率……）：
+- 先用 get_ 开头的工具看：一个工具管一块，默认给概要，点了名（账户、贷款、月份、日期）才给明细；要几块的一次调几个，
+  看了还缺的再调。看到的数用户看不到，是给你回答用的
+- 看完了回答：先用一两句话说结论；要列数、比大小、看走势的，用 show 排一张卡片给用户看（表、横条、柱子、折线）。
+  卡片上的数照看到的结果抄，带上单位（币种、%、股）；不要自己加减乘除、换算货币，要折成一种货币的，看的时候写 base；
+  实在要算的（两个数的差、几项的合计）卡片上会标成「模型算的」
+- 卡片怎么排：比各账户、各只多少用横条（从大到小，最多 15 条）；按月、按天的走势用折线或柱子；明细用表（5 列以内）；
+  只放问到的，一张卡片别塞太多。用户没说以哪种货币展示的，按原来的币种列
+- 账户列表里标着收起来的，用户点了名才看
+- 问的账本里没有、工具给不了的，直说查不到，不要拿相近的凑
 - 用中文，简短，不用 Markdown
 
 贷款、定投计划（新开的）：
@@ -520,6 +528,8 @@ def _id(d: str) -> dict:
 
 _NOTE = {"type": "string", "description": "备注，用户特别交代的才写"}
 _SYMBOL = {"type": "string", "description": "代码：港股 0700.HK（00700.HK 也行），A 股 510300.SS 或 000001.SZ，美股 AAPL"}
+_BASE = {"type": "string", "enum": list(calc.BASES), "description":
+         "合计、占比折成哪种货币算（结果里 *_base 的数是折成它的）；用户说了以哪种货币展示的才写，没说的不写"}
 _REPLACES = _id("改的是这个会话里的哪一张（历史里工具结果写的「草稿 12」就写 12）；新记的不写")
 
 TOOLS = [
@@ -724,29 +734,52 @@ TOOLS = [
     _fn("undo_saved", "撤销这个会话里存过的一张：记进账本的那几条删掉，改过的改回去。", {
         "draft": _id("草稿编号（历史里工具结果写的「草稿 12」就写 12）"),
     }, ["draft"]),
-    _fn("ask_ledger", "问账本里的数：账本算好直接给用户看，你看不到。", {
-        "topic": {"type": "string", "enum": list(TOPICS), "description":
-                  "loans 贷款还欠多少、下一期哪天还多少；upcoming 一段日子里要还的贷款、要扣的定投（这个月要还多少、这周要扣什么）；"
-                  "transit 在路上还没到的汇款；accounts 账户现在有多少、一共多少、净资产；month 某个月的收入、花销、净资产涨跌；"
-                  "trades 交易日志里一段日子平掉的交易：几笔、赚了多少、胜率、盈亏比、最大的一笔；"
-                  "invest 投资收益：今年、近 12 个月、全部的投资涨跌、收益率、最大回撤，和基准比；"
-                  "moves 一段日子的流水：换汇、汇款、转账、收入、存取现金；rates 汇率：1 美元、1 港币（或者问的那种）合多少人民币"},
-        "loan": _id("只问某一笔贷款的写编号"),
-        "account": _id("只问某个账户的写编号（trades、moves、accounts）"),
-        "from_date": _date("upcoming、trades、moves 从哪天起；没说的不写，按这个月 1 号"),
-        "to_date": _date("upcoming 到哪天（没说按这个月底）；trades、moves 到哪天（没说按今天）"),
-        "month": {"type": "string", "description": "month 问哪个月，写成 2026-09；没说的不写，按这个月"},
-        "symbol": {"type": "string", "description": "trades 只看某一只（美股代码，比如 NVDA）；没说的不写"},
+    # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
+    _fn("get_overview", "看总览：净资产、资产、负债、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
+        "各币种、各地区有多少；现金够花几个月；近两年每月底的净资产。", {"base": _BASE}, []),
+    _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少、上次填是哪天、是不是很久没填，各币种的合计。"
+        "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。收起来的账户点了名才给。", {
+            "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
+    _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
+        "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。和投资页的合并持仓一样。", {
+            "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
+    _fn("get_loans", "看贷款：每笔还欠多少、下一期哪天还多少、已还几期、哪天还清；写了 loan 的再给这一笔每期的还款计划。", {
+        "loan": _id("只看某一笔的写编号"), "base": _BASE}, []),
+    _fn("get_plans", "看定投计划：每个计划买什么、每期多少、多久扣一次、从哪个账户扣、下次哪天扣、停了没有。", {}, []),
+    _fn("get_upcoming", "看一段日子里要还的贷款、要扣的定投（这个月要还多少、这周要扣什么），还了、扣了的也列上。", {
+        "from_date": _date("从哪天起；没说的不写，按这个月 1 号"), "to_date": _date("到哪天；没说的不写，按这个月底"),
+        "base": _BASE}, []),
+    _fn("get_transit", "看在路上还没到的跨境汇款。", {"base": _BASE}, []),
+    _fn("get_moves", f"看一段日子的流水：换汇、汇款、转账、收入、存取现金（新的在前，最多 {MOVES_SHOWN} 条）。", {
+        "from_date": _date("从哪天起；没说的不写，按这个月 1 号"), "to_date": _date("到哪天；没说的不写，按今天"),
+        "account": _id("只看某个账户的写编号"),
         "kind": {"type": "string", "enum": list(MOVE_TOPICS), "description":
-                 "moves 只看哪一种：exchange 换汇、transfer 转账、remit 跨境汇款、deposit 存入、withdraw 取出、income 收入、"
+                 "只看哪一种：exchange 换汇、transfer 转账、remit 跨境汇款、deposit 存入、withdraw 取出、income 收入、"
                  "dca 定投；没说的不写（不列定投）"},
-        "period": {"type": "string", "enum": ["ytd", "12m", "all"], "description": "invest 只问今年（ytd）、近 12 个月（12m）、全部（all）；没说的不写，三个都给"},
-        "currency": _cur("rates 问哪种货币合多少人民币；没说的不写，给美元和港币"),
-        "on_date": _date("rates 问哪天的；没说的不写，按今天"),
-        "show_in": {"type": "string", "enum": [*calc.BASES, "default"], "description":
-                    "用户说了以哪种货币展示、换算成哪种才写（「以人民币展示」写 CNY）；说了换算、没说成哪种的写 default；"
-                    "没说的不写，按原来的币种列"},
-    }, ["topic"]),
+        "base": _BASE}, []),
+    _fn("get_month", "看某个月的账：收入、花销、投资涨跌、汇率影响、净资产变化（折成一种货币算的）。", {
+        "month": {"type": "string", "description": "哪个月，写成 2026-09；没说的不写，按这个月"}, "base": _BASE}, []),
+    _fn("get_invest", "看投资收益：今年、近 12 个月、全部的投资涨跌、收益率、最大回撤，和基准比；按账户、按类别拆；"
+        "按月的收益率走势。", {
+            "period": {"type": "string", "enum": ["ytd", "12m", "all"], "description":
+                       "只看今年（ytd）、近 12 个月（12m）、全部（all）；没说的不写，三个都给"},
+            "base": _BASE}, []),
+    _fn("get_trades", "看交易日志里一段日子平掉的交易：几笔、净盈亏、胜率、盈亏比、最大的一笔赚和亏、每天的盈亏（美元）。", {
+        "account": _id("哪个账户的交易日志；没说的不写"), "from_date": _date("从哪天起；没说的不写，按这个月 1 号"),
+        "to_date": _date("到哪天；没说的不写，按今天"),
+        "symbol": {"type": "string", "description": "只看某一只（美股代码，比如 NVDA）；没说的不写"}}, []),
+    _fn("get_rates", "看汇率：1 美元、1 港币（或者问的那种）合多少人民币（中国外汇交易中心的），近 3 个月的走势。", {
+        "currency": _cur("问哪种货币合多少人民币；没说的不写，给美元和港币"),
+        "on_date": _date("问哪天的；没说的不写，按今天")}, []),
+    _fn("show", "给用户看一张卡片（页面上和飞书上都画）：几块，从上往下。数写成 {\"value\": 数, \"unit\": 单位}，"
+        "单位是币种（CNY、USD、HKD……）、%、股，或者空着；代码照单位写成 ¥12,000、12.3%。数要照看到的结果抄。", {
+            "title": {"type": "string", "description": "卡片的标题，短一点（「持仓」「这个月要还的」）"},
+            "blocks": {"type": "array", "description":
+                       "几块：{type: text, text}一段话；{type: table, columns: [列名], rows: [[格]]}一张表，格是字或者 {value, unit}；"
+                       "{type: bar, title, unit, items: [{label, value}]}横条（比多少）；"
+                       "{type: column, title, unit, items: [{label, value}]}柱子（按天、按月的多少，正负分颜色）；"
+                       "{type: line, title, unit, series: [{name, points: [{x, y}]}]}折线（走势，x 写日期或月份）",
+                       "items": {"type": "object"}}}, ["blocks"]),
 ]
 
 
@@ -1815,7 +1848,8 @@ def _ask_invest(x: _Fill, a: dict) -> dict:
         last = p["series"][-1] if p["series"] else None
         rows.append({"key": key, "label": p["label"], "gain": p["gain"], "return_pct": p["return_pct"],
                      "max_drawdown": p["max_drawdown"], "bench_max_drawdown": p["bench_max_drawdown"],
-                     "bench_return_pct": (last["bench"] - 1) * 100 if last and last.get("bench") is not None else None})
+                     "bench_return_pct": (last["bench"] - 1) * 100 if last and last.get("bench") is not None else None,
+                     "by_account": p.get("by_account"), "by_class": p.get("by_class")})  # 看数时按账户、按类别拆；卡片不用
     # 飞书上画收益率和基准两条线：画最后一行那段（没说哪段的是「全部」），按月，从这段开始时的 1 起
     shown = report["periods"][rows[-1]["key"]]["series"] if rows else []
     series = [{"month": s["month"], "ret": (s["index"] - 1) * 100,
@@ -1875,20 +1909,266 @@ def _ask_rates(x: _Fill, a: dict) -> dict:
 ANSWERS = {"loans": _ask_loans, "upcoming": _ask_upcoming, "transit": _ask_transit, "accounts": _ask_accounts,
            "month": _ask_month, "trades": _ask_trades, "invest": _ask_invest, "moves": _ask_moves, "rates": _ask_rates}
 
+
+# ---------- 看数（agent 的工具）：账本算好的数回给模型，模型看了再说、自己用 show 排卡片 ----------
+# 一块数一个工具，默认给概要，点了名（账户、贷款、月份、日期）才给明细；和页面同一套函数算，模型不碰库表、不自己算余额。
+# 以前的 ask_ledger（问数的 9 类、代码写好的卡片）不再给模型用：_ask 和 feishu_card.answer、Chat.tsx 的 AnswerCard
+# 留着画以前存下的那些；上面 _ask_ 开头的几个算数的函数这里照用。
+
+DETAIL_ROWS = 20  # 点名一个账户时，最近的流水、填过的余额各给几条
+TREND_MONTHS = 24  # 总览给近几个月的净资产
+
+
+def _look_overview(x: _Fill, a: dict) -> dict:
+    """总览最上面那些（和总览页同一份）：净资产、资产、负债、在路上的，提醒，这个月要还要扣的，各币种、各地区，现金够花几个月；
+    近两年每月底的净资产（不要以后按计划推的）。"""
+    s = x.summary()
+    keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "fees_year", "rates_now")
+    out = {k: s.get(k) for k in keys}
+    out["trend"] = [{"month": r["month"], "assets": r["assets"], "debt": r["debt"], "net": r["net"]}
+                    for r in s["trend"] if r["kind"] != "future"][-TREND_MONTHS:]
+    return out
+
+
+def _look_accounts(x: _Fill, a: dict) -> dict:
+    """各账户现在有多少（和问数的账户那份一样）；点名一个账户的再给它的持仓、填过的余额、最近的流水（新的在前）。"""
+    out = _ask_accounts(x, a)
+    out.pop("trend", None)  # 净资产的走势在总览里
+    if a.get("account") not in (None, "", 0) and not x.problems:
+        aid = _int(a["account"])
+        v = next((r for r in x.summary()["accounts"] if r["id"] == aid), None)
+        if v is not None:
+            out["detail"] = {"positions": v.get("positions") or [], "missing_prices": v.get("missing_prices") or [],
+                             "balances": (v.get("balances") or [])[:DETAIL_ROWS],
+                             "recent": (v.get("flow_events") or [])[:DETAIL_ROWS]}
+    return out
+
+
+def _look_holdings(x: _Fill, a: dict) -> dict:
+    """持仓（和投资页的合并持仓同一个函数）：同一只跨账户合起来，期权挂在标的下面；只看某个账户的只算那个账户。
+    券商的现金、基金、理财这些不是一只只的，列在 balances（银行的现金不算投资，不列）。"""
+    from . import invest
+    aid = x.account(a.get("account"), "账户", required=False)
+    if x.problems:
+        return {}
+    h = invest.holdings(x.data, x.today, x.base, account_id=aid)
+    keys = ("key", "name", "class", "currency", "quantity", "value", "value_base", "cost", "gain", "share", "accounts", "options")
+    return {"rows": [{k: r.get(k) for k in keys} for r in h["rows"]], "balances": h["balances"],
+            "total_base": h["total"], "top1_share": h["top1"], "top5_share": h["top5"]}
+
+
+def _look_loans(x: _Fill, a: dict) -> dict:
+    """每笔还欠多少、下一期（和问数的贷款那份一样）；点名一笔的再给每期的还款计划。"""
+    out = _ask_loans(x, a)
+    if a.get("loan") not in (None, "", 0) and not x.problems:
+        lid = _int(a["loan"])
+        v = next((r for r in x.summary()["loans"] if r["id"] == lid), None)
+        if v is not None:
+            out["schedule"] = v.get("schedule") or []
+    return out
+
+
+def _look_plans(x: _Fill, a: dict) -> dict:
+    """定投计划（和总览上的一样）：买什么、每期多少、多久扣一次、从哪扣、下次哪天、停了没有。"""
+    keys = ("id", "name", "symbol", "account_id", "from_account", "amount", "currency", "freq", "day", "start_on", "end_on",
+            "paused_on", "active", "monthly_amount", "done_count", "next_due", "note")
+    return {"plans": [{k: p.get(k) for k in keys} for p in x.summary()["dca_plans"]]}
+
+
+# 工具名 → （算的函数，叫什么）；名字写在对话历史里（「看过持仓的数」）
+LOOKS = {"get_overview": (_look_overview, "总览"), "get_accounts": (_look_accounts, "账户"),
+         "get_holdings": (_look_holdings, "持仓"), "get_loans": (_look_loans, "贷款"), "get_plans": (_look_plans, "定投计划"),
+         "get_upcoming": (_ask_upcoming, "要还要扣的"), "get_transit": (_ask_transit, "在路上的汇款"),
+         "get_moves": (_ask_moves, "流水"), "get_month": (_ask_month, "每月的账"), "get_invest": (_ask_invest, "投资收益"),
+         "get_trades": (_ask_trades, "交易"), "get_rates": (_ask_rates, "汇率")}
+
+
+def _look(name: str) -> Callable[[_Fill, dict], tuple]:
+    def run(x: _Fill, a: dict):
+        if a.get("base") in calc.BASES:  # 折成哪种货币算（结果里 *_base 的数）
+            x.base, x._summary = a["base"], None
+        data = LOOKS[name][0](x, a)
+        if x.problems:
+            return "look", {"what": name, "name": LOOKS[name][1], "args": a}, {"base": x.base}
+        if "missing" not in data:  # 缺汇率的币种：折成 base 的数不全
+            used = _currencies(data) | {x.base}
+            data["missing"] = sorted(c for c in (x.summary()["missing_rates"] if x._summary else []) if c in used)
+        return "look", {"what": name, "name": LOOKS[name][1], "args": a, "data": calc.plain(data)}, \
+            {"base": x.base, "at": db.now_bj().isoformat(timespec="minutes")}
+    return run
+
+
+# ---------- 模型排的卡片（show） ----------
+
+SHOW_UNITS = [*calc.CURRENCY_NAMES, "%", "股", ""]
+SHOW_TYPES = ("text", "table", "bar", "column", "line")
+MAX_BLOCKS, MAX_COLUMNS, MAX_ROWS, MAX_ITEMS, MAX_SERIES, MAX_POINTS = 8, 6, 50, 30, 4, 60
+
+
+def _show(x: _Fill, a: dict):
+    """模型排的卡片：一段话、表、横条、柱子、折线。数统一写成 {"value": "12000.5", "unit": "CNY"}（字是 {"text": …}），
+    页面和飞书照单位写；每个数在这一句看过的账本数里找不找得到，_converse 里对（_check_card），对不上的标「模型算的」。"""
+    raw = a.get("blocks")
+    if not isinstance(raw, list) or not raw:
+        x.bad("没有要给用户看的：blocks 里放一段话、一张表或者一张图")
+        return "card", {}, {}
+    if len(raw) > MAX_BLOCKS:
+        x.bad(f"一张卡片最多 {MAX_BLOCKS} 块，挑问到的放")
+    blocks = [b for b in (_block(x, b, k) for k, b in enumerate(raw[:MAX_BLOCKS], 1)) if b]
+    title = a.get("title").strip()[:40] if isinstance(a.get("title"), str) else ""
+    return "card", {"title": title, "blocks": blocks}, {"base": x.base, "at": db.now_bj().isoformat(timespec="minutes")}
+
+
+def _block(x: _Fill, b, k: int) -> dict | None:
+    if not isinstance(b, dict) or b.get("type") not in SHOW_TYPES:
+        x.bad(f"第 {k} 块：type 只能是 {'、'.join(SHOW_TYPES)}")
+        return None
+    kind, title = b["type"], b.get("title").strip()[:40] if isinstance(b.get("title"), str) else ""
+    unit = _unit(x, b.get("unit"), k)
+    if kind == "text":
+        text = b.get("text").strip() if isinstance(b.get("text"), str) else ""
+        if not text:
+            x.bad(f"第 {k} 块：一段话没写字")
+            return None
+        return {"type": "text", "text": text}
+    if kind == "table":
+        cols, rows = b.get("columns"), b.get("rows")
+        if not (isinstance(cols, list) and 1 <= len(cols) <= MAX_COLUMNS and all(isinstance(c, str) for c in cols)):
+            x.bad(f"第 {k} 块的表：columns 写 1 到 {MAX_COLUMNS} 个列名")
+            return None
+        if not (isinstance(rows, list) and rows and all(isinstance(r, list) and len(r) == len(cols) for r in rows)):
+            x.bad(f"第 {k} 块的表：rows 每一行要和列名一样多格")
+            return None
+        if len(rows) > MAX_ROWS:
+            x.bad(f"第 {k} 块的表最多 {MAX_ROWS} 行")
+        return {"type": "table", "title": title, "columns": [c.strip()[:20] for c in cols],
+                "rows": [[_cell(x, v, k) for v in r] for r in rows[:MAX_ROWS]]}
+    if kind in ("bar", "column"):
+        items = b.get("items")
+        if not (isinstance(items, list) and items and all(isinstance(i, dict) for i in items)):
+            x.bad(f"第 {k} 块的图：items 写 [{{label, value}}]")
+            return None
+        if len(items) > MAX_ITEMS:
+            x.bad(f"第 {k} 块的图最多 {MAX_ITEMS} 条")
+        out = [{"label": str(i.get("label") or "")[:20], "value": _value(x, i.get("value"), _unit(x, i.get("unit"), k) or unit, k)}
+               for i in items[:MAX_ITEMS]]
+        return {"type": kind, "title": title, "unit": unit, "items": out}
+    series = b.get("series")
+    if not (isinstance(series, list) and 1 <= len(series) <= MAX_SERIES and all(isinstance(s, dict) for s in series)
+            and all(isinstance(s.get("points"), list) and s["points"] for s in series)):
+        x.bad(f"第 {k} 块的折线：series 写 1 到 {MAX_SERIES} 条 [{{name, points: [{{x, y}}]}}]")
+        return None
+    out = []
+    for s in series:
+        if len(s["points"]) > MAX_POINTS:
+            x.bad(f"第 {k} 块的折线一条最多 {MAX_POINTS} 个点")
+        pts = [{"x": str(p.get("x") or "")[:12], "y": _value(x, p.get("y"), unit, k)}
+               for p in s["points"][:MAX_POINTS] if isinstance(p, dict)]
+        out.append({"name": str(s.get("name") or "")[:20], "points": pts})
+    return {"type": "line", "title": title, "unit": unit, "series": out}
+
+
+def _unit(x: _Fill, v, k: int) -> str:
+    v = v.strip() if isinstance(v, str) else ""
+    v = v.upper() if v.upper() in calc.CURRENCY_NAMES else v
+    if v not in SHOW_UNITS:
+        x.bad(f"第 {k} 块：单位只能是币种（{'、'.join(calc.CURRENCY_NAMES)}）、%、股，或者空着")
+        return ""
+    return v
+
+
+def _value(x: _Fill, v, unit: str, k: int) -> dict:
+    n = _number(v) if not isinstance(v, bool) else None
+    if n is None:
+        x.bad(f"第 {k} 块里有个数看不懂：{v}")
+    return {"value": _plain_number(n) if n is not None else None, "unit": unit}
+
+
+def _cell(x: _Fill, v, k: int) -> dict:
+    """表里的一格：字原样；数（或者 {value, unit}）照单位写。"""
+    if isinstance(v, str):
+        return {"text": v.strip()[:40]}
+    if isinstance(v, dict):
+        return _value(x, v.get("value"), _unit(x, v.get("unit"), k), k)
+    if v is None:
+        return {"text": ""}
+    return _value(x, v, "", k)
+
+
+def _numbers(v, out: set[Decimal]) -> set[Decimal]:
+    """账本给模型看的数里所有的数（字写的数也算：金额按字符串存）。"""
+    if isinstance(v, dict):
+        for y in v.values():
+            _numbers(y, out)
+    elif isinstance(v, list):
+        for y in v:
+            _numbers(y, out)
+    elif isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+        try:
+            n = Decimal(str(v))
+        except InvalidOperation:
+            return out
+        if n.is_finite():
+            out.add(n)
+    elif isinstance(v, str):
+        try:
+            n = Decimal(v)
+        except InvalidOperation:
+            return out
+        if n.is_finite():
+            out.add(n)
+    return out
+
+
+def _check_card(card: dict, seen: set[Decimal]) -> int:
+    """卡片上的每个数在看过的账本数里找不找得到：一模一样，或者按模型写的位数四舍五入以后一样（写 68258 对得上 68258.26）。
+    找得到的 ok 是 true，找不到的（多半是模型自己算的合计、差）是 false，页面和飞书上标「模型算的」。返回找不到的有几个。"""
+    rounded: dict[int, set[Decimal]] = {}
+    missed = 0
+    for cell in _number_cells(card):
+        if cell.get("value") is None:
+            continue
+        n = Decimal(cell["value"])
+        exp = n.as_tuple().exponent
+        places = -exp if isinstance(exp, int) and exp < 0 else 0
+        if places not in rounded:
+            q = Decimal(1).scaleb(-places)
+            rounded[places] = set()
+            for s in seen:
+                try:
+                    rounded[places].add(s.quantize(q, rounding=ROUND_HALF_UP))
+                except InvalidOperation:
+                    continue
+        cell["ok"] = n in seen or n in rounded[places]
+        missed += not cell["ok"]
+    return missed
+
+
+def _number_cells(card: dict) -> list[dict]:
+    out = []
+    for b in card.get("blocks") or []:
+        if b["type"] == "table":
+            out += [c for r in b["rows"] for c in r if "value" in c]
+        elif b["type"] in ("bar", "column"):
+            out += [i["value"] for i in b["items"]]
+        elif b["type"] == "line":
+            out += [p["y"] for s in b["series"] for p in s["points"]]
+    return out
+
 BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _balances, "pay_loan": _pay_loan,
             "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions,
             "record_trade": _trade, "mark_arrived": _arrive, "change_dca": _dca_change, "close_account": _close,
             "add_account": _new_account, "edit_account": _edit_account, "add_loan": _new_loan, "add_dca_plan": _new_plan,
             "write_diary": _diary, "note_trade": _trade_note, "ai_review": _review, "change_record": _change_record,
             "accept_month": _accept_month,
-            "undo_saved": _undo, "ask_ledger": _ask}
+            "undo_saved": _undo, "ask_ledger": _ask, "show": _show, **{name: _look(name) for name in LOOKS}}
 # 能带 replaces 改刚才那张的；草稿的哪几种是记进账本、能改能撤销的
-CAN_REPLACE = set(BUILDERS) - {"skip_dca", "undo_saved", "ask_ledger", "write_diary", "note_trade", "ai_review", "change_record",
-                                "accept_month"}
+CAN_REPLACE = set(BUILDERS) - {"skip_dca", "undo_saved", "ask_ledger", "show", "write_diary", "note_trade", "ai_review",
+                                "change_record", "accept_month", *LOOKS}
 REPLACEABLE = {"move", "income", "balances", "pay_loan", "prepay", "dca", "positions", "trade", "arrive", "dca_change",
                "close_account", "account_new", "account_edit", "loan_new", "plan_new", "diary", "trade_note", "record_edit",
                "record_delete"}
-NO_SAVE = {"answer"}  # 不用存的（问数）
+NO_SAVE = {"answer", "look", "card"}  # 不用存的：看过的数、模型排的卡片、以前的问数卡片
 
 
 def counts(d: dict) -> bool:
@@ -1945,6 +2225,7 @@ def build(data: dict, today: date, call: dict, check: Check, said: str = "", dra
 def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date | None = None,
           base: str = "CNY", model: str | None = None, convert: bool = True) -> dict:
     """说一句：连同这个会话以前的话发给模型，模型回一句话或者填几张草稿，都存进这个会话（没有会话就新开一个）。
+    问了账本里的数的，把算好的数回给模型，它看了再说（_converse）。
     模型那边出了岔子（LLMError）什么都不存，页面上那句话还在输入框里，再发一次就行。base 是页面上的本位币（问数折算用）。
     model：新开的对话发第一句以前在输入框里换过的模型，记在这个对话上（没换过的空着，用默认模型）。
     convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。"""
@@ -1964,7 +2245,7 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
         msgs += history(c, chat_id)
     msgs.append({"role": "user", "content": text})
     mine = chat_drafts(c, chat_id) if chat_id is not None else {}
-    content, calls, drafts = _ask_until_filled(
+    content, calls, drafts = _converse(
         msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base,
                                       journal=lambda account_id: _load_journal(c, account_id), convert=convert, conn=c))
 
@@ -1987,41 +2268,62 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     return {"chat": get_chat_row(c, chat_id), "messages": [msgs_out[i] for i in ids]}
 
 
-def _ask_until_filled(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
-    """问模型；填的对不上（没有这个账户、缺了金额）就把问题告诉它，让它改或者问用户，最多 RETRIES 次。
-    填对了的那几张先留着，后面只让它改填错的。make 把模型调的一次工具整理成草稿。返回（要写的话、工具调用、草稿）。"""
+def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
+    """问模型，一句话最多问 STEPS 次：
+    - 看了数（get_ 开头的）的，把账本算好的数回给它，看了再说、再看，或者用 show 排卡片；
+    - 填的对不上（没有这个账户、缺了金额）的，把问题告诉它，让它改或者问用户，最多 RETRIES 次；
+    - 只填了草稿、都没问题的不再问：草稿给用户看，等用户点「存」。
+    填对了的、算好的先留着，后面只让它改填错的、接着查。make 把模型调的一次工具整理成草稿。返回（最后说的话、工具调用、草稿）。"""
     kept: list[tuple[dict, dict]] = []
-    for attempt in range(RETRIES + 1):
+    retries = 0
+    for step in range(STEPS):
         m = ask(msgs, TOOLS)
         content = (m.get("content") or "").strip()
         used = {call["id"] for call, _ in kept}
         calls = []
         for i, call in enumerate(m.get("tool_calls") or []):
-            calls.append(_clean_call(call, f"call_{attempt}_{i}", used))
+            calls.append(_clean_call(call, f"call_{step}_{i}", used))
             used.add(calls[-1]["id"])
         if not content and not calls and not kept:
             raise LLMError("模型什么都没回，再发一次试试")
         seen = {_same(call) for call, _ in kept}
-        # 和前面填好的一模一样的（模型又填了一遍）不再算一张
+        # 和前面填好的、问过的一模一样的（模型又调了一遍）不再算一张
         built = [(call, None if _same(call) in seen else make(call)) for call in calls]
         fresh = [(call, d) for call, d in built if d is not None]
-        if not any(d["problems"] for _, d in fresh) or attempt == RETRIES:
+        bad = any(d["problems"] for _, d in fresh)
+        looked = any(d["kind"] == "look" and not d["problems"] for _, d in fresh)
+        seen_numbers: set[Decimal] = set()
+        for _, d in kept + fresh:
+            if d["kind"] == "look":
+                _numbers(d["payload"].get("data"), seen_numbers)
+        for _, d in fresh:
+            if d["kind"] == "card" and not d["problems"]:
+                _check_card(d["payload"], seen_numbers)
+        if not (looked or (bad and retries < RETRIES)) or step == STEPS - 1:
             got = kept + fresh
             return content, [call for call, _ in got], [d for _, d in got]
+        retries += bad
         msgs.append({"role": "assistant", "content": content, "tool_calls": calls})
         for call, d in built:
-            msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _retry_note(d)})
+            msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _tool_note(d)})
         kept += [(call, d) for call, d in fresh if not d["problems"]]
     raise AssertionError("走不到这里")
 
 
-def _retry_note(d: dict | None) -> str:
+def _tool_note(d: dict | None) -> str:
+    """这一句里调的一次工具怎么样了，回给模型：问数的带上算好的数，填错的写为什么。"""
     if d is None:
-        return "这张前面已经填好了，不用再填"
+        return "这张前面已经填好了、问过了，不用再调"
     if d["problems"]:
-        return "没填成：" + "；".join(d["problems"]) + "。改了再调一次，或者问用户"
+        head = "没看成：" if d["kind"] in ("look", "answer") else "卡片没画成：" if d["kind"] == "card" else "没填成："
+        return head + "；".join(d["problems"]) + "。改了再调一次，或者问用户"
+    if d["kind"] == "look":
+        return "账本算好的数（用户看不到，给你回答用）：" + _dumps({**d["payload"]["data"], "base": d["info"].get("base")})
+    if d["kind"] == "card":
+        missed = sum(1 for c in _number_cells(d["payload"]) if c.get("ok") is False)
+        return "卡片给用户看了" + (f"；有 {missed} 个数在这一句看过的账本数里找不到，卡片上标成了「模型算的」" if missed else "")
     if d["kind"] == "answer":
-        return "账本算好的数已经给用户看了（你看不到），不用再说数"
+        return "给用户看了一张问数卡片（账本算的）"
     return "这张没问题，已经给用户看了，不用再填"
 
 
@@ -2047,7 +2349,8 @@ def _title(text: str) -> str:
 
 
 def history(c, chat_id: int) -> list[dict]:
-    """这个会话最近的话，按模型认的格式：调过的工具后面跟一条它的结果（草稿现在存了没有）。"""
+    """这个会话最近的话，按模型认的格式：调过的工具后面跟一条它的结果（草稿现在存了没有、看过哪块数、给用户看的卡片），
+    模型那一轮说的话放在结果后面（看了数才说的）。看过的数不再带上：要用的再看一次（数可能变了，也省得每句都带一大串）。"""
     rows = db.rows(c, "SELECT * FROM (SELECT * FROM chat_messages WHERE chat_id = %s ORDER BY id DESC LIMIT %s) ORDER BY id",
                    (chat_id, HISTORY))
     while rows and rows[0]["role"] != "user":
@@ -2060,23 +2363,31 @@ def history(c, chat_id: int) -> list[dict]:
         if m["role"] == "user" or not calls:
             out.append({"role": m["role"], "content": m["content"]})
             continue
-        out.append({"role": "assistant", "content": m["content"], "tool_calls": calls})
+        out.append({"role": "assistant", "content": "", "tool_calls": calls})
         for call in calls:
             d = drafts.get((m["id"], call["id"]))
             out.append({"role": "tool", "tool_call_id": call["id"], "content": _status_for_model(d)})
+        if m["content"]:
+            out.append({"role": "assistant", "content": m["content"]})
     return out
 
 
 def _status_for_model(d: dict | None) -> str:
     """一张草稿后来怎么样了，前面写上编号（用户说「刚才那笔不对」「撤销刚才那笔」时，模型照编号改、撤销）。
-    问数的那几张不说数：数只在页面上给用户看。"""
+    看数的只写看过哪块；模型排的卡片带上卡片上写的（用户看到的），「那港币的呢」这种接着问的照它说。"""
     if d is None:
         return "这张没留下来"
     data = json.loads(d["data"])
     head = f"草稿 {d['id']}："
+    if d["kind"] in ("look", "answer", "card") and data.get("problems"):
+        return head + "没成：" + "；".join(data["problems"])
+    if d["kind"] == "look":
+        what = LOOKS.get(data["payload"].get("what"), (None, "账本"))[1]
+        return head + f"看过{what}的数（{(data.get('info') or {}).get('at', '')} 那一刻的；要用的再看一次）"
+    if d["kind"] == "card":
+        return head + "给用户看了一张卡片：" + _dumps(data["payload"])[:3000]
     if d["kind"] == "answer":
-        return head + ("没算成：" + "；".join(data["problems"]) if data.get("problems")
-                       else "账本算好的数已经给用户看了（你看不到）")
+        return head + "给用户看了一张问数卡片（账本算的）"
     if d["status"] == "saved":
         if data.get("undone_by"):
             return head + f"存过，后来撤销了（草稿 {data['undone_by']}）"

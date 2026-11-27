@@ -691,7 +691,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         c = conn()
         try:
             d = chat.get_draft(c, id)
-            if d["kind"] == "answer":
+            if d["kind"] in chat.NO_SAVE:
                 raise db.Conflict("这张是账本算给你看的数，不用存也不用丢")
             if d["status"] != "pending":
                 raise db.Conflict("这张已经存过了")
@@ -998,7 +998,7 @@ def save_draft(c, draft_id: int, edited: dict | None = None) -> dict:
     记进了哪几条按修改记录存在草稿上（saved），以后撤销、改的时候照着倒回去。"""
     d = chat.get_draft(c, draft_id)
     kind = d["kind"]
-    if kind == "answer":
+    if kind in chat.NO_SAVE:
         raise db.Conflict("这张是账本算给你看的数，不用存")
     if d["status"] != "pending":
         raise db.Conflict("这张已经存过了" if d["status"] == "saved" else "这张说了不要，要记就再说一次")

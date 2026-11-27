@@ -5,6 +5,7 @@ import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, move
 import { ModelPick, useModels } from '../modelPick'
 import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
+import { ShownCard } from '../shownCard'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
 // 中间说过的话，底下一个圆角的输入框（照 Gemini、ChatGPT 的样子）；地址 /chat#c12 是第 12 个会话
@@ -225,10 +226,12 @@ export default function Chat({ s, reload, open, go }: PageProps) {
                 ) : (
                   <div key={m.id} className="msg bot">
                     {m.content && <div className="text">{m.content}</div>}
-                    {m.drafts.map((d) => (d.kind === 'answer' ? <AnswerCard key={d.id} d={d} s={s} go={go} /> : (
+                    {m.drafts.filter((d) => d.kind !== 'look').map((d) => (d.kind === 'answer' ? <AnswerCard key={d.id} d={d} s={s} go={go} />
+                      : d.kind === 'card' ? <ShownCard key={d.id} payload={d.payload} problems={d.problems} /> : (
                       <DraftCard key={d.id} d={d} s={s} go={go} find={find} save={(p) => saveDraft(d, p)} drop={() => dropDraft(d)}
                         edit={() => editDraft(open, s, d, (p) => saveDraft(d, p))} />
                     )))}
+                    <Looked drafts={m.drafts} />
                   </div>
                 )))}
                 {busy && <div className="msg bot"><span className="typing" role="status"><i /><i /><i /> 在想…</span></div>}
@@ -829,6 +832,12 @@ const pctOf = (x: any) => (x == null || x === '' ? '—' : pct(Number(x)))
 
 // 2026-10 写成「10 月」，不是今年的带上年
 const monthName = (m: string) => (m.slice(0, 4) === todayBJ().slice(0, 4) ? '' : `${m.slice(0, 4)} 年 `) + `${Number(m.slice(5, 7))} 月`
+
+// 模型这一句看了账本里哪几块数（看数的工具，方案第 19 节）：数只给模型回答用，这里只写一行看了什么
+function Looked({ drafts }: { drafts: Draft[] }) {
+  const names = [...new Set(drafts.filter((d) => d.kind === 'look' && d.problems.length === 0).map((d) => d.payload.name as string))]
+  return names.length > 0 ? <div className="hint looked">看了账本里的：{names.join('、')}</div> : null
+}
 
 function AnswerCard({ d, s, go }: { d: Draft; s: S; go: (path: string) => void }) {
   const p = d.payload

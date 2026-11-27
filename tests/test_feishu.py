@@ -285,7 +285,8 @@ def test_model_errors_and_numbers(setup):
 
 
 def test_trades_invest_moves_and_rates(setup, monkeypatch):
-    """问数的另外几类：交易（交易日志里平掉的，和交易页同一个函数）、投资、流水、汇率；数只给你看，模型看不到。"""
+    """以前的问数（ask_ledger，模型现在不再调，以前存下的照样画）的另外几类：交易（交易日志里平掉的，和交易页同一个函数）、
+    投资、流水、汇率；下一轮的历史里只写给用户看了一张问数卡片，不带数。"""
     c, model, bot, sent, ids = setup
     schwab = ok(c.post("/api/accounts", json={"institution": "schwab"}))["id"]
     data = journal([trade("NVDA-1", "2026-11-03", 800), trade("TSLA-1", "2026-11-10", -300), trade("NVDA-2", "2026-10-20", 50)],
@@ -310,7 +311,7 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
     lines = ask("NVDA 一共赚了多少", topic="trades", symbol="nvda", from_date="2026-10-01")
     assert "**嘉信** 10-01 到 11-27，只看 NVDA平了 2 笔，净盈亏 **+$850**" in lines
     history = json.dumps(model.sent[-1], ensure_ascii=False)  # 下一轮发给模型的历史里没有上一轮的数
-    assert "账本算好的数已经给用户看了" in history and "$800" not in history and "800.0" not in history and "NVDA-1" not in history
+    assert "给用户看了一张问数卡片" in history and "$800" not in history and "800.0" not in history and "NVDA-1" not in history
     assert "招行没有交易日志" in "\n".join(ask("招行的交易", times=3, topic="trades", account=ids["cmb"]))
 
     ok(c.post("/api/moves", json={"on_date": "2026-11-20", "from_account": ids["cmb"], "from_currency": "CNY",
@@ -783,6 +784,29 @@ def test_answers_draw_charts(setup):
     assert "装修贷 | ¥48,000 | 12-27 ¥4,080.62 | 0/12 期" in lines and "本金已还多少" in lines
     assert [(v["name"], v["value"], v["text"]) for v in loans["data"][0]["values"]] == [("装修贷", 0, "已还 0%")]
     assert loans["axes"][1]["max"] == 100 and loans["barBackground"] == {"visible": True}
+
+
+def test_cards_the_model_lays_out(setup):
+    """模型看了数、用 show 排的卡片：一段话、表（照单位写）、横条、折线；找不到出处的数带 ※，底下一行说是模型算的；
+    看过哪几块写在最底下一行灰的；没有按钮，标题栏写卡片的标题。"""
+    c, model, bot, sent, ids = setup
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
+    model.replies += [tools(call("get_accounts", "q1")), tools(call("show", "s1", title="账户", blocks=[
+        {"type": "text", "text": "招行最多"},
+        {"type": "table", "columns": ["账户", "有多少"],
+         "rows": [["招行", {"value": 12345.67, "unit": "CNY"}], ["合计", {"value": 99999, "unit": "CNY"}]]},
+        {"type": "bar", "title": "各账户", "unit": "CNY", "items": [{"label": "招行", "value": 12345.67}]},
+        {"type": "line", "title": "走势", "unit": "CNY",
+         "series": [{"name": "招行", "points": [{"x": "10月", "y": 12000}, {"x": "11月", "y": 12345.67}]}]}]))]
+    says(bot, "各账户有多少")
+    card = last(sent)
+    assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("账户", "indigo")
+    lines = texts(card)
+    assert "招行最多" in lines and "账户 | 有多少" in lines and "招行 | ¥12,345.67" in lines and "合计 | ¥99,999 ※" in lines
+    assert any(x.startswith("※ 是模型自己算的") for x in lines) and lines[-1] == "看了账本里的：账户"
+    bar, line = charts(card)
+    assert [(v["name"], v["text"]) for v in bar["data"][0]["values"]] == [("招行", "¥12,345.67")]
+    assert [(v["x"], v["text"]) for v in line["data"][0]["values"]] == [("10月", "¥12,000 ※"), ("11月", "¥12,345.67")]
 
 
 def test_chart_pieces():
