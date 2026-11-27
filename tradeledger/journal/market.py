@@ -77,7 +77,7 @@ def fetch_prices(
 
     默认按拆股和分红复权，算指标用。as_traded=True 时是当天实际的成交价格：不按分红调整，拆股之前的日子
     也还原成拆股前的价格（成交量也还原），和券商成交记录里的股数对得上，给账户估值用；另多一列 Split（每天的拆股
-    比例），算指标前用 split_adjusted 换回拆股复权的口径。
+    比例），补拆股用（split_events）。
 
     最多 FILL_WORKERS 只一批、批和批之间隔 PAUSE 秒。偶尔有一两只的请求失败（超时、连接断开），yfinance 一律报成
     possibly delisted，所以没拿到的隔 RETRY_SECONDS 秒再下一次，还没有才跳过。
@@ -236,28 +236,6 @@ def splits_after(splits: pd.Series) -> pd.Series:
     """
     ratio = splits.fillna(0).replace(0, 1.0)
     return ratio[::-1].cumprod()[::-1].shift(-1, fill_value=1.0)
-
-
-def split_factor(df: pd.DataFrame) -> pd.Series:
-    """实际成交价日线（fetch_prices as_traded）每天的拆股因子 F：实际成交价 = 拆股复权价 × F。拆股之前的日子是之后
-    所有拆股比例的乘积，之后是 1。没有 Split 列（复权日线）时全是 1。"""
-    if SPLIT_COLUMN not in df:
-        return pd.Series(1.0, index=df.index)
-    return splits_after(df[SPLIT_COLUMN])
-
-
-def split_adjusted(df: pd.DataFrame) -> pd.DataFrame:
-    """实际成交价日线换成拆股复权（按现在的股数）的日线：开高低收 ÷ F、成交量 × F，另加一列 factor（F）。
-
-    指标（ATR、均线、RSI、52 周高点）要在这上面算：实际成交价在拆股那天断层，10 拆 1 以后按实际价格算的
-    ATR 会比股价还大、离 52 周高点差九成。不按分红调整。"""
-    factor = split_factor(df)
-    out = df[[c for c in PRICE_COLUMNS if c in df]].copy()
-    out[["Open", "High", "Low", "Close"]] = out[["Open", "High", "Low", "Close"]].div(factor, axis=0)
-    if "Volume" in out:
-        out["Volume"] = out["Volume"].mul(factor)
-    out["factor"] = factor
-    return out
 
 
 def split_events(df: pd.DataFrame | None) -> list[tuple[date, float]]:

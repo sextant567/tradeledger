@@ -24,7 +24,6 @@ JOURNAL = {"as_of": "2026-10-21", "account_size": 10000,
            "trades": [trade("AMD-2026-10-21", "2026-10-21", -50.0), trade("NVDA-2026-10-20", "2026-10-20", 200.0),
                       trade("TSLA-2026-09-01", "2026-09-01", 30.0, asset="option")],
            "open_trades": [{**trade("AAPL-2026-10-21", "2026-10-21", 0), "open": True}],
-           "bars": {"NVDA": [["2026-10-19", 1, 2, 0.5, 1.5], ["2026-10-20", 1, 2, 0.5, 1.5]]},
            "account": {"as_of": "2026-10-21", "series": [["2026-10-20", 1000, 100, 1000, 1000, 0, 1.0, 100, 1000, 900, 0, 1, 4],
                                                         ["2026-10-21", 1010, 100, 1000, 0, 10, 1.01, 101, 1010, 910, 0, 1, 4]]}}
 
@@ -63,7 +62,7 @@ def loaded(conn, schwab):
 def test_the_head_and_each_tab_are_fetched_apart(client, loaded):
     q = {"account": loaded}
     head = client.get("/api/journal", params=q).json()
-    assert not {"trades", "open_trades", "bars", "account", "stats", "account_view", "positions", "reviews"} & head.keys()
+    assert not {"trades", "open_trades", "account", "stats", "account_view", "positions", "reviews"} & head.keys()
     assert head["as_of"] == "2026-10-21" and head["has_account"] and not head["stats_saved"]  # 没存统计：现算
     stats = client.get("/api/journal/stats", params={**q, "tab": "overview"}).json()
     assert stats["trade_ids"] == ["AMD-2026-10-21", "NVDA-2026-10-20", "TSLA-2026-09-01"] and stats["summary"]["net"] == 180
@@ -113,7 +112,6 @@ def test_stored_stats_are_returned_as_saved(client, conn, loaded):
     reports_tab = client.get("/api/journal/stats", params={**q, "tab": "reports"}).json()
     assert "reports" in reports_tab and "behavior" not in reports_tab  # 存好的也只给正在看的页签
     assert client.get("/api/journal/account", params=q).json()["saved"] == 1
-    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == JOURNAL["bars"]["NVDA"]
     # journal 那一行换了一次写的，拆出去的还是上一次的（不是同一次写的）：不用，现算
     conn.execute("UPDATE journal_cache SET built_at = '2099-01-01T00:00:00+00:00' WHERE part = 'journal'")
     conn.execute("UPDATE journal_cache SET body = jsonb_set(body::jsonb, '{built_at}', '\"2099-01-01T00:00:00+00:00\"')::text WHERE part = 'journal'")
@@ -121,11 +119,10 @@ def test_stored_stats_are_returned_as_saved(client, conn, loaded):
     assert not client.get("/api/journal", params=q).json()["stats_saved"]
     assert client.get("/api/journal/stats", params=q).json()["insights"] != ["存好的"]
     assert client.get("/api/journal/account", params=q).json()["last"]["equity"] == 1010
-    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == []
 
 
 def test_stored_stats_from_older_code_are_recomputed(client, conn, loaded):
-    """上次重算以后统计的代码改过：存好的字段可能和页面对不上（白屏过），现算；行情照用存好的。"""
+    """上次重算以后统计的代码改过：存好的字段可能和页面对不上（白屏过），现算。"""
     q = {"account": loaded}
     saved = journal_stats.attach(JOURNAL)
     store.save_journal(conn, loaded, {**saved, "stats_code": "旧代码", "stats": {**saved["stats"], "insights": ["存好的"]},
@@ -134,16 +131,6 @@ def test_stored_stats_from_older_code_are_recomputed(client, conn, loaded):
     assert not head["stats_saved"] and "stats_code" not in head
     assert client.get("/api/journal/stats", params=q).json()["insights"] != ["存好的"]
     assert "saved" not in client.get("/api/journal/account", params=q).json()
-    assert client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()["bars"] == JOURNAL["bars"]["NVDA"]
-
-
-def test_trade_chart(client, loaded):
-    q = {"account": loaded}
-    chart = client.get("/api/journal/trades/NVDA-2026-10-20/chart", params=q).json()
-    assert chart["bars"] == JOURNAL["bars"]["NVDA"] and chart["shade"] == {"from": "2026-10-20", "to": "2026-10-20"}
-    assert client.get("/api/journal/trades/AMD-2026-10-21/chart", params=q).json()["bars"] == []  # 没有标的的日线
-    assert client.get("/api/journal/trades/AAPL-2026-10-21/chart", params=q).json()["shade"] is None  # 持仓中的也能找到
-    assert client.get("/api/journal/trades/MSFT-2026-10-21/chart", params=q).status_code == 404
 
 
 def test_no_journal_yet(client, schwab):
@@ -211,8 +198,6 @@ def test_uploading_an_export_builds_the_journal(client, conn, schwab, uploaded):
     assert stats["summary"]["count"] == 1 and stats["summary"]["net"] == pytest.approx(74.9)
     view = client.get("/api/journal/account", params=q).json()
     assert view["last"]["deposits"] == 10000 and view["series"]["day"][0] == "2025-03-03"
-    chart = client.get("/api/journal/trades/AMD-2025-03-05/chart", params=q).json()
-    assert chart["bars"] and chart["shade"] == {"from": "2025-03-05", "to": "2025-03-20"}
     for tab in journal_stats.PARTS:
         assert tab in client.get("/api/journal/stats", params={**q, "tab": tab}).json()
     assert client.get("/api/journal/files", params=q).json()[0]["executions"] == 4
@@ -499,11 +484,9 @@ def test_filters_for_reviewed_rating_and_marks(client, conn, schwab):
     assert client.get("/api/journal/stats", params={**q, "reviewed": "也许"}).status_code == 422
 
 
-def test_the_trade_page_gets_its_running_pnl(client, conn, schwab, uploaded):
+def test_gross_pnl_adds_the_fees_back(client, conn, schwab, uploaded):
     q = {"account": schwab}
     closed = next(t for t in client.get("/api/journal/trades", params=q).json()["trades"] if t["days"] > 0 and t["asset"] == "stock")
-    chart = client.get(f"/api/journal/trades/{closed['id']}/chart", params=q).json()
-    assert chart["running"] and chart["running"][-1] == [closed["exit_date"], closed["pnl"]]
     assert closed["gross_pnl"] == round(closed["pnl"] + closed["fees"], 2)
 
 

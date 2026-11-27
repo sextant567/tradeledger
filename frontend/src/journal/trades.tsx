@@ -8,7 +8,7 @@ import { Link } from "./router";
 import { Delta } from "./ui";
 import { isNum, num, rate } from "./lib/numbers";
 import { amount, factor, FlagCell, Kv, Meter, money, Pnl, RMultiple, strategy, Tile, WinGauge } from "./bits";
-import { MarkBadges, RunningChart, StatusBadge, totalPnl, useTradeChart } from "./trade-page";
+import { MarkBadges, StatusBadge, totalPnl } from "./trade-page";
 import type { Filters, Trade, TradeStats } from "./types";
 
 const PAGE = 50;  // 一页画多少笔：交易多了以后几千行一次画出来会卡
@@ -49,8 +49,6 @@ const OPTIONAL: Col[] = [
   ["fees", "手续费", (t) => t.fees, (t) => money(t.fees), true],
   ["nav_pct", "占净值", (t) => t.nav_pct, (t) => <Delta value={t.nav_pct} digits={2} />, true],
   ["r", "R", (t) => t.r, (t) => (isNum(t.r) ? <RMultiple value={t.r} /> : <span className="muted">—</span>), true],
-  ["mae_pct", "MAE", (t) => t.mae_pct, (t) => <Delta value={t.mae_pct} />, true],
-  ["mfe_pct", "MFE", (t) => t.mfe_pct, (t) => <Delta value={t.mfe_pct} />, true],
   ["setup", "策略", (t) => t.note?.setup, (t) => t.note?.setup ?? <span className="muted">—</span>],
   ["rating", "评分", (t) => t.rating, (t) => (isNum(t.rating) ? num(t.rating, 1) : <span className="muted">—</span>), true],
   ["reviewed", "已复盘", (t) => (t.reviewed ? 1 : 0), (t) => (t.reviewed ? "是" : <span className="muted">—</span>)],
@@ -156,7 +154,6 @@ function TradePreview({ t, onClose }: { t: Trade | null; onClose: () => void }) 
 }
 
 function PreviewBody({ t }: { t: Trade }) {
-  const chart = useTradeChart(t);
   const url = `/journal/trades/${encodeURIComponent(t.id)}${window.location.search}`;
   return (
     <div className="tp-preview">
@@ -175,7 +172,6 @@ function PreviewBody({ t }: { t: Trade }) {
         ["评分", isNum(t.rating) ? num(t.rating, 1) : null],
         ["已复盘", t.reviewed ? "是" : null],
       ]} />
-      <RunningChart data={chart.data} cost={t.cost} height={150} />
       {t.note?.text ? <p className="tp-note small">{t.note.text}</p> : null}
       <Link to={url} className="btn primary tp-open">打开单笔页</Link>
     </div>

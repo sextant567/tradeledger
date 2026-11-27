@@ -90,9 +90,7 @@ def dump(db_target: str, now: datetime) -> dict:
             get("/api/journal/stats", account=account, tab="daily", scope="active")
             for period in trend.PERIODS:
                 get("/api/journal/trend", account=account, period=period, keys=",".join(sorted(trend.KEYS)))
-            trades = get("/api/journal/trades", account=account) or {}
-            for t in [*trades.get("trades", []), *trades.get("open_trades", [])]:
-                get(f"/api/journal/trades/{t['id']}/chart", account=account)
+            get("/api/journal/trades", account=account)
     return out
 
 

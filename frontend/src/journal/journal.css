@@ -129,7 +129,6 @@
   & .kv dt { flex: none; max-width: 60%; color: var(--text-2); }
   & .kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   & .reading { font-size: 14px; line-height: 1.75; }
-  & footer { margin-top: 36px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 
   /* 标签：和 .tag 一个样子 */
   & .badge {
@@ -417,32 +416,6 @@
   /* 从 Tailwind 换过来的几个，用的地方少 */
   & .flex { display: flex; }
   & .m-0 { margin: 0; }
-}
-
-/* K 线图（lib/kline.ts，Lightweight Charts）：影线细，涨跌用鲜艳的红绿（别的图用柔和的）；均线用分类色，互相分得开，也避开涨跌的红绿 */
-.kline {
-  --up: var(--up-2); --down: var(--down-2);
-  --ma20: var(--series-4); --ma50: var(--series-1); --ma200: var(--series-5); --vwap: var(--series-7); --signal: var(--series-2);
-  & .chart-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-  & .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-  & .chart-legend .key { display: inline-flex; align-items: center; gap: 5px; }
-  & .chart-legend .key::before { content: ""; width: 12px; height: 0; border-top: 2px solid var(--key); }
-  & .chart-note { margin-top: 8px; color: var(--muted); font-size: 12px; }
-  & .kline-layers { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-  & .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: none; font-size: 12px; white-space: nowrap; }
-  & .kline-layers .chip { color: var(--muted); cursor: pointer; }
-  & .kline-layers .chip:hover { border-color: var(--border-strong); color: var(--text-2); }
-  & .kline-layers .chip[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
-  & .kline-canvas { position: relative; width: 100%; height: 340px; margin-top: 8px; }
-  & .kline-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  & .kline-legend .key { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
-  & .kline-legend .key[aria-pressed="false"] { opacity: 0.45; text-decoration: line-through; }
-  & .kline-note { color: var(--text); font-weight: 600; }
-  & div.kline-note { margin-top: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
-  & .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  & .up { color: var(--up-text); }
-  & .down { color: var(--down-text); }
-  & .muted { color: var(--muted); }
 }
 
 /* 顶栏、报表模板（docs/tradezella-replace.md 第 4 节） */
