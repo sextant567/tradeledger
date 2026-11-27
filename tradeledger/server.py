@@ -447,7 +447,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             data = db.load_all(c)
             s = calc.build_summary(data, today, db.now_bj(), base=base)
             s["assets"] = assets.breakdown(data, today, base)
-            return calc.plain(transfers.add_to_summary(monthly.add_to_summary(s, data, today), data))
+            return calc.plain(transfers.add_to_summary(s, data))
         finally:
             c.close()
 

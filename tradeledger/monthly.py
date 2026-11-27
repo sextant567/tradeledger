@@ -26,7 +26,7 @@ from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_
 from .journal.journal import parse_option
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
-FILL_ALERT_UNTIL_DAY = 10  # 每月 1–10 号提醒上个月没记收入；过完的月份月底余额没填的等到下个月 10 号再存档
+FILL_WAIT_UNTIL_DAY = 10  # 过完的月份，月底余额没填的等到下个月 10 号再存档（archive）
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
 # 投资涨跌拆开（第 22 节）：导入账户的几项（价格涨跌是减出来的）、手记账户的股票、没记的，加起来正好是投资涨跌。
 # price_* 是价格涨跌里的落袋和浮盈的变化，stock_* 是手记股票里的，是「其中」，不再加一次
@@ -35,11 +35,11 @@ INVEST_PARTS = ["price", *INVEST_FLOWS, "stock", "unrecorded"]
 INVEST_OF_WHICH = ["price_realized", "price_unrealized", "stock_realized", "stock_unrealized"]
 
 
-# ---------- 提醒 ----------
+# ---------- 月底没填的（等着存档） ----------
 
 def missing_fills(ix: dict, me: date) -> list[dict]:
     """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；净值从交易日志算的、收起来的不算）；那个月才开始记的不算。
-    只用来等着存档（archive）；不提醒（11-28 拿掉的：余额很少填，多是记流水）。"""
+    只用来等着存档（archive）；不提醒。月底没填、多久没填、上个月没记收入都不提醒（11-28 拿掉的：余额很少填，多是记流水）。"""
     out = []
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     for a in ix["accounts"].values():
@@ -52,33 +52,6 @@ def missing_fills(ix: dict, me: date) -> list[dict]:
         if not any(lo <= day(b["on_date"]) <= me for b in bals):
             out.append({"account_id": a["id"], "name": a["name"]})
     return out
-
-
-def is_income(m: dict) -> bool:
-    """外面进来的、有名目的流水（工资、奖金……，记的是税后到手的）算收入；名目空着的是「其他进来的」（亲友转账、退款这些），期初不算。"""
-    return m["from_account"] is None and m["to_account"] is not None and not m.get("is_opening") and bool(m.get("income_name"))
-
-
-def income_alerts(data: dict, today: date) -> list[dict]:
-    """每月 1–10 号：上上个月记了收入、上个月一笔都没记的，提醒一下。"""
-    if today.day > FILL_ALERT_UNTIL_DAY:
-        return []
-    last = today.replace(day=1) - timedelta(days=1)
-    before = last.replace(day=1) - timedelta(days=1)
-    names: dict[str, set[str]] = defaultdict(set)
-    for m in data["moves"]:
-        if is_income(m):
-            names[month_key(day(m["on_date"]))].add(m["income_name"])
-    if names[month_key(last)] or not names[month_key(before)]:
-        return []
-    had = "、".join(sorted(names[month_key(before)]))
-    return [{"level": "warn", "tab": "monthly", "text": f"{last.month} 月还没记收入（{before.month} 月记了{had}）；税后到手的数到「每月」里记一笔"}]
-
-
-def add_to_summary(s: dict, data: dict, today: date) -> dict:
-    """提醒里加上上个月没记的收入（上个月底的余额没填的 11-28 起不提醒）。"""
-    s["alerts"] = [*s["alerts"], *income_alerts(data, today)]
-    return s
 
 
 # ---------- 每月的账 ----------
