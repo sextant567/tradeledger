@@ -500,6 +500,59 @@ QIANWEN = chat.LLM("qwen3.7-plus", "k.2", "https://maas.qianwenaiapi.com/compati
 OTHER = chat.LLM("deepseek-v4.1-flash", "k.3", "https://llm.example.com/v1")
 
 
+def test_vision_model_is_picked_on_settings_page(tmp_path):
+    """看图的模型（飞书上发的截图，方案第 26 节）：下拉里先列看着像能看图的（vl、4.6v、ocr……，画图、做视频的不要），说话的也能挑；
+    没挑的用默认模型看。"""
+    items = [{"id": "glm-5.3-flashx"}, {"id": "glm-4.6v"}, {"id": "glm-5v-turbo"}, {"id": "qwen3.7-plus"}, {"id": "qwen3-vl-plus"},
+             {"id": "qwen-vl-ocr"}, {"id": "qwen-vl-ocr-2025-11-20"}, {"id": "wan2.5-i2v-preview"}, {"id": "qwen-image-plus"},
+             {"id": "text-embedding-v4"}, {"id": "qwen3-omni-flash"}]
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None, fetch_models=lambda llm: items)
+    c = TestClient(app, base_url="http://127.0.0.1:8100")
+    ok(c.put("/api/settings/llm", json={"base": "https://llm.example.com/v1", "key": "k.1"}))
+    llm = ok(c.post("/api/settings/llm/check", json={}))["llm"]
+    assert llm["see"] == ["glm-5v-turbo", "glm-4.6v", "qwen3-vl-plus", "qwen-vl-ocr"] and llm["vision"] is None
+    assert "qwen3-vl-plus" not in llm["models"]
+    ok(c.put("/api/settings/llm/model", json={"model": "glm-5.3-flashx"}))
+    with app.state.feishu.open_conn() as conn:
+        assert chat.seeing(conn).model == "glm-5.3-flashx" and chat.seeing(conn).reasoning is None
+    assert ok(c.put("/api/settings/llm/vision", json={"model": "qwen3-vl-plus"}))["llm"]["vision"] == "qwen3-vl-plus"
+    assert ok(c.put("/api/settings/llm/vision", json={"model": "qwen3.7-plus"}))["llm"]["vision"] == "qwen3.7-plus"  # 说话的也行
+    with app.state.feishu.open_conn() as conn:
+        assert chat.seeing(conn).model == "qwen3.7-plus" and chat.chosen(conn).model == "glm-5.3-flashx"
+    r = c.put("/api/settings/llm/vision", json={"model": "wan2.5-i2v-preview"})
+    assert r.status_code == 422 and "取到的模型里没有" in r.json()["detail"]
+    assert ok(c.put("/api/settings/llm/vision", json={"model": None}))["llm"]["vision"] is None
+
+
+def test_pictures_are_copied_into_words():
+    """截图交给看图的模型：照 OpenAI 的写法，图写成 data: 地址；抄出来的像卡号的只留后四位；看不了图的（400）说去挑看图的模型。"""
+    seen = {}
+
+    def answer(req):
+        seen["url"], seen["body"] = str(req.url), json.loads(req.content)
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+            "content": "11-26 招行 卡号 6222 0000 1111 2222 支出 ¥68,000.00 换汇\n身份证 11010519900101123X"}}]})
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 10
+    got = chat.read_images([(png, "image/png"), (b"\xff\xd8\xff" + b"1" * 5, "image/jpeg")], QIANWEN, transport=mock(answer))
+    assert got == "11-26 招行 卡号 尾号 2222 支出 ¥68,000.00 换汇\n身份证 尾号 123X"
+    body = seen["body"]
+    assert seen["url"] == QIANWEN.base + "/chat/completions" and body["model"] == "qwen3.7-plus" and "tools" not in body
+    system, user = body["messages"]
+    assert system["role"] == "system" and "只写后四位" in system["content"]
+    assert [p["type"] for p in user["content"]] == ["image_url", "image_url", "text"]
+    assert user["content"][0]["image_url"]["url"] == "data:image/png;base64,iVBORw0KGgowMDAwMDAwMDAw"
+    assert user["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    with pytest.raises(chat.LLMError, match="glm-5.3-flashx 好像看不了图.*挑一个看图的模型"):
+        chat.read_images([(png, "image/png")], GLM, transport=mock(lambda r: httpx.Response(
+            400, json={"error": {"message": "model does not support image input"}})))
+    with pytest.raises(chat.LLMError, match="key 不对"):
+        chat.read_images([(png, "image/png")], GLM, transport=mock(lambda r: httpx.Response(401, json={})))
+    with pytest.raises(chat.LLMError, match="什么都没认出来"):
+        chat.read_images([(png, "image/png")], GLM, transport=mock(lambda r: httpx.Response(
+            200, json={"choices": [{"finish_reason": "stop", "message": {"content": " "}}]})))
+
+
 def test_model_request_and_errors():
     seen = {}
 

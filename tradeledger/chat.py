@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from dataclasses import dataclass
@@ -160,13 +161,27 @@ def set_reasoning(c, value: str | None) -> None:
     db.set_setting(c, "chat_reasoning", value)
 
 
+def vision_model(c) -> str | None:
+    """看图的模型（飞书上发图，方案第 26 节）：没挑的用默认模型看。"""
+    return db.setting(c, "chat_vision_model") or None
+
+
+def set_vision_model(c, model: str | None) -> None:
+    """设置页上挑看图的模型：要在取到的里（看图的、说话的都行）；None 是和默认模型一样。"""
+    if model is not None and model not in (*model_list(c)["see"], *model_list(c)["models"], vision_model(c)):
+        raise db.Refused(f"取到的模型里没有 {model}")
+    db.set_setting(c, "chat_vision_model", model)
+
+
 def model_list(c) -> dict:
-    """挑模型的下拉（对话页的输入框、设置页的默认模型）：填没填好接口地址和 key、默认模型、取到的模型、上次取的时候、
-    没取到的原因。取到的列表里没有默认模型的（换了接口地址），下拉里照样列上它。"""
+    """挑模型的下拉（对话页的输入框、设置页的默认模型、看图的模型）：填没填好接口地址和 key、默认模型、取到的模型、
+    看图的模型（vision，没挑的是 None）和看着像能看图的（see）、上次取的时候、没取到的原因。
+    取到的列表里没有默认模型的（换了接口地址），下拉里照样列上它。"""
     conf = config(c)
     got = _json_setting(c, "chat_models")
     got = got if isinstance(got, dict) else {}
     return {"ready": bool(conf["base"] and conf["key"]), "default": default_model(c), "models": list(got.get("ids") or []),
+            "vision": vision_model(c), "see": list(got.get("see") or []),
             "fetched_at": got.get("at"), "tried_at": got.get("tried"), "error": got.get("error")}
 
 
@@ -206,6 +221,12 @@ def chosen(c, model: str | None = None) -> LLM:
     return LLM(model or default_model(c), conf["key"], conf["base"], reasoning(c))
 
 
+def seeing(c) -> LLM:
+    """看图用哪个：设置页上挑的看图的模型，没挑的用默认模型；只是照图抄字，不带想多想少。"""
+    conf = config(c)
+    return LLM(vision_model(c) or default_model(c), conf["key"], conf["base"])
+
+
 def refresh_models(c, fetch=None, now: datetime | None = None, force: bool = False) -> None:
     """接口地址、key 填好了的，一天没取过模型列表的去取一次（没取到的一小时以后再试），存进库里；没取到的留着上次的。
     常驻的服务在后台每 5 分钟看一次，打开对话页时也看一次。force：设置页上点了「试一下」，不管多久以前取过都马上取。
@@ -221,7 +242,8 @@ def refresh_models(c, fetch=None, now: datetime | None = None, force: bool = Fal
         return
     stamp = now.isoformat(timespec="seconds")
     try:
-        got = {"ids": clean_models((fetch or fetch_models)(llm)), "at": stamp, "tried": stamp, "error": None}
+        items = (fetch or fetch_models)(llm)
+        got = {"ids": clean_models(items), "see": see_models(items), "at": stamp, "tried": stamp, "error": None}
     except LLMError as e:
         got = {**old, "tried": stamp, "error": str(e)}
     db.set_setting(c, "chat_models", json.dumps(got, ensure_ascii=False))
@@ -253,12 +275,24 @@ _NOT_CHAT = re.compile(r"embed|rerank|tts|asr|paraformer|sensevoice|cosyvoice|sa
 _SNAPSHOT = re.compile(r"^(.+?)-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}|latest)$")
 
 
-def clean_models(items: list) -> list[str]:
-    """模型列表整理成下拉里的：只留说话的，快照不另列；同一家的放一起（按字母），每一家里新出的在前。"""
+# 看着像能看图的（qwen3-vl-plus、qwen-vl-ocr、glm-4.6v、glm-5v-turbo、qvq-max……）：看图的模型的下拉先列这些，再列说话的
+# （有的说话的模型也看得了图）；画图、做视频、语音的不要
+_SEE = re.compile(r"(?:^|[-.])vl(?:[-.]|$)|\d(?:\.\d+)?v(?:[-.]|$)|qvq|ocr|vision", re.I)
+_NOT_SEE = re.compile(r"embed|rerank|tts|asr|speech|audio|realtime|omni|image|video|flux|diffusion|^wan|t2[iv]|i2v", re.I)
+
+
+def see_models(items: list) -> list[str]:
+    """模型列表里看着像能看图的，整理的样子和 clean_models 一样。"""
+    return clean_models(items, lambda mid: bool(_SEE.search(mid)) and not _NOT_SEE.search(mid))
+
+
+def clean_models(items: list, keep_if: Callable[[str], bool] | None = None) -> list[str]:
+    """模型列表整理成下拉里的：只留说话的（keep_if 换成别的挑法），快照不另列；同一家的放一起（按字母），每一家里新出的在前。"""
+    keep_if = keep_if or (lambda mid: not _NOT_CHAT.search(mid))
     got: dict[str, int] = {}
     for it in items:
         mid = it.get("id") if isinstance(it, dict) else None
-        if isinstance(mid, str) and mid.strip() and not _NOT_CHAT.search(mid):
+        if isinstance(mid, str) and mid.strip() and keep_if(mid.strip()):
             got[mid.strip()] = it["created"] if isinstance(it.get("created"), int) else 0
     keep = [m for m in got if not ((s := _SNAPSHOT.match(m)) and s.group(1) in got)]
     keep.sort(reverse=True)  # 同一天出的，名字长的在前：glm-5.3-flashx、glm-5.3-flash、glm-5.3
@@ -301,6 +335,51 @@ def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: http
     return message
 
 
+# ---------- 看图（飞书上发的截图，方案第 26 节）：看图的模型先把图里的字抄出来，抄的字再像一句话那样交给对话 ----------
+
+SEE_RULES = """用户在记账，发来截图（银行、券商 App 的交易明细、转账或汇款的回单、账单、持仓……）。把图里和记账有关的字照原样抄出来：
+- 日期时间、金额和币种、收入还是支出、对方、摘要或用途、账户名称、余额、汇率、手续费；代码、股数、成交价
+- 表格、明细一行一条，照图里的先后
+- 卡号、账号、身份证号只写后四位
+- 看不清的写「看不清」，不要猜、不要算、不要加自己的话
+图里和记账无关的，一句话说图里是什么。只用纯文本，不用 Markdown。"""
+SEE_TOKENS = 4096
+IMAGE_MARK = "【图里写的】"  # 抄的字前面写这个，发给对话、存进会话；RULES 里说了它是什么
+
+
+def read_images(images: list[tuple[bytes, str]], llm: LLM, transport: httpx.BaseTransport | None = None) -> str:
+    """几张图（字节，image/png 这类）交给看图的模型抄成字；只照 OpenAI 的写法发（image_url 写成 data: 地址）。
+    抄出来的像卡号的一串只留后四位。看不了图的模型（回 400）说一句去设置页挑看图的模型。"""
+    parts = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw).decode()}"}}
+             for raw, mime in images]
+    body = {"model": llm.model, "max_tokens": SEE_TOKENS,
+            "messages": [{"role": "system", "content": SEE_RULES},
+                         {"role": "user", "content": [*parts, {"type": "text", "text": "把图里和记账有关的字抄出来"}]}]}
+    r = _post(llm, body, transport)
+    if r.status_code == 400:
+        raise LLMError(f"{llm.model} 好像看不了图（{_explain(r, llm)}）：在「设置」页签挑一个看图的模型")
+    if r.status_code != 200:
+        raise LLMError(_explain(r, llm))
+    try:
+        choice = r.json()["choices"][0]
+        text = (choice["message"].get("content") or "").strip()
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise LLMError("看图的模型回的东西看不懂，再发一次试试")
+    if choice.get("finish_reason") == "content_filter":
+        raise LLMError("看图的模型说图里有它不处理的内容")
+    if not text:
+        raise LLMError("看图的模型什么都没认出来，再发一次试试")
+    return mask_numbers(text)
+
+
+def mask_numbers(text: str) -> str:
+    """像完整卡号、账号、身份证号的一串只留后四位（「尾号 1234」）：账本不存完整的号。"""
+    return _MASK.sub(lambda m: f"尾号 {re.sub(r'[^0-9Xx]', '', m.group(0))[-4:]}", text)
+
+
+_MASK = re.compile(r"(?<!\d)\d{17}[Xx]|" + _CARD.pattern)  # 身份证末位的 X 一起算进去
+
+
 def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None, timeout: float = TIMEOUT) -> httpx.Response:
     try:
         with httpx.Client(timeout=timeout, transport=transport) as h:
@@ -341,6 +420,8 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 缺了非知道不可的（金额、哪个账户）就问一句；能空着的空着。贷款还了一期、定投扣了一期，没说哪天、多少的就是按计划，
   不用问
 - 记账的工具调完不用把内容再复述一遍；有要用户留意的说一句就行（比如跨境汇款没说到没到，先算在路上）
+- 话里「【图里写的】」后面是用户发的截图，看图的模型照图抄的字。用户没说要做什么的：交易明细、回单照着记（几笔填几张），
+  余额照着填余额，看不出要记什么、写着「看不清」的地方问用户，不要猜
 
 问账本里的数（有多少、还欠多少、要还要扣的、持仓、收入花销、投资收益、交易、流水、汇率……）：
 - 先用 get_ 开头的工具看：一个工具管一块，默认给概要，点了名（账户、贷款、月份、日期）才给明细；要几块的一次调几个，

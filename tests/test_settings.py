@@ -32,7 +32,7 @@ def test_address_key_and_default_model_on_settings_page(tmp_path, monkeypatch):
     assert r.status_code == 422 and r.json()["detail"] == "还没填模型的接口地址和 key：在「设置」页签里填"
     assert ok(c.get("/api/settings"))["llm"] == {
         "base": None, "has_key": False, "key_tail": None, "reasoning": None, "ready": False, "default": None, "models": [],
-        "fetched_at": None, "tried_at": None, "error": None}
+        "vision": None, "see": [], "fetched_at": None, "tried_at": None, "error": None}
 
     # 贴了整个 …/chat/completions 的去掉这一截
     s = ok(c.put("/api/settings/llm", json={"base": " https://llm.example.com/v1/chat/completions/ ", "key": f"  {KEY}\n"}))
