@@ -220,25 +220,36 @@ def test_several_drafts_typed_commands_and_problems(setup):
     assert r["toast"]["type"] == "warning" and "已经存过了" in r["toast"]["content"] and "已经说了不要" in r["toast"]["content"]
 
 
-def test_new_chat_each_day_and_on_request(setup):
+def test_new_chat_after_12_quiet_hours_and_on_request(setup):
+    """飞书上接着上一句的对话说：离上一句超过 12 小时的、说了「新对话」的，下一句开新的（过了零点不算新的一天）；
+    页面上删掉了当前的对话，下一句也开新的。"""
     c, model, bot, sent, ids = setup
-    model.replies += [say("好"), say("好"), say("好"), say("好")]
+    t0 = datetime(2026, 11, 27, 23, 50, tzinfo=db.BJ)
+    chats = lambda: ok(c.get("/api/chat"))["chats"]
+    model.replies += [say("好")] * 6
+    bot.now = lambda: t0
     says(bot, "第一句")
+    bot.now = lambda: t0 + timedelta(minutes=20)  # 过了零点
     says(bot, "第二句")
-    assert len(ok(c.get("/api/chat"))["chats"]) == 1
+    bot.now = lambda: t0 + timedelta(hours=12, minutes=19)  # 离上一句 11 小时 59 分
+    says(bot, "第三句")
+    assert [x["title"] for x in chats()] == ["飞书 11-27 23:50"]
+    bot.now = lambda: t0 + timedelta(hours=24, minutes=20)  # 离上一句 12 小时 1 分
+    says(bot, "隔了一夜")
+    assert [x["title"] for x in chats()] == ["飞书 11-29 00:10", "飞书 11-27 23:50"]
     says(bot, "新对话")
     assert text_of(last(sent)) == "好，下一句开一个新的对话"
-    says(bot, "第三句")
-    assert len(ok(c.get("/api/chat"))["chats"]) == 2
-    bot.today = lambda: date(2026, 11, 28)
-    says(bot, "第二天")
-    assert len(ok(c.get("/api/chat"))["chats"]) == 3
+    says(bot, "第四句")
+    assert len(chats()) == 3
     # 页面上删掉了当前的对话：下一句开新的
-    current = ok(c.get("/api/chat"))["chats"][0]["id"]
-    ok(c.delete(f"/api/chat/{current}", headers=JSON))
-    model.replies.append(say("好"))
+    ok(c.delete(f"/api/chat/{chats()[0]['id']}", headers=JSON))
     says(bot, "删了以后")
-    assert len(ok(c.get("/api/chat"))["chats"]) == 3
+    assert len(chats()) == 3
+    # 以前按天记的（只有 day，没有 at）：照这个对话最后一次说话的时间算
+    conn, cid = bot.open_conn(), chats()[0]["id"]
+    db.set_setting(conn, "feishu_chat", json.dumps({"id": cid, "day": "2026-11-27"}))
+    assert feishu.current_chat(conn, db.now_bj()) == cid
+    assert feishu.current_chat(conn, db.now_bj() + timedelta(hours=13)) is None
 
 
 def test_groups_pictures_and_repeats(setup):
