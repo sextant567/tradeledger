@@ -446,7 +446,7 @@ class Bot:
             except db.NotFound as e:
                 lines.append(str(e))
                 continue
-            what = qq_text.view(d, names).line()
+            what = qq_text.view(d, names).line(markdown=False)
             if d["kind"] == "answer":
                 lines.append(f"{what}：是账本算给你看的数，不用存")
             elif d["status"] != "pending":
