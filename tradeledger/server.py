@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly, transfers
+from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly
 from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
@@ -447,7 +447,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             data = db.load_all(c)
             s = calc.build_summary(data, today, db.now_bj(), base=base)
             s["assets"] = assets.breakdown(data, today, base)
-            return calc.plain(transfers.add_to_summary(s, data))
+            return calc.plain(monthly.add_to_summary(s, data, today))
         finally:
             c.close()
 

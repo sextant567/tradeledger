@@ -283,6 +283,32 @@ def test_missing_month_end_fills(conn):
     assert month(report(conn), "2026-10")["missing_fills"] == [{"account_id": cmb["id"], "name": "招行"}]
 
 
+def test_month_end_check_lists_unfilled_balances_on_days_1_to_7(conn):
+    """飞书每月 1–7 号推的「上个月底的余额对一下」（第 26 节，11-28）：按流水算的月底数，和「填 X 月底的余额」对话框同一份；
+    月底前 7 天到今天填过的、收起来的、嘉信、月底是 0 的不列，都填过了不推。"""
+    cmb = bank(conn)
+    hsbc = bank(conn, "汇丰", "hk")
+    box = add(conn, "accounts", name="中转用的卡", region="cn", kind="bank", tucked=True)
+    empty = bank(conn, "空卡")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
+    add(conn, "moves", on_date="2026-10-08", from_account=cmb["id"], from_currency="CNY", from_amount="1000",
+        to_account=None, to_currency="CNY", to_amount="1000")
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-09-30", amount="1000", is_opening=True)
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-29", amount="1200")  # 月底前 7 天里填过
+    add(conn, "balances", account_id=box["id"], currency="CNY", on_date="2026-09-30", amount="300", is_opening=True)
+    add(conn, "balances", account_id=empty["id"], currency="CNY", on_date="2026-09-30", amount="0", is_opening=True)
+    data = db.load_all(conn)
+    assert monthly.month_end_check(data, date(2026, 11, 1)) == {
+        "month_end": date(2026, 10, 31),
+        "rows": [{"account_id": cmb["id"], "name": "招行", "currency": "CNY", "amount": d("49000"), "cash_word": None,
+                  "filled": False}]}
+    assert monthly.month_end_check(data, date(2026, 11, 7)) is not None
+    assert monthly.month_end_check(data, date(2026, 11, 8)) is None
+    # 月初填了现在的数也算填过
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-11-02", amount="48800")
+    assert monthly.month_end_check(db.load_all(conn), date(2026, 11, 3)) is None
+
+
 def test_bank_with_stocks_splits_spending_and_investment(conn):
     """银行里有股票的（10-28）：没记的分两块，现金那块是花销，持仓那块（市值的变化减掉买的钱）是投资涨跌；
     买卖是现金换股票，两边对消，不算花销。"""

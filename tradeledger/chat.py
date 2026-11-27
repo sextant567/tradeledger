@@ -810,7 +810,9 @@ class _Fill:
     def summary(self) -> dict:
         """总览页上的那些数（问数、销户时看还剩多少用），一张草稿只算一次。"""
         if self._summary is None:
-            self._summary = calc.build_summary(self.data, self.today, db.now_bj(), base=self.base)
+            # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条
+            self._summary = monthly.add_to_summary(calc.build_summary(self.data, self.today, db.now_bj(), base=self.base),
+                                                   self.data, self.today)
         return self._summary
 
     def replacing(self, v) -> None:

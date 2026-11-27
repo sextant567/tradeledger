@@ -12,10 +12,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import chat, db, feishu, feishu_card
+from tradeledger import chat, db, feishu, feishu_card, monthly
 from tradeledger.server import create_app
 from tests.pgtest import testdb
-from tests.conftest import rate
+from tests.conftest import d, rate
 from tests.journal.test_journal_stats import journal, trade
 from tests.test_chat import Model, call, ok, say, tools
 
@@ -431,6 +431,97 @@ def test_nothing_to_remind_pushes_nothing(setup):
         feishu.set_user(conn, ME)
     assert pusher.tick() is False and pushed == []
     assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
+
+
+def test_month_start_pushes_last_month_end_balances_until_filled(setup):
+    """每月 1–7 号另推一张上个月底按流水算的余额，跟 App 里的对一下（11-28 定的）；填过的不再列，都填过了不推。
+    每天的提醒和总览一样，没有要提醒的就只推这一张（上个月没记收入的 11-28 起不提醒）。"""
+    c, model, bot, sent, ids = setup
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
+    pusher = c.app.state.feishu.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append(card)
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    # 11 月 28 号：不推对余额的
+    pusher.now = lambda: datetime(2026, 11, 28, 9, 1)
+    assert pusher.tick() is False and pushed == []
+    pusher.now, pusher.tried = (lambda: datetime(2026, 12, 1, 9, 1)), 0
+    assert pusher.tick() is True
+    [check] = pushed  # 没有要提醒的：每天的提醒不推，只推对余额的
+    text = text_of(check)
+    assert check["header"]["title"]["content"] == "11 月底的余额对一下" and check["header"]["template"] == "blue"
+    assert "- 招行 ¥12,345.67\n" in text and "剩下的点「都对上了」，按上面的数记成 11-30 的余额" in text and "推到 7 号" in text
+    assert [b[:2] for b in month_end_buttons(check)] == [("都对上了", "month_end_ok")]
+    # 填了 11 月底的余额：第二天不再列，都填过了不推
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-30", "amount": "12000"}))
+    pusher.now, pusher.tried = (lambda: datetime(2026, 12, 2, 9, 1)), 0
+    assert pusher.tick() is False and len(pushed) == 1
+
+
+def month_end_buttons(card):
+    return [(e["text"]["content"], e["behaviors"][0]["value"]["act"], e["behaviors"][0]["value"])
+            for e in elements(card) if e["tag"] == "button"]
+
+
+def press(bot, card):
+    [(_, _, value)] = month_end_buttons(card)
+    return bot.click({"open_id": ME, "value": json.loads(json.dumps(value)), "message_id": "om_check"})
+
+
+def test_all_match_records_month_end_balances(setup):
+    """点「都对上了」：还没填过、按流水算的数没变的记成 11-30 的余额；填过的不再记；中间补记了流水、数变了的不记，
+    卡片上写新的数，按钮只带它再对一下。记了的第二天不再推。"""
+    c, model, bot, sent, ids = setup
+    bot.today = lambda: date(2026, 12, 1)
+    ant = ok(c.post("/api/accounts", json={"name": "余额宝", "region": "cn", "kind": "fund"}))["id"]
+    for aid, cur, amount in ((ids["cmb"], "CNY", "12345.67"), (ids["hsbc"], "HKD", "800"), (ids["hsbc"], "USD", "50"), (ant, "CNY", "3000")):
+        ok(c.post("/api/balances", json={"account_id": aid, "currency": cur, "on_date": "2026-11-10", "amount": amount}))
+    with c.app.state.feishu.open_conn() as conn:
+        check = monthly.month_end_check(db.load_all(conn), date(2026, 12, 1))
+    card = feishu_card.month_end_card(check["month_end"], check["rows"])
+    assert "- 汇丰 HK$800\n- 汇丰 $50\n- 余额宝 ¥3,000" in text_of(card)
+    # 点以前：汇丰的港币在网页上填过了；余额宝补记了一笔 11-25 的流水
+    ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-11-30", "amount": "790"}))
+    ok(c.post("/api/moves", json={"on_date": "2026-11-25", "from_account": ant, "from_currency": "CNY", "from_amount": "100",
+                                  "to_currency": "CNY", "to_amount": "100"}))
+    r = press(bot, card)
+    assert r["toast"] == {"type": "warning", "content": "记了 2 个 11 月底的余额；1 个按流水算的变了，再对一下"}
+    redrawn = r["card"]["data"]
+    text = text_of(redrawn)
+    assert "- 招行 ¥12,345.67 · ✅ 记了" in text and "- 汇丰 $50 · ✅ 记了" in text
+    assert "- 汇丰 HK$800 · 填过了，没再记" in text
+    assert "- 余额宝 ¥2,900 · ⚠️ 按流水算的变了（刚才是 ¥3,000），没记，再对一下" in text
+    [(_, _, value)] = month_end_buttons(redrawn)
+    assert value["rows"] == [[ant, "CNY", "2900.00"]]
+    with c.app.state.feishu.open_conn() as conn:
+        bals = {(r["account_id"], r["currency"]): d(r["amount"])
+                for r in db.rows(conn, "SELECT account_id, currency, amount FROM balances WHERE on_date = '2026-11-30'")}
+    assert bals == {(ids["cmb"], "CNY"): d("12345.67"), (ids["hsbc"], "USD"): d("50"), (ids["hsbc"], "HKD"): d("790")}
+    # 再点一次重画的：余额宝也记了，卡片绿了、没有按钮
+    r = press(bot, redrawn)
+    assert r["toast"] == {"type": "success", "content": "记了 1 个 11 月底的余额"}
+    done = r["card"]["data"]
+    assert done["header"]["title"]["content"] == "11 月底的余额 · 对完了" and done["header"]["template"] == "green"
+    assert month_end_buttons(done) == [] and "要改到网页的「每月」里改" in text_of(done)
+    # 原来那张再点：都填过了，什么都不记
+    r = press(bot, card)
+    assert r["toast"] == {"type": "success", "content": "都填过了，没再记"}
+    with c.app.state.feishu.open_conn() as conn:
+        assert monthly.month_end_check(db.load_all(conn), date(2026, 12, 2)) is None
+        assert len(db.rows(conn, "SELECT id FROM balances WHERE on_date = '2026-11-30'")) == 4
+    # 看不懂的按钮
+    for value in ({"act": "month_end_ok"}, {"act": "month_end_ok", "month_end": "2026-11-29", "rows": [[ids["cmb"], "CNY", "1"]]},
+                  {"act": "month_end_ok", "month_end": "2026-12-31", "rows": [[ids["cmb"], "CNY", "1"]]},
+                  {"act": "month_end_ok", "month_end": "2026-11-30", "rows": [["x", "CNY", "1"]]}):
+        assert bot.click({"open_id": ME, "value": value, "message_id": "om_x"})["toast"]["type"] == "error"
+
+
+def test_month_end_card_says_cash_only_for_accounts_with_stocks():
+    rows = [{"account_id": 1, "name": "富途", "currency": "HKD", "amount": "1234.5", "cash_word": "现金"},
+            {"account_id": 2, "name": "汇丰", "currency": "USD", "amount": "300", "cash_word": None}]
+    text = text_of(feishu_card.month_end_card(date(2026, 11, 30), rows))
+    assert "- 富途的现金（不含股票） HK$1,234.50\n- 汇丰 $300" in text
 
 
 # ---------- 连接 ----------
