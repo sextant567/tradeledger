@@ -408,12 +408,14 @@ class Bot:
         ids = [int(x) for x in cmd.group(2).split()] if cmd else []
         # 「存 2000」像是存现金：写了编号、又一张都没有这个编号的草稿，当成一句话交给模型
         if cmd and (not ids or db.rows(c, "SELECT id FROM chat_drafts WHERE id = ANY(%s)", (ids,))):
-            return [_text(self.act(c, cmd.group(1), ids, today))]
+            done = self.act(c, cmd.group(1), ids, today)
+            return [_markdown(done, None) if "**" in done else _text(done)]  # AI 复盘的结论里有加粗的
         chat_id = current_chat(c, today)
         row = chat.get_chat_row(c, chat_id) if chat_id else None
         try:
+            # 问数按原来的币种列，说了「以人民币展示」才折（11-27 你定的）；每月的账、投资收益按设置页上挑的折
             got = chat.reply(c, chat_id, text, self.ask_for(row["model"] if row else None), self.check, today=today,
-                             base=conf["base"])
+                             base=conf["base"], convert=False)
         except chat.LLMError as e:
             return [_text(f"没回成：{e}")]
         except HTTPException as e:  # 没填模型的接口地址、key，没挑默认模型
@@ -439,7 +441,7 @@ class Bot:
             if not ids:
                 return "没有等着存的草稿；要记什么直接说"
         names = qq_text.Names(db.rows(c, "SELECT id, name, region FROM accounts"), today)
-        lines = []
+        lines, markdown = [], False
         for i in ids:
             try:
                 d = chat.get_draft(c, i)
@@ -458,13 +460,19 @@ class Bot:
                 lines.append(f"⚠️ 还没填好：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者去页面上改一下")
             else:
                 try:
-                    self.save(c, i)
-                    lines.append(f"✅ 存了：{what}")
+                    done = self.save(c, i)
+                    if done.get("result"):  # AI 复盘：结论接在后面，按 markdown 一段一段空开
+                        lines += qq_text.review_result(done["result"])
+                        markdown = True
+                    else:
+                        lines.append(f"✅ 存了：{what}")
                 except (db.Refused, db.Conflict, db.NotFound) as e:
                     lines.append(f"没存成：{what}，{e}")
                 except HTTPException as e:
                     lines.append(f"没存成：{what}，{e.detail}")
-        return "\n".join(lines)
+                except chat.LLMError as e:
+                    lines.append(f"没复盘成：{e}")
+        return "\n".join(qq_text.blocks(lines) if markdown else lines)
 
     def _latest_pending(self, c, today: date) -> list[int]:
         chat_id = current_chat(c, today)
