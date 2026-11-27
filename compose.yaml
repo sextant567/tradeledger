@@ -10,7 +10,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     ports:
-      - "5432:5432"
+      # 只绑局域网的地址：r76s 是路由器，绑 0.0.0.0 的话 Docker 的规则会把 WAN 口也放进来
+      - "192.168.2.1:5432:5432"
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
       interval: 5s
@@ -23,12 +24,14 @@ services:
       TRADELEDGER_DB: "host=db port=5432 dbname=tradeledger user=tradeledger"
       TRADELEDGER_PUBLIC_URL: "http://192.168.2.1:8100"
       PGPASSFILE: /run/secrets/app_pgpass
+      # 和以前在 Mac 上跑时一样按美东：交易日志里有几处「今天」用的是本机时间（账本自己的日子按北京时间算，不受这个影响）
+      TZ: America/New_York
     secrets:
       - app_pgpass
     volumes:
       - journal_cache:/app/data/journal_cache
     ports:
-      - "8100:8100"
+      - "192.168.2.1:8100:8100"
     depends_on:
       db:
         condition: service_healthy
