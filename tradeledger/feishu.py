@@ -53,9 +53,23 @@ MAX_FILE = 64 * 1024 * 1024  # 交易记录的文件最大多少字节（和网�
 IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif", "bmp"}  # 当成文件发的截图，照图看
 EXPORT_EXT = {"json", "csv"}
 _KEY = re.compile(r"[A-Za-z0-9_\-]{1,200}")  # 消息编号、图片和文件的 key：只放进地址里用，别的字不要
-NO_SCOPE = {99991672, 99991679}  # 飞书说应用没开这个权限
-NEED_RESOURCE = ("飞书没给账房读图片、文件的权限：到飞书开放平台给账房开「获取与上传图片或文件资源」（im:resource），"
-                 "发布一个新版本以后再发")
+NO_SCOPE = {99991672, 99991679}  # 飞书说应用没开要的权限
+# 飞书缺权限的报错照原话写着要哪几个：「One of the following scopes is required: [im:message.history:readonly, …]」
+_SCOPES = re.compile(r"scopes? (?:is |are )?required: ?\[([^\]]*)\]", re.I)
+SCOPE_NAMES = {"im:message:readonly": "获取单聊、群组消息", "im:message": "获取与发送单聊、群组消息",
+               "im:resource": "获取与上传图片或文件资源"}
+
+
+def need_scope(msg: str) -> str:
+    """飞书说账房缺权限：照它的原话列出要开哪几个（几个的开任一个就行），只读的那个放前面。"""
+    got = _SCOPES.search(msg)
+    scopes = [s.strip() for s in got.group(1).split(",") if s.strip()] if got else []
+    scopes.sort(key=lambda s: (not s.endswith(":readonly"), s != "im:message:readonly"))
+    names = "、".join(f"「{SCOPE_NAMES[s]}」（{s}）" if s in SCOPE_NAMES else s for s in scopes)
+    if not names:
+        return f"飞书说账房缺权限（{msg[:120]}）：到飞书开放平台看看，开了发布一个新版本以后再发"
+    pick = "下面开任一个就行" if len(scopes) > 1 else "开"
+    return f"飞书说账房缺权限：到飞书开放平台「权限管理」里搜，{pick}：{names}；开了发布一个新版本以后再发"
 
 
 # ---------- 设置 ----------
@@ -282,24 +296,31 @@ class Link:
         self.call("PATCH", f"/open-apis/im/v1/messages/{message_id}", json={"content": json.dumps(card, ensure_ascii=False)})
 
     def resource(self, message_id: str, key: str, kind: str) -> tuple[bytes, str | None]:
-        """取你发的一条消息里的图片、文件（kind 是 image 或 file）：回（字节，Content-Type）。要应用开了 im:resource。
+        """取你发的一条消息里的图片、文件（kind 是 image 或 file）：回（字节，Content-Type）。要应用开了读消息的权限
+        （im:message:readonly、im:message.history:readonly、im:message 任一个，11-28 照飞书的报错查的；不是 im:resource）。
+        飞书说缺权限的，换一个新的调用凭证再试一次（刚开了权限、手里还是旧凭证）；还是缺的照飞书的原话说要开哪几个。
         取不到的抛 Unreadable，写着为什么。"""
         if not (_KEY.fullmatch(message_id or "") and _KEY.fullmatch(key or "")):
             raise Unreadable("这条消息看不懂")
         what = "图" if kind == "image" else "文件"
-        try:
-            r = self.http.get(f"{self.base}/open-apis/im/v1/messages/{message_id}/resources/{key}", params={"type": kind},
-                              headers={"Authorization": f"Bearer {self.access_token(self._conf())}"}, timeout=FETCH_TIMEOUT)
-        except httpx.HTTPError as e:
-            raise Unreadable(f"从飞书取{what}没成（{_why(e).removesuffix('，在重连')}），再发一次试试") from e
-        ctype = r.headers.get("content-type") or ""
-        if r.status_code >= 300 or ctype.startswith("application/json"):
+        for fresh in (False, True):
+            if fresh:
+                with self.lock:
+                    self.token = None
+            try:
+                r = self.http.get(f"{self.base}/open-apis/im/v1/messages/{message_id}/resources/{key}", params={"type": kind},
+                                  headers={"Authorization": f"Bearer {self.access_token(self._conf())}"}, timeout=FETCH_TIMEOUT)
+            except httpx.HTTPError as e:
+                raise Unreadable(f"从飞书取{what}没成（{_why(e).removesuffix('，在重连')}），再发一次试试") from e
+            ctype = r.headers.get("content-type") or ""
+            if r.status_code < 300 and not ctype.startswith("application/json"):
+                return r.content, ctype or None
             data = _json(r)
             msg = f"{data.get('code') or r.status_code} {data.get('msg') or ''}".strip()
-            if "im:resource" in msg or data.get("code") in NO_SCOPE:
-                raise Unreadable(NEED_RESOURCE)
-            raise Unreadable(f"从飞书取{what}没成（{msg[:120]}），再发一次试试")
-        return r.content, ctype or None
+            if data.get("code") not in NO_SCOPE and not _SCOPES.search(msg):
+                raise Unreadable(f"从飞书取{what}没成（{msg[:120]}），再发一次试试")
+        log.warning("飞书说账房缺权限：%s", msg[:300])
+        raise Unreadable(need_scope(msg))
 
 
 def sdk_session(conf: dict, on_message: Callable, on_card: Callable, alive: Callable[[], bool], set_state: Callable) -> None:
