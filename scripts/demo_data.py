@@ -32,6 +32,7 @@ CHECKLIST = {
         # 下面几个是为了检查页面时什么样子都看得到：一个账户几种货币、很久没填的、期货户、关掉的（名字长一点）
         {"ref": "icbc", "institution": "icbc", "last4": "0002"},
         {"ref": "amp", "institution": "amp"},
+        {"ref": "boc", "institution": "boc"},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
     ],
@@ -79,6 +80,8 @@ CHECKLIST = {
         {"account": "icbc", "currency": "USD", "on_date": "2026-06-30", "amount": "1500", "is_opening": True},
         {"account": "icbc", "currency": "HKD", "on_date": "2026-06-30", "amount": "8000", "is_opening": True},
         {"account": "amp", "currency": "USD", "on_date": "2026-10-28", "amount": "6200", "is_opening": True},
+        {"account": "boc", "currency": "CNY", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
+        {"account": "boc", "currency": "USD", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},

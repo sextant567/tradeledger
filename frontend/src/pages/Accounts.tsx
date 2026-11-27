@@ -17,8 +17,13 @@ const hashId = () => {
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000)
 const clean = (x: string) => x.replace(/,/g, '').trim()
 
-// 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写
-const shownRows = (a: any) => a.rows.filter((r: any) => r.value !== 0 || r.cash_negative || (a.kind !== 'bank' && r.invested !== 0))
+// 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写；
+// 每种都是 0 的（没关掉）留一种，和别的账户一样写成 0：有地区本地货币的写它，没有写第一种
+function shownRows(a: any): any[] {
+  const rows = a.rows.filter((r: any) => r.value !== 0 || r.cash_negative || (a.kind !== 'bank' && r.invested !== 0))
+  if (rows.length || a.closed || !a.rows.length) return rows
+  return [a.rows.find((r: any) => r.currency === REGION_CURRENCY[a.region]) ?? a.rows[0]]
+}
 
 // 填余额先给的币种：这个账户已有的，没有就用机构常用的，再没有按地区
 function currenciesFor(a: any, inst: Institution | null): string[] {
@@ -215,7 +220,6 @@ export default function Accounts(props: PageProps) {
 
 function emptyText(a: any): string {
   if (a.closed) return `关掉了（${a.closed_on}）`
-  if (a.rows.length) return '都是 0'
   if (a.method === 'polaris') return '还没有交易日志的数'
   return a.kind === 'broker' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
 }
