@@ -503,7 +503,7 @@ class Bot:
                 lines.append(str(e))
                 continue
             what = feishu_card.view(d, names).line()
-            if d["kind"] == "answer":
+            if d["kind"] in chat.NO_SAVE:
                 lines.append(f"{what}：是账本算给你看的数，不用存")
             elif d["status"] != "pending":
                 lines.append(f"{'已经存过了' if d['status'] == 'saved' else '已经说了不要'}：{what}")

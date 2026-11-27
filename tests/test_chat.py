@@ -845,8 +845,9 @@ def test_prepay_all_pays_off_what_is_left(tmp_path):
     assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True)["problems"] == ["装修贷已经还清了"]
 
 
-def test_ask_ledger_shows_numbers_only_to_the_user(setup):
-    """问数：账本算好放在卡片上给用户看，按页面上的本位币折；模型只知道给用户看了，不知道数；这种卡片不能存、不能丢。"""
+def test_looking_at_numbers_then_answering(setup):
+    """看数（agent）：get_ 开头的工具把账本算好的数回给模型（和页面同一套函数，默认给概要、点了名才给明细），用户看不到这些；
+    模型看了再说。看过的数不能存、不能丢；下一轮的历史里只写看过哪块、不带数，模型那一轮说的话放在结果后面。"""
     c, model, ids = setup
     today = calc.today_bj()
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-10-01", "amount": "15000"}))
@@ -854,32 +855,84 @@ def test_ask_ledger_shows_numbers_only_to_the_user(setup):
                                   "months": 12, "first_due": "2026-03-12", "method": "annuity", "account_id": ids["cmb"]}))
     ok(c.post("/api/moves", json={"on_date": today.isoformat(), "from_account": ids["cmb"], "from_currency": "CNY",
                                   "from_amount": "1000", "to_account": ids["hsbc"], "to_currency": "HKD", "to_amount": "1080"}))
-    model.replies.append(tools(call("ask_ledger", "q1", topic="loans")))
+    model.replies += [tools(call("get_loans", "q1")), say("装修贷还欠 48000，下一期是第 1 期")]
     first = ok(c.post("/api/chat/send", json={"text": "贷款还欠多少", "base": "USD"}))
     cid, d = first["chat"]["id"], first_draft(first)
-    assert (d["kind"], d["payload"]["topic"], d["info"]["base"]) == ("answer", "loans", "USD")
-    [loan] = d["payload"]["rows"]
-    assert (loan["name"], loan["remaining"], loan["next"]["period"]) == ("装修贷", "48000", 1)
+    assert (d["kind"], d["payload"]["what"], d["info"]["base"]) == ("look", "get_loans", "USD")
+    [loan] = d["payload"]["data"]["rows"]
+    assert (loan["name"], loan["remaining"], loan["next"]["period"]) == ("装修贷", 48000, 1)
+    assert "schedule" not in d["payload"]["data"]  # 没点名哪一笔，不给每期的计划
+    # 算好的数回给了模型，它看了才说
+    assert len(model.sent) == 2 and "48000" in notes(model.sent[1])["q1"]
+    assert first["messages"][1]["content"] == "装修贷还欠 48000，下一期是第 1 期"
     assert c.post(f"/api/chat/drafts/{d['id']}/save", json={}).status_code == 409
     assert c.post(f"/api/chat/drafts/{d['id']}/drop", json={}).status_code == 409
-    model.replies.append(tools(call("ask_ledger", "q2", topic="accounts", account=ids["cmb"])))
-    acc = first_draft(send(c, "招行现在多少", cid))
-    assert notes(model.sent[1]) == {"q1": f"草稿 {d['id']}：账本算好的数已经给用户看了（你看不到）"}
-    assert "48000" not in json.dumps(model.sent[1], ensure_ascii=False)
-    [row] = acc["payload"]["rows"]
-    assert row["name"] == "招行" and [(r["currency"], r["value"]) for r in row["rows"]] == [("CNY", "14000")]
-    model.replies.append(tools(call("ask_ledger", "q3", topic="transit")))
-    [t] = first_draft(send(c, "在路上的有哪些", cid))["payload"]["rows"]
-    assert (t["from_amount"], t["to_account"]) == ("1000", ids["hsbc"])
-    model.replies.append(tools(call("ask_ledger", "q4", topic="upcoming")))
-    up = first_draft(send(c, "这个月要还多少", cid))["payload"]
+
+    # 点了名的给明细：这一笔每期的计划，这个账户最近的流水
+    model.replies += [tools(call("get_loans", "q2", loan=loan["loan_id"]), call("get_accounts", "q3", account=ids["cmb"])), say("好")]
+    out = send(c, "装修贷每期还多少，招行呢", cid)
+    history = model.sent[2]
+    i = next(k for k, m in enumerate(history) if m["role"] == "tool")
+    assert history[i]["content"].startswith(f"草稿 {d['id']}：看过贷款的数") and "48000" not in history[i]["content"]
+    assert history[i + 1] == {"role": "assistant", "content": "装修贷还欠 48000，下一期是第 1 期"}
+    sched, acc = [x["payload"]["data"] for x in out["messages"][1]["drafts"]]
+    assert [p["period"] for p in sched["schedule"]] == list(range(1, 13))
+    [row] = acc["rows"]
+    assert row["name"] == "招行" and [(r["currency"], r["value"]) for r in row["rows"]] == [("CNY", 14000)]
+    assert [(e["amount"], e["role"]) for e in acc["detail"]["recent"]][:1] == [(-1000, "out")]
+
+    model.replies += [tools(call("get_transit", "q4"), call("get_upcoming", "q5"), call("get_month", "q6")), say("好")]
+    t, up, mon = [x["payload"]["data"] for x in send(c, "在路上的、这个月要还的、这个月花了多少", cid)["messages"][1]["drafts"]]
+    assert [(r["from_amount"], r["to_account"]) for r in t["rows"]] == [("1000", ids["hsbc"])]
     assert up["from"] == today.replace(day=1).isoformat() and [i["kind"] for i in up["items"]] == ["loan"]
-    model.replies.append(tools(call("ask_ledger", "q5", topic="month")))
-    mon = first_draft(send(c, "这个月花了多少", cid))["payload"]
     assert mon["month"] == calc.month_key(today) and set(mon["components"]) >= {"income", "spend"}
-    model.replies += [tools(call("ask_ledger", "q6", topic="month", month="2020-01")), say("那时候还没开始记")]
+    # 看不成的告诉模型为什么，它改了再看，或者照实说
+    model.replies += [tools(call("get_month", "q7", month="2020-01")), say("那时候还没开始记")]
     send(c, "2020 年 1 月呢", cid)
-    assert "没有 2020-01 的账" in notes(model.sent[-1])["q6"]
+    assert "没看成" in notes(model.sent[-1])["q7"] and "没有 2020-01 的账" in notes(model.sent[-1])["q7"]
+
+
+def test_holdings_and_cards_the_model_lays_out(tmp_path):
+    """持仓（和投资页的合并持仓同一个函数）。模型用 show 排的卡片：数照单位存；在这一句看过的账本数里找得到的（照抄、按写的
+    位数四舍五入一样）对上，找不到的（自己算的合计）标出来；卡片不能存；show 以后不再问模型；块写错了告诉模型让它改。"""
+    path = testdb(tmp_path / "t.db")
+    conn = db.connect(path)
+    model = Model()
+    c = TestClient(create_app(path, static_dir=None, ask_llm=model), base_url="http://127.0.0.1:8100")
+    futu = ok(c.post("/api/accounts", json={"name": "富途", "region": "hk", "kind": "broker"}))["id"]
+    ok(c.post("/api/positions", json={"account_id": futu, "on_date": "2026-10-01", "symbol": "0700.HK", "quantity": "200",
+                                      "avg_cost": "350"}))
+    price(conn, "2026-10-02", "0700.HK", "HKD", "380.004")
+    model.replies += [tools(call("get_holdings", "h1")), tools(call("show", "s1", title="持仓", blocks=[
+        {"type": "text", "text": "只有腾讯一只"},
+        {"type": "table", "columns": ["代码", "股数", "市值", "赚了"],
+         "rows": [["0700.HK", {"value": 200, "unit": "股"}, {"value": 76000.80, "unit": "hkd"}, {"value": 6001, "unit": "HKD"}]]},
+        {"type": "bar", "title": "市值", "unit": "HKD", "items": [{"label": "0700.HK", "value": 76001}, {"label": "合计", "value": 76100}]},
+        {"type": "line", "title": "股价", "unit": "HKD", "series": [{"name": "0700.HK", "points": [{"x": "10-02", "y": 380}]}]}]))]
+    out = ok(c.post("/api/chat/send", json={"text": "目前的持仓"}))
+    look, card = out["messages"][1]["drafts"]
+    [h] = look["payload"]["data"]["rows"]
+    assert (h["key"], h["quantity"], h["value"], h["cost"]) == ("0700.HK", 200, 76000.8, 70000)
+    assert len(model.sent) == 2  # show 以后不再问
+    assert (card["kind"], card["payload"]["title"]) == ("card", "持仓")
+    text, table, bars, line = card["payload"]["blocks"]
+    assert text == {"type": "text", "text": "只有腾讯一只"}
+    assert table["rows"][0][0] == {"text": "0700.HK"}
+    assert [(x["value"], x["unit"], x["ok"]) for x in table["rows"][0][1:]] == \
+        [("200", "股", True), ("76000.8", "HKD", True), ("6001", "HKD", True)]  # 6000.8 按写的位数是 6001
+    assert [(i["value"]["value"], i["value"]["ok"]) for i in bars["items"]] == [("76001", True), ("76100", False)]
+    # 持仓里没给股价：380 在看过的数里找不到，也标出来
+    assert line["series"][0]["points"] == [{"x": "10-02", "y": {"value": "380", "unit": "HKD", "ok": False}}]
+    assert c.post(f"/api/chat/drafts/{card['id']}/save", json={}).status_code == 409
+
+    # 块写错了：告诉模型哪里不对，它改了再画
+    model.replies += [tools(call("show", "s2", blocks=[{"type": "pie", "items": []}])),
+                      tools(call("show", "s3", blocks=[{"type": "table", "columns": ["a", "b"], "rows": [["x"]]}])),
+                      tools(call("show", "s4", blocks=[{"type": "text", "text": "饼图画不了"}]))]
+    out = send(c, "画个饼图", out["chat"]["id"])
+    assert "type 只能是" in notes(model.sent[-2])["s2"] and "每一行要和列名一样多格" in notes(model.sent[-1])["s3"]
+    [card] = out["messages"][1]["drafts"]
+    assert card["payload"]["blocks"] == [{"type": "text", "text": "饼图画不了"}] and card["problems"] == []
 
 
 def test_arrival_amount_close_to_recorded_still_matches(setup):

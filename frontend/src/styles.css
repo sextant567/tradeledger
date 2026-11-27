@@ -629,6 +629,12 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .draft.answer table.mini { width: 100%; }
 .draft.answer td .muted { font-size: 12px; }
 .draft.answer .draft-lines + table.mini { margin-top: 10px; }
+/* 模型排的卡片（对话里的 show）：一段话、表、图从上往下；图占满卡片宽；※ 的说明一行小字 */
+.draft.shown { display: flex; flex-direction: column; gap: 10px; }
+.draft.shown .draft-head { margin-bottom: 0; }
+.shown-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shown-title { margin-bottom: 4px; color: var(--text-2); font-size: 13px; }
+.msg.bot .looked { margin-top: -2px; }
 
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 780px; margin: 0 auto; padding: 12px 0 16px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
 /* 照 Gemini 一行：左边说的话，右边挑模型、发出去；一行的时候两头是圆的。字多了框往上长，右边那组贴着底；

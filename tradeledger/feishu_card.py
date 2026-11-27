@@ -904,6 +904,69 @@ def _rates(p: dict, n: Names, base: str, t: _Tables):
     return f"{'现在' if now else n.day(p.get('on_date'))}的汇率", out
 
 
+# ---------- 模型排的卡片（对话里的 show）：照它排的画，数照单位写；对不上看过的账本数的标「模型算的」 ----------
+
+CALC_MARK = "※"
+
+
+def fmt_value(v: dict) -> str:
+    """{value, unit} 写成字：币种 ¥12,000（整数不写 .00），%、股照模型写的位数；找不到出处的后面带 ※。"""
+    n = _dec(v.get("value"))
+    if n is None:
+        return "—"
+    unit = v.get("unit") or ""
+    if unit in calc.CURRENCY_NAMES:
+        text = amt(n, unit)
+    elif unit == "%":
+        text = f"{n:,}%"
+    elif unit == "股":
+        text = f"{qty(n)} 股"
+    else:
+        text = f"{n:,}"
+    return text + (f" {CALC_MARK}" if v.get("ok") is False else "")
+
+
+def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
+    """模型排的一张卡片：（标题，几块元素）。图超过 5 张的写成表（_Tables 管）。"""
+    from .chat import _number_cells
+    p = d.get("payload") or {}
+    if d.get("problems"):
+        return "卡片没画成", [md("⚠️ " + "；".join(plain(x) for x in d["problems"]))]
+    out: list[dict] = []
+    for b in p.get("blocks") or []:
+        kind, title = b.get("type"), b.get("title") or None
+        if kind == "text":
+            out.append(md(plain(b["text"])))
+        elif kind == "table":
+            if title:
+                out.append(md(f"**{plain(title)}**"))
+            numeric = [any("value" in r[k] for r in b["rows"]) for k in range(len(b["columns"]))]
+            columns = [(f"c{k}", col, "right" if numeric[k] else "left") for k, col in enumerate(b["columns"])]
+            out += t.table(columns, [[fmt_value(c) if "value" in c else c.get("text", "") for c in r] for r in b["rows"]])
+        elif kind in ("bar", "column"):
+            items = [(i["label"], i["value"].get("value"), fmt_value(i["value"])) for i in b["items"]]
+            if not t.room():
+                out += t.table([("label", title or "", "left"), ("value", "", "right")], [[x, s] for x, _, s in items])
+            elif kind == "bar":
+                spec, height = hbar(items, signed=any(_num(v) < 0 for _, v, _ in items))
+                out += t.chart(spec, height, title)
+            else:
+                out += t.chart(vbar(items, title or ""), 180, title)
+        elif kind == "line":
+            unit = b.get("unit") or ""
+            values = [{"x": pt["x"], "y": round(_num(pt["y"].get("value")), 4), "s": s["name"] or title or "", "text": fmt_value(pt["y"])}
+                      for s in b["series"] for pt in s["points"]]
+            if t.room():
+                axis = "{label}%" if unit == "%" else calc.SYMBOLS.get(unit, "") + "{label}"
+                out += t.chart(lines(values, axis), LINE_H, title)
+            else:
+                out += t.table([("x", title or "", "left"), ("s", "", "left"), ("y", "", "right")],
+                               [[v["x"], v["s"], v["text"]] for v in values])
+    if any(c.get("ok") is False for c in _number_cells(p)):
+        out.append(md(f"{CALC_MARK} 是模型自己算的，这一句看过的账本数里没有这个数", size="notation", grey=True))
+    return p.get("title") or "账本里的数", out
+
+
 ANSWERS = {"loans": _loans, "upcoming": _upcoming, "transit": _transit, "accounts": _accounts, "month": _month,
            "trades": _trades, "invest": _invest, "moves": _moves, "rates": _rates}
 
@@ -911,14 +974,18 @@ ANSWERS = {"loans": _loans, "upcoming": _upcoming, "transit": _transit, "account
 # ---------- 一轮对话 → 一张卡片 ----------
 
 def savable(drafts: list[dict]) -> list[dict]:
-    """能直接存的：还没存、没问题、不是问数的。"""
-    return [d for d in drafts if d["kind"] != "answer" and d["status"] == "pending" and not d.get("problems")]
+    """能直接存的：还没存、没问题、不是问数、看数、模型排的卡片的。"""
+    from .chat import NO_SAVE
+    return [d for d in drafts if d["kind"] not in NO_SAVE and d["status"] == "pending" and not d.get("problems")]
 
 
 def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
     """对话的一轮（模型那条消息和它的草稿）写成一张卡片。能存的草稿有几张时标上 ①②③，按钮照着写。
-    存了、不要了以后按库里现在的样子再调一次，换掉原来那张。"""
-    drafts = message.get("drafts") or []
+    存了、不要了以后按库里现在的样子再调一次，换掉原来那张。模型看过的数不画，最底下一行灰的写看了哪几块。"""
+    from .chat import LOOKS
+    looked = [LOOKS.get(d["payload"].get("what"), (None, "账本"))[1] for d in message.get("drafts") or []
+              if d["kind"] == "look" and not d.get("problems")]
+    drafts = [d for d in message.get("drafts") or [] if d["kind"] != "look"]
     can = savable(drafts)
     marks = {d["id"]: (MARKS[k] if k < len(MARKS) else f"({k + 1})") + " " for k, d in enumerate(can)} if len(can) > 1 else {}
     tables, elements, answer_titles = _Tables(), [], []
@@ -927,8 +994,8 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
     for d in drafts:
         if elements:
             elements.append(HR)
-        if d["kind"] == "answer":
-            title, parts = answer(d, n, tables)
+        if d["kind"] in ("answer", "card"):
+            title, parts = (answer if d["kind"] == "answer" else shown)(d, n, tables)
             answer_titles.append(title)
             elements += [md(f"**{plain(title)}**")] + parts
         else:
@@ -937,6 +1004,8 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
         ids = [d["id"] for d in can]
         elements.append(HR)
         elements.append(buttons([("全存", "save", ids, "primary"), ("都不要", "drop", ids, "default")]))
+    if looked:
+        elements.append(md("看了账本里的：" + "、".join(dict.fromkeys(looked)), size="notation", grey=True))
     title, color = _header(drafts, can, answer_titles)
     if title and len(answer_titles) == 1 and len(drafts) == 1:  # 只问了一样：标题栏写它，底下不再写一遍
         elements = [e for e in elements if e != md(f"**{plain(answer_titles[0])}**")]
@@ -944,7 +1013,7 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
 
 
 def _header(drafts: list[dict], can: list[dict], answer_titles: list[str]) -> tuple[str | None, str]:
-    records = [d for d in drafts if d["kind"] != "answer"]
+    records = [d for d in drafts if d["kind"] not in ("answer", "card")]
     if can:
         return ("草稿 · 等你存" if len(can) == 1 else f"{len(can)} 张草稿 · 等你存"), "blue"
     if any(d.get("problems") and d["status"] == "pending" for d in records):
