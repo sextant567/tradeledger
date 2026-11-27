@@ -6,7 +6,8 @@
 - 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接
-- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补
+- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补；每月 1–7 号另推一张上个月底按流水算的
+  余额，对一下（填过的不列），点「都对上了」按这些数记成月底的余额（Bot.month_end_ok）
 """
 
 from __future__ import annotations
@@ -21,11 +22,12 @@ import time
 from collections import deque
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 
 import httpx
 from fastapi import HTTPException
 
-from . import calc, chat, db, dca, feishu_card
+from . import calc, chat, db, dca, feishu_card, monthly
 
 log = logging.getLogger(__name__)
 
@@ -446,9 +448,11 @@ class Bot:
 
     def click(self, d: dict) -> dict:
         """点了卡片上的按钮（{"act": "save" 或 "drop", "ids": [12, 13]}）：和页面上点「存」「不要了」一样，
-        回一句提示和按库里现在的样子重画的这张卡片（飞书要 3 秒内回）。"""
+        回一句提示和按库里现在的样子重画的这张卡片（飞书要 3 秒内回）。月初对余额那张的「都对上了」见 month_end_ok。"""
         value = d.get("value") or {}
         act = value.get("act")
+        if act == feishu_card.MONTH_END_OK:
+            return self.month_end_ok(value)
         ids = [x for x in value.get("ids") or [] if isinstance(x, int)]
         if act not in ("save", "drop") or not ids:
             return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
@@ -475,6 +479,52 @@ class Bot:
         if card:
             out["card"] = {"type": "raw", "data": card}
         return out
+
+    def month_end_ok(self, value: dict) -> dict:
+        """月初对余额那张点了「都对上了」（{"month_end": "2026-11-30", "rows": [[账户, 货币, 卡片上的数], …]}）：重新按流水算一遍，
+        还没填过、数也没变的按这个数记成月底的余额，几行一起记或者都不记（和「每月」里填月底的余额一样过字段检查、进修改记录）；
+        之前填过的不再记；按流水算的变了的（中间补记了流水）不记，卡片上写新的数再对一下。回一句提示和重画的这张卡片。"""
+        today = self.today()
+        try:
+            me = date.fromisoformat(value.get("month_end") or "")
+            rows = [(int(a), str(cur), Decimal(str(v))) for a, cur, v in value.get("rows") or []]
+        except (TypeError, ValueError, InvalidOperation):
+            rows, me = [], None
+        if not rows or me is None or me != calc.month_end(me) or me >= today:
+            return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
+        c = self.open_conn()
+        try:
+            data = db.load_all(c)
+            now = {(r["account_id"], r["currency"]): r for r in monthly.month_end_rows(data, today, me, config(c)["base"])}
+            names = {a["id"]: a["name"] for a in data["accounts"]}
+            out, save = [], []
+            for aid, cur, v in rows:
+                r = now.get((aid, cur))
+                if r is None:
+                    out.append({"account_id": aid, "name": names.get(aid, "这个账户"), "currency": cur, "amount": v, "status": "gone"})
+                elif r["filled"]:
+                    out.append({**r, "amount": v, "status": "filled"})
+                elif r["amount"] != v:
+                    out.append({**r, "status": "changed", "was": v})
+                else:
+                    out.append({**r, "status": "saved"})
+                    save.append(self.check("balances", {"account_id": aid, "currency": cur, "on_date": me.isoformat(), "amount": str(v)}))
+            with c.transaction():
+                for row in save:
+                    db.insert_in_tx(c, "balances", row)
+        except Exception:  # noqa: BLE001
+            log.exception("飞书上的「都对上了」没处理成")
+            return {"toast": {"type": "error", "content": "账本这边出错了，没记成，再点一次试试"}}
+        finally:
+            c.close()
+        changed = sum(r["status"] == "changed" for r in out)
+        tip = f"记了 {len(save)} 个 {me.month} 月底的余额" if save else "一个都没记"
+        if changed:
+            tip += f"；{changed} 个按流水算的变了，再对一下"
+        elif not save:
+            tip = "都填过了，没再记"
+        return {"toast": {"type": "warning" if changed else "success", "content": tip},
+                "card": {"type": "raw", "data": feishu_card.month_end_card(me, out)}}
 
     def later(self, job: dict) -> None:
         """点了按钮、要跑一阵子的（AI 复盘）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
@@ -572,7 +622,8 @@ def _text(d: dict) -> str | None:
 # ---------- 每天的提醒 ----------
 
 class Pusher:
-    """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面的提醒，合成一张卡片推给你；没有要提醒的不推。
+    """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面的提醒，合成一张卡片推给你；每月 1–7 号另推一张
+    上个月底按流水算的余额，对一下（monthly.month_end_check，填过的不列）。没有要提醒的不推。
     那会儿服务没在跑的，起来了当天补；推过的记在 settings 的 feishu_pushed，一天一次。"""
 
     def __init__(self, open_conn: Callable, send: Callable, now: Callable[[], datetime] = db.now_bj):
@@ -599,9 +650,11 @@ class Pusher:
             if db.setting(c, "feishu_pushed") == today.isoformat():
                 return False
             self.tried = time.time()
-            due, alerts = collect(c, today, conf["base"])
+            due, alerts, check = collect(c, today, conf["base"])
             if due or alerts:
                 self.send(conf["user"], feishu_card.reminders(today, due, alerts))
+            if check:  # 单独一张：点了「都对上了」只换这张
+                self.send(conf["user"], feishu_card.month_end_card(check["month_end"], check["rows"]))
             db.set_setting(c, "feishu_pushed", today.isoformat())
         except Exception as e:  # noqa: BLE001  推不出去：设置页上写原因，半小时后再试
             log.warning("飞书推提醒没成：%r", e)
@@ -612,13 +665,15 @@ class Pusher:
             c.close()
         with self.lock:
             self.last_error = None
-        return bool(due or alerts)
+        return bool(due or alerts or check)
 
 
-def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
-    """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，和总览最上面的提醒（和打开总览算的一样）。"""
+def collect(c, today: date, base: str) -> tuple[list[dict], list[dict], dict | None]:
+    """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，总览最上面的提醒（和打开总览算的一样），
+    每月 1–7 号上个月底按流水算、还没填过的余额。"""
     dca.sync(c, today)  # 每个交易日扣的定投记到今天，和打开总览一样
-    s = calc.build_summary(db.load_all(c), today, db.now_bj(), base=base)
+    data = db.load_all(c)
+    s = monthly.add_to_summary(calc.build_summary(data, today, db.now_bj(), base=base), data, today)
     due = []
     for r in s["this_month"]["loans"]:
         if r["due"] <= today and not r["confirmed"]:
@@ -627,7 +682,7 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
         if r.get("due") and r["due"] <= today and not r.get("confirmed") and not r.get("skipped"):
             due.append({"due": r["due"], "text": f"定投 {r['name']} 要扣 {feishu_card.amt(r['amount'], r['currency'])}"})
     due.sort(key=lambda r: r["due"])
-    return due, [{"level": a["level"], "text": a["text"]} for a in s["alerts"]]
+    return due, [{"level": a["level"], "text": a["text"]} for a in s["alerts"]], monthly.month_end_check(data, today, base)
 
 
 # ---------- 合起来 ----------

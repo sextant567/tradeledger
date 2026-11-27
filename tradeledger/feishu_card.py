@@ -1,5 +1,5 @@
 """飞书上回的卡片（方案第 26 节）：对话的一轮（模型说的那句、草稿、问数）写成一张卡片（JSON 2.0），能存的草稿底下带「存」「不要」按钮；
-每天早上的提醒也是一张卡片。
+每天早上的提醒也是一张卡片；每月 1–7 号另一张上个月底按流水算的余额，带「都对上了」按钮（month_end_card）。
 
 - 一轮一张卡片：最上面是模型说的那句；一张草稿一块（是什么，要点用大一号的字，下面一行灰的是日期、汇率、费用），块之间一条分割线；
   几张的标上 ①②③，按钮照着写「存①」，两张以上底下多一行「全存」「都不要」；按钮里带着草稿的编号，点了回到账本的服务
@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
-from . import calc
+from . import calc, monthly
 
 FREQ = {"monthly": "每月", "weekly": "每周", "biweekly": "每两周", "daily": "每个交易日"}
 WEEKDAY = "一二三四五六日"  # date.weekday() 0 是周一
@@ -471,11 +471,16 @@ HR = {"tag": "hr"}
 
 def buttons(items: list[tuple[str, str, list[int], str]]) -> dict:
     """一排按钮：（字，save 或 drop，草稿编号，primary 或 default）。点了回到账本的服务，带着 act 和 ids。"""
+    return _button_row([(label, {"act": act, "ids": ids}, kind) for label, act, ids, kind in items])
+
+
+def _button_row(items: list[tuple[str, dict, str]]) -> dict:
+    """一排按钮：（字，点了带回账本的服务的 value，primary 或 default）。"""
     return {"tag": "column_set", "flex_mode": "flow", "horizontal_spacing": "8px",
             "columns": [{"tag": "column", "width": "auto", "elements": [
                 {"tag": "button", "type": kind, "text": {"tag": "plain_text", "content": label},
-                 "behaviors": [{"type": "callback", "value": {"act": act, "ids": ids}}]}]}
-                for label, act, ids, kind in items]}
+                 "behaviors": [{"type": "callback", "value": value}]}]}
+                for label, value, kind in items]}
 
 
 def card(elements: list[dict], title: str | None = None, color: str = "blue", subtitle: str | None = None) -> dict:
@@ -1048,3 +1053,36 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
     elements.append(md("在网页的「总览」点「已还」「已扣」，或者在这里说一句", size="notation", grey=True))
     red = any(a.get("level") == "red" for a in alerts) or any(str(r["due"]) < today.isoformat() for r in due)
     return card(elements, f"今天的提醒 · {n.day_week(today)}", "red" if red else "orange")
+
+
+MONTH_END_OK = "month_end_ok"
+_DONE = {"saved": "✅ 记了", "filled": "填过了，没再记", "gone": "不用对了（收起来或者关掉了）"}
+
+
+def month_end_card(me: date, rows: list[dict]) -> dict:
+    """每月 1–7 号单独推的一张「11 月底的余额对一下」（monthly.month_end_check）：按流水算的数一行一个，跟 App 里的对；
+    「都对上了」把还等着对的按卡片上的数记成月底的余额（feishu.Bot.month_end_ok），点了按记了没有重画这张。
+    row 的 status：没有的还等着对；saved 记了，filled 之前填过了，gone 不用对了；changed 是按流水算的变了、没记，
+    写着新的数（was 是卡片上原来的），还等着对。"""
+    lines = []
+    for r in rows:
+        what = plain(r["name"]) + (f"的{r['cash_word']}（不含股票）" if r.get("cash_word") else "")
+        st = r.get("status")
+        line = f"- {what} {amt(r['amount'], r['currency'])}" if st != "gone" else f"- {what}"
+        if st in _DONE:
+            line += f" · {_DONE[st]}"
+        elif st == "changed":
+            line += f" · ⚠️ 按流水算的变了（刚才是 {amt(r['was'], r['currency'])}），没记，再对一下"
+        lines.append(line)
+    waiting = [r for r in rows if r.get("status") in (None, "changed")]
+    elements = [md("\n".join(lines))]
+    if waiting:
+        elements.append(md(f"账本按流水算的 {me:%m-%d} 晚上的数，跟 App 里的对一下。对不上的先在这里说一句「{plain(waiting[0]['name'])} "
+                           f"{me.month} 月底是……」或者到网页的「每月」里填，剩下的点「都对上了」，按上面的数记成 {me:%m-%d} 的余额。"
+                           f"填过的不再推，推到 {monthly.CHECK_UNTIL_DAY} 号", size="notation", grey=True))
+        value = {"act": MONTH_END_OK, "month_end": me.isoformat(),
+                 "rows": [[r["account_id"], r["currency"], str(r["amount"])] for r in waiting]}
+        elements.append(_button_row([("都对上了", value, "primary")]))
+        return card(elements, f"{me.month} 月底的余额对一下", "blue")
+    elements.append(md(f"记成了 {me:%m-%d} 的余额，要改到网页的「每月」里改", size="notation", grey=True))
+    return card(elements, f"{me.month} 月底的余额 · 对完了", "green")
