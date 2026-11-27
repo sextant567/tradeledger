@@ -1634,7 +1634,8 @@ def _ask_loans(x: _Fill, a: dict) -> dict:
             continue
         nxt = v["next"]
         rows.append({"loan_id": v["id"], "name": v["name"], "currency": v["currency"], "remaining": v["remaining"],
-                     "remaining_base": v["remaining_base"], "done": v["confirmed_count"], "periods": v["total_periods"],
+                     "principal": v["principal"], "remaining_base": v["remaining_base"], "done": v["confirmed_count"],
+                     "periods": v["total_periods"],
                      "payoff_due": v["payoff_due"], "settled": v["settled"],
                      "next": {"period": nxt["period"], "due": nxt["due"], "payment": nxt["payment"]} if nxt else None})
     return {"rows": rows, "total_base": sum((r["remaining_base"] for r in rows), Decimal(0)),
@@ -1711,6 +1712,8 @@ def _ask_accounts(x: _Fill, a: dict) -> dict:
            "totals": _by_currency((x_["currency"], x_["value"]) for r in rows for x_ in r["rows"])}
     if aid is None:
         out["top"] = {k: s["top"][k] for k in ("net_worth", "assets", "debt", "in_transit")}
+        # 飞书上画近 12 个月的净资产：总览走势里过去的（按月底）和这个月的（按今天），不要以后按计划推的；12 个点月份不重
+        out["trend"] = [{"month": r["month"], "net": r["net"]} for r in s["trend"] if r["kind"] != "future"][-12:]
     return out
 
 
@@ -1791,7 +1794,7 @@ def _ask_trades(x: _Fill, a: dict) -> dict:
         rows.append({"account_id": acc["id"], "name": acc["name"], "empty": False, "as_of": data["as_of"],
                      **{k: v.get(k) for k in ("count", "wins", "losses", "net", "win_rate", "payoff", "profit_factor", "fees",
                                               "largest_win", "largest_loss")},
-                     "open": len(got["open_ids"])})
+                     "open": len(got["open_ids"]), "days": [{"day": d["day"], "pnl": d["pnl"]} for d in got["days"]]})
     if not rows:
         x.bad("还没有导入过交易记录：在「设置」页签导入券商的导出" if mine else "还没有能看交易日志的账户")
         return {}
@@ -1813,7 +1816,11 @@ def _ask_invest(x: _Fill, a: dict) -> dict:
         rows.append({"key": key, "label": p["label"], "gain": p["gain"], "return_pct": p["return_pct"],
                      "max_drawdown": p["max_drawdown"], "bench_max_drawdown": p["bench_max_drawdown"],
                      "bench_return_pct": (last["bench"] - 1) * 100 if last and last.get("bench") is not None else None})
-    return {"rows": rows, "bench": report["bench"], "missing": report["missing_rates"]}
+    # 飞书上画收益率和基准两条线：画最后一行那段（没说哪段的是「全部」），按月，从这段开始时的 1 起
+    shown = report["periods"][rows[-1]["key"]]["series"] if rows else []
+    series = [{"month": s["month"], "ret": (s["index"] - 1) * 100,
+               "bench": (s["bench"] - 1) * 100 if s.get("bench") is not None else None} for s in shown]
+    return {"rows": rows, "bench": report["bench"], "series": series, "missing": report["missing_rates"]}
 
 
 def _ask_moves(x: _Fill, a: dict) -> dict:
@@ -1841,6 +1848,9 @@ def _ask_moves(x: _Fill, a: dict) -> dict:
             "missing": []}
 
 
+RATE_DAYS = 92  # 飞书上画汇率近 3 个月的折线
+
+
 def _ask_rates(x: _Fill, a: dict) -> dict:
     """汇率：那天（没说是今天）1 美元、1 港币（或者问的那种）合多少人民币，中国外汇交易中心的；那天没有的用之前最近的。"""
     on = x.day(a.get("on_date"), "哪天", x.today)
@@ -1854,8 +1864,11 @@ def _ask_rates(x: _Fill, a: dict) -> dict:
     rows = []
     for cur in wanted:
         info = market.rate_info(cur, calc.day(on))
+        since = calc.day(on) - timedelta(days=RATE_DAYS)
         rows.append({"currency": cur, "rate": info["rate"] if info else None, "date": info["date"] if info else None,
-                     "source": info["source"] if info else None})
+                     "source": info["source"] if info else None,
+                     "history": [{"date": h["date"], "rate": h["rate"]} for h in market.history(cur)
+                                 if since <= calc.day(h["date"]) <= calc.day(on)]})
     return {"on_date": on, "rows": rows, "missing": []}  # 没取到的那种 rate 是 None，卡片上写「还没取到」
 
 

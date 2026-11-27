@@ -6,13 +6,13 @@
 import json
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import chat, db, feishu
+from tradeledger import chat, db, feishu, feishu_card
 from tradeledger.server import create_app
 from tests.pgtest import testdb
 from tests.conftest import rate
@@ -64,7 +64,17 @@ def texts(card):
         elif e["tag"] == "table":
             out.append(" | ".join(x["display_name"] for x in e["columns"]))
             out += [" | ".join(r[x["name"]] for x in e["columns"]) for r in e["rows"]]
+        elif e["tag"] == "chart":  # 横条写成「名字 → 条后面的字」，别的图写一行是什么图
+            spec = e["chart_spec"]
+            if spec.get("direction") == "horizontal":
+                out += [f"{v['name']} → {v['text']}" for v in spec["data"][0]["values"]]
+            else:
+                out.append(f"（{spec['type']} 图）")
     return out
+
+
+def charts(card):
+    return [e["chart_spec"] for e in elements(card) if e["tag"] == "chart"]
 
 
 def text_of(card):
@@ -256,19 +266,19 @@ def test_model_errors_and_numbers(setup):
     assert text_of(last(sent)) == "没回成：模型那边太忙" and ok(c.get("/api/chat"))["chats"] == []
     says(bot, "卡号 6222 0000 1111 2222")
     assert "卡号" in text_of(last(sent)) and ok(c.get("/api/chat"))["chats"] == []
-    # 问数：账本算的数写成表，没有按钮；只问了一样，标题栏写它；按原来的币种列，不写「几号填的」
+    # 问数：一个账户的写成表（整列空的不要，飞书会写成「--」），没有按钮；只问了一样，标题栏写它；按原来的币种列，不写「几号填的」
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
     model.replies.append(tools(call("ask_ledger", "q1", topic="accounts")))
     says(bot, "现在有多少钱")
     card = last(sent)
     assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("账户现在有多少", "indigo")
-    assert texts(card)[1:] == ["账户 | 有多少 | ", "招行 | ¥12,345.67 | "]
+    assert texts(card)[1:] == ["账户 | 有多少", "招行 | ¥12,345.67"]
     # 名称里的 markdown 记号换成全角的，不变成格式
     box = ok(c.post("/api/accounts", json={"name": "我的*小金库*", "region": "cn", "kind": "bank"}))["id"]
     ok(c.post("/api/balances", json={"account_id": box, "currency": "CNY", "on_date": "2026-11-20", "amount": "100"}))
     model.replies.append(tools(call("ask_ledger", "q2", topic="accounts")))
     says(bot, "再看一下")
-    assert "我的*小金库*" in text_of(last(sent))  # 表格里是纯文本，原样
+    assert "我的*小金库* → ¥100" in text_of(last(sent))  # 两个账户画横条；图里是纯文本，原样
     model.replies.append(say("你的*小金库*有钱"))
     says(bot, "怎么样")
     assert text_of(last(sent)) == "你的＊小金库＊有钱"
@@ -289,7 +299,12 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
         return texts(last(sent))
 
     lines = ask("这个月交易怎么样", topic="trades")
-    assert lines[:2] == ["交易", "**嘉信** 这个月平了 2 笔，净盈亏 **+$500**"]
+    assert lines[:2] == ["交易", "**嘉信** 这个月平了 2 笔，净盈亏 **+$500**"] and lines[2] == "看什么 | 多少 | 说明"
+    # 表底下画每天平仓的盈亏：赚的绿、亏的红
+    [bars] = charts(last(sent))
+    assert [(v["x"], v["value"], v["text"], v["dir"]) for v in bars["data"][0]["values"]] == \
+        [("11-03", 800, "+$800", "up"), ("11-10", -300, "-$300", "down")]
+    assert "每天平仓的盈亏（美元）" in lines
     assert "胜率 | 50.0% | 赚 1 笔、亏 1 笔" in lines and "手续费 | $1 | " in lines
     assert "最大的一笔赚 | +$800 | NVDA（11-03）" in lines and "最大的一笔亏 | -$300 | TSLA（11-10）" in lines
     lines = ask("NVDA 一共赚了多少", topic="trades", symbol="nvda", from_date="2026-10-01")
@@ -314,15 +329,23 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
         rate(conn, "2026-11-26", "USD", "7.1234")
         rate(conn, "2026-11-26", "HKD", "0.9150")
     lines = ask("现在汇率多少", topic="rates")
-    assert lines[0] == "现在的汇率" and "1 美元 | 7.1234 人民币 | " in lines and "1 港币 | 0.9150 人民币 | " in lines
-    assert "1 欧元 | 还没取到 | " in ask("欧元呢", topic="rates", currency="EUR")
+    assert lines[0] == "现在的汇率" and "1 美元 | 7.1234 人民币" in lines and "1 港币 | 0.9150 人民币" in lines
+    assert charts(last(sent)) == []  # 只有一天的不画
+    assert "1 欧元 | 还没取到" in ask("欧元呢", topic="rates", currency="EUR")
+    with bot.open_conn() as conn:  # 近 3 个月的画折线，一种一张；3 个月以前的不画
+        rate(conn, "2026-11-20", "USD", "7.1100")
+        rate(conn, "2026-08-01", "USD", "7.0000")
+    lines = ask("美元最近怎么样", topic="rates", currency="USD")
+    [line] = charts(last(sent))
+    assert "1 美元合多少人民币，近 3 个月" in lines
+    assert [(v["x"], v["y"], v["text"]) for v in line["data"][0]["values"]] == [("11-20", 7.11, "7.1100 人民币"), ("11-26", 7.1234, "7.1234 人民币")]
 
     lines = ask("投资收益怎么样", topic="invest")
-    assert lines[0] == "投资收益" and lines[1].startswith(" | 涨跌 | 收益率") and "最大回撤" in lines[1]
+    assert lines[0] == "投资收益" and lines[1].startswith("哪段 | 涨跌 | 收益率") and "最大回撤" in lines[1]
     # 页面上的对话里也是同一张问数的卡片
     chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
     topics = [d["payload"]["topic"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
-    assert topics == ["trades", "trades", "trades", "moves", "moves", "rates", "rates", "invest"]
+    assert topics == ["trades", "trades", "trades", "moves", "moves", "rates", "rates", "rates", "invest"]
     assert model.replies == []
 
 
@@ -540,19 +563,21 @@ def test_original_currencies_tucked_accounts_and_account_tools(setup):
     ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-11-20", "amount": "10000"}))
     with bot.open_conn() as conn:
         rate(conn, "2026-11-26", "HKD", "0.9")
-    assert ask("现在有多少钱", topic="accounts") == ["账户现在有多少", "账户 | 有多少 | ", "招行 | ¥50,000 | ", "汇丰 | HK$10,000 | ",
+    # 两个以上的画横条（长短按折成人民币的比），条后面写原来的币种
+    assert ask("现在有多少钱", topic="accounts") == ["账户现在有多少", "招行 → ¥50,000", "汇丰 → HK$10,000",
                                                    "合计 **¥50,000 · HK$10,000**"]
+    assert [v["value"] for v in charts(last(sent))[0]["data"][0]["values"]] == [50000, 9000]
     lines = ask("以人民币展示", topic="accounts", show_in="CNY")
-    assert lines[0] == "净资产 ¥59,000" and "汇丰 | HK$10,000 | ¥9,000 | " in lines
+    assert lines[0] == "净资产 ¥59,000" and "汇丰 → ¥9,000" in lines
 
     card = run(model, bot, sent, "把汇丰收起来", call("edit_account", "e1", account=ids["hsbc"], tucked=True))
     assert texts(card)[1:] == ["**改账户 · 汇丰**", "**收起来（问数时不列，照样算进资产）**"]
     says(bot, "存")
     assert text_of(last(sent)) == "✅ 存了：改账户 · 汇丰 收起来（问数时不列，照样算进资产）"
     lines = ask("现在有多少钱", topic="accounts")
-    assert not any("汇丰" in x for x in lines) and "招行 | ¥50,000 | " in lines
+    assert not any("汇丰" in x for x in lines) and "招行 | ¥50,000" in lines
     assert f"{ids['hsbc']}：汇丰｜—｜香港银行，收起来的" in model.sent[-1][0]["content"]  # 模型知道它收起来了
-    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == ["汇丰现在有多少", "账户 | 有多少 | ", "汇丰 | HK$10,000 | "]
+    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == ["汇丰现在有多少", "账户 | 有多少", "汇丰 | HK$10,000"]
     assert ask("净资产多少，人民币", topic="accounts", show_in="CNY")[0] == "净资产 ¥59,000"  # 照样算上收起来的
 
     card = run(model, bot, sent, "新开了一张招行卡，尾号 6789",
@@ -724,3 +749,76 @@ def test_account_purpose_reopen_and_month_confirm(setup):
     with bot.open_conn() as conn:
         saved = json.loads(conn.execute("SELECT body FROM monthly_archive WHERE month = '2026-10' AND base = 'CNY'").fetchone()[0])
     assert saved["net_end"].startswith("30000")
+
+
+def test_answers_draw_charts(setup):
+    """问数能画的画成飞书卡片的图（方案第 26 节「问数画什么」）：净资产走势、每月的账、贷款已还多少。
+    图里的字（条后面的、点上去看到的）都是这边写好的，飞书的图不跑 JS。"""
+    c, model, bot, sent, ids = setup
+
+    def ask(text, **args):
+        card = run(model, bot, sent, text, call("ask_ledger", f"q{says.n}", **args))
+        return texts(card), charts(card)
+
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-09-10", "amount": "30000"}))
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "50000"}))
+    lines, [trend] = ask("现在有多少钱", topic="accounts")
+    assert lines == ["账户现在有多少", "账户 | 有多少", "招行 | ¥50,000", "近 3 个月的净资产（折成人民币）", "（area 图）"]
+    assert [(v["x"], v["y"], v["text"]) for v in trend["data"][0]["values"]] == \
+        [("9月", 3.0, "¥30,000"), ("10月", 3.0, "¥30,000"), ("11月", 5.0, "¥50,000")]
+    assert trend["axes"][1]["label"]["formatter"] == "¥{label}万"
+    assert ask("招行有多少", topic="accounts", account=ids["cmb"])[1] == []  # 点名问的一个账户不画走势
+
+    ok(c.post("/api/moves", json={"on_date": "2026-11-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "21000",
+                                  "from_currency": "CNY", "from_amount": "21000", "income_name": "工资"}))
+    lines, [month] = ask("这个月的账", topic="month", month="2026-11")
+    bars = month["data"][0]["values"]
+    assert [b["name"] for b in bars] == ["收入", "花销", "投资涨跌", "汇率涨跌", "利息和费用"] and bars[0]["text"] == "¥21,000"
+    assert all(b["dir"] == ("up" if b["value"] >= 0 else "down") for b in bars) and month["seriesField"] == "dir"
+    assert lines[-1] == "收入：工资" and not any(" | " in x for x in lines)  # 表换成了图
+
+    ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                  "months": 12, "first_due": "2026-12-27", "method": "annuity", "account_id": ids["cmb"]}))
+    lines, [loans] = ask("贷款还欠多少", topic="loans")
+    assert "装修贷 | ¥48,000 | 12-27 ¥4,080.62 | 0/12 期" in lines and "本金已还多少" in lines
+    assert [(v["name"], v["value"], v["text"]) for v in loans["data"][0]["values"]] == [("装修贷", 0, "已还 0%")]
+    assert loans["axes"][1]["max"] == 100 and loans["barBackground"] == {"visible": True}
+
+
+def test_chart_pieces():
+    """问数的图：投资收益两条线（第一个点是这段开始，写成前一个月）、交易超过 60 天的按周加、一张卡片最多 5 张图、
+    以前存的问数里没有画图要的那一串的不画。"""
+    n = feishu_card.Names([], date(2026, 11, 27))
+
+    def card(*payloads):
+        drafts = [{"id": k, "kind": "answer", "status": "pending", "payload": p, "info": {"base": "CNY"}} for k, p in enumerate(payloads)]
+        return feishu_card.turn({"content": "", "drafts": drafts}, n)
+
+    invest = {"topic": "invest", "bench": "标普 500", "rows": [{"label": "今年", "gain": 100, "return_pct": 2.0, "bench_return_pct": 3.0,
+                                                               "max_drawdown": -1}],
+              "series": [{"month": "2026-01", "ret": 0, "bench": 0}, {"month": "2026-01", "ret": 1.5, "bench": 2.25},
+                         {"month": "2026-02", "ret": 2.0, "bench": None}]}
+    got = card(invest)
+    [line] = charts(got)
+    assert [(v["x"], v["s"], v["text"]) for v in line["data"][0]["values"]] == \
+        [("25-12", "收益率", "0.0%"), ("1月", "收益率", "1.5%"), ("2月", "收益率", "2.0%"), ("25-12", "标普 500", "0.0%"), ("1月", "标普 500", "2.2%")]
+    assert "今年的收益率和标普 500" in texts(got) and line["legends"]["visible"]
+
+    days = [{"day": (date(2026, 1, 5) + timedelta(days=k)).isoformat(), "pnl": 10} for k in range(70)]
+    trades = {"topic": "trades", "from": "2026-01-01", "to": "2026-11-27",
+              "rows": [{"name": "嘉信", "count": 70, "net": 700, "wins": 70, "losses": 0, "win_rate": 100, "days": days}]}
+    got = card(trades)
+    [weeks] = charts(got)
+    assert "每周平仓的盈亏（美元，按周一写）" in texts(got) and len(weeks["data"][0]["values"]) == 10
+    assert weeks["data"][0]["values"][0] == {"x": "01-05", "value": 70.0, "text": "+$70", "dir": "up"}
+
+    month = {"topic": "month", "month": "2026-10", "components": {"income": 100, "spend": 50}, "change": 50, "net_end": 1000}
+    got = card(*[month] * 6)  # 第 6 张写成表
+    assert len(charts(got)) == 5 and "收入 | ¥100 | " not in texts(got) and "收入 | ¥100" in texts(got)
+
+    old = [{"topic": "accounts", "rows": [{"name": "招行", "value_base": 1, "rows": [{"currency": "CNY", "value": 1}]}],
+            "top": {"net_worth": 1, "assets": 1, "debt": 0}},
+           {"topic": "loans", "rows": [{"name": "车贷", "currency": "CNY", "remaining": 1, "done": 1, "periods": 2}]},
+           {"topic": "rates", "on_date": "2026-11-27", "rows": [{"currency": "USD", "rate": 7, "date": "2026-11-27"}]},
+           {"topic": "invest", "rows": []}]
+    assert charts(card(*old)) == []
