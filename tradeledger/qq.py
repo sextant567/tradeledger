@@ -472,7 +472,7 @@ class Bot:
                     lines.append(f"没存成：{what}，{e.detail}")
                 except chat.LLMError as e:
                     lines.append(f"没复盘成：{e}")
-        return "\n".join(qq_text.blocks(lines) if markdown else lines)
+        return "\n".join(qq_text.blocks(lines)) if markdown else qq_text.no_code("\n".join(lines))
 
     def _latest_pending(self, c, today: date) -> list[int]:
         chat_id = current_chat(c, today)

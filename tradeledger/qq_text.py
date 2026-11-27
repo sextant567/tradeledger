@@ -5,7 +5,8 @@
 - 几张草稿的标上 ①②③，按钮照着写「存①」；不写草稿的编号（按钮里带着，点了发过来的是「存 12」）
 - 问数一条一行，不用表格；金额是整数的不写 .00
 - QQ 不认 HTML，也不认反斜杠转义：名称里的 markdown 记号换成全角的
-- 美元、港币这些的 $ 写成全角的 ＄：一段里有两个 $ 时（「HK$10,323、$456」）QQ 把中间当成公式，两个 $ 都不显示了（11-27 你看到的）
+- 金额连符号用反引号括起来（行内代码）：一段里有两个 $ 时（「HK$10,323、$456」）QQ 把中间当成公式，两个 $ 都不显示了
+  （11-27 你看到的）；先换成全角的 ＄，你说太宽，改成括起来试。名称、模型说的话里的 $ 照旧换成全角的
 11-27 晚上又改了：今天的不写日期（昨天、前天写字）；问数不写「几号填的」「交易日志到哪天」；按原来的币种列、一种货币一个合计，
 说了「以人民币展示」才折算（payload 的 converted）；「这个月」「今年」不写成起止日期
 """
@@ -114,28 +115,38 @@ def _int(x) -> int | None:
         return None
 
 
-def amt(x, cur: str, sign: bool = False) -> str:
-    """¥68,000、＄10,000.50：整数的不写 .00，$ 写成全角的。sign 时进来的带 +。"""
+def code(text: str) -> str:
+    """一个金额连符号、正负号括成行内代码：括起来的 $ 不算公式的记号。"""
+    return f"`{text}`"
+
+
+def no_code(text: str) -> str:
+    """回成平常的字（不是 markdown）时去掉金额外面的反引号；名称、模型说的话里的反引号 plain 已经换掉了。"""
+    return text.replace("`", "")
+
+
+def amt(x, cur: str, sign: bool = False, minus: bool = False) -> str:
+    """`¥68,000`、`$10,000.50`：整数的不写 .00。sign 时进来的带 +，minus 时写成出去的（-）。"""
     n = _dec(x)
     if n is None:
         return "—"
-    text = plain(calc.money(n, cur))
+    n = -n if minus else n
+    text = calc.money(n, cur)
     if text.endswith(".00"):
         text = text[:-3]
-    return "+" + text if sign and n > 0 else text
+    return code("+" + text if sign and n > 0 else text)
 
 
-def base_money(x, base: str) -> str:
-    """折成本位币的数，不带小数（和页面上的一样）。"""
+def base_money(x, base: str, sign: bool = False) -> str:
+    """折成本位币的数，不带小数（和页面上的一样）。sign 时进来的带 +。"""
     n = _dec(x)
     if n is None:
         return "—"
-    return ("-" if n < 0 else "") + plain(calc.SYMBOLS.get(base, base + " ")) + f"{abs(n):,.0f}"
+    return code(("-" if n < 0 else "+" if sign and n > 0 else "") + calc.SYMBOLS.get(base, base + " ") + f"{abs(n):,.0f}")
 
 
 def signed(x, base: str) -> str:
-    n = _dec(x)
-    return "—" if n is None else ("+" if n > 0 else "") + base_money(n, base)
+    return base_money(x, base, sign=True)
 
 
 def pct(x, digits: int = 1) -> str:
@@ -176,7 +187,7 @@ class View:
         self.extra = extra or []  # 跟在后面的几行（AI 复盘的结论、对上的几条）
 
     def line(self) -> str:
-        """一句话说完（存了、不要了的回复里用）。"""
+        """一句话说完（撤销的那张、存了不要了的回复里用）。"""
         return self.title + (f" {self.main[0]}" if len(self.main) == 1 else "")
 
 
@@ -199,7 +210,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         elif k == "deposit":
             main = f"{ta} {amt(r.get('to_amount'), r.get('to_currency'), sign=True)}"
         elif k == "withdraw":
-            main = f"{fa} -{famt}"
+            main = f"{fa} {amt(r.get('from_amount'), r.get('from_currency'), minus=True)}"
         else:
             main = f"{fa} → {ta} {famt}" if not fx and famt == tamt else f"{fa} {famt} → {ta} {tamt}"
         fees = "、".join(f"{plain(f.get('kind') or '其他')} {amt(f.get('amount'), f.get('currency'))}" for f in r.get("fees") or [])
@@ -404,11 +415,11 @@ def record_line(r: dict, n: Names) -> str:
     fa, ta = n.account(r.get("from_account")), n.account(r.get("to_account"))
     famt, tamt = amt(r.get("from_amount"), r.get("from_currency")), amt(r.get("to_amount"), r.get("to_currency"))
     if r.get("income_name"):
-        return f"{n.day(r.get('on_date'))} {plain(r['income_name'])} {ta} +{tamt}"
+        return f"{n.day(r.get('on_date'))} {plain(r['income_name'])} {ta} {amt(r.get('to_amount'), r.get('to_currency'), sign=True)}"
     if r.get("from_account") is None:
-        return f"{n.day(r.get('on_date'))} 存入 {ta} +{tamt}"
+        return f"{n.day(r.get('on_date'))} 存入 {ta} {amt(r.get('to_amount'), r.get('to_currency'), sign=True)}"
     if r.get("to_account") is None:
-        return f"{n.day(r.get('on_date'))} 取出 {fa} -{famt}"
+        return f"{n.day(r.get('on_date'))} 取出 {fa} {amt(r.get('from_amount'), r.get('from_currency'), minus=True)}"
     if r.get("from_account") == r.get("to_account"):
         return f"{n.day(r.get('on_date'))} 换汇 {fa} {famt} → {tamt}"
     return f"{n.day(r.get('on_date'))} {fa} {famt} → {ta} {tamt}"
@@ -463,7 +474,7 @@ STATUS_KIND = {"month_accept": "✅ 确认了"}
 
 
 def draft(d: dict, n: Names, find=lambda _id: None, mark: str = "") -> list[str]:
-    """一张草稿的几行 markdown：「**① 换汇** ¥68,000 → ＄10,000」，下一行灰的引用是日期、汇率这些；有问题、要留意的另起一段。"""
+    """一张草稿的几行 markdown：「**① 换汇** `¥68,000` → `$10,000`」，下一行灰的引用是日期、汇率这些；有问题、要留意的另起一段。"""
     v = view(d, n, find)
     head = f"**{mark}{v.title}**"
     out = [f"{head} {v.main[0]}" if len(v.main) == 1 else head]
@@ -601,12 +612,12 @@ def _month(p: dict, n: Names, base: str) -> list[str]:
 
 
 def usd(x, sign: bool = False) -> str:
-    """交易日志的金额：美元，不带分（和交易页一样），$ 写成全角的。"""
+    """交易日志的金额：美元，不带分（和交易页一样）。"""
     v = _dec(x)
     if v is None:
         return "—"
-    text = f"＄{abs(v):,.0f}"
-    return f"-{text}" if v < 0 and round(v) != 0 else f"+{text}" if sign and round(v) > 0 else text
+    text = f"${abs(v):,.0f}"
+    return code(f"-{text}" if v < 0 and round(v) != 0 else f"+{text}" if sign and round(v) > 0 else text)
 
 
 def _ratio(x) -> str:
@@ -669,7 +680,7 @@ def _moves(p: dict, n: Names, base: str) -> list[str]:
         elif k == "deposit":
             text = f"存入 {ta} {amt(r.get('to_amount'), r.get('to_currency'), sign=True)}"
         elif k == "withdraw":
-            text = f"取出 {fa} -{famt}"
+            text = f"取出 {fa} {amt(r.get('from_amount'), r.get('from_currency'), minus=True)}"
         elif k == "exchange":
             text = f"换汇 {fa} {famt} → {tamt}"
         else:

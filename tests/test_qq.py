@@ -3,6 +3,7 @@
 AppSecret 不对和机器人不能收单聊时停下来。QQ 和模型都是本机编的，不联网；AppID、AppSecret 是编的。"""
 
 import json
+import re
 import threading
 import time
 from datetime import date, datetime
@@ -124,16 +125,16 @@ def test_message_becomes_drafts_and_buttons_save_them(owned):
     assert chat_row["title"] == "QQ 11-27 14:05"
     [draft] = [d for m in ok(c.get(f"/api/chat/{chat_row['id']}"))["messages"] for d in m["drafts"]]
     # 手机上一张草稿一行要点、下面一行灰的细节，不写草稿编号、不用一行行「名目：内容」
-    assert text == "记好了，看一眼\n\n**换汇** ¥68,000 → ＄10,000\n\n> 招行 · 昨天 · 1 美元 = 6.8000 人民币"
+    assert text == "记好了，看一眼\n\n**换汇** `¥68,000` → `$10,000`\n\n> 招行 · 昨天 · 1 美元 = 6.8000 人民币"
     assert buttons(body) == [("存", f"存 {draft['id']}"), ("不要", f"不要 {draft['id']}")]
     assert ok(c.get("/api/summary"))["moves"] == []
     # 点了「存」：按钮把「存 12」当成一句发过来
     says(bot, f"存 {draft['id']}")
-    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → ＄10,000"
+    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → $10,000"
     [m] = ok(c.get("/api/summary"))["moves"]
     assert (m["kind"], m["to_amount"]) == ("exchange", "10000")
     says(bot, f"存 {draft['id']}")
-    assert text_of(last(sent)) == "已经存过了：换汇 ¥68,000 → ＄10,000"
+    assert text_of(last(sent)) == "已经存过了：换汇 ¥68,000 → $10,000"
     # 同一天接着说，还是这个对话；模型看得到上一句和草稿存了
     model.replies.append(say("好的"))
     says(bot, "刚才那笔对的")
@@ -151,12 +152,12 @@ def test_several_drafts_typed_commands_and_problems(owned):
     a, b = [d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
     assert buttons(last(sent)) == [("存①", f"存 {a}"), ("不要①", f"不要 {a}"), ("存②", f"存 {b}"),
                                    ("不要②", f"不要 {b}"), ("全存", f"存 {a} {b}"), ("都不要", f"不要 {a} {b}")]
-    assert "**① 换汇** ¥68,000 → ＄10,000" in text_of(last(sent)) and "**② 收入 · 工资** 招行 +¥21,000" in text_of(last(sent))
+    assert "**① 换汇** `¥68,000` → `$10,000`" in text_of(last(sent)) and "**② 收入 · 工资** 招行 `+¥21,000`" in text_of(last(sent))
     says(bot, f"不要 {b}")
     assert text_of(last(sent)) == "不要了：收入 · 工资 招行 +¥21,000"
     # 自己打「存」：最近那条回复里还没存的
     says(bot, "存")
-    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → ＄10,000"
+    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → $10,000"
     says(bot, "存")
     assert text_of(last(sent)) == "没有等着存的草稿；要记什么直接说"
     # 「存 2000」没有这个编号的草稿：是一句话，交给模型
@@ -214,25 +215,31 @@ def test_model_errors_and_numbers(owned):
     assert "keyboard" not in body
     text = text_of(body)
     # 按原来的币种列，不写「几号填的」；说了以人民币展示才写净资产
-    assert text == "**账户现在有多少**\n\n- 招行 ¥12,345.67"
+    assert text == "**账户现在有多少**\n\n- 招行 `¥12,345.67`"
 
 
-def test_dollar_signs_are_full_width():
-    """一段里有两个 $ 时 QQ 当成公式、两个 $ 都不显示（11-27 众安那行港币、美元都没了符号）：金额、名称、模型说的话里的 $ 都写成全角的。"""
+def test_dollar_signs_never_pair():
+    """一段里有两个 $ 时 QQ 当成公式、两个 $ 都不显示（11-27 众安那行港币、美元都没了符号）：金额连符号括成行内代码，名称、模型说的话里的 $ 写成全角的。"""
     names = qq_text.Names([{"id": 1, "name": "众安银行", "region": "hk"}, {"id": 2, "name": "嘉信 $", "region": "us"}],
                           date(2026, 11, 27))
     top = {"net_worth": "80000", "assets": "80000", "debt": "0", "in_transit": "0"}
     rows = [{"name": "众安银行", "rows": [{"currency": "HKD", "value": "10323.42"}, {"currency": "USD", "value": "456.78"}],
              "value_base": "12700", "updated_on": "2026-11-20", "method": "balance"}]
     text = "\n".join(qq_text.answer({"payload": {"topic": "accounts", "top": top, "rows": rows, "converted": False}, "info": {"base": "USD"}}, names))
-    assert "- 众安银行 HK＄10,323.42、＄456.78" in text and "$" not in text
-    # 说了以美元展示：折算的那一格、净资产也是全角的
+    assert "- 众安银行 `HK$10,323.42`、`$456.78`" in text and "$" not in re.sub(r"`[^`]*`", "", text)
+    # 说了以美元展示：折算的那一格、净资产也括起来
     text = "\n".join(qq_text.answer({"payload": {"topic": "accounts", "top": top, "rows": rows, "converted": True}, "info": {"base": "USD"}}, names))
-    assert "- 众安银行 HK＄10,323.42、＄456.78（≈ ＄12,700）" in text and "**净资产 ＄80,000**" in text and "$" not in text
+    assert "- 众安银行 `HK$10,323.42`、`$456.78`（≈ `$12,700`）" in text and "**净资产 `$80,000`**" in text
+    assert "$" not in re.sub(r"`[^`]*`", "", text)
     move = {"kind": "move", "payload": {"row": {"from_account": 2, "to_account": 1, "from_currency": "USD", "from_amount": "1000",
                                                 "to_currency": "HKD", "to_amount": "7800", "on_date": "2026-11-20"}}}
     body, _ = qq_text.turn({"content": "从 $ 换成 HK$", "drafts": [{**move, "id": 1, "status": "pending"}]}, names)
-    assert "$" not in body and "嘉信 ＄ ＄1,000 → 众安银行 HK＄7,800" in body and body.startswith("从 ＄ 换成 HK＄")
+    assert "嘉信 ＄ `$1,000` → 众安银行 `HK$7,800`" in body and body.startswith("从 ＄ 换成 HK＄")
+    assert "$" not in re.sub(r"`[^`]*`", "", body)  # 半角的 $ 都在反引号里
+    out = {"kind": "move", "payload": {"row": {"from_account": 1, "from_currency": "HKD", "from_amount": "500",
+                                               "to_currency": "HKD", "to_amount": "500", "on_date": "2026-11-20"}}}
+    assert qq_text.view(out, names).line() == "取出 众安银行 `-HK$500`"  # 正负号也括在里面
+    assert qq_text.no_code(qq_text.view(move, names).line()) == "跨境汇款带换汇 嘉信 ＄ $1,000 → 众安银行 HK$7,800"  # 存了的回复是平常的字
 
 
 
@@ -251,11 +258,11 @@ def test_trades_invest_moves_and_rates(owned, monkeypatch):
         return text_of(last(sent))
 
     text = ask("这个月交易怎么样", topic="trades")
-    assert text.startswith("**嘉信** 这个月平了 2 笔，净盈亏 **+＄500**\n\n- 胜率")
-    assert "- 胜率 50.0%（赚 1 笔、亏 1 笔）" in text and "- 手续费 ＄1" in text
-    assert "- 最大的一笔赚 NVDA +＄800（11-03）\n- 最大的一笔亏 TSLA -＄300（11-10）" in text
+    assert text.startswith("**嘉信** 这个月平了 2 笔，净盈亏 **`+$500`**\n\n- 胜率")
+    assert "- 胜率 50.0%（赚 1 笔、亏 1 笔）" in text and "- 手续费 `$1`" in text
+    assert "- 最大的一笔赚 NVDA `+$800`（11-03）\n- 最大的一笔亏 TSLA `-$300`（11-10）" in text
     text = ask("NVDA 一共赚了多少", topic="trades", symbol="nvda", from_date="2026-10-01")
-    assert "，只看 NVDA" in text and "平了 2 笔，净盈亏 **+＄850**" in text and "（赚 2 笔、亏 0 笔）" in text
+    assert "，只看 NVDA" in text and "平了 2 笔，净盈亏 **`+$850`**" in text and "（赚 2 笔、亏 0 笔）" in text
     history = json.dumps(model.sent[-1], ensure_ascii=False)  # 下一轮发给模型的历史里没有上一轮的数
     assert "账本算好的数已经给用户看了" in history and "$800" not in history and "800.0" not in history and "NVDA-1" not in history
     text = ask("招行的交易", times=3, topic="trades", account=ids["cmb"])
@@ -268,8 +275,8 @@ def test_trades_invest_moves_and_rates(owned, monkeypatch):
     ok(c.post("/api/moves", json={"on_date": "2026-10-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "20000",
                                   "from_currency": "CNY", "from_amount": "20000", "income_name": "工资"}))
     text = ask("这个月的流水", topic="moves")
-    assert "**这个月的流水**" in text and "- 11-20 换汇 招行 ¥68,000 → ＄10,000" in text
-    assert "- 11-15 工资 招行 +¥21,000" in text and "10-15" not in text
+    assert "**这个月的流水**" in text and "- 11-20 换汇 招行 `¥68,000` → `$10,000`" in text
+    assert "- 11-15 工资 招行 `+¥21,000`" in text and "10-15" not in text
     text = ask("今年的工资", topic="moves", kind="income", from_date="2026-01-01")
     assert "收入流水" in text and "10-15" in text and "换汇" not in text
 
@@ -310,9 +317,9 @@ def test_original_currencies_tucked_accounts_and_account_tools(owned):
     with bot.open_conn() as conn:
         rate(conn, "2026-11-26", "HKD", "0.9")
     text = ask("现在有多少钱", topic="accounts")
-    assert text == "**账户现在有多少**\n\n- 招行 ¥50,000\n- 汇丰 HK＄10,000\n\n合计 **¥50,000 · HK＄10,000**"
+    assert text == "**账户现在有多少**\n\n- 招行 `¥50,000`\n- 汇丰 `HK$10,000`\n\n合计 **`¥50,000` · `HK$10,000`**"
     text = ask("以人民币展示", topic="accounts", show_in="CNY")
-    assert text.startswith("**净资产 ¥59,000**") and "- 汇丰 HK＄10,000（≈ ¥9,000）" in text
+    assert text.startswith("**净资产 `¥59,000`**") and "- 汇丰 `HK$10,000`（≈ `¥9,000`）" in text
 
     model.replies.append(tools(call("edit_account", "e1", account=ids["hsbc"], tucked=True)))
     says(bot, "把汇丰收起来")
@@ -322,11 +329,11 @@ def test_original_currencies_tucked_accounts_and_account_tools(owned):
     [hsbc] = [a for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["hsbc"]]
     assert hsbc["tucked"]
     text = ask("现在有多少钱", topic="accounts")
-    assert "汇丰" not in text and "- 招行 ¥50,000" in text
+    assert "汇丰" not in text and "- 招行 `¥50,000`" in text
     assert f"{ids['hsbc']}：汇丰｜—｜香港银行，收起来的" in model.sent[-1][0]["content"]  # 模型知道它收起来了
-    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == "**汇丰** HK＄10,000"
+    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == "**汇丰** `HK$10,000`"
     # 以人民币展示的净资产照样算上收起来的
-    assert ask("净资产多少，人民币", topic="accounts", show_in="CNY").startswith("**净资产 ¥59,000**")
+    assert ask("净资产多少，人民币", topic="accounts", show_in="CNY").startswith("**净资产 `¥59,000`**")
 
     model.replies.append(tools(new_account("n1", institution="招商银行", name="招行储蓄卡", last4="6222 6789")))
     says(bot, "新开了一张招行卡，尾号 6789")
@@ -360,8 +367,8 @@ def test_new_loan_and_dca_plan(owned):
     c, model, bot, sent, ids = owned
     body = run(model, bot, sent, "借了车贷 10 万，年利率 3.6，12 期，12 月 15 号第一期，招行扣",
                fn("add_loan", "l1", loan_name="车贷", principal=100000, rate=3.6, months=12, first_due="2026-12-15", account=ids["cmb"]))
-    assert text_of(body) == ("**新贷款** 车贷 ¥100,000，12 期，年利率 3.6%\n\n"
-                             "> 等额本息（没说，先按这个算） · 第一期 12-15 还 ¥8,496.73 · 一共利息 ¥1,960.71 · 2027-11-15 还完 · 从招行扣")
+    assert text_of(body) == ("**新贷款** 车贷 `¥100,000`，12 期，年利率 3.6%\n\n"
+                             "> 等额本息（没说，先按这个算） · 第一期 12-15 还 `¥8,496.73` · 一共利息 `¥1,960.71` · 2027-11-15 还完 · 从招行扣")
     says(bot, "存")
     [loan] = ok(c.get("/api/summary"))["loans"]
     assert (loan["name"], loan["principal"], loan["months"], loan["method"], loan["account_id"]) == ("车贷", "100000", 12, "annuity", ids["cmb"])
@@ -372,13 +379,13 @@ def test_new_loan_and_dca_plan(owned):
     body = run(model, bot, sent, "开个定投，每月 8 号从招行扣 1000 买沪深300，放在汇丰",
                fn("add_dca_plan", "p1", plan_name="沪深300", account=ids["hsbc"], from_account=ids["cmb"], amount=1000, currency="CNY",
                   freq="monthly", day=8))
-    assert text_of(body) == "**新定投 · 沪深300** 每月 8 号 ¥1,000\n\n> 招行 → 汇丰"
+    assert text_of(body) == "**新定投 · 沪深300** 每月 8 号 `¥1,000`\n\n> 招行 → 汇丰"
     says(bot, "存")
     [plan] = ok(c.get("/api/summary"))["dca_plans"]
     assert (plan["name"], plan["amount"], plan["freq"], plan["day"], plan["from_account"]) == ("沪深300", "1000", "monthly", 8, ids["cmb"])
     body = run(model, bot, sent, "每周三扣 500", fn("add_dca_plan", "p2", plan_name="标普500", account=ids["hsbc"], amount=500, freq="weekly",
                                                  day=3))
-    assert text_of(body).startswith("**新定投 · 标普500** 每周三 HK＄500")  # 没说币种的按定投账户那个地区的
+    assert text_of(body).startswith("**新定投 · 标普500** 每周三 `HK$500`")  # 没说币种的按定投账户那个地区的
 
 
 def test_diary_and_trade_notes(owned, monkeypatch):
@@ -458,19 +465,19 @@ def test_change_old_records(owned):
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "50000"}))
     body = run(model, bot, sent, "删掉招行那笔", fn("change_record", "x1", what="move", action="delete", account=ids["cmb"]), times=3)
     text = text_of(body)
-    assert "对得上 2 条流水" in text and "- 11-20 换汇 招行 ¥68,000 → ＄10,000" in text and "- 11-21 招行 ¥5,000 → 汇丰 HK＄5,400" in text
+    assert "对得上 2 条流水" in text and "- 11-20 换汇 招行 `¥68,000` → `$10,000`" in text and "- 11-21 招行 `¥5,000` → 汇丰 `HK$5,400`" in text
     assert text.startswith("**删掉流水**")
     assert "68,000" not in json.dumps(model.sent[-1], ensure_ascii=False)  # 对上的是哪几条模型看不到
 
     body = run(model, bot, sent, "11-20 那笔换汇其实是 6 万 9",
                fn("change_record", "x2", what="move", action="edit", on_date="2026-11-20", amount=68000, new_from_amount=69000))
-    assert text_of(body) == "**改流水**\n\n- 11-20 换汇 招行 ¥68,000 → ＄10,000\n- 付出 ¥68,000 → ¥69,000"
+    assert text_of(body) == "**改流水**\n\n- 11-20 换汇 招行 `¥68,000` → `$10,000`\n- 付出 `¥68,000` → `¥69,000`"
     says(bot, "存")
     moves = {m["on_date"]: m for m in ok(c.get("/api/summary"))["moves"]}
     assert moves["2026-11-20"]["from_amount"] == "69000"
 
     body = run(model, bot, sent, "删掉 11-21 那笔", fn("change_record", "x3", what="move", action="delete", on_date="2026-11-21"))
-    assert text_of(body) == "**删掉流水** 11-21 招行 ¥5,000 → 汇丰 HK＄5,400"
+    assert text_of(body) == "**删掉流水** 11-21 招行 `¥5,000` → 汇丰 `HK$5,400`"
     says(bot, "存")
     assert [m["on_date"] for m in ok(c.get("/api/summary"))["moves"]] == ["2026-11-20"]
     # 撤销刚才那张：删掉的放回来
@@ -481,7 +488,7 @@ def test_change_old_records(owned):
 
     body = run(model, bot, sent, "招行 11-20 的余额其实是 51000",
                fn("change_record", "x4", what="balance", action="edit", account=ids["cmb"], on_date="2026-11-20", new_amount=51000))
-    assert text_of(body) == "**改余额**\n\n- 11-20 招行 余额 ¥50,000\n- 金额 ¥50,000 → ¥51,000"
+    assert text_of(body) == "**改余额**\n\n- 11-20 招行 余额 `¥50,000`\n- 金额 `¥50,000` → `¥51,000`"
     says(bot, "存")
     [b] = [b for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["cmb"] for b in a["balances"]]
     assert b["amount"] == "51000"
@@ -510,7 +517,7 @@ def test_account_purpose_reopen_and_month_confirm(owned):
                      ("2026-10", json.dumps({"net_end": "20000", "change": "0", "opening": "0", "components": {"income": "0", "spend": "0"}}),
                       "2026-11-05T10:00:00+08:00"))
     body = run(model, bot, sent, "确认 10 月的账", fn("accept_month", "m2", month="2026-10"))
-    assert text_of(body).startswith("**确认 10 月的账** 月底净资产按现在算的变了 +¥10,000")
+    assert text_of(body).startswith("**确认 10 月的账** 月底净资产按现在算的变了 `+¥10,000`")
     assert buttons(body)[0][0] == "确认"
     says(bot, "存")
     assert text_of(last(sent)).startswith("✅ 存了：确认 10 月的账")
