@@ -3,7 +3,7 @@
 
 - 设置（settings 的 feishu）：App ID、App Secret（页面上只给最后 4 位）、你的 open_id（最近给账房说话的人，提醒推给他）、
   问数按哪种本位币折、推不推提醒。不认人：飞书上只有应用「可用范围」里的人找得到账房，可用范围只放你
-- 当前的飞书对话（settings 的 feishu_chat）：当天第一句开一个，隔天、说「新对话」开新的
+- 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接
 - Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补
@@ -20,7 +20,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 from fastapi import HTTPException
@@ -37,6 +37,7 @@ PUSH_AT = 9  # 每天几点以后推提醒（北京时间）
 PUSH_RETRY = 1800  # 推提醒没成的，半小时后再试
 TICK = 60  # 隔多久看一次要不要推提醒
 NEW_CHAT = "新对话"
+CHAT_IDLE = timedelta(hours=4)  # 离上一句超过这么久，下一句开新的对话（11-28 定的：先改成 12 小时，嫌太久改成 4 小时；以前是按天）
 _COMMAND = re.compile(r"(存|不要)((?:\s*\d+)*)")
 
 
@@ -94,19 +95,28 @@ def _write(c, conf: dict) -> None:
     db.set_setting(c, "feishu", json.dumps(out, ensure_ascii=False))
 
 
-def current_chat(c, today: date) -> int | None:
-    """当前的飞书对话：今天开的、还在的；隔天、删掉了、说了「新对话」的是 None（下一句开新的）。"""
+def current_chat(c, now: datetime) -> int | None:
+    """当前的飞书对话：离在飞书上说的上一句不到 4 小时、还在的；超过了、删掉了、说了「新对话」的是 None（下一句开新的）。
+    以前按天记的（只有 day，没有 at）照这个对话最后一次说话的时间算。"""
     try:
         got = json.loads(db.setting(c, "feishu_chat") or "null")
     except ValueError:
         got = None
-    if not isinstance(got, dict) or got.get("day") != today.isoformat() or not isinstance(got.get("id"), int):
+    if not isinstance(got, dict) or not isinstance(got.get("id"), int):
         return None
-    return got["id"] if chat.get_chat_row(c, got["id"]) else None
+    row = chat.get_chat_row(c, got["id"])
+    if row is None:
+        return None
+    try:
+        last = datetime.fromisoformat(got.get("at") or row["updated_at"])
+    except (TypeError, ValueError):
+        return None
+    return got["id"] if now - last <= CHAT_IDLE else None
 
 
-def set_current_chat(c, chat_id: int | None, today: date) -> None:
-    db.set_setting(c, "feishu_chat", json.dumps({"id": chat_id, "day": today.isoformat()}) if chat_id else None)
+def set_current_chat(c, chat_id: int | None, now: datetime) -> None:
+    """记下当前的对话和这一句的时间（每说一句都记，4 小时从最后一句算）。"""
+    db.set_setting(c, "feishu_chat", json.dumps({"id": chat_id, "at": now.isoformat(timespec="seconds")}) if chat_id else None)
 
 
 # ---------- 连接 ----------
@@ -403,20 +413,21 @@ class Bot:
             return feishu_card.text_card("说一句话就行，图片、语音还认不了")
         today = self.today()
         if text == NEW_CHAT:
-            set_current_chat(c, None, today)
+            set_current_chat(c, None, self.now())
             return feishu_card.text_card("好，下一句开一个新的对话")
         cmd = _COMMAND.fullmatch(text)
         ids = [int(x) for x in cmd.group(2).split()] if cmd else []
         # 「存 2000」像是存现金：写了编号、又一张都没有这个编号的草稿，当成一句话交给模型
         if cmd and (not ids or db.rows(c, "SELECT id FROM chat_drafts WHERE id = ANY(%s)", (ids,))):
             if not ids:
-                ids = self._latest_pending(c, today)
+                ids = self._latest_pending(c)
                 if not ids:
                     return feishu_card.text_card("没有等着存的草稿；要记什么直接说")
             lines, rich = self.act(c, cmd.group(1), ids, today)
             # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
             return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
-        chat_id = current_chat(c, today)
+        now = self.now()
+        chat_id = current_chat(c, now)
         row = chat.get_chat_row(c, chat_id) if chat_id else None
         try:
             # 问数按原来的币种列，说了「以人民币展示」才折（11-27 定的）；每月的账、投资收益按设置页上挑的折
@@ -429,9 +440,8 @@ class Bot:
         except (db.Refused, db.NotFound, db.Conflict) as e:
             return feishu_card.text_card(str(e))
         if chat_id is None:
-            new = got["chat"]["id"]
-            chat.rename_chat(c, new, f"飞书 {self.now().strftime('%m-%d %H:%M')}")
-            set_current_chat(c, new, today)
+            chat.rename_chat(c, got["chat"]["id"], f"飞书 {now.strftime('%m-%d %H:%M')}")
+        set_current_chat(c, got["chat"]["id"], now)
         return self._turn(c, got["chat"]["id"], got["messages"][-1]["id"], today)
 
     def click(self, d: dict) -> dict:
@@ -538,8 +548,8 @@ class Bot:
         message = next(m for m in msgs if m["id"] == message_id)
         return feishu_card.turn(message, self._names(c, today), mine.get)
 
-    def _latest_pending(self, c, today: date) -> list[int]:
-        chat_id = current_chat(c, today)
+    def _latest_pending(self, c) -> list[int]:
+        chat_id = current_chat(c, self.now())
         if chat_id is None:
             return []
         for m in reversed(chat.get_chat(c, chat_id)["messages"]):
