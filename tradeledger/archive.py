@@ -1,7 +1,7 @@
 """每月存档（方案第 22 节）：过完的月份自动存一份结果，之后重算和存的不一样时写差多少、为什么。不用手动关账，也不进提醒。
 
 全部是现算的（第 13 节），补填余额、重新导入、行情改了，过去月份的数都会变。存一份才看得出变没变。
-过完的月份，月底余额都填了或者过了下个月 10 号（monthly.FILL_ALERT_UNTIL_DAY）才存；只存功能上线那个月以后的。
+过完的月份，月底余额都填了或者过了下个月 10 号（monthly.FILL_WAIT_UNTIL_DAY）才存；只存功能上线那个月以后的。
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _due(m: dict, today: date) -> bool:
     if m["partial"]:
         return False
     first = date(int(m["month"][:4]), int(m["month"][5:7]), 1)
-    grace = add_months(first, 1).replace(day=monthly.FILL_ALERT_UNTIL_DAY)
+    grace = add_months(first, 1).replace(day=monthly.FILL_WAIT_UNTIL_DAY)
     return not m["missing_fills"] or today > grace
 
 

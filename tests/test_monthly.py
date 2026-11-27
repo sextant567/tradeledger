@@ -64,20 +64,6 @@ def test_income_is_a_move_from_outside_with_a_name(tmp_path):
     assert "income" not in s["this_month"] and "income_plans" not in s
 
 
-def test_income_alert_when_last_month_has_none(conn):
-    cmb = bank(conn)
-    inc = lambda on, amt: add(conn, "moves", on_date=on, from_account=None, from_currency="CNY", from_amount=amt,
-                              to_account=cmb["id"], to_currency="CNY", to_amount=amt, income_name="工资")
-    inc("2026-09-15", "18200")
-    data = db.load_all(conn)
-    assert monthly.income_alerts(data, date(2026, 11, 3))[0]["text"] == "10 月还没记收入（9 月记了工资）；税后到手的数到「每月」里记一笔"
-    assert monthly.income_alerts(data, date(2026, 11, 12)) == []  # 过了 10 号不提醒
-    assert monthly.income_alerts(data, date(2026, 10, 3)) == []  # 9 月记了
-    assert monthly.income_alerts(data, date(2026, 9, 3)) == []  # 7 月也没有：不知道该有，不提醒
-    inc("2026-10-15", "19650")
-    assert monthly.income_alerts(db.load_all(conn), date(2026, 11, 3)) == []
-
-
 def test_bank_left_over_is_spending_and_fund_is_investment(conn):
     cmb = bank(conn)
     ant = add(conn, "accounts", name="蚂蚁", region="cn", kind="fund", method="balance")
@@ -287,15 +273,13 @@ def test_schwab_moves_follow_polaris_deposits(conn):
     adds_up(oct_)
 
 
-def test_month_end_fill_is_not_reminded(conn):
-    """上个月底的余额没填的不提醒（11-28 拿掉的）；每月的账照样记下哪几个没填，存档等到下个月 10 号。"""
+def test_missing_month_end_fills(conn):
+    """每月的账记下哪几个月底没填（存档等到下个月 10 号）；不提醒（11-28 拿掉的）。"""
     cmb = bank(conn)
     hsbc = bank(conn, "汇丰", "hk")
     add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
     add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-09-30", amount="1000", is_opening=True)
     add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-29", amount="1200")
-    s = monthly.add_to_summary({"alerts": []}, db.load_all(conn), date(2026, 11, 3))
-    assert not any("月底的余额" in a["text"] for a in s["alerts"])
     assert month(report(conn), "2026-10")["missing_fills"] == [{"account_id": cmb["id"], "name": "招行"}]
 
 
@@ -358,10 +342,6 @@ def test_a_deposit_with_no_name_is_not_income_and_still_adds_up(conn):
     c = oct_["components"]
     assert (c["income"], c["other_in"], c["spend"]) == (20000, 3000, -13000)
     adds_up(oct_)
-    # 只记过名目空着的进账，不算记过收入，不提醒
-    data = db.load_all(conn)
-    data["moves"] = [m for m in data["moves"] if not m["income_name"]]
-    assert monthly.income_alerts(data, date(2026, 11, 3)) == []
 
 
 def test_invest_split_for_a_hand_kept_account(conn):

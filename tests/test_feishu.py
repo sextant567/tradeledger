@@ -435,33 +435,28 @@ def test_nothing_to_remind_pushes_nothing(setup):
 
 def test_month_start_pushes_last_month_end_balances_until_filled(setup):
     """每月 1–7 号另推一张上个月底按流水算的余额，跟 App 里的对一下（11-28 定的）；填过的不再列，都填过了不推。
-    推的提醒和总览一样：上个月没记收入的也在里面。"""
+    每天的提醒和总览一样，没有要提醒的就只推这一张（上个月没记收入的 11-28 起不提醒）。"""
     c, model, bot, sent, ids = setup
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
-    ok(c.post("/api/moves", json={"on_date": "2026-10-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "20000",
-                                  "from_currency": "CNY", "from_amount": "20000", "income_name": "工资"}))
     pusher = c.app.state.feishu.pusher
     pushed = []
     pusher.send = lambda open_id, card: pushed.append(card)
     with pusher.open_conn() as conn:
         feishu.set_user(conn, ME)
-    # 11 月 28 号：不推对余额的；10 月记了工资、11 月还没记，提醒等到 1 号
+    # 11 月 28 号：不推对余额的
     pusher.now = lambda: datetime(2026, 11, 28, 9, 1)
     assert pusher.tick() is False and pushed == []
     pusher.now, pusher.tried = (lambda: datetime(2026, 12, 1, 9, 1)), 0
     assert pusher.tick() is True
-    [today_card, check] = pushed
-    assert "11 月还没记收入（10 月记了工资）" in text_of(today_card) and "月底的余额" not in text_of(today_card)
+    [check] = pushed  # 没有要提醒的：每天的提醒不推，只推对余额的
     text = text_of(check)
     assert check["header"]["title"]["content"] == "11 月底的余额对一下" and check["header"]["template"] == "blue"
     assert "- 招行 ¥12,345.67\n" in text and "剩下的点「都对上了」，按上面的数记成 11-30 的余额" in text and "推到 7 号" in text
     assert [b[:2] for b in month_end_buttons(check)] == [("都对上了", "month_end_ok")]
-    # 填了 11 月底的余额：第二天不再列；收入也记了，没有要提醒的就不推
+    # 填了 11 月底的余额：第二天不再列，都填过了不推
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-30", "amount": "12000"}))
-    ok(c.post("/api/moves", json={"on_date": "2026-11-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "21000",
-                                  "from_currency": "CNY", "from_amount": "21000", "income_name": "工资"}))
     pusher.now, pusher.tried = (lambda: datetime(2026, 12, 2, 9, 1)), 0
-    assert pusher.tick() is False and len(pushed) == 2
+    assert pusher.tick() is False and len(pushed) == 1
 
 
 def month_end_buttons(card):
