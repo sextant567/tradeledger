@@ -1,6 +1,6 @@
 # TradeLedger
 
-个人的贷款、账户、换汇和跨境汇款账本：本机网站，数据在本机 Postgres.app（5432）的 `tradeledger` 库，角色 `tradeledger`、密码在 `~/.pgpass`（从 SQLite 换过来的，[docs/postgres.md](docs/postgres.md)）。方案见 [docs/design.md](docs/design.md)。
+个人的贷款、账户、换汇和跨境汇款账本：网站和库跑在家里的 r76s（OpenWrt 路由器，192.168.2.1）的 Docker 里（`compose.yaml`，11-27 从 Mac 搬过去的），页面是 http://192.168.2.1:8100，库是容器里的 PG 18（`tradeledger` 库、`tradeledger` 角色，密码在 r76s 的 `/opt/tradeledger/secrets`，5432 只绑局域网）。Mac 上 Postgres.app 的 `tradeledger` 库是搬家那一刻的旧副本，不再更新，别当真库用（从 SQLite 换到 PG 见 [docs/postgres.md](docs/postgres.md)）。方案见 [docs/design.md](docs/design.md)。
 
 ## 规矩
 
@@ -27,7 +27,7 @@
 - 测试：`uv run pytest`（一次起一个临时的 PG 实例，用 Postgres.app 的 `initdb`，不用开着 5432；每个测试一个库，测完删，不碰真库）
 - 页面：`cd frontend && npm run build`，打包到 `frontend/dist`，由 `tradeledger/server.py` 在 8100 端口一起给出去；
   开发时 `npm run dev`（5173，接口转给 8100）
-- 常驻：`scripts/install-launchd.sh`（launchd，开机自启；改了代码再跑一次就会重新打包、重启）；手动起用 `scripts/run.sh`
+- 常驻：在 r76s 上，`scripts/deploy.sh` 发版（把 HEAD 打包传过去、在那台机器上构建镜像、起新版，页面不通就退回上一版；`ssh root@192.168.2.1`，钥匙配好了）。Mac 上不再跑常驻（11-27 卸掉了 launchd）：`scripts/install-launchd.sh` 别再跑，不然两处都连同一个飞书应用；`scripts/run.sh` 只用来看编的库
 - 检查页面别用真库：`uv run python scripts/demo_data.py`（删掉重建 5432 上的 `tradeledger_demo`，归 `tradeledger_demo` 角色，它连不了真库；交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，8100 是常驻服务的真库），用完 `uv run python scripts/demo_data.py --drop`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
@@ -40,6 +40,6 @@
   换的只换那一个会话（`chats` 的 `model`）；模型列表服务一天取一次。key 是用户自己填的，别在对话里要、别读出来（别查真库 settings 的 `llm`）；检查页面要下拉、要「试一下」的，
   在编的库的设置页填假 key，接口地址填本机的（连不上的 `http://127.0.0.1:9/v1`，或者本机起一个假的 `/models`），别往真的平台发
 - 比模型：`uv run python scripts/chat_eval.py [--model deepseek-v4.1-flash] [--reasoning low]`，21 句编的话一句一个新会话，
-  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读真库设置页上填的（只读连接，不升级），编的库是 5432 上的临时库、跑完删
-- 备份：`scripts/backup.sh <目录>`（`pg_dump`，只导 `tradeledger`，服务开着也能跑）。库的角色、库是 `scripts/pg_setup.sh` 建的；
+  看草稿对不对、一句几秒；接口地址、key、默认模型、思考只读地读 Mac 上那份旧副本里的（只读连接，不升级；搬家以后在 r76s 设置页上改的这里读不到），编的库是 5432 上的临时库、跑完删
+- 备份：`scripts/backup.sh <目录>`（ssh 到 r76s，在库容器里 `pg_dump`，只导 `tradeledger`，导到这台电脑的目录，服务开着也能跑）。Mac 上编的库的角色、库是 `scripts/pg_setup.sh` 建的；
   `psql`、`pg_dump` 在 `/Applications/Postgres.app/Contents/Versions/18/bin`，不在 PATH 上
