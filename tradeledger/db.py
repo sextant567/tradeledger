@@ -407,7 +407,7 @@ CREATE TABLE journal_days (
 -- 嘉信那条（净值从交易日志算，method 是 polaris，名字是历史留下的）建库就有，固定一条：加不了第二条、删不了、记法改不了
 INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信', 'schwab', 'us', 'broker', 'polaris');
 """),
-    # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行、图上不画、不提醒月底没填；照样算进资产
+    # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行、图上不画；照样算进资产
     (2, "ALTER TABLE accounts ADD COLUMN tucked integer NOT NULL DEFAULT 0 CHECK (tucked IN (0, 1))"),
     # 单笔 K 线和按天的盈亏删了（11-27）：交易日志里存着的这两份不再用
     (3, "DELETE FROM journal_cache WHERE part IN ('bars', 'running')"),

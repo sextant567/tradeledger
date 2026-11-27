@@ -30,7 +30,7 @@ export const accountFields: Field[] = [
     hint: '按机构定：香港的银行里也买股票的，还是银行' },
   { key: 'last4', label: '账号后四位', hint: '可以不填，只用来区分同一家的两个账户；不存完整账号' },
   { key: 'purpose', label: '用途', type: 'select', options: [['dca', '长期定投'], ['active', '主动交易']], hint: '「投资」页里分开比定投和主动；空着的按有没有定投计划定' },
-  { key: 'tucked', label: '收起来', type: 'check', full: true, hint: '不常用的、只是中转的：账户表里收进最下面一行，图上不画，不提醒月底没填；照样算进资产' },
+  { key: 'tucked', label: '收起来', type: 'check', full: true, hint: '不常用的、只是中转的：账户表里收进最下面一行，图上不画；照样算进资产' },
   { key: 'closed_on', label: '关掉的日期', type: 'date', hint: '关掉的不再算，历史还在' },
   { key: 'note', label: '备注', type: 'note' },
 ]

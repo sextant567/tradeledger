@@ -260,7 +260,7 @@ def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
 
 
 def test_tucked_account_still_counts_but_is_not_nagged(conn):
-    """收起来的（第 5 节，11-27）：照样算进资产；不提醒月底没填。改账户时一起存、能改回来。"""
+    """收起来的（第 5 节，11-27）：照样算进资产；月底没填不挡着存档。改账户时一起存、能改回来。"""
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank")
     boc = add(conn, "accounts", name="中转用的卡", region="cn", kind="bank", tucked=True)
     assert (cmb["tucked"], boc["tucked"]) == (0, 1)

@@ -35,7 +35,7 @@ CHECKLIST = {
         {"ref": "boc", "institution": "boc"},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
-        # 收起来的：只是中转用的（月底没填也不提醒）、开了还没用的，和关掉的一起收在账户表最下面一行
+        # 收起来的：只是中转用的、开了还没用的，和关掉的一起收在账户表最下面一行
         {"ref": "bochk", "institution": "bochk", "tucked": True},
         {"ref": "wise", "institution": "wise", "tucked": True},
     ],
