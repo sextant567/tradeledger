@@ -1363,9 +1363,9 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                                              "gain_pct": (h["cost_value"] - h["cost"]) / h["cost"] * 100 if h["cost"] else None},
                           "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
                           "cash_negative": st["cash"].get(c, ZERO) < 0})
-        # 一个月填一次余额的：券商（值跟着价格和买卖变）、净值从交易日志算的不算
+        # 一个月填一次余额的：券商（值跟着价格和买卖变）、净值从交易日志算的、收起来的不算
         filled = st.get("filled_on")
-        stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and filled is not None
+        stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and not a["tucked"] and filled is not None
                  and (today - filled).days > STALE_BALANCE_DAYS)
         # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
         if a["method"] == "polaris":

@@ -34,6 +34,9 @@ CHECKLIST = {
         {"ref": "amp", "institution": "amp"},
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
+        # 收起来的：只是中转用的（很久没填也不提醒）、开了还没用的，和关掉的一起收在账户表最下面一行
+        {"ref": "bochk", "institution": "bochk", "tucked": True},
+        {"ref": "wise", "institution": "wise", "tucked": True},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -79,6 +82,7 @@ CHECKLIST = {
         {"account": "icbc", "currency": "USD", "on_date": "2026-06-30", "amount": "1500", "is_opening": True},
         {"account": "icbc", "currency": "HKD", "on_date": "2026-06-30", "amount": "8000", "is_opening": True},
         {"account": "amp", "currency": "USD", "on_date": "2026-10-28", "amount": "6200", "is_opening": True},
+        {"account": "bochk", "currency": "HKD", "on_date": "2026-06-30", "amount": "300", "is_opening": True},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},

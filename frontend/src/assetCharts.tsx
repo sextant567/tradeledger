@@ -96,9 +96,9 @@ export function accountWorth(a: any, base: string) {
   return { value, invested: a.kind === 'bank' ? value : invested }
 }
 
-// 每个账户一根横条，按现值从大到小：投入还在的那段是账户类型的蓝，赚的接一段绿，亏掉的那段红色斜线
+// 每个账户一根横条，按现值从大到小：投入还在的那段是账户类型的蓝，赚的接一段绿，亏掉的那段红色斜线；收起来的不画
 export function AccountBars({ accounts, base }: { accounts: any[]; base: string }) {
-  const list = accounts.filter((a) => !a.closed).map((a) => ({ a, ...accountWorth(a, base) }))
+  const list = accounts.filter((a) => !a.closed && !a.tucked).map((a) => ({ a, ...accountWorth(a, base) }))
     .filter((x) => x.value > 0.5 || x.invested > 0.5).sort((x, y) => y.value - x.value)
   if (!list.length) return <div className="muted">还没有账户</div>
   const max = Math.max(...list.map((x) => Math.max(x.value, x.invested)))
