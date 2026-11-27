@@ -3,7 +3,7 @@
 
 - 设置（settings 的 feishu）：App ID、App Secret（页面上只给最后 4 位）、你的 open_id（最近给账房说话的人，提醒推给他）、
   问数按哪种本位币折、推不推提醒。不认人：飞书上只有应用「可用范围」里的人找得到账房，可用范围只放你
-- 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 12 小时的、说了「新对话」的，下一句开新的
+- 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接
 - Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补
@@ -37,7 +37,7 @@ PUSH_AT = 9  # 每天几点以后推提醒（北京时间）
 PUSH_RETRY = 1800  # 推提醒没成的，半小时后再试
 TICK = 60  # 隔多久看一次要不要推提醒
 NEW_CHAT = "新对话"
-CHAT_IDLE = timedelta(hours=12)  # 离上一句超过这么久，下一句开新的对话（11-28 定的；以前是按天，隔天就开新的）
+CHAT_IDLE = timedelta(hours=4)  # 离上一句超过这么久，下一句开新的对话（11-28 定的：先改成 12 小时，嫌太久改成 4 小时；以前是按天）
 _COMMAND = re.compile(r"(存|不要)((?:\s*\d+)*)")
 
 
@@ -96,7 +96,7 @@ def _write(c, conf: dict) -> None:
 
 
 def current_chat(c, now: datetime) -> int | None:
-    """当前的飞书对话：离在飞书上说的上一句不到 12 小时、还在的；超过了、删掉了、说了「新对话」的是 None（下一句开新的）。
+    """当前的飞书对话：离在飞书上说的上一句不到 4 小时、还在的；超过了、删掉了、说了「新对话」的是 None（下一句开新的）。
     以前按天记的（只有 day，没有 at）照这个对话最后一次说话的时间算。"""
     try:
         got = json.loads(db.setting(c, "feishu_chat") or "null")
@@ -115,7 +115,7 @@ def current_chat(c, now: datetime) -> int | None:
 
 
 def set_current_chat(c, chat_id: int | None, now: datetime) -> None:
-    """记下当前的对话和这一句的时间（每说一句都记，12 小时从最后一句算）。"""
+    """记下当前的对话和这一句的时间（每说一句都记，4 小时从最后一句算）。"""
     db.set_setting(c, "feishu_chat", json.dumps({"id": chat_id, "at": now.isoformat(timespec="seconds")}) if chat_id else None)
 
 
