@@ -241,7 +241,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
               {err && <div className="error chat-err">{err}</div>}
               <Composer value={text} set={setText} send={send} busy={busy} inputRef={input}
                 pickModel={picker.models?.ready ? <ModelPick models={picker.models} current={model} problem={picker.problem}
-                  reload={picker.reload} pick={pickModel} done={() => input.current?.focus()} markDefault /> : null} />
+                  reload={picker.reload} pick={(m) => m && pickModel(m)} done={() => input.current?.focus()} markDefault /> : null} />
             </div>
           </>
         )}

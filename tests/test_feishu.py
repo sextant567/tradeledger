@@ -13,9 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tradeledger import chat, db, feishu, feishu_card, monthly
+from tradeledger.journal import store
 from tradeledger.server import create_app
 from tests.pgtest import testdb
 from tests.conftest import d, rate
+from tests.journal.test_journal import SCHWAB_CSV
 from tests.journal.test_journal_stats import journal, trade
 from tests.test_chat import Model, call, ok, say, tools
 
@@ -256,8 +258,8 @@ def test_groups_pictures_and_repeats(setup):
     c, model, bot, sent, ids = setup
     says(bot, "群里说的", chat_type="group")
     assert sent == [] and model.sent == []
-    says(bot, "", message_type="image")
-    assert "图片、语音还认不了" in text_of(last(sent))
+    says(bot, "", message_type="audio")
+    assert "语音、视频还认不了" in text_of(last(sent))
     # 飞书 3 秒没回完会再推一次同一句：只回一次
     model.replies.append(say("好"))
     for _ in range(2):
@@ -268,6 +270,143 @@ def test_groups_pictures_and_repeats(setup):
         time.sleep(0.02)
     time.sleep(0.1)
     assert len(model.sent) == 1 and len(sent) == 2
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20
+SEEN = "11-26 招行 换汇 支出 ¥68,000 收入 $10,000"
+
+
+def sends(bot, message_type, content, mid=None):
+    says.n += 1
+    bot.handle({"message_id": mid or f"om_{says.n}", "chat_type": "p2p", "message_type": message_type,
+                "content": json.dumps(content, ensure_ascii=False), "open_id": ME})
+
+
+def test_pictures_are_read_then_go_to_the_chat(setup):
+    """截图（11-28 加的）：从飞书取下来，看图的模型抄成字，前面写「【图里写的】」，再像一句话那样交给对话；手机上图和字一起发的
+    （富文本）字在前面，字是「存」也交给对话、不当成命令；当成文件发的截图也照图看。看不了的回一句为什么，不问模型、什么都不存。"""
+    c, model, bot, sent, ids = setup
+    got, looked = [], []
+    bot.fetch = lambda mid, key, kind: got.append((mid, key, kind)) or (PNG, "image/png")
+    bot.see = lambda images: looked.append(images) or SEEN
+    model.replies.append(tools(move(ids)))
+    sends(bot, "image", {"image_key": "img_v3_a1"}, mid="om_pic")
+    assert got == [("om_pic", "img_v3_a1", "image")] and looked == [[(PNG, "image/png")]]
+    assert model.sent[-1][-1] == {"role": "user", "content": f"【图里写的】\n{SEEN}"}
+    assert buttons(last(sent))[0][:2] == ("存", "save")
+    model.replies.append(say("好"))
+    sends(bot, "post", {"title": "", "content": [[{"tag": "text", "text": "存"}, {"tag": "img", "image_key": "img_v3_b"}],
+                                                  [{"tag": "img", "image_key": "img_v3_c"}]]})
+    assert [k for _, k, _ in got[1:]] == ["img_v3_b", "img_v3_c"] and len(looked[-1]) == 2
+    assert model.sent[-1][-1]["content"] == f"存\n\n【图里写的】\n{SEEN}" and text_of(last(sent)) == "好"
+    # 按语言包了一层的富文本、只有字的富文本也认
+    model.replies.append(say("好"))
+    sends(bot, "post", {"zh_cn": {"title": "回单", "content": [[{"tag": "text", "text": "昨天的"}]]}})
+    assert model.sent[-1][-1]["content"] == "回单\n昨天的" and len(looked) == 2
+    model.replies.append(say("好"))
+    sends(bot, "file", {"file_key": "file_v3_d", "file_name": "IMG_0001.PNG"}, mid="om_f")
+    assert got[-1] == ("om_f", "file_v3_d", "file") and len(looked) == 3
+    [chat_row] = ok(c.get("/api/chat"))["chats"]
+    turns = len(ok(c.get(f"/api/chat/{chat_row['id']}"))["messages"])
+
+    # 看不了的：一次太多、格式不认、飞书没给权限、看图的模型出错、语音
+    n = len(model.sent)
+    sends(bot, "post", {"content": [[{"tag": "img", "image_key": f"img_v3_{i}"} for i in range(5)]]})
+    assert text_of(last(sent)) == "一次最多看 4 张图，多的分几次发"
+    bot.fetch = lambda mid, key, kind: (b"\0\0\0 ftypheic", "image/heic")
+    sends(bot, "image", {"image_key": "img_v3_h"})
+    assert "格式看不了" in text_of(last(sent)) and "image/heic" in text_of(last(sent))
+    bot.fetch = lambda mid, key, kind: (_ for _ in ()).throw(feishu.Unreadable(feishu.NEED_RESOURCE))
+    sends(bot, "image", {"image_key": "img_v3_x"})
+    assert "im:resource" in text_of(last(sent)) and "新版本" in text_of(last(sent))
+    bot.fetch = lambda mid, key, kind: (PNG, "image/png")
+    bot.see = lambda images: (_ for _ in ()).throw(chat.LLMError("glm-5.3-flashx 好像看不了图：在「设置」页签挑一个看图的模型"))
+    sends(bot, "image", {"image_key": "img_v3_y"})
+    assert text_of(last(sent)) == "没看成：glm-5.3-flashx 好像看不了图：在「设置」页签挑一个看图的模型"
+    sends(bot, "audio", {"file_key": "file_v3_a", "duration": 2000})
+    assert "语音、视频还认不了" in text_of(last(sent))
+    assert len(model.sent) == n and len(ok(c.get(f"/api/chat/{chat_row['id']}"))["messages"]) == turns
+
+
+def file_buttons(card):
+    return [(e["text"]["content"], e["behaviors"][0]["value"]) for e in elements(card) if e["tag"] == "button"]
+
+
+def test_files_ask_which_account_then_import(setup):
+    """交易记录的文件（11-28 加的）：不认是哪家的，回一张卡片问是哪个账户的（只有一个也问，还不能导入的写在底下）；点了先把卡片
+    换成「在导入」，后台照网页「导入交易记录」导入（去掉账号存下、已经有的跳过），导完换成结果、排一次重算。不经过模型。"""
+    c, model, bot, sent, ids = setup
+    with bot.open_conn() as conn:
+        schwab = db.polaris_account(conn)
+        db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures", "method": "balance"})
+    files = {"file_v3_csv": SCHWAB_CSV.encode(), "file_v3_bad": b"a,b\n1,2\n", "file_v3_gbk": "日期,动作\n".encode("gbk")}
+    got, patched, rebuilt = [], [], []
+    bot.fetch = lambda mid, key, kind: got.append((mid, key, kind)) or (files[key], "application/octet-stream")
+    bot.patch = lambda mid, card: patched.append((mid, card))
+    bot.rebuild = rebuilt.append
+
+    sends(bot, "file", {"file_key": "file_v3_csv", "file_name": "history.csv"}, mid="om_file")
+    card = last(sent)
+    assert got == [] and model.sent == [] and card["header"]["title"]["content"] == "导进哪个账户"
+    assert "收到 history.csv，是哪个账户的交易记录？" in text_of(card) and "AMP的导出还不能导入" in text_of(card)
+    [(label, value)] = file_buttons(card)
+    assert schwab["name"] in label
+    assert value == {"act": "import", "account": schwab["id"], "msg": "om_file", "file": "file_v3_csv", "name": "history.csv"}
+    r = bot.click({"open_id": ME, "value": value, "message_id": "om_card"})
+    assert r["toast"] == {"type": "info", "content": f"在导入{schwab['name']}"}
+    assert "在导入" in text_of(r["card"]["data"]) and file_buttons(r["card"]["data"]) == []
+    assert wait(lambda: len(patched) == 1)
+    mid, done = patched[0]
+    assert mid == "om_card" and done["header"]["title"]["content"] == f"导进了{schwab['name']}"
+    assert "history.csv：4 笔成交、2 条资金流水，新增 4 笔、2 条" in text_of(done) and "在重算交易日志" in text_of(done)
+    assert got == [("om_file", "file_v3_csv", "file")] and rebuilt == [schwab["id"]] and model.sent == []
+    with bot.open_conn() as conn:
+        [f] = store.files(conn, schwab["id"])
+    assert f["name"] == "history.csv" and "XXXX-1234" not in f["content"]  # 账号那行去掉了
+
+    # 同一份再传一次：传过了；不是嘉信的、不是 UTF-8 的：没导入，写为什么，不重算
+    for key, name, want in (("file_v3_csv", "history.csv", "history.csv：传过了"), ("file_v3_bad", "x.csv", "不是嘉信"),
+                            ("file_v3_gbk", "y.csv", "不是 UTF-8")):
+        n = len(patched)
+        sends(bot, "file", {"file_key": key, "file_name": name})
+        [(_, value)] = file_buttons(last(sent))
+        bot.click({"open_id": ME, "value": value, "message_id": "om_card"})
+        assert wait(lambda: len(patched) == n + 1)
+        assert want in text_of(patched[-1][1])
+    assert rebuilt == [schwab["id"]] * 2
+    assert patched[-1][1]["header"]["title"]["content"] == "没导入"
+
+    # 别的文件认不了；按钮被改过的不认
+    sends(bot, "file", {"file_key": "file_v3_pdf", "file_name": "账单.pdf"})
+    assert "账单.pdf 认不了" in text_of(last(sent))
+    bad = {**value, "file": "../../x"}
+    assert bot.click({"open_id": ME, "value": bad, "message_id": "om_card"})["toast"]["type"] == "error"
+    assert bot.click({"open_id": ME, "value": {**value, "account": 9999}, "message_id": "om_card"})["toast"]["content"] == "没有这个账户了"
+
+
+def test_link_fetches_pictures_and_files(tmp_path):
+    """从飞书取你发的图、文件：GET 消息的 resources，带调用凭证；没开 im:resource 的说去开，别的写飞书说的；key 不对的不发。"""
+    fake = FakeFeishu()
+    fake.files = {"img_ok": httpx.Response(200, content=PNG, headers={"content-type": "image/png"}),
+                  "img_noscope": httpx.Response(400, json={"code": 99991672, "msg": "Access denied. One of the following "
+                                                           "scopes is required: [im:resource]"}),
+                  "img_gone": httpx.Response(400, json={"code": 234003, "msg": "File not in msg."})}
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None, feishu_options={"transport": fake.transport()})
+    c = TestClient(app, base_url="http://127.0.0.1:8100")
+    ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
+    link = app.state.feishu.link
+    assert link.resource("om_1", "img_ok", "image") == (PNG, "image/png")
+    method, path, params, _, auth = fake.http[-1]
+    assert (method, path, params, auth) == ("GET", "/open-apis/im/v1/messages/om_1/resources/img_ok", {"type": "image"},
+                                            "Bearer t-made-up")
+    with pytest.raises(feishu.Unreadable, match="im:resource"):
+        link.resource("om_1", "img_noscope", "image")
+    with pytest.raises(feishu.Unreadable, match=r"从飞书取文件没成（234003 File not in msg\.）"):
+        link.resource("om_1", "img_gone", "file")
+    n = len(fake.http)
+    with pytest.raises(feishu.Unreadable, match="看不懂"):
+        link.resource("om_1", "../secret", "file")
+    assert len(fake.http) == n
 
 
 def test_model_errors_and_numbers(setup):
@@ -533,12 +672,15 @@ class FakeFeishu:
     def __init__(self, token_code=0, scripts=()):
         self.token_code, self.scripts = token_code, list(scripts)
         self.http, self.sessions, self.clicks = [], [], []
+        self.files: dict[str, httpx.Response] = {}  # 你发的图、文件：key → 飞书回的
 
     def transport(self):
         def handle(request: httpx.Request):
             body = json.loads(request.content or b"{}")
             self.http.append((request.method, request.url.path, dict(request.url.params), body,
                               request.headers.get("authorization")))
+            if "/resources/" in request.url.path:
+                return self.files[request.url.path.rsplit("/", 1)[1]]
             if request.url.path.endswith("/tenant_access_token/internal"):
                 if self.token_code:
                     return httpx.Response(200, json={"code": self.token_code, "msg": "app secret invalid"})

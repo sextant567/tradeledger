@@ -1059,6 +1059,41 @@ MONTH_END_OK = "month_end_ok"
 _DONE = {"saved": "✅ 记了", "filled": "填过了，没再记", "gone": "不用对了（收起来或者关掉了）"}
 
 
+IMPORT = "import"
+
+
+def file_ask(name: str, accounts: list[dict], value: dict) -> dict:
+    """飞书上收到一个交易记录的文件（feishu.Bot.ask_file）：不认是哪家的，问是哪个账户的，能导入的账户一个一个按钮
+    （pipeline.journal_accounts）；还不能导入的（AMP）写在底下。value 是按钮带回去的消息编号、文件的 key、文件名。"""
+    can = [a for a in accounts if a["can_import"]]
+    note = "点了照网页「设置」里「导入交易记录」那样导入：去掉账号存下，已经有的成交跳过，导完重算交易日志"
+    if cannot := [a for a in accounts if not a["can_import"]]:
+        note += f"；{'、'.join(plain(a['name']) for a in cannot)}的导出还不能导入"
+    return card([md(f"收到 {plain(name)}，是哪个账户的交易记录？"), md(note, size="notation", grey=True),
+                 _button_row([(a["name"] if a["broker"] in a["name"] else f"{a['name']}（{a['broker']}）",
+                               {"act": IMPORT, "account": a["id"], **value}, "default") for a in can])],
+                "导进哪个账户", "blue")
+
+
+def file_busy(name: str, account: str) -> dict:
+    """点了账户、后台在导入：按钮拿掉，免得点两次。"""
+    return card([md(f"{plain(name)} 在导入{plain(account)}，好了换掉这张")], "在导入", "blue")
+
+
+def file_done(name: str, account: str, got: dict | None = None, error: str | None = None, rebuilding: bool = False) -> dict:
+    """导完了（got 是 pipeline.add_file 回的）或者没导成（error）；写法照网页「导入交易记录」。"""
+    if error:
+        return card([md(f"{plain(name)} 没导进{plain(account)}：{plain(error)}")], "没导入", "orange")
+    lines = [f"{plain(name)}：" + (f"{got['executions']} 笔成交、{got['cash_flows']} 条资金流水，新增 {got['added']} 笔、"
+                                   f"{got['flows_added']} 条" if got["new"] else "传过了")]
+    lines += [f"⚠️ {plain(w)}" for w in (got.get("warnings") or [])[:3]]
+    elements = [md("\n".join(lines))]
+    if rebuilding:
+        elements.append(md("在重算交易日志，算完到网页「交易」页签看；导错了到网页「设置」里「导入交易记录」删掉这份",
+                           size="notation", grey=True))
+    return card(elements, f"导进了{account}", "green")
+
+
 def month_end_card(me: date, rows: list[dict]) -> dict:
     """每月 1–7 号单独推的一张「11 月底的余额对一下」（monthly.month_end_check）：按流水算的数一行一个，跟 App 里的对；
     「都对上了」把还等着对的按卡片上的数记成月底的余额（feishu.Bot.month_end_ok），点了按记了没有重画这张。

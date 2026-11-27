@@ -301,6 +301,10 @@ class ChatRenameIn(BaseModel):
     title: str = Field(min_length=1, max_length=60)
 
 
+class VisionModelIn(BaseModel):
+    model: str | None = Field(default=None, min_length=1, max_length=200)  # 空着是和默认模型一样
+
+
 class ReasoningIn(BaseModel):
     value: Literal["low", "high"] | None = None  # 空着是按模型自己的
 
@@ -328,7 +332,8 @@ class FeishuSettingIn(BaseModel):
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_holidays=None,
                auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, ask_review=None,
-               journal_background: bool | None = None, feishu_options: dict | None = None, feishu_start: bool | None = None) -> FastAPI:
+               journal_background: bool | None = None, feishu_options: dict | None = None, feishu_start: bool | None = None,
+               see_images=None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
     （常驻的服务开着，测试不开）。
     journal_background：交易日志的导入、重算、AI 复盘放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。ask_review：AI 复盘问模型用的
@@ -336,7 +341,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
     在设置页上填、存在库里。
-    fetch_models：取模型列表的（测试换成编好的）。
+    fetch_models：取模型列表的（测试换成编好的）。see_images：飞书上发的截图交给看图的模型抄成字的（测试换成编好的）。
     feishu_start：连不连飞书（方案第 26 节，没给的跟着 auto_refresh：只有常驻的服务连）；feishu_options 是测试换成本机假的飞书用的
     （transport、session、base）。"""
     refresh_lock = threading.Lock()
@@ -742,6 +747,16 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
+    # 看图的模型（飞书上发的截图先让它抄成字）：空着是和默认模型一样
+    @app.put("/api/settings/llm/vision")
+    def settings_llm_vision(body: VisionModelIn):
+        c = conn()
+        try:
+            chat.set_vision_model(c, body.model)
+            return settings(c)
+        finally:
+            c.close()
+
     # 想多想少：少想、多想，空着是按模型自己的
     @app.put("/api/settings/llm/reasoning")
     def settings_llm_reasoning(body: ReasoningIn):
@@ -754,7 +769,23 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # ---------- 飞书（方案第 26 节）：App ID、App Secret、本位币、推不推提醒，存在库里 settings 的 feishu ----------
 
-    feishu_service = feishu.Service(conn, asker, to_row, save_and_follow, **(feishu_options or {}))
+    def see(images: list[tuple[bytes, str]]) -> str:
+        """飞书上发的截图交给看图的模型抄成字：设置页上挑的看图的模型，没挑的用默认模型；接口地址和 key 和对话一样。"""
+        if see_images is not None:
+            return see_images(images)
+        c = conn()
+        try:
+            llm = chat.seeing(c)
+        finally:
+            c.close()
+        if llm.base is None or llm.key is None:
+            raise HTTPException(422, chat.NO_KEY)
+        if llm.model is None:
+            raise HTTPException(422, chat.NO_MODEL)
+        return chat.read_images(images, llm)
+
+    feishu_service = feishu.Service(conn, asker, to_row, save_and_follow, see=see, rebuild=lambda account_id: jobs.rebuild(account_id),
+                                    **(feishu_options or {}))
     app.state.feishu = feishu_service
 
     # 改 App ID、App Secret、本位币、推不推提醒：带了哪项改哪项，带空的是清掉；改了 App ID、App Secret 马上按新的重连

@@ -5,7 +5,9 @@
   问数按哪种本位币折、推不推提醒。不认人：飞书上只有应用「可用范围」里的人找得到账房，可用范围只放你
 - 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
-- Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接
+- Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接。
+  截图（11-28 加的）：从飞书取下来，看图的模型抄成字，再像一句话那样交给对话；文件不认是哪家的，问你是哪个账户的交易记录，
+  点了照网页「导入交易记录」导入（不经过模型）
 - Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补；每月 1–7 号另推一张上个月底按流水算的
   余额，对一下（填过的不列），点「都对上了」按这些数记成月底的余额（Bot.month_end_ok）
 """
@@ -23,11 +25,13 @@ from collections import deque
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import httpx
 from fastapi import HTTPException
 
 from . import calc, chat, db, dca, feishu_card, monthly
+from .journal import pipeline
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +45,17 @@ TICK = 60  # 隔多久看一次要不要推提醒
 NEW_CHAT = "新对话"
 CHAT_IDLE = timedelta(hours=4)  # 离上一句超过这么久，下一句开新的对话（11-28 定的：先改成 12 小时，嫌太久改成 4 小时；以前是按天）
 _COMMAND = re.compile(r"(存|不要)((?:\s*\d+)*)")
+# 图片、文件（11-28 加的）：图交给看图的模型抄成字再走对话；文件问是哪个账户的交易记录，点了照网页「导入交易记录」导入
+FETCH_TIMEOUT = 60
+MAX_IMAGES = 4  # 一条消息最多看几张图
+MAX_IMAGE = 10 * 1024 * 1024  # 一张图最大多少字节（几家看图的接口 data: 地址大多限 10 MB）
+MAX_FILE = 64 * 1024 * 1024  # 交易记录的文件最大多少字节（和网页上传的一样）
+IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif", "bmp"}  # 当成文件发的截图，照图看
+EXPORT_EXT = {"json", "csv"}
+_KEY = re.compile(r"[A-Za-z0-9_\-]{1,200}")  # 消息编号、图片和文件的 key：只放进地址里用，别的字不要
+NO_SCOPE = {99991672, 99991679}  # 飞书说应用没开这个权限
+NEED_RESOURCE = ("飞书没给账房读图片、文件的权限：到飞书开放平台给账房开「获取与上传图片或文件资源」（im:resource），"
+                 "发布一个新版本以后再发")
 
 
 # ---------- 设置 ----------
@@ -133,6 +148,10 @@ class Dropped(Exception):
 
 class SendError(Exception):
     pass
+
+
+class Unreadable(Exception):
+    """你发的图、文件看不了（取不到、太大、格式不对）：照这句话回你。"""
 
 
 Session = Callable[[dict, Callable, Callable, Callable[[], bool], Callable], None]
@@ -262,6 +281,26 @@ class Link:
         """换掉发出去的一张卡片（14 天以内的；卡片要是 update_multi 的）。"""
         self.call("PATCH", f"/open-apis/im/v1/messages/{message_id}", json={"content": json.dumps(card, ensure_ascii=False)})
 
+    def resource(self, message_id: str, key: str, kind: str) -> tuple[bytes, str | None]:
+        """取你发的一条消息里的图片、文件（kind 是 image 或 file）：回（字节，Content-Type）。要应用开了 im:resource。
+        取不到的抛 Unreadable，写着为什么。"""
+        if not (_KEY.fullmatch(message_id or "") and _KEY.fullmatch(key or "")):
+            raise Unreadable("这条消息看不懂")
+        what = "图" if kind == "image" else "文件"
+        try:
+            r = self.http.get(f"{self.base}/open-apis/im/v1/messages/{message_id}/resources/{key}", params={"type": kind},
+                              headers={"Authorization": f"Bearer {self.access_token(self._conf())}"}, timeout=FETCH_TIMEOUT)
+        except httpx.HTTPError as e:
+            raise Unreadable(f"从飞书取{what}没成（{_why(e).removesuffix('，在重连')}），再发一次试试") from e
+        ctype = r.headers.get("content-type") or ""
+        if r.status_code >= 300 or ctype.startswith("application/json"):
+            data = _json(r)
+            msg = f"{data.get('code') or r.status_code} {data.get('msg') or ''}".strip()
+            if "im:resource" in msg or data.get("code") in NO_SCOPE:
+                raise Unreadable(NEED_RESOURCE)
+            raise Unreadable(f"从飞书取{what}没成（{msg[:120]}），再发一次试试")
+        return r.content, ctype or None
+
 
 def sdk_session(conf: dict, on_message: Callable, on_card: Callable, alive: Callable[[], bool], set_state: Callable) -> None:
     """用飞书官方 SDK 连一次长连接，连着直到 alive() 是 False；中间断了 SDK 自己接回去。
@@ -343,13 +382,16 @@ def _why(e: Exception) -> str:
 class Bot:
     """收到的一句话：单聊里说的交给对话，回一张卡片；按钮：存、不要，回一张按库里现在的样子重画的卡片。
     ask_for(model) 给出问模型的函数（对话页同一个）；check 是存草稿前的字段检查；save(c, draft_id) 和页面上点「存」一样。
-    send(open_id, card) 发一张卡片，patch(message_id, card) 换掉发出去的一张。today、now 是测试换成固定的日子用的。"""
+    send(open_id, card) 发一张卡片，patch(message_id, card) 换掉发出去的一张。today、now 是测试换成固定的日子用的。
+    fetch(message_id, key, kind) 从飞书取你发的图、文件；see(images) 让看图的模型把几张图抄成字；rebuild(account_id) 导入交易记录
+    以后排一次重算（和网页上传一样）。"""
 
     def __init__(self, open_conn: Callable, send: Callable, ask_for: Callable, check: chat.Check, save: Callable,
                  today: Callable[[], date] = calc.today_bj, now: Callable[[], datetime] = db.now_bj,
-                 patch: Callable | None = None):
+                 patch: Callable | None = None, fetch: Callable | None = None, see: Callable | None = None,
+                 rebuild: Callable[[int], None] | None = None):
         self.open_conn, self.send, self.ask_for, self.check, self.save = open_conn, send, ask_for, check, save
-        self.patch = patch
+        self.patch, self.fetch, self.see, self.rebuild = patch, fetch, see, rebuild
         self.today, self.now = today, now
         self.lock = threading.Lock()
         self.seen: deque[str] = deque(maxlen=500)
@@ -394,7 +436,7 @@ class Bot:
             if open_id != conf["user"]:  # 提醒推给最近给账房说话的人
                 set_user(c, open_id)
             try:
-                card = self.answer(c, conf, _text(d))
+                card = self.take(c, conf, d)
             except Exception:  # noqa: BLE001  账本这边出了岔子：回一句，别让你干等
                 log.exception("飞书上的一句没处理成")
                 card = feishu_card.text_card("账本这边出错了，这句没记，再发一次试试")
@@ -409,11 +451,54 @@ class Bot:
             with self.lock:
                 self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e}"
 
-    def answer(self, c, conf: dict, text: str | None) -> dict:
-        """你说的一句 → 回的一张卡片。"""
+    def take(self, c, conf: dict, d: dict) -> dict:
+        """收到的一条：字交给 answer；图（也可以带着字）先抄成字再交给 answer；文件问是哪个账户的交易记录。"""
+        said = _said(d)
+        if said is None:
+            return feishu_card.text_card("说一句话、发截图或者交易记录的文件就行，语音、视频还认不了")
+        text, images, file = said
+        if file:
+            key, name = file
+            if _ext(name) in IMAGE_EXT:  # 当成文件发的截图
+                images = [(key, "file")]
+            else:
+                return self.ask_file(c, d["message_id"], key, name)
+        if not images:
+            return self.answer(c, conf, text)
+        try:
+            seen = self.look(d["message_id"], images)
+        except Unreadable as e:
+            return feishu_card.text_card(str(e))
+        except chat.LLMError as e:
+            return feishu_card.text_card(f"没看成：{e}")
+        except HTTPException as e:  # 没填模型的接口地址、key，没挑默认模型
+            return feishu_card.text_card(f"没看成：{e.detail}")
+        return self.answer(c, conf, f"{text}\n\n{chat.IMAGE_MARK}\n{seen}" if text else f"{chat.IMAGE_MARK}\n{seen}", typed=False)
+
+    def look(self, message_id: str, images: list[tuple[str, str]]) -> str:
+        """从飞书取这几张图，交给看图的模型抄成字。"""
+        if self.fetch is None or self.see is None:
+            raise Unreadable("图片还认不了")
+        if len(images) > MAX_IMAGES:
+            raise Unreadable(f"一次最多看 {MAX_IMAGES} 张图，多的分几次发")
+        got = []
+        for key, kind in images:
+            raw, ctype = self.fetch(message_id, key, kind)
+            if len(raw) > MAX_IMAGE:
+                raise Unreadable(f"图太大了（超过 {MAX_IMAGE // 1024 // 1024} MB），截小一点再发")
+            mime = _image_type(raw)
+            if mime is None:
+                raise Unreadable("这张图的格式看不了，发 PNG、JPG 的截图" + (f"（飞书说是 {ctype}）" if ctype else ""))
+            got.append((raw, mime))
+        return self.see(got)
+
+    def answer(self, c, conf: dict, text: str | None, typed: bool = True) -> dict:
+        """你说的一句 → 回的一张卡片。typed：是你打的字（不是图里抄的），「存」「不要」「新对话」照命令办。"""
         if not text:
-            return feishu_card.text_card("说一句话就行，图片、语音还认不了")
+            return feishu_card.text_card("说一句话、发截图或者交易记录的文件就行，语音、视频还认不了")
         today = self.today()
+        if not typed:
+            return self._chat(c, conf, text, today)
         if text == NEW_CHAT:
             set_current_chat(c, None, self.now())
             return feishu_card.text_card("好，下一句开一个新的对话")
@@ -428,6 +513,10 @@ class Bot:
             lines, rich = self.act(c, cmd.group(1), ids, today)
             # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
             return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
+        return self._chat(c, conf, text, today)
+
+    def _chat(self, c, conf: dict, text: str, today: date) -> dict:
+        """交给对话（和对话页同一个 chat.reply），接着当前的飞书对话说；回这一轮的卡片。"""
         now = self.now()
         chat_id = current_chat(c, now)
         row = chat.get_chat_row(c, chat_id) if chat_id else None
@@ -453,7 +542,9 @@ class Bot:
         act = value.get("act")
         if act == feishu_card.MONTH_END_OK:
             return self.month_end_ok(value)
-        ids = [x for x in value.get("ids") or [] if isinstance(x, int)]
+        if act == feishu_card.IMPORT:
+            return self.import_click(d)
+        ids =[x for x in value.get("ids") or [] if isinstance(x, int)]
         if act not in ("save", "drop") or not ids:
             return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
         today = self.today()
@@ -526,8 +617,84 @@ class Bot:
         return {"toast": {"type": "warning" if changed else "success", "content": tip},
                 "card": {"type": "raw", "data": feishu_card.month_end_card(me, out)}}
 
+    # ---------- 交易记录的文件：不认是哪家的，问你是哪个账户的，点了照网页「导入交易记录」导入 ----------
+
+    def ask_file(self, c, message_id: str, key: str, name: str) -> dict:
+        """收到一个文件：JSON、CSV 的回一张卡片问是哪个账户的（交易日志里能导入的账户一个一个按钮，只有一个也问）。"""
+        if _ext(name) not in EXPORT_EXT:
+            return feishu_card.text_card(f"{name} 认不了：文件只认券商网站导出的交易历史（JSON、CSV）；截图直接发图片")
+        accounts = pipeline.journal_accounts(c)
+        if not any(a["can_import"] for a in accounts):
+            return feishu_card.text_card("账户里还没有能导入交易记录的券商：先在网页上加一个")
+        return feishu_card.file_ask(name, accounts, {"msg": message_id, "file": key, "name": name})
+
+    def import_click(self, d: dict) -> dict:
+        """点了「导进哪个账户」的一个按钮：取文件、导入要一会儿（飞书 3 秒就不等了），先把卡片换成「在导入」，
+        后台导完换成结果。"""
+        value = d.get("value") or {}
+        account, name = value.get("account"), value.get("name")
+        if not (isinstance(account, int) and isinstance(name, str) and _KEY.fullmatch(str(value.get("msg") or ""))
+                and _KEY.fullmatch(str(value.get("file") or ""))):
+            return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
+        c = self.open_conn()
+        try:
+            acct = db.get(c, "accounts", account)
+        finally:
+            c.close()
+        if acct is None:
+            return {"toast": {"type": "error", "content": "没有这个账户了"}}
+        self._enqueue({"job": "import", "account": account, "msg": value["msg"], "file": value["file"], "name": name,
+                       "message_id": d.get("message_id"), "open_id": d.get("open_id")})
+        return {"toast": {"type": "info", "content": f"在导入{acct['name']}"},
+                "card": {"type": "raw", "data": feishu_card.file_busy(name, acct["name"])}}
+
+    def import_file(self, job: dict) -> dict:
+        """后台导入：从飞书取文件，和网页上传一样存下（去掉账号）、导入，再排一次重算。回结果的卡片。"""
+        name = job["name"]
+        c = self.open_conn()
+        try:
+            acct = db.get(c, "accounts", job["account"])
+            if acct is None:
+                return feishu_card.file_done(name, "这个账户", error="没有这个账户了")
+            try:
+                if self.fetch is None:
+                    raise Unreadable("文件还认不了")
+                raw, _ = self.fetch(job["msg"], job["file"], "file")
+                if len(raw) > MAX_FILE:
+                    raise Unreadable(f"文件太大了（超过 {MAX_FILE // 1024 // 1024} MB），到网页上传")
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError as e:
+                    raise Unreadable("文件里的字不是 UTF-8 的，看不懂；是不是从券商网站直接导出的？") from e
+                got = pipeline.add_file(c, acct["id"], name, text)
+            except (Unreadable, db.Refused, db.NotFound) as e:
+                return feishu_card.file_done(name, acct["name"], error=str(e))
+        finally:
+            c.close()
+        if self.rebuild:
+            self.rebuild(acct["id"])
+        return feishu_card.file_done(name, acct["name"], got, rebuilding=self.rebuild is not None)
+
     def later(self, job: dict) -> None:
-        """点了按钮、要跑一阵子的（AI 复盘）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
+        """点了按钮、要跑一阵子的（AI 复盘、导入交易记录）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
+        if job["job"] == "import":
+            try:
+                card = self.import_file(job)
+            except Exception:  # noqa: BLE001  账本这边出了岔子：卡片别一直停在「在导入」
+                log.exception("飞书上的文件没导成")
+                card = feishu_card.file_done(job["name"], "账户", error="账本这边出错了，再发一次文件试试")
+            try:
+                if not job.get("message_id") or self.patch is None:
+                    raise SendError("没有原来那张卡片")
+                self.patch(job["message_id"], card)
+            except Exception as e:  # noqa: BLE001  换不了原来那张：另发一张
+                log.warning("飞书改卡片没成：%r", e)
+                try:
+                    self.send(job["open_id"], card)
+                except Exception as e2:  # noqa: BLE001
+                    with self.lock:
+                        self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
+            return
         today = self.today()
         c = self.open_conn()
         try:
@@ -609,14 +776,61 @@ class Bot:
         return []
 
 
-def _text(d: dict) -> str | None:
-    if d.get("message_type") != "text":
-        return None
+def _said(d: dict) -> tuple[str, list[tuple[str, str]], tuple[str, str] | None] | None:
+    """收到的一条拆成（字，图 [(key, image)]，文件 (key, 文件名) 或 None）；语音、视频、表情这些认不了的是 None。
+    富文本（post，手机上图和字一起发的）里的字连起来、图一张张取。"""
     try:
         got = json.loads(d.get("content") or "{}")
     except ValueError:
         return None
-    return (got.get("text") or "").strip() if isinstance(got, dict) else None
+    if not isinstance(got, dict):
+        return None
+    kind = d.get("message_type")
+    if kind == "text":
+        return (got.get("text") or "").strip(), [], None
+    if kind == "image":
+        key = got.get("image_key")
+        return ("", [(key, "image")], None) if isinstance(key, str) and key else None
+    if kind == "file":
+        key, name = got.get("file_key"), got.get("file_name")
+        return ("", [], (key, Path(name).name if isinstance(name, str) and name.strip() else "文件")) \
+            if isinstance(key, str) and key else None
+    if kind == "post":
+        # 收到的是 {"title", "content": [[一段里的几样], …]}；按语言包了一层的（{"zh_cn": {…}}）也认
+        body = got if "content" in got else next((v for v in got.values() if isinstance(v, dict) and "content" in v), {})
+        lines = [body["title"].strip()] if isinstance(body.get("title"), str) and body["title"].strip() else []
+        images = []
+        for para in body.get("content") or []:
+            line = ""
+            for el in para if isinstance(para, list) else []:
+                if not isinstance(el, dict):
+                    continue
+                if el.get("tag") in ("text", "a", "code_block") and isinstance(el.get("text"), str):
+                    line += el["text"]
+                elif el.get("tag") == "img" and isinstance(el.get("image_key"), str) and el["image_key"]:
+                    images.append((el["image_key"], "image"))
+            lines.append(line)
+        return "\n".join(lines).strip(), images, None
+    return None
+
+
+def _ext(name: str) -> str:
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def _image_type(raw: bytes) -> str | None:
+    """看文件头认图的格式（飞书给的 Content-Type 不一定准）；看图的接口大多只认这几种。"""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if raw.startswith(b"BM"):
+        return "image/bmp"
+    return None
 
 
 # ---------- 每天的提醒 ----------
@@ -688,13 +902,16 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict], dict | N
 # ---------- 合起来 ----------
 
 class Service:
-    """server.create_app 里一个：Link 连飞书，Bot 处理一句句话和按钮，Pusher 每天推提醒。start 只在常驻的服务里调。"""
+    """server.create_app 里一个：Link 连飞书，Bot 处理一句句话和按钮，Pusher 每天推提醒。start 只在常驻的服务里调。
+    see、rebuild 见 Bot。"""
 
     def __init__(self, open_conn: Callable, ask_for: Callable, check: chat.Check, save: Callable,
-                 transport: httpx.BaseTransport | None = None, session: Session | None = None, base: str = BASE):
+                 transport: httpx.BaseTransport | None = None, session: Session | None = None, base: str = BASE,
+                 see: Callable | None = None, rebuild: Callable[[int], None] | None = None):
         self.open_conn = open_conn
         self.link = Link(open_conn, self._message, self._card, base=base, transport=transport, session=session)
-        self.bot = Bot(open_conn, self.link.send, ask_for, check, save, patch=self.link.patch)
+        self.bot = Bot(open_conn, self.link.send, ask_for, check, save, patch=self.link.patch, fetch=self.link.resource,
+                       see=see, rebuild=rebuild)
         self.pusher = Pusher(open_conn, self.link.send)
         self.started = False
         self.stopping = threading.Event()

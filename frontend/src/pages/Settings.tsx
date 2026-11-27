@@ -133,6 +133,12 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
                 {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">取到的模型里没有它，换一个</span>}
               </dd>
+              <dt>看图的模型<Info>飞书上发的截图先交给它把图里的字抄出来，再交给对话的模型记账。下拉里先列名字带 vl、v、ocr 这种看着能看图的，说话的模型有的也看得了图；没挑的用默认模型看，看不了的飞书上会说</Info></dt>
+              <dd className="kv-pick">
+                <ModelPick models={{ ...llm, default: null, models: [...llm.see, ...llm.models.filter((m) => !llm.see.includes(m))] }}
+                  current={llm.vision} none="和默认模型一样" pick={(model) => put('/api/settings/llm/vision', { model })} down />
+                {llm.vision && llm.fetched_at && !llm.see.includes(llm.vision) && !llm.models.includes(llm.vision) && <span className="neg">取到的模型里没有它，换一个</span>}
+              </dd>
               <dt className="seg-row">思考</dt>
               <dd className="kv-pick">
                 <span className="seg" role="group" aria-label="思考">
