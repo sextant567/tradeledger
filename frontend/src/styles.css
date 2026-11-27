@@ -414,7 +414,9 @@ tr.click:hover > td { background: var(--surface-2); }
 tr.open > td { background: var(--surface-2); }
 tr.open > td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 /* 一个账户几种货币占几行：只有第一行的第一格是最左边那格，后面几行的第一格在表中间，不画那道线 */
-tr.open + tr.open > td:first-child { box-shadow: none; }
+tr.open:not(.fold) + tr.open > td:first-child { box-shadow: none; }
+/* 账户表最下面收起来的那一行：点开了只是箭头朝下，不画选中的那道线 */
+tr.fold.open > td:first-child { box-shadow: none; }
 /* 账户的名字：一般的不折；十个字以上的才折行，第二行和字对齐，不把整张表撑宽 */
 td.acct { padding-left: calc(var(--cell-x) + 16px); text-indent: -16px; }
 td.acct.long { min-width: 12em; max-width: 15em; white-space: normal; }

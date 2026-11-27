@@ -408,11 +408,13 @@ CREATE TABLE journal_days (
 -- 嘉信那条（净值从交易日志算，method 是 polaris，名字是历史留下的）建库就有，固定一条：加不了第二条、删不了、记法改不了
 INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信', 'schwab', 'us', 'broker', 'polaris');
 """),
+    # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行、图上不画、不提醒多久没填；照样算进资产
+    (2, "ALTER TABLE accounts ADD COLUMN tucked integer NOT NULL DEFAULT 0 CHECK (tucked IN (0, 1))"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on", "purpose"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on", "purpose", "tucked"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],

@@ -8,6 +8,9 @@ import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, mon
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
+// 收在最下面一行里的：自己收起来的（不常用的、只是中转的）和关掉的
+const tucked = (a: any) => a.closed || !!a.tucked
+
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
 const hashId = () => {
   const m = /^#a(\d+)$/.exec(window.location.hash)
@@ -42,6 +45,7 @@ export default function Accounts(props: PageProps) {
   const insts = useInstitutions()
   const instOf = (a: any) => insts.find((i) => i.id === a.institution) ?? null
   const [openId, setOpenId] = useState<number | null>(hashId)
+  const [showBack, setShowBack] = useState(false)
   // 加了、改了定投计划先让服务器取一下：每个交易日扣的要放假安排和上证指数（要取的没变就用上次的，不重取）
   const reloadPlans = async () => {
     await api('POST', '/api/refresh').catch(() => undefined)
@@ -69,7 +73,7 @@ export default function Accounts(props: PageProps) {
     let created: any = null
     const close = () => open(null)
     open(
-      <FormDialog title="加一个账户" fields={accountFields.filter((f) => f.key !== 'closed_on')}
+      <FormDialog title="加一个账户" fields={accountFields.filter((f) => f.key !== 'closed_on' && f.key !== 'tucked')}
         initial={{ region: 'cn', kind: 'bank' }}
         onSubmit={async (d) => { created = await save('accounts', null, d) }}
         onClose={close}
@@ -86,18 +90,87 @@ export default function Accounts(props: PageProps) {
   }
 
   // 先后：按地区（美国、香港、内地、新加坡、其他）；地区里同类挨着，券商、期货、基金、理财在前，银行在后；同类里折本位币大的在上，
-  // 整数一样的（多是 0）按加的先后；关掉的放最后
+  // 整数一样的（多是 0）按加的先后。收起来的、关掉的收进最下面一行（关掉的在最后），点开才列出来；打开的是收起来的那个也列出来
   const regionRank = (a: any) => ['us', 'hk', 'cn', 'sg', 'other'].indexOf(a.region)
   const kindRank = (a: any) => ['broker', 'futures', 'fund', 'wealth', 'other', 'bank'].indexOf(a.kind)
-  const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed)
+  const list = [...s.accounts].sort((x: any, y: any) => Number(x.closed) - Number(y.closed) || Number(tucked(x)) - Number(tucked(y))
     || regionRank(x) - regionRank(y) || kindRank(x) - kindRank(y)
     || Math.round(y.value_base) - Math.round(x.value_base) || x.id - y.id)
-  const kinds = KIND_ORDER.filter((k) => s.accounts.some((a: any) => !a.closed && a.kind === k && a.value_base > 0))
+  const front = list.filter((a: any) => !tucked(a))
+  const back = list.filter(tucked)
+  const backOpen = showBack || back.some((a: any) => a.id === openId)
+  const toggleBack = () => {
+    if (backOpen && back.some((a: any) => a.id === openId)) show(null)
+    setShowBack(!backOpen)
+  }
+  const nTucked = back.filter((a: any) => !a.closed).length
+  const nClosed = back.length - nTucked
+  const backLabel = [nTucked && `收起来的 ${nTucked} 个`, nClosed && `关掉的 ${nClosed} 个`].filter(Boolean).join('，')
+  const kinds = KIND_ORDER.filter((k) => s.accounts.some((a: any) => !tucked(a) && a.kind === k && a.value_base > 0))
+  // 一个账户：每种货币一行，点开是 AccountDetail
+  function accountRows(a: any) {
+    const rows = shownRows(a)
+    const n = Math.max(rows.length, 1)
+    const inst = instOf(a)
+    const isOpen = openId === a.id
+    const toggle = () => show(isOpen ? null : a.id)
+    const rowProps = {
+      className: 'click' + (isOpen ? ' open' : '') + (a.closed ? ' dim' : ''), onClick: toggle,
+    }
+    const head = (
+      <>
+        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
+        <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
+        <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
+      </>
+    )
+    const updated = (
+      <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}
+        {a.stale && <div><Tag kind="warn" solo>{daysBetween(a.filled_on, s.today)} 天没填</Tag></div>}</td>
+    )
+    return (
+      <Fragment key={a.id}>
+        {rows.length === 0 ? (
+          <tr id={`a${a.id}`} {...rowProps} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggle()}>
+            {head}<td colSpan={5} className="muted">{emptyText(a)}</td>{updated}
+          </tr>
+        ) : rows.map((r: any, i: number) => (
+          <tr key={r.currency} {...rowProps} {...(i === 0 ? { id: `a${a.id}`, tabIndex: 0, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && toggle() } : {})}>
+            {i === 0 && head}
+            <td>{curName(r.currency)}</td>
+            <td className="num">{money(r.value, r.currency)}
+              {/* 两次填余额之间跟着流水变（方案第 5 节）；其中多少是流水算的不在列表里写，点开账户写成算式（10-26 定的） */}
+              {r.cash_negative && <Tag kind="warn">算成负数，填一下{a.cash_word}</Tag>}
+            </td>
+            {/* 银行账户是钱进进出出的地方，投入、收益没有意义；里面有股票的，收益写持仓那一块赚了多少 */}
+            <td className="num">{a.kind === 'bank' ? <span className="muted">—</span> : money(r.invested, r.currency)}</td>
+            <td className={'num ' + cls(a.kind === 'bank' ? r.holdings?.gain : r.gain)}>
+              {a.kind !== 'bank' ? <>{signed(r.gain, r.currency)}{r.invested > 0 && <span className="muted">（{pct(r.gain_pct)}）</span>}</>
+                : r.holdings?.gain != null ? <><span className="muted">持仓 </span>{signed(r.holdings.gain, r.currency)}<span className="muted">（{pct(r.holdings.gain_pct)}）</span></>
+                  : <span className="muted">—</span>}
+            </td>
+            <td className="num">{B(r.value_base)}
+              {/* 外币的投入按平均成本折本位币，收益拆成投资和汇率两块（方案第 5 节） */}
+              {r.in_base && (
+                <div className="hint" title={`平均成本 1 ${curName(r.currency)} = ${rate(r.in_base.avg_cost)} ${curName(s.base)}，现在 ${rate(r.in_base.rate)}`}>
+                  <div className="pairs"><span>投入 {B(r.in_base.invested)}</span><span>收益 <span className={cls(r.in_base.gain)}>{signed(r.in_base.gain, s.base, 0)}</span></span></div>
+                  <div className="pairs"><span>投资 <span className={cls(r.in_base.investment_gain)}>{signed(r.in_base.investment_gain, s.base, 0)}</span></span><span>汇率 <span className={cls(r.in_base.fx_gain)}>{signed(r.in_base.fx_gain, s.base, 0)}</span></span></div>
+                </div>
+              )}
+            </td>
+            {i === 0 && updated}
+          </tr>
+        ))}
+        {isOpen && <tr className="detail"><td colSpan={9}><AccountDetail a={a} inst={inst} onTucked={() => show(null)} {...props} /></td></tr>}
+      </Fragment>
+    )
+  }
+
   return (
     <div className="stack">
       {s.accounts.length > 0 && (
         <div className="card">
-          <h2><span className="t">各账户值多少、赚了多少<Info>折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率</Info></span></h2>
+          <h2><span className="t">各账户值多少、赚了多少<Info>折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率。收起来的账户不画</Info></span></h2>
           <div className="legend">
             {kinds.map((k) => <span className="key" key={k}><span className="sq" style={{ background: KIND_COLOR[k], marginRight: 0 }} />{ACCOUNT_KIND[k]}</span>)}
             <span className="key"><span className="sq" style={{ background: 'var(--up-2)', marginRight: 0 }} />赚的</span>
@@ -116,63 +189,14 @@ export default function Accounts(props: PageProps) {
             <table>
               <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次填</th></tr></thead>
               <tbody>
-                {list.map((a: any) => {
-                  const rows = shownRows(a)
-                  const n = Math.max(rows.length, 1)
-                  const inst = instOf(a)
-                  const isOpen = openId === a.id
-                  const toggle = () => show(isOpen ? null : a.id)
-                  const rowProps = {
-                    className: 'click' + (isOpen ? ' open' : '') + (a.closed ? ' dim' : ''), onClick: toggle,
-                  }
-                  const head = (
-                    <>
-                      <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
-                      <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
-                      <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
-                    </>
-                  )
-                  const updated = (
-                    <td rowSpan={n}>{a.updated_on ? md(a.updated_on) : '—'}
-                      {a.stale && <div><Tag kind="warn" solo>{daysBetween(a.filled_on, s.today)} 天没填</Tag></div>}</td>
-                  )
-                  return (
-                    <Fragment key={a.id}>
-                      {rows.length === 0 ? (
-                        <tr id={`a${a.id}`} {...rowProps} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggle()}>
-                          {head}<td colSpan={5} className="muted">{emptyText(a)}</td>{updated}
-                        </tr>
-                      ) : rows.map((r: any, i: number) => (
-                        <tr key={r.currency} {...rowProps} {...(i === 0 ? { id: `a${a.id}`, tabIndex: 0, onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && toggle() } : {})}>
-                          {i === 0 && head}
-                          <td>{curName(r.currency)}</td>
-                          <td className="num">{money(r.value, r.currency)}
-                            {/* 两次填余额之间跟着流水变（方案第 5 节）；其中多少是流水算的不在列表里写，点开账户写成算式（10-26 定的） */}
-                            {r.cash_negative && <Tag kind="warn">算成负数，填一下{a.cash_word}</Tag>}
-                          </td>
-                          {/* 银行账户是钱进进出出的地方，投入、收益没有意义；里面有股票的，收益写持仓那一块赚了多少 */}
-                          <td className="num">{a.kind === 'bank' ? <span className="muted">—</span> : money(r.invested, r.currency)}</td>
-                          <td className={'num ' + cls(a.kind === 'bank' ? r.holdings?.gain : r.gain)}>
-                            {a.kind !== 'bank' ? <>{signed(r.gain, r.currency)}{r.invested > 0 && <span className="muted">（{pct(r.gain_pct)}）</span>}</>
-                              : r.holdings?.gain != null ? <><span className="muted">持仓 </span>{signed(r.holdings.gain, r.currency)}<span className="muted">（{pct(r.holdings.gain_pct)}）</span></>
-                                : <span className="muted">—</span>}
-                          </td>
-                          <td className="num">{B(r.value_base)}
-                            {/* 外币的投入按平均成本折本位币，收益拆成投资和汇率两块（方案第 5 节） */}
-                            {r.in_base && (
-                              <div className="hint" title={`平均成本 1 ${curName(r.currency)} = ${rate(r.in_base.avg_cost)} ${curName(s.base)}，现在 ${rate(r.in_base.rate)}`}>
-                                <div className="pairs"><span>投入 {B(r.in_base.invested)}</span><span>收益 <span className={cls(r.in_base.gain)}>{signed(r.in_base.gain, s.base, 0)}</span></span></div>
-                                <div className="pairs"><span>投资 <span className={cls(r.in_base.investment_gain)}>{signed(r.in_base.investment_gain, s.base, 0)}</span></span><span>汇率 <span className={cls(r.in_base.fx_gain)}>{signed(r.in_base.fx_gain, s.base, 0)}</span></span></div>
-                              </div>
-                            )}
-                          </td>
-                          {i === 0 && updated}
-                        </tr>
-                      ))}
-                      {isOpen && <tr className="detail"><td colSpan={9}><AccountDetail a={a} inst={inst} {...props} /></td></tr>}
-                    </Fragment>
-                  )
-                })}
+                {front.map(accountRows)}
+                {back.length > 0 && (
+                  <tr className={'click fold' + (backOpen ? ' open' : '')} onClick={toggleBack} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggleBack()}>
+                    <td colSpan={7} className="wrap"><span className="chev" /><span className="nw">{backLabel}</span>{!backOpen && <span className="muted">：<Names items={back.map((a: any) => a.name)} /></span>}</td>
+                    <td className="num">{B(back.reduce((t: number, a: any) => t + a.value_base, 0))}</td><td />
+                  </tr>
+                )}
+                {backOpen && back.map(accountRows)}
               </tbody>
               <tfoot>
                 {s.top.in_transit > 0 && (
@@ -238,8 +262,9 @@ const LOAN_FLOW: Record<string, string> = { disburse: '放款', scheduled: '还�
 
 const FIRST = 12
 
-function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; inst: Institution | null }) {
+function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & { a: any; inst: Institution | null; onTucked: () => void }) {
   const [allMoves, setAllMoves] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
   const [allBals, setAllBals] = useState(false)
   const [allTrades, setAllTrades] = useState(false)
   const [unfold, setUnfold] = useState<Record<string, boolean>>({})
@@ -275,6 +300,17 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
   const trades = allTrades ? a.trades : a.trades.slice(0, FIRST)
   const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
+  // 收起来、放回来：改账户里的那个勾，一下改好；收起来的这一行收进最下面，点开的跟着合上
+  async function tuck() {
+    try {
+      const row = Object.fromEntries(['method', ...accountFields.map((f) => f.key)].map((k) => [k, a[k]]))
+      await save('accounts', a, { ...row, tucked: !a.tucked })
+      if (!a.tucked) onTucked()
+      await reload()
+    } catch (x: any) {
+      setErr(x.message)
+    }
+  }
   // 没股票的账户，现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
   const valueRows = shownRows(a)
   const fromJournal = s.polaris?.source === 'journal'
@@ -309,7 +345,9 @@ function AccountDetail({ a, inst, s, reload, open, go }: PageProps & { a: any; i
         )}
         <button className="btn" onClick={() => a.method === 'polaris' ? editSync(open, reload, a)
           : edit(open, reload, `改 ${a.name}`, 'accounts', accountFields, a)}>改账户</button>
+        {!a.closed && <button className="btn" onClick={tuck}>{a.tucked ? '放回来' : '收起来'}</button>}
       </div>
+      {err && <div className="error">{err}</div>}
       {(inst || a.note) && <div className="muted">{inst && `${inst.name} · ${inst.en}`}{inst && a.note && ' · '}{a.note}</div>}
 
       {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}
