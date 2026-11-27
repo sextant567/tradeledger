@@ -5,7 +5,6 @@ from datetime import date
 from fastapi.testclient import TestClient
 
 from tradeledger import db, monthly
-from tradeledger.calc import index
 from tradeledger.server import create_app
 
 from .conftest import add, d, rate
@@ -288,16 +287,15 @@ def test_schwab_moves_follow_polaris_deposits(conn):
     adds_up(oct_)
 
 
-def test_month_end_fill_alert(conn):
+def test_month_end_fill_is_not_reminded(conn):
+    """上个月底的余额没填的不提醒（11-28 拿掉的）；每月的账照样记下哪几个没填，存档等到下个月 10 号。"""
     cmb = bank(conn)
     hsbc = bank(conn, "汇丰", "hk")
     add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-09-30", amount="50000", is_opening=True)
     add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-09-30", amount="1000", is_opening=True)
     add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-10-29", amount="1200")
-    ix = index(db.load_all(conn))
-    assert monthly.fill_alerts(ix, date(2026, 11, 3)) == [
-        {"level": "warn", "tab": "monthly", "text": "10 月底的余额还没填：招行（到「每月」里一次填完，日期写 10-31）"}]
-    assert monthly.fill_alerts(ix, date(2026, 11, 11)) == []
+    s = monthly.add_to_summary({"alerts": []}, db.load_all(conn), date(2026, 11, 3))
+    assert not any("月底的余额" in a["text"] for a in s["alerts"])
     assert month(report(conn), "2026-10")["missing_fills"] == [{"account_id": cmb["id"], "name": "招行"}]
 
 
