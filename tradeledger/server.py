@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import archive, assets, calc, chat, db, dca, holidays, institutions, invest, market, monthly, qq, transfers
+from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly, transfers
 from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
@@ -315,15 +315,12 @@ class DraftSaveIn(BaseModel):
     payload: dict | None = None  # 页面上「改一下」改过的；空着按草稿存
 
 
-class QqSettingIn(BaseModel):
-    """设置页改 QQ 机器人：带了哪项改哪项（写法在 qq.save 里查）。"""
+class FeishuSettingIn(BaseModel):
+    """设置页改飞书：带了哪项改哪项（写法在 feishu.save 里查）。"""
     app_id: str | None = Field(default=None, max_length=100)  # 空着是清掉
     secret: str | None = Field(default=None, max_length=200)  # 空着是清掉；不换的不带这一项
-    base: Literal["CNY", "USD", "HKD"] | None = None  # 问数按哪种本位币折
-
-
-class QqOwnerIn(BaseModel):
-    openid: str = Field(min_length=1, max_length=100)
+    base: Literal["CNY", "USD", "HKD"] | None = None  # 问数、提醒按哪种本位币折
+    push: bool | None = None  # 每天早上推不推提醒
 
 
 # ---------- app ----------
@@ -331,7 +328,7 @@ class QqOwnerIn(BaseModel):
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_holidays=None,
                auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, ask_review=None,
-               journal_background: bool | None = None, qq_options: dict | None = None, qq_start: bool | None = None) -> FastAPI:
+               journal_background: bool | None = None, feishu_options: dict | None = None, feishu_start: bool | None = None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
     （常驻的服务开着，测试不开）。
     journal_background：交易日志的导入、重算、AI 复盘放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。ask_review：AI 复盘问模型用的
@@ -340,8 +337,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
     在设置页上填、存在库里。
     fetch_models：取模型列表的（测试换成编好的）。
-    qq_start：连不连 QQ 机器人（方案第 25 节，没给的跟着 auto_refresh：只有常驻的服务连）；qq_options 是测试换成本机假的 QQ 用的
-    （transport、connect、base）。"""
+    feishu_start：连不连飞书（方案第 26 节，没给的跟着 auto_refresh：只有常驻的服务连）；feishu_options 是测试换成本机假的飞书用的
+    （transport、session、base）。"""
     refresh_lock = threading.Lock()
     last_refresh = {"t": 0.0, "result": None, "wanted": None}
     stop = threading.Event()
@@ -397,11 +394,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     async def lifespan(_):
         if auto_refresh:
             threading.Thread(target=loop, name="tradeledger-refresh", daemon=True).start()
-        if auto_refresh if qq_start is None else qq_start:
-            qq_service.start()
+        if auto_refresh if feishu_start is None else feishu_start:
+            feishu_service.start()
         yield
         stop.set()
-        qq_service.stop()
+        feishu_service.stop()
 
     app = FastAPI(title="TradeLedger", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -661,7 +658,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             c.close()
 
     def save_and_follow(c, draft_id: int, edited: dict | None = None) -> dict:
-        """点「存」（页面上和 QQ 上都走这里）：AI 复盘是点了才发给模型、当场跑完，结论写在草稿上；交易笔记存完排一次重算
+        """点「存」（页面上和飞书上都走这里）：AI 复盘是点了才发给模型、当场跑完，结论写在草稿上；交易笔记存完排一次重算
         （止损、打法会改 R 和标签）；别的和 save_draft 一样。"""
         d = chat.get_draft(c, draft_id)
         if d["kind"] == "review" and d["status"] == "pending":
@@ -705,7 +702,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     # ---------- 设置（方案第 20 节）：对话用的模型（接口地址、key、默认模型），存在库里 settings ----------
 
     def settings(c) -> dict:
-        return {"llm": chat.llm_view(c), "qq": qq_service.view(c)}
+        return {"llm": chat.llm_view(c), "feishu": feishu_service.view(c)}
 
     @app.get("/api/settings")
     def settings_get():
@@ -755,43 +752,20 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # ---------- QQ 机器人（方案第 25 节）：AppID、AppSecret、认人、本位币，存在库里 settings 的 qq ----------
+    # ---------- 飞书（方案第 26 节）：App ID、App Secret、本位币、推不推提醒，存在库里 settings 的 feishu ----------
 
-    qq_service = qq.Service(conn, asker, to_row, save_and_follow, **(qq_options or {}))
-    app.state.qq = qq_service
+    feishu_service = feishu.Service(conn, asker, to_row, save_and_follow, **(feishu_options or {}))
+    app.state.feishu = feishu_service
 
-    # 改 AppID、AppSecret、本位币：带了哪项改哪项，带空的是清掉；改了 AppID、AppSecret 马上按新的重连
-    @app.put("/api/settings/qq")
-    def settings_qq(body: QqSettingIn):
+    # 改 App ID、App Secret、本位币、推不推提醒：带了哪项改哪项，带空的是清掉；改了 App ID、App Secret 马上按新的重连
+    @app.put("/api/settings/feishu")
+    def settings_feishu(body: FeishuSettingIn):
         c = conn()
         try:
             changes = body.model_dump(include=body.model_fields_set)
-            qq.save(c, **changes)
+            feishu.save(c, **changes)
             if {"app_id", "secret"} & changes.keys():
-                qq_service.changed()
-            return settings(c)
-        finally:
-            c.close()
-
-    # 认人：没认人时发过消息的那几个里点「是我」
-    @app.post("/api/settings/qq/owner")
-    def settings_qq_owner(body: QqOwnerIn):
-        c = conn()
-        try:
-            if body.openid not in [x["openid"] for x in qq_service.bot.view()["candidates"]]:
-                raise db.Refused("没有这个人发过的消息，在 QQ 上再发一句")
-            qq.set_owner(c, body.openid)
-            qq_service.bot.forget_candidates()
-            return settings(c)
-        finally:
-            c.close()
-
-    # 换人：清掉认的人，下一个发消息的重新认
-    @app.delete("/api/settings/qq/owner")
-    def settings_qq_forget():
-        c = conn()
-        try:
-            qq.set_owner(c, None)
+                feishu_service.changed()
             return settings(c)
         finally:
             c.close()
@@ -1292,7 +1266,8 @@ if os.environ.get("TRADELEDGER_FAKE_MARKET"):  # 检查页面：交易日志的�
 
     fake_market.install()
 
-app = create_app(auto_refresh=True)
+# 检查页面（编的库）不连飞书：编的 App ID 不往飞书发；真的 App ID 两处连着，飞书随便挑一条推，会被检查页面截走
+app = create_app(auto_refresh=True, feishu_start=not os.environ.get("TRADELEDGER_FAKE_MARKET"))
 
 
 if __name__ == "__main__":

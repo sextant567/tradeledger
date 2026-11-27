@@ -760,7 +760,7 @@ class _Fill:
                  base: str = "CNY", journal: Callable[[int], dict | None] | None = None, convert: bool = True, conn=None):
         self.data, self.today, self.check, self.said = data, today, check, said
         self.conn = conn  # 记日记、笔记、认某个月的账时要读库里那天的日记、那笔的笔记、那个月的存档
-        self.convert = convert  # 问数时折不折成本位币：页面上折（侧栏挑的），QQ 上说了「以人民币展示」才折
+        self.convert = convert  # 问数时折不折成本位币：页面上折（侧栏挑的），飞书上说了「以人民币展示」才折
         self.journal = journal or (lambda _account_id: None)  # 问交易时读一个账户的交易日志
         self.accounts = {a["id"]: a for a in data["accounts"]}
         self.drafts, self.base = drafts or {}, base
@@ -1934,7 +1934,7 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     """说一句：连同这个会话以前的话发给模型，模型回一句话或者填几张草稿，都存进这个会话（没有会话就新开一个）。
     模型那边出了岔子（LLMError）什么都不存，页面上那句话还在输入框里，再发一次就行。base 是页面上的本位币（问数折算用）。
     model：新开的对话发第一句以前在输入框里换过的模型，记在这个对话上（没换过的空着，用默认模型）。
-    convert：问数时折不折成 base（页面上折；QQ 上不折，按原来的币种列，说了「以人民币展示」才折）。"""
+    convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。"""
     text = text.strip()
     if not text:
         raise db.Refused("先说一句")
@@ -2150,7 +2150,7 @@ def draft_out(d: dict) -> dict:
 
 
 def set_result(c, draft_id: int, result: dict) -> None:
-    """存了以后跑出来的结果（AI 复盘的结论），写在草稿上给页面和 QQ 看。"""
+    """存了以后跑出来的结果（AI 复盘的结论），写在草稿上给页面和飞书看。"""
     row = c.execute("SELECT data FROM chat_drafts WHERE id = %s", (draft_id,)).fetchone()
     data = json.loads(row[0])
     data["result"] = result

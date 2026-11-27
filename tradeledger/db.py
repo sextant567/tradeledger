@@ -412,6 +412,8 @@ INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信',
     (2, "ALTER TABLE accounts ADD COLUMN tucked integer NOT NULL DEFAULT 0 CHECK (tucked IN (0, 1))"),
     # 单笔 K 线和按天的盈亏删了（11-27）：交易日志里存着的这两份不再用
     (3, "DELETE FROM journal_cache WHERE part IN ('bars', 'running')"),
+    # QQ 机器人换成飞书（11-27，方案第 25、26 节）：QQ 的 AppID、AppSecret、当前对话删掉，不留在库里
+    (4, "DELETE FROM settings WHERE key IN ('qq', 'qq_chat')"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -567,10 +569,10 @@ def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
     # 导入账户每天的明细，每月拆投资涨跌用（第 22 节）：只读账本要的这一份，不读整份交易日志
     out["journal_ledger"] = {r["account_id"]: json.loads(r["body"]) for r in
                              conn.execute("SELECT account_id, body FROM journal_cache WHERE part = 'ledger' ORDER BY account_id")}
-    # 对话的 key（settings 的 llm）只在调模型时读（chat.config），QQ 机器人的 AppSecret（settings 的 qq）只在连 QQ 时读（qq.config），
-    # 都不跟着整页的数走
+    # 对话的 key（settings 的 llm）只在调模型时读（chat.config），飞书的 App Secret（settings 的 feishu）只在连飞书时读
+    # （feishu.config），都不跟着整页的数走
     out["settings"] = {r["key"]: r["value"] for r in
-                       conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('llm', 'qq') ORDER BY key")}
+                       conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('llm', 'feishu') ORDER BY key")}
     return out
 
 
