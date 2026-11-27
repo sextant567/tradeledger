@@ -207,7 +207,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">飞书<Info>在手机飞书上给「账房」说一句就能记账、查账，和「对话」页签一样，点「存」才记；每天早上 9 点把总览上的提醒推一张卡片。电脑主动连飞书，不开公网，电脑要开着。你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
+        <span className="t">飞书<Info>在手机飞书上给「账房」说一句就能记账、查账，和「对话」页签一样，点「存」才记；每天早上 9 点把总览上的提醒推一张卡片。r76s 上的服务主动连飞书，不开公网。你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
       </h2>
       {!fs ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
         <>

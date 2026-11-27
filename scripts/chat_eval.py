@@ -3,7 +3,7 @@
 
 用法：uv run python scripts/chat_eval.py                    默认模型（接口地址、key、默认模型用真库设置页上填的）
       uv run python scripts/chat_eval.py --model deepseek-v4.1-flash --reasoning low
-      --only 到账    只跑句子里有「到账」的；--db 读设置的库（连接串，默认本机的 tradeledger，只读）
+      --only 到账    只跑句子里有「到账」的；--db 读设置的库（连接串，没给用 TRADELEDGER_DB；只读）
 """
 
 import argparse
@@ -113,7 +113,7 @@ def main() -> None:
     ap.add_argument("--reasoning", choices=["model", *chat.REASONING],
                     help="想多想少：model 是按模型自己的；没写就是设置页上挑的")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
-    ap.add_argument("--db", help="接口地址、key 从哪个库的设置里读（连接串，默认本机的 tradeledger；只读，不升级、不改）")
+    ap.add_argument("--db", help="接口地址、key 从哪个库的设置里读（连接串，没给用 TRADELEDGER_DB；只读，不升级、不改）")
     a = ap.parse_args()
 
     # 只读打开：worktree 里的代码可能比常驻的服务新，不能顺手把真库升级了
@@ -125,8 +125,7 @@ def main() -> None:
     if a.reasoning:
         llm = dataclasses.replace(llm, reasoning=None if a.reasoning == "model" else a.reasoning)
     if llm.base is None or llm.key is None:
-        # 常驻的服务还是智谱、千问云分开填的那版，库里存的这里读不出来
-        raise SystemExit(f"{a.db} 里没有接口地址和 key：在页面的「设置」页签里填；填过的先跑 scripts/install-launchd.sh 升级")
+        raise SystemExit(f"{a.db} 里没有接口地址和 key：在页面的「设置」页签里填")
     if llm.model is None:
         raise SystemExit("没挑模型：加 --model，或者在页面的「设置」页签挑默认模型")
     print(f"{llm.model}（{llm.base}，{chat.REASONING.get(llm.reasoning or '', '想多想少按模型自己的')}），今天当 {TODAY}")

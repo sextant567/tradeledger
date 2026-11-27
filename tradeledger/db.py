@@ -1,4 +1,4 @@
-"""建表和升级、修改记录（方案第 13 节）。库是本机的 PostgreSQL（docs/postgres.md）。
+"""建表和升级、修改记录（方案第 13 节）。库是 PostgreSQL（真库在 r76s 上，docs/postgres.md）。
 
 金额、汇率、数量都按字符串存（Decimal 的写法），算的时候再转，不经过浮点数。
 能在页面上改的表都有 version 一列：改的时候带上读到的版本，对不上说明别的页面改过了，不覆盖。
@@ -22,7 +22,6 @@ from psycopg import errors
 
 BJ = ZoneInfo("Asia/Shanghai")
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_TARGET = "dbname=tradeledger user=tradeledger"
 
 Connection = psycopg.Connection
 IntegrityError = psycopg.IntegrityError
@@ -464,8 +463,12 @@ def now_bj() -> datetime:
 # ---------- 连接 ----------
 
 def target() -> str:
-    """连哪个库：libpq 的连接串，环境变量 TRADELEDGER_DB 没写就是本机 Postgres.app 上的 tradeledger（密码在 ~/.pgpass）。"""
-    return os.environ.get("TRADELEDGER_DB") or DEFAULT_TARGET
+    """连哪个库：libpq 的连接串，从环境变量 TRADELEDGER_DB 读，没有默认的。真库在 r76s 上：本机 Postgres.app 上要是还留着搬走以前的
+    tradeledger，默认连过去会安静地读写旧数；本机起的服务连到真库又多一条飞书连接。没写的直接报错。"""
+    if got := os.environ.get("TRADELEDGER_DB"):
+        return got
+    raise RuntimeError('没写连哪个库：设 TRADELEDGER_DB（脚本也可以给 --db）。'
+                       '真库是 "host=192.168.2.1 dbname=tradeledger user=tradeledger"，编的库是 "dbname=tradeledger_demo user=tradeledger_demo"')
 
 
 def cache_dir() -> Path:

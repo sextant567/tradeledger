@@ -24,7 +24,7 @@ def main() -> int:
     parser.add_argument("--pnl", help="净盈亏那一列")
     parser.add_argument("--until", type=date.fromisoformat, default=date(2026, 8, 21))
     parser.add_argument("--account", type=int)
-    parser.add_argument("--db", help="库的连接串，默认本机的 tradeledger（只读）")
+    parser.add_argument("--db", help="库的连接串，没给用 TRADELEDGER_DB（只读）")
     args = parser.parse_args()
     text = args.file.read_text(encoding="utf-8")
     if not (args.close and args.symbol and args.pnl):
