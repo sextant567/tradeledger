@@ -1,6 +1,6 @@
 """接口（方案第 12、14 节）：GET /api/summary 整页的数；GET /api/monthly 每月对账；各张表的增改删；确认还款、定投。
 
-只监听 127.0.0.1:8100，只认 Host 是 127.0.0.1:8100 或 localhost:8100 的请求；改东西的请求还要是 JSON、
+默认只监听本机并只认本机地址；容器部署可通过 TRADELEDGER_PUBLIC_URL 增加访问地址。改东西的请求还要是 JSON、
 Origin（有的话）是本站，别的网页借你的浏览器来读、来改都不行。
 """
 
@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -402,6 +403,13 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     app = FastAPI(title="TradeLedger", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
+    if public_url := os.environ.get("TRADELEDGER_PUBLIC_URL"):
+        public = urlsplit(public_url)
+        if (public.scheme not in {"http", "https"} or not public.hostname or public.username is not None
+                or public_url != f"{public.scheme}://{public.netloc}"):
+            raise ValueError("TRADELEDGER_PUBLIC_URL 必须是完整的 HTTP(S) 来源，不带路径")
+        allowed_hosts.add(public.netloc)
+        allowed_origins.add(public_url)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
