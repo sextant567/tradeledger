@@ -1,5 +1,7 @@
 # 换成 PostgreSQL：存储迁移方案
 
+> 11-27 真库从本机 Postgres.app 搬到了 r76s 上（Docker，[design.md](design.md) 第 13 节）。下面写的本机 Postgres.app、launchd 是那以前的样子，留着对照。
+
 11-13 写，当天定了放在 Postgres.app 上（第 2 节）。11-14 第 0 到 3 步做完：真库已经在 PG 上了（第 11 节）。还差一个月以后的清理（第 8 节 6）。真库从 SQLite 换成本机的 PostgreSQL（下面叫 PG）。这里写要改成什么样、为什么；做完一步，定下来的搬回 [design.md](design.md) 第 13、14、15 节和 CLAUDE.md。
 
 ## 1. 目标和规矩

@@ -2,7 +2,7 @@
 每天早上的提醒也是一张卡片。
 
 - 一轮一张卡片：最上面是模型说的那句；一张草稿一块（是什么，要点用大一号的字，下面一行灰的是日期、汇率、费用），块之间一条分割线；
-  几张的标上 ①②③，按钮照着写「存①」，两张以上底下多一行「全存」「都不要」；按钮里带着草稿的编号，点了回到电脑
+  几张的标上 ①②③，按钮照着写「存①」，两张以上底下多一行「全存」「都不要」；按钮里带着草稿的编号，点了回到账本的服务
 - 问数一块一张表（账本算好的数，和对话页的问数卡片一样）；能画的画成飞书卡片的图（方案第 26 节「问数画什么」）
 - 标题栏：有等着存的蓝，都存了绿，都不要了灰，没填好的橙，只有问数的靛蓝；只是说了一句话的没有标题栏
 - 飞书的 markdown 不认反斜杠转义：名称、备注、模型说的话里的 markdown 记号换成全角的；表格里的字是纯文本，不用换
@@ -470,7 +470,7 @@ HR = {"tag": "hr"}
 
 
 def buttons(items: list[tuple[str, str, list[int], str]]) -> dict:
-    """一排按钮：（字，save 或 drop，草稿编号，primary 或 default）。点了回到电脑，带着 act 和 ids。"""
+    """一排按钮：（字，save 或 drop，草稿编号，primary 或 default）。点了回到账本的服务，带着 act 和 ids。"""
     return {"tag": "column_set", "flex_mode": "flow", "horizontal_spacing": "8px",
             "columns": [{"tag": "column", "width": "auto", "elements": [
                 {"tag": "button", "type": kind, "text": {"tag": "plain_text", "content": label},
@@ -976,6 +976,6 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
         if elements:
             elements.append(HR)
         elements.append(md("\n".join(f"{LEVEL.get(a.get('level'), '🔵')} {plain(a['text'])}" for a in alerts)))
-    elements.append(md("在电脑上的「总览」点「已还」「已扣」，或者在这里说一句", size="notation", grey=True))
+    elements.append(md("在网页的「总览」点「已还」「已扣」，或者在这里说一句", size="notation", grey=True))
     red = any(a.get("level") == "red" for a in alerts) or any(str(r["due"]) < today.isoformat() for r in due)
     return card(elements, f"今天的提醒 · {n.day_week(today)}", "red" if red else "orange")

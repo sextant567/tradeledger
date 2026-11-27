@@ -1,7 +1,7 @@
 [project]
 name = "tradeledger"
 version = "0.1.0"
-description = "个人的贷款、账户、换汇和跨境汇款账本（本机网站）"
+description = "个人的贷款、账户、换汇和跨境汇款账本（放在 r76s 上的局域网网站）"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

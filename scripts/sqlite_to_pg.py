@@ -134,7 +134,7 @@ def compare(src: sqlite3.Connection, conn, table: str) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sqlite", type=Path, help="SQLite 的库（快照）")
-    ap.add_argument("--to", help="PG 的连接串，没写是 TRADELEDGER_DB / 本机的 tradeledger")
+    ap.add_argument("--to", help="PG 的连接串，没写用 TRADELEDGER_DB")
     a = ap.parse_args()
     if not a.sqlite.is_file():
         ap.error(f"没有 {a.sqlite}")

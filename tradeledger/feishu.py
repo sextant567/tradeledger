@@ -1,4 +1,4 @@
-"""飞书上记账、查账（方案第 26 节）：常驻的服务用长连接连飞书的自建应用「账房」（电脑主动连出去，不开公网），
+"""飞书上记账、查账（方案第 26 节）：常驻的服务用长连接连飞书的自建应用「账房」（服务主动连出去，不开公网），
 你在手机飞书上给它说一句，走对话页同一个 chat.reply 填成草稿，回一张卡片，点「存」才记进账本；每天早上把提醒推一张卡片给你。
 
 - 设置（settings 的 feishu）：App ID、App Secret（页面上只给最后 4 位）、你的 open_id（最近给账房说话的人，提醒推给他）、
@@ -6,7 +6,7 @@
 - 当前的飞书对话（settings 的 feishu_chat）：当天第一句开一个，隔天、说「新对话」开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接
-- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿电脑睡着的醒了当天补
+- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补
 """
 
 from __future__ import annotations
@@ -563,7 +563,7 @@ def _text(d: dict) -> str | None:
 
 class Pusher:
     """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面的提醒，合成一张卡片推给你；没有要提醒的不推。
-    电脑那会儿睡着的，醒了当天补；推过的记在 settings 的 feishu_pushed，一天一次。"""
+    那会儿服务没在跑的，起来了当天补；推过的记在 settings 的 feishu_pushed，一天一次。"""
 
     def __init__(self, open_conn: Callable, send: Callable, now: Callable[[], datetime] = db.now_bj):
         self.open_conn, self.send, self.now = open_conn, send, now

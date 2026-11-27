@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="第一次导入：把确认过的清单写进库")
     ap.add_argument("checklist")
     ap.add_argument("--dry-run", action="store_true", help="只检查，不写")
-    ap.add_argument("--db", default=None, help="库的连接串，默认 TRADELEDGER_DB，没写是本机的 tradeledger")
+    ap.add_argument("--db", default=None, help="库的连接串，没给用 TRADELEDGER_DB（真库在 r76s 上）")
     args = ap.parse_args(argv)
     conn = db.connect(args.db)
     try:

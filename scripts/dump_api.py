@@ -147,7 +147,7 @@ def main() -> int:
         # 有几处是集合转成列表（比如投资页每组的账户），先后跟着字符串的哈希变；钉住了两次才比得了
         os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", help="库的连接串，没写是 TRADELEDGER_DB / 本机的 tradeledger")
+    ap.add_argument("--db", help="库的连接串，没写用 TRADELEDGER_DB")
     ap.add_argument("--admin", help="建、删复制的那个库用的连接串，没写是同一个用户连 postgres 库")
     ap.add_argument("--out", type=Path, help="写到哪个文件")
     ap.add_argument("--now", type=datetime.fromisoformat, help="钉住的「现在」，带时区；没写用现在（精确到秒）")

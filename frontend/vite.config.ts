@@ -1,7 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// 开发时页面在 5173，接口转给 8100；server.py 只认本站的 Host 和 Origin，这里替换掉
+// 开发时页面在 5173，接口转给本机 8101 上编的库的服务（.claude/launch.json 的 tradeledger-demo；真的服务在 r76s 上，开发不连）；
+// server.py 只认本站的 Host 和 Origin，这里替换掉
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -9,11 +10,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8100',
+        target: 'http://127.0.0.1:8101',
         changeOrigin: true,
         configure: (proxy) => {
           proxy.on('proxyReq', (req) => {
-            if (req.getHeader('origin')) req.setHeader('origin', 'http://127.0.0.1:8100')
+            if (req.getHeader('origin')) req.setHeader('origin', 'http://127.0.0.1:8101')
           })
         },
       },
@@ -22,7 +23,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    chunkSizeWarningLimit: 1000, // 本机的网站，图表库一个包大一点没关系
+    chunkSizeWarningLimit: 1000, // 自己用的网站，图表库一个包大一点没关系
     rollupOptions: {
       output: {
         manualChunks(id) {
