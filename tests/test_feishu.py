@@ -1,0 +1,515 @@
+"""飞书上记账、查账（方案第 26 节）：设置页填 App ID、App Secret（不整个给页面）；单聊里说的走对话，回一张卡片，按钮点了和页面上
+点「存」「不要了」一样、回一张按库里现在的样子重画的卡片；「存」「不要」打字也行，当天一个对话、「新对话」开新的；群里的不理；
+每天早上 9 点以后推一次提醒。连接：App ID、App Secret 不对停下来，长连接收消息和按钮，改了设置重连。
+飞书和模型都是本机编的，不联网；App ID、App Secret、open_id 都是编的。"""
+
+import json
+import threading
+import time
+from datetime import date, datetime
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from tradeledger import chat, db, feishu
+from tradeledger.server import create_app
+from tests.pgtest import testdb
+from tests.conftest import rate
+from tests.journal.test_journal_stats import journal, trade
+from tests.test_chat import Model, call, ok, say, tools
+
+APP_ID, SECRET = "cli_a1b2c3d4e5f6a7b8", "made-up-secret-WXYZ"  # 编的
+ME = "ou_7444a0000000000000000000000001"
+JSON = {"content-type": "application/json"}
+
+
+@pytest.fixture
+def setup(tmp_path):
+    model = Model()
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None, ask_llm=model)
+    c = TestClient(app, base_url="http://127.0.0.1:8100")
+    bot = app.state.feishu.bot
+    sent = []
+    bot.send = lambda open_id, card: sent.append((open_id, card))
+    bot.today = lambda: date(2026, 11, 27)
+    bot.now = lambda: datetime(2026, 11, 27, 14, 5)
+    ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
+    ids = {"cmb": ok(c.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank"}))["id"],
+           "hsbc": ok(c.post("/api/accounts", json={"name": "汇丰", "region": "hk", "kind": "bank"}))["id"]}
+    return c, model, bot, sent, ids
+
+
+def says(bot, text, who=ME, mid=None, chat_type="p2p", message_type="text"):
+    says.n += 1
+    bot.handle({"message_id": mid or f"om_{says.n}", "chat_type": chat_type, "message_type": message_type,
+                "content": json.dumps({"text": text}, ensure_ascii=False), "open_id": who})
+
+
+says.n = 0
+
+
+def last(sent):
+    return sent[-1][1]
+
+
+def texts(card):
+    """卡片上看得到的字：标题、markdown（去掉灰字的标签）、表格的表头和格子，一行一个。"""
+    out = []
+    if card.get("header"):
+        out.append(card["header"]["title"]["content"])
+    for e in elements(card):
+        if e["tag"] == "markdown":
+            out.append(e["content"].replace("<font color='grey'>", "").replace("</font>", ""))
+        elif e["tag"] == "table":
+            out.append(" | ".join(x["display_name"] for x in e["columns"]))
+            out += [" | ".join(r[x["name"]] for x in e["columns"]) for r in e["rows"]]
+    return out
+
+
+def text_of(card):
+    return "\n".join(texts(card))
+
+
+def elements(card):
+    out = []
+    for e in card["body"]["elements"]:
+        out.append(e)
+        for col in e.get("columns") or []:
+            if isinstance(col, dict) and col.get("tag") == "column":
+                out += col["elements"]
+    return out
+
+
+def buttons(card):
+    return [(e["text"]["content"], e["behaviors"][0]["value"]["act"], e["behaviors"][0]["value"]["ids"])
+            for e in elements(card) if e["tag"] == "button"]
+
+
+def click(bot, act, ids):
+    return bot.click({"open_id": ME, "value": {"act": act, "ids": ids}, "message_id": "om_card"})
+
+
+def move(ids, cid="c1", **more):
+    return call("record_move", cid, on_date="2026-11-26", from_account=ids["cmb"], from_currency="CNY", from_amount=68000,
+                to_account=ids["cmb"], to_currency="USD", to_amount=10000, **more)
+
+
+def test_settings_keep_secret_off_the_page(tmp_path):
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None)
+    c = TestClient(app, base_url="http://127.0.0.1:8100")
+    s = ok(c.get("/api/settings"))["feishu"]
+    assert (s["app_id"], s["has_secret"], s["user"], s["base"], s["push"], s["state"]) == (None, False, None, "CNY", True, "off")
+    s = ok(c.put("/api/settings/feishu", json={"app_id": f" {APP_ID} ", "secret": f" {SECRET}\n"}))["feishu"]
+    assert (s["app_id"], s["has_secret"], s["secret_tail"]) == (APP_ID, True, "WXYZ")
+    for url in ("/api/settings", "/api/summary"):
+        assert SECRET not in c.get(url).text
+    with app.state.feishu.open_conn() as conn:
+        assert "feishu" not in db.load_all(conn)["settings"]
+    r = c.put("/api/settings/feishu", json={"secret": "带 空格的"})
+    assert r.status_code == 422 and "空格" in r.json()["detail"]
+    assert c.put("/api/settings/feishu", json={"app_id": "12345"}).status_code == 422
+    assert ok(c.put("/api/settings/feishu", json={"base": "USD"}))["feishu"]["base"] == "USD"
+    assert ok(c.put("/api/settings/feishu", json={"push": False}))["feishu"]["push"] is False
+    # 只改本位币、推不推，App Secret 还在
+    s = ok(c.get("/api/settings"))["feishu"]
+    assert s["has_secret"] and s["base"] == "USD" and s["push"] is False
+    # 记下给账房说话的人；换了 App ID（换了一个应用）open_id 不一样了，清掉
+    with app.state.feishu.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    assert ok(c.get("/api/settings"))["feishu"]["user"] == ME[:8]
+    assert ok(c.put("/api/settings/feishu", json={"app_id": "cli_0000000000000002"}))["feishu"]["user"] is None
+
+
+def test_qq_settings_are_removed_on_upgrade(tmp_path):
+    """QQ 换成飞书：库里 QQ 的 AppSecret、当前对话在升级时删掉。"""
+    to = testdb(tmp_path / "t.db")
+    with db.connect(to) as conn:
+        db.set_setting(conn, "qq", json.dumps({"app_id": "1", "secret": "x" * 20}))
+        db.set_setting(conn, "qq_chat", "{}")
+        conn.execute("DELETE FROM schema_migrations WHERE version = 3")
+        db.migrate(conn)
+        assert db.setting(conn, "qq") is None and db.setting(conn, "qq_chat") is None
+        assert conn.execute("SELECT count(*) FROM settings WHERE key LIKE 'qq%%'").fetchone()[0] == 0
+
+
+def test_message_becomes_card_and_buttons_save_it(setup):
+    c, model, bot, sent, ids = setup
+    model.replies.append(tools(move(ids), content="记好了，看一眼"))
+    says(bot, "昨天招行换了 6 万 8，到账 1 万美元")
+    to, card = sent[-1]
+    assert to == ME and card["schema"] == "2.0" and card["config"]["update_multi"] is True
+    [chat_row] = ok(c.get("/api/chat"))["chats"]
+    assert chat_row["title"] == "飞书 11-27 14:05"
+    [draft] = [d for m in ok(c.get(f"/api/chat/{chat_row['id']}"))["messages"] for d in m["drafts"]]
+    # 一轮一张卡片：模型说的那句，一张草稿一块（是什么、要点大一号、下面一行灰的），按钮里带着草稿编号
+    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿 · 等你存", "blue")
+    assert texts(card)[1:] == ["记好了，看一眼", "**换汇**", "**¥68,000 → $10,000**", "招行 · 11-26 周四 · 1 美元 = 6.8000 人民币"]
+    assert buttons(card) == [("存", "save", [draft["id"]]), ("不要", "drop", [draft["id"]])]
+    assert ok(c.get("/api/summary"))["moves"] == []
+    # 记下给账房说话的人，提醒推给他
+    assert ok(c.get("/api/settings"))["feishu"]["user"] == ME[:8]
+    # 点了「存」：和页面上点「存」一样，回一句提示和重画的卡片（存了的那块写已存、按钮没了）
+    r = click(bot, "save", [draft["id"]])
+    assert r["toast"] == {"type": "success", "content": "✅ 存了：换汇 ¥68,000 → $10,000"}
+    new = r["card"]["data"]
+    assert (r["card"]["type"], new["header"]["title"]["content"], new["header"]["template"]) == ("raw", "存好了", "green")
+    assert "**换汇**　✅ 已存" in texts(new) and buttons(new) == []
+    [m] = ok(c.get("/api/summary"))["moves"]
+    assert (m["kind"], m["to_amount"]) == ("exchange", "10000")
+    r = click(bot, "save", [draft["id"]])
+    assert r["toast"] == {"type": "warning", "content": "已经存过了：换汇 ¥68,000 → $10,000"}
+    # 看不懂的按钮
+    assert click(bot, "fly", [draft["id"]])["toast"]["type"] == "error"
+    # 同一天接着说，还是这个对话；模型看得到上一句和草稿存了
+    model.replies.append(say("好的"))
+    says(bot, "刚才那笔对的")
+    assert len(ok(c.get("/api/chat"))["chats"]) == 1 and "header" not in last(sent)
+    assert any("用户点了「存」" in (m.get("content") or "") for m in model.sent[-1])
+
+
+def test_several_drafts_typed_commands_and_problems(setup):
+    c, model, bot, sent, ids = setup
+    income = call("record_income", "c2", on_date="2026-11-25", to_account=ids["cmb"], currency="CNY", amount=21000,
+                  income_name="工资")
+    model.replies.append(tools(move(ids), income))
+    says(bot, "昨天换了汇，前天工资到了")
+    chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
+    a, b = [d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
+    card = last(sent)
+    assert card["header"]["title"]["content"] == "2 张草稿 · 等你存"
+    assert buttons(card) == [("存①", "save", [a]), ("不要①", "drop", [a]), ("存②", "save", [b]), ("不要②", "drop", [b]),
+                             ("全存", "save", [a, b]), ("都不要", "drop", [a, b])]
+    assert "**① 换汇**" in texts(card) and "**② 收入 · 工资**" in texts(card) and "**招行 +¥21,000**" in texts(card)
+    assert sum(e["tag"] == "hr" for e in card["body"]["elements"]) == 2  # 两块之间、全存那一行上面
+    r = click(bot, "drop", [b])
+    assert r["toast"]["content"] == "不要了：收入 · 工资 招行 +¥21,000"
+    assert [x[0] for x in buttons(r["card"]["data"])] == ["存", "不要"]  # 只剩一张能存的，不再标 ①②
+    # 自己打「存」：最近那张卡片里还没存的
+    says(bot, "存")
+    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → $10,000"
+    says(bot, "存")
+    assert text_of(last(sent)) == "没有等着存的草稿；要记什么直接说"
+    # 「存 2000」没有这个编号的草稿：是一句话，交给模型
+    model.replies.append(say("存到哪个账户？"))
+    says(bot, "存 2000")
+    assert text_of(last(sent)) == "存到哪个账户？" and model.sent[-1][-1]["content"] == "存 2000"
+    # 没填好的草稿没有「存」按钮，标题栏是橙的，打「存」也存不了
+    bad = call("record_move", "c3", on_date="2026-11-26", from_account=999, from_currency="CNY", from_amount=1,
+               to_account=ids["cmb"], to_currency="CNY", to_amount=1)
+    model.replies += [tools(bad), tools(bad), tools(bad)]
+    says(bot, "从不存在的账户转一块钱")
+    card = last(sent)
+    assert "⚠️ 没填成" in text_of(card) and buttons(card) == []
+    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿没填好", "orange")
+    bad_id = max(d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"])
+    says(bot, f"存 {bad_id}")
+    assert "还没填好" in text_of(last(sent))
+    # 两张都点「全存」：一张存了、一张已经存过了，提示写着各是什么
+    r = click(bot, "save", [a, b])
+    assert r["toast"]["type"] == "warning" and "已经存过了" in r["toast"]["content"] and "已经说了不要" in r["toast"]["content"]
+
+
+def test_new_chat_each_day_and_on_request(setup):
+    c, model, bot, sent, ids = setup
+    model.replies += [say("好"), say("好"), say("好"), say("好")]
+    says(bot, "第一句")
+    says(bot, "第二句")
+    assert len(ok(c.get("/api/chat"))["chats"]) == 1
+    says(bot, "新对话")
+    assert text_of(last(sent)) == "好，下一句开一个新的对话"
+    says(bot, "第三句")
+    assert len(ok(c.get("/api/chat"))["chats"]) == 2
+    bot.today = lambda: date(2026, 11, 28)
+    says(bot, "第二天")
+    assert len(ok(c.get("/api/chat"))["chats"]) == 3
+    # 页面上删掉了当前的对话：下一句开新的
+    current = ok(c.get("/api/chat"))["chats"][0]["id"]
+    ok(c.delete(f"/api/chat/{current}", headers=JSON))
+    model.replies.append(say("好"))
+    says(bot, "删了以后")
+    assert len(ok(c.get("/api/chat"))["chats"]) == 3
+
+
+def test_groups_pictures_and_repeats(setup):
+    c, model, bot, sent, ids = setup
+    says(bot, "群里说的", chat_type="group")
+    assert sent == [] and model.sent == []
+    says(bot, "", message_type="image")
+    assert "图片、语音还认不了" in text_of(last(sent))
+    # 飞书 3 秒没回完会再推一次同一句：只回一次
+    model.replies.append(say("好"))
+    for _ in range(2):
+        bot.put({"message_id": "om_same", "chat_type": "p2p", "message_type": "text", "content": '{"text": "一句"}', "open_id": ME})
+    for _ in range(100):
+        if len(model.sent) == 1 and len(sent) == 2:
+            break
+        time.sleep(0.02)
+    time.sleep(0.1)
+    assert len(model.sent) == 1 and len(sent) == 2
+
+
+def test_model_errors_and_numbers(setup):
+    c, model, bot, sent, ids = setup
+    model.replies.append(chat.LLMError("模型那边太忙"))
+    says(bot, "工资到了")
+    assert text_of(last(sent)) == "没回成：模型那边太忙" and ok(c.get("/api/chat"))["chats"] == []
+    says(bot, "卡号 6222 0000 1111 2222")
+    assert "卡号" in text_of(last(sent)) and ok(c.get("/api/chat"))["chats"] == []
+    # 问数：账本算的数写成表，没有按钮；只问了一样，标题栏写它
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
+    model.replies.append(tools(call("ask_ledger", "q1", topic="accounts")))
+    says(bot, "现在有多少钱")
+    card = last(sent)
+    assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("净资产 ¥12,346", "indigo")
+    assert texts(card)[1:] == ["资产 ¥12,346 · 负债 ¥0", "账户 | 有多少 | 折人民币 | ", "招行 | ¥12,345.67 |  | 11-20 填的"]
+    # 名称里的 markdown 记号换成全角的，不变成格式
+    box = ok(c.post("/api/accounts", json={"name": "我的*小金库*", "region": "cn", "kind": "bank"}))["id"]
+    ok(c.post("/api/balances", json={"account_id": box, "currency": "CNY", "on_date": "2026-11-20", "amount": "100"}))
+    model.replies.append(tools(call("ask_ledger", "q2", topic="accounts")))
+    says(bot, "再看一下")
+    assert "我的*小金库*" in text_of(last(sent))  # 表格里是纯文本，原样
+    model.replies.append(say("你的*小金库*有钱"))
+    says(bot, "怎么样")
+    assert text_of(last(sent)) == "你的＊小金库＊有钱"
+
+
+def test_trades_invest_moves_and_rates(setup, monkeypatch):
+    """问数的另外几类：交易（交易日志里平掉的，和交易页同一个函数）、投资、流水、汇率；数只给你看，模型看不到。"""
+    c, model, bot, sent, ids = setup
+    schwab = ok(c.post("/api/accounts", json={"institution": "schwab"}))["id"]
+    data = journal([trade("NVDA-1", "2026-11-03", 800), trade("TSLA-1", "2026-11-10", -300), trade("NVDA-2", "2026-10-20", 50)],
+                   as_of="2026-11-26")
+    monkeypatch.setattr(chat, "_load_journal", lambda conn, aid: data if aid == schwab else None)
+
+    def ask(text, times=1, **args):
+        # 填得不对的模型会被再问两次（chat.RETRIES）：照样填，草稿上写着哪里不对
+        model.replies.extend([tools(call("ask_ledger", f"q{says.n}", **args))] * times)
+        says(bot, text)
+        return texts(last(sent))
+
+    lines = ask("这个月交易怎么样", topic="trades")
+    assert lines[:3] == ["交易", "**嘉信** 平了 2 笔，净盈亏 **+$500**", "11-01 到 11-27 · 交易日志到 11-26"]
+    assert "胜率 | 50.0% | 赚 1 笔、亏 1 笔" in lines and "手续费 | $1 | " in lines
+    assert "最大的一笔赚 | +$800 | NVDA（11-03）" in lines and "最大的一笔亏 | -$300 | TSLA（11-10）" in lines
+    lines = ask("NVDA 一共赚了多少", topic="trades", symbol="nvda", from_date="2026-10-01")
+    assert "，只看 NVDA" in "\n".join(lines) and "**嘉信** 平了 2 笔，净盈亏 **+$850**" in lines
+    history = json.dumps(model.sent[-1], ensure_ascii=False)  # 下一轮发给模型的历史里没有上一轮的数
+    assert "账本算好的数已经给用户看了" in history and "$800" not in history and "800.0" not in history and "NVDA-1" not in history
+    assert "招行没有交易日志" in "\n".join(ask("招行的交易", times=3, topic="trades", account=ids["cmb"]))
+
+    ok(c.post("/api/moves", json={"on_date": "2026-11-20", "from_account": ids["cmb"], "from_currency": "CNY",
+                                  "from_amount": "68000", "to_account": ids["cmb"], "to_currency": "USD", "to_amount": "10000"}))
+    ok(c.post("/api/moves", json={"on_date": "2026-11-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "21000",
+                                  "from_currency": "CNY", "from_amount": "21000", "income_name": "工资"}))
+    ok(c.post("/api/moves", json={"on_date": "2026-10-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "20000",
+                                  "from_currency": "CNY", "from_amount": "20000", "income_name": "工资"}))
+    lines = ask("这个月的流水", topic="moves")
+    assert lines[0] == "11-01 到 11-27 流水" and "11-20 | 换汇 招行 | ¥68,000 → $10,000" in lines
+    assert "11-15 | 工资 → 招行 | +¥21,000" in lines and not any("10-15" in x for x in lines)
+    lines = ask("今年的工资", topic="moves", kind="income", from_date="2026-01-01")
+    assert "收入流水" in lines[0] and any("10-15" in x for x in lines) and not any("换汇" in x for x in lines)
+
+    with bot.open_conn() as conn:
+        rate(conn, "2026-11-26", "USD", "7.1234")
+        rate(conn, "2026-11-26", "HKD", "0.9150")
+    lines = ask("现在汇率多少", topic="rates")
+    assert lines[0] == "11-27 的汇率" and "1 美元 | 7.1234 人民币 | 11-26 的" in lines and "1 港币 | 0.9150 人民币 | 11-26 的" in lines
+    assert "1 欧元 | 还没取到 | " in ask("欧元呢", topic="rates", currency="EUR")
+
+    lines = ask("投资收益怎么样", topic="invest")
+    assert lines[0] == "投资收益" and lines[1].startswith(" | 涨跌 | 收益率") and "最大回撤" in lines[1]
+    # 页面上的对话里也是同一张问数的卡片
+    chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
+    topics = [d["payload"]["topic"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
+    assert topics == ["trades", "trades", "trades", "moves", "moves", "rates", "rates", "invest"]
+    assert model.replies == []
+
+
+def test_send_failures_show_on_settings_page(setup):
+    c, model, bot, sent, ids = setup
+
+    def broken(*_):
+        raise feishu.SendError("230002 Bot/User can NOT be out of the chat.")
+
+    bot.send = broken
+    model.replies.append(say("好"))
+    says(bot, "工资到了")
+    assert "回消息没成" in ok(c.get("/api/settings"))["feishu"]["last_error"]
+
+
+# ---------- 每天的提醒 ----------
+
+def test_reminders_are_pushed_once_a_morning(setup):
+    c, model, bot, sent, ids = setup
+    ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                  "months": 12, "first_due": "2026-11-27", "method": "annuity", "account_id": ids["cmb"]}))
+    service = c.app.state.feishu
+    pusher = service.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append((open_id, card))
+    pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
+    # 还没人给账房说过话：不知道推给谁
+    assert pusher.tick() is False and pushed == []
+    with service.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    # 9 点以前不推
+    pusher.now = lambda: datetime(2026, 11, 27, 8, 59)
+    assert pusher.tick() is False and pushed == []
+    pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
+    assert pusher.tick() is True
+    [(to, card)] = pushed
+    text = text_of(card)
+    assert to == ME and card["header"]["title"]["content"] == "今天的提醒 · 11-27 周五"
+    assert "- 11-27 装修贷 第 1 期要还 ¥4,0" in text and "（过了还没确认）" not in text
+    assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
+    # 一天一次
+    pusher.tried = 0
+    assert pusher.tick() is False and len(pushed) == 1
+    # 第二天没确认：写过了还没确认，标题栏是红的
+    pusher.now = lambda: datetime(2026, 11, 28, 10, 0)
+    pusher.tried = 0
+    assert pusher.tick() is True
+    assert "（过了还没确认）" in text_of(pushed[-1][1]) and pushed[-1][1]["header"]["template"] == "red"
+    # 关了不推；推不出去的设置页上写原因
+    ok(c.put("/api/settings/feishu", json={"push": False}))
+    pusher.now, pusher.tried = (lambda: datetime(2026, 11, 29, 9, 30)), 0
+    assert pusher.tick() is False and len(pushed) == 2
+    ok(c.put("/api/settings/feishu", json={"push": True}))
+
+    def broken(*_):
+        raise feishu.SendError("99991400 发得太快")
+
+    pusher.send, pusher.tried = broken, 0
+    assert pusher.tick() is False
+    s = ok(c.get("/api/settings"))["feishu"]
+    assert "推提醒没成" in s["push_error"] and s["pushed"] == "2026-11-28"
+
+
+def test_nothing_to_remind_pushes_nothing(setup):
+    c, model, bot, sent, ids = setup
+    pusher = c.app.state.feishu.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append(card)
+    pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+        conn.execute("UPDATE accounts SET tucked = 1")  # 收起来的不提醒多久没填
+    assert pusher.tick() is False and pushed == []
+    assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
+
+
+# ---------- 连接 ----------
+
+class FakeFeishu:
+    """本机假的飞书：开放接口（调用凭证、发消息）用 httpx 的 MockTransport；长连接换成 session，
+    连上以后照 script 推几句话、点几个按钮，再等着断开。"""
+
+    def __init__(self, token_code=0, scripts=()):
+        self.token_code, self.scripts = token_code, list(scripts)
+        self.http, self.sessions, self.clicks = [], [], []
+
+    def transport(self):
+        def handle(request: httpx.Request):
+            body = json.loads(request.content or b"{}")
+            self.http.append((request.method, request.url.path, dict(request.url.params), body,
+                              request.headers.get("authorization")))
+            if request.url.path.endswith("/tenant_access_token/internal"):
+                if self.token_code:
+                    return httpx.Response(200, json={"code": self.token_code, "msg": "app secret invalid"})
+                return httpx.Response(200, json={"code": 0, "tenant_access_token": "t-made-up", "expire": 7200})
+            return httpx.Response(200, json={"code": 0, "data": {"message_id": "om_sent"}})
+        return httpx.MockTransport(handle)
+
+    def session(self, conf, on_message, on_card, alive, set_state):
+        self.sessions.append(conf["app_id"])
+        set_state("on")
+        script = self.scripts.pop(0) if self.scripts else None
+        if script:
+            script(on_message, on_card, self)
+        while alive():
+            time.sleep(0.02)
+
+
+def wait(cond, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def live(tmp_path, fake, model=None):
+    app = create_app(testdb(tmp_path / "t.db"), static_dir=None, ask_llm=model or Model(), feishu_start=True,
+                     feishu_options={"transport": fake.transport(), "session": fake.session})
+    return app, TestClient(app, base_url="http://127.0.0.1:8100")
+
+
+def test_wrong_secret_stops_until_settings_change(tmp_path):
+    fake = FakeFeishu(token_code=10014)
+    app, c = live(tmp_path, fake)
+    with c:
+        assert ok(c.get("/api/settings"))["feishu"]["state"] == "off"
+        ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
+        assert wait(lambda: ok(c.get("/api/settings"))["feishu"]["state"] == "stopped")
+        s = ok(c.get("/api/settings"))["feishu"]
+        assert "App ID 和 App Secret" in s["error"] and fake.sessions == []
+        # 改对了马上再连
+        fake.token_code = 0
+        ok(c.put("/api/settings/feishu", json={"secret": SECRET + "2"}))
+        assert wait(lambda: ok(c.get("/api/settings"))["feishu"]["state"] == "on")
+        assert fake.sessions == [APP_ID]
+    # 取凭证发的是填的 App ID 和 App Secret，别的地方都用凭证
+    method, path, _, body, _ = fake.http[0]
+    assert (method, path, body["app_id"]) == ("POST", "/open-apis/auth/v3/tenant_access_token/internal", APP_ID)
+
+
+def test_long_connection_delivers_messages_and_clicks(tmp_path):
+    model = Model()
+    results = {}
+
+    def script(on_message, on_card, fake):
+        on_message({"message_id": "om_1", "chat_type": "p2p", "message_type": "text",
+                    "content": json.dumps({"text": "昨天换了汇"}, ensure_ascii=False), "open_id": ME})
+        assert wait(lambda: any(p.endswith("/messages") for _, p, *_ in fake.http))
+        _, _, params, body, auth = [h for h in fake.http if h[1].endswith("/messages")][0]
+        card = json.loads(body["content"])
+        results["sent"] = (params, body["receive_id"], body["msg_type"], auth)
+        results["click"] = on_card({"open_id": ME, "value": buttons(card)[0] and {"act": "save", "ids": buttons(card)[0][2]},
+                                    "message_id": "om_sent"})
+
+    fake = FakeFeishu(scripts=[script])
+    app, c = live(tmp_path, fake, model)
+    with c:
+        cmb = ok(c.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank"}))["id"]
+        model.replies.append(tools(call("record_move", "c1", on_date="2026-11-26", from_account=cmb, from_currency="CNY",
+                                        from_amount=68000, to_account=cmb, to_currency="USD", to_amount=10000)))
+        ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
+        assert wait(lambda: "click" in results)
+        assert results["sent"] == ({"receive_id_type": "open_id"}, ME, "interactive", "Bearer t-made-up")
+        assert results["click"]["toast"]["type"] == "success" and results["click"]["card"]["type"] == "raw"
+        assert len(ok(c.get("/api/summary"))["moves"]) == 1
+        s = ok(c.get("/api/settings"))["feishu"]
+        assert (s["state"], s["running"], s["user"]) == ("on", True, ME[:8])
+        # 改了 App ID：断开，按新的再连
+        ok(c.put("/api/settings/feishu", json={"app_id": "cli_0000000000000002"}))
+        assert wait(lambda: fake.sessions == [APP_ID, "cli_0000000000000002"])
+
+
+def test_sdk_events_become_plain_dicts():
+    """飞书 SDK 推来的事件（照飞书文档的样子编的）换成账本自己的 dict；按钮回调回的 dict 原样交回去。"""
+    got = []
+    handler = feishu.sdk_handler(got.append, lambda d: (got.append(d), {"toast": {"type": "success", "content": "存了"}})[1])
+    head = {"event_id": "e1", "create_time": "1", "token": "", "app_id": APP_ID, "tenant_key": "t"}
+    handler._do_without_validation(json.dumps({"schema": "2.0", "header": {**head, "event_type": "im.message.receive_v1"}, "event": {
+        "sender": {"sender_id": {"open_id": ME}, "sender_type": "user"},
+        "message": {"message_id": "om_1", "chat_id": "oc_1", "chat_type": "p2p", "message_type": "text",
+                    "content": json.dumps({"text": "在吗"}, ensure_ascii=False)}}}).encode())
+    r = handler._do_without_validation(json.dumps({"schema": "2.0", "header": {**head, "event_id": "e2", "event_type": "card.action.trigger"},
+                                                   "event": {"operator": {"open_id": ME}, "token": "c-x",
+                                                             "action": {"tag": "button", "value": {"act": "save", "ids": [3]}},
+                                                             "context": {"open_message_id": "om_9", "open_chat_id": "oc_1"}}}).encode())
+    assert got == [{"message_id": "om_1", "chat_type": "p2p", "message_type": "text", "content": '{"text": "在吗"}', "open_id": ME},
+                   {"open_id": ME, "value": {"act": "save", "ids": [3]}, "message_id": "om_9"}]
+    assert (r.toast.type, r.toast.content) == ("success", "存了")

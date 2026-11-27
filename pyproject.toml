@@ -14,7 +14,7 @@ dependencies = [
     "yfinance>=1.7",
     "curl-cffi>=0.7",
     "psycopg[binary]>=3.2",
-    "websockets>=17",
+    "lark-oapi>=1.9,<2",  # 飞书的长连接（方案第 26 节）；它要 websockets<16
 ]
 
 [dependency-groups]
@@ -24,7 +24,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`", "ignore::DeprecationWarning:lark_oapi"]
 
 [tool.setuptools]
 packages = ["tradeledger", "tradeledger.journal"]

@@ -8,23 +8,24 @@ import { ModelPick, type Models } from '../modelPick'
 import { ConfirmDialog, Dialog, Info } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
-type Qq = {
-  app_id: string | null; has_secret: boolean; secret_tail: string | null; owner: string | null; base: string
-  running: boolean; state: 'off' | 'connecting' | 'on' | 'retrying' | 'stopped'; since: string | null; error: string | null; bot: string | null
-  candidates: { openid: string; at: string; text: string }[]; ignored: number; last_error: string | null
+type Feishu = {
+  app_id: string | null; has_secret: boolean; secret_tail: string | null; user: string | null; base: string
+  push: boolean; pushed: string | null; push_error: string | null
+  running: boolean; state: 'off' | 'connecting' | 'on' | 'retrying' | 'stopped'; since: string | null; error: string | null
+  last_error: string | null
 }
-type Data = { llm: Llm; qq: Qq }
+type Data = { llm: Llm; feishu: Feishu }
 
 // 想多想少：发 OpenAI 的 reasoning_effort，按模型自己的不发
 const THINK: [Llm['reasoning'], string][] = [[null, '按模型自己的'], ['low', '少想'], ['high', '多想']]
 
-// 方案第 20 节：模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；QQ 机器人（第 25 节）；
+// 方案第 20 节：模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；飞书（第 26 节）；
 // 导入交易记录（第 21 节）
 export default function Settings({ s, open, reload }: PageProps) {
   return (
     <div className="settings stack">
       <ModelCard s={s} open={open} />
-      <QqCard s={s} open={open} />
+      <FeishuCard s={s} open={open} />
       <ImportCard reload={reload} />
       <ChangesCard open={open} reload={reload} />
       <ThemeCard />
@@ -149,13 +150,13 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   )
 }
 
-// QQ 机器人（方案第 25 节）：AppID、AppSecret（填了以后只写最后 4 位）；连着没有；认人（没认人时发过消息的列出来，点「是我」）；
-// 问数按哪种本位币折。连上、有人发消息都是后台的事，开着这一页时隔几秒再读一次
-const QQ_STATE: Record<Qq['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
-const QQ_BASES: [string, string][] = [['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币']]
+// 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推；问数按哪种本位币折。
+// 不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，开着这一页时隔几秒再读一次
+const FEISHU_STATE: Record<Feishu['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
+const FEISHU_BASES: [string, string][] = [['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币']]
 
-function QqCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
-  const [qq, setQq] = useState<Qq | null>(null)
+function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
+  const [fs, setFs] = useState<Feishu | null>(null)
   const [appId, setAppId] = useState('')
   const [secret, setSecret] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -163,8 +164,8 @@ function QqCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   const edited = useRef(false)
 
   const got = useCallback((next: Data) => {
-    setQq(next.qq)
-    if (!edited.current) setAppId(next.qq.app_id ?? '')
+    setFs(next.feishu)
+    if (!edited.current) setAppId(next.feishu.app_id ?? '')
   }, [])
 
   useEffect(() => {
@@ -189,79 +190,74 @@ function QqCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   async function save(e: FormEvent) {
     e.preventDefault()
     setSaving(true)
-    if (await call('PUT', '/api/settings/qq', secret ? { app_id: appId, secret } : { app_id: appId })) setSecret('')
+    if (await call('PUT', '/api/settings/feishu', secret ? { app_id: appId, secret } : { app_id: appId })) setSecret('')
     setSaving(false)
   }
 
   function clearSecret() {
     open(
-      <ConfirmDialog title="清掉 AppSecret" okLabel="清掉" text="清掉以后断开 QQ，机器人收不到你说的话，要用再填。"
-        onOk={async () => { await call('PUT', '/api/settings/qq', { secret: null }) }} onClose={() => open(null)} />,
+      <ConfirmDialog title="清掉 App Secret" okLabel="清掉" text="清掉以后断开飞书，账房收不到你说的话，也不推提醒，要用再填。"
+        onOk={async () => { await call('PUT', '/api/settings/feishu', { secret: null }) }} onClose={() => open(null)} />,
     )
   }
 
   const when = (t: string) => whenBJ(t, s.today)
-  const ready = qq && qq.app_id && qq.has_secret
+  const ready = fs && fs.app_id && fs.has_secret
   return (
     <div className="card">
       <h2>
-        <span className="t">QQ 机器人<Info>在手机 QQ 上给机器人说一句就能记账、查账，和「对话」页签一样，点「存」才记。电脑主动连 QQ，不开公网，电脑要开着。你说的话、回你的草稿和查到的数都经过腾讯的服务器</Info></span>
+        <span className="t">飞书<Info>在手机飞书上给「账房」说一句就能记账、查账，和「对话」页签一样，点「存」才记；每天早上 9 点把总览上的提醒推一张卡片。电脑主动连飞书，不开公网，电脑要开着。你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
       </h2>
-      {!qq ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
+      {!fs ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
-              <span>AppID</span>
+              <span>App ID</span>
               <TextInput value={appId} onChange={(e) => { edited.current = true; setAppId(e.currentTarget.value) }} required spellCheck={false}
-                placeholder="QQ 开放平台「开发设置」里的" />
+                placeholder="飞书开放平台「凭证与基础信息」里的，cli_ 开头" />
             </label>
             <label>
-              <span>AppSecret</span>
-              <TextInput type="password" value={secret} onChange={(e) => setSecret(e.currentTarget.value)} required={!qq.has_secret}
+              <span>App Secret</span>
+              <TextInput type="password" value={secret} onChange={(e) => setSecret(e.currentTarget.value)} required={!fs.has_secret}
                 autoComplete="new-password" spellCheck={false}
-                placeholder={qq.has_secret ? (qq.secret_tail ? `已填，最后 4 位是 ${qq.secret_tail}，不换就空着` : '已填，不换就空着') : ''} />
+                placeholder={fs.has_secret ? (fs.secret_tail ? `已填，最后 4 位是 ${fs.secret_tail}，不换就空着` : '已填，不换就空着') : ''} />
             </label>
             <div className="full settings-save">
-              <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (qq.app_id ?? ''))}>存</button>
-              {qq.has_secret && <button type="button" className="btn danger" onClick={clearSecret}>清掉 AppSecret</button>}
-              {!qq.running ? <span className="muted">这个服务不连 QQ，只有常驻的服务连</span>
-                : !ready ? <span className="muted">填好 AppID 和 AppSecret 就连</span>
-                : qq.state === 'on' ? <span>连着{qq.bot && `「${qq.bot}」`}{qq.since && <span className="muted nw">（{when(qq.since)} 连上的）</span>}</span>
-                : qq.error ? <span className="neg">{QQ_STATE[qq.state]}：{qq.error}{qq.since && <span className="muted nw">（{when(qq.since)} 起）</span>}</span>
-                : <span className="muted">{QQ_STATE[qq.state]}</span>}
+              <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (fs.app_id ?? ''))}>存</button>
+              {fs.has_secret && <button type="button" className="btn danger" onClick={clearSecret}>清掉 App Secret</button>}
+              {!fs.running ? <span className="muted">这个服务不连飞书，只有常驻的服务连</span>
+                : !ready ? <span className="muted">填好 App ID 和 App Secret 就连</span>
+                : fs.state === 'on' ? <span>连着{fs.since && <span className="muted nw">（{when(fs.since)} 连上的）</span>}</span>
+                : fs.error ? <span className="neg">{FEISHU_STATE[fs.state]}：{fs.error}{fs.since && <span className="muted nw">（{when(fs.since)} 起）</span>}</span>
+                : <span className="muted">{FEISHU_STATE[fs.state]}</span>}
             </div>
             {err && <div className="error full">{err}</div>}
           </form>
           {ready && (
             <dl className="kv settings-more">
-              <dt>认的人</dt>
+              <dt className="seg-row">提醒</dt>
               <dd className="kv-pick">
-                {qq.owner ? (
-                  <><span>认了（{qq.owner}…），别人发的不回、不存{qq.ignored > 0 && `，别人发过 ${qq.ignored} 次`}</span>
-                    <button type="button" className="btn link" onClick={() => void call('DELETE', '/api/settings/qq/owner')}>换人</button></>
-                ) : qq.candidates.length === 0 ? (
-                  <span className="muted">还没认人：用手机 QQ 给机器人发一句，这里会列出来，点「是我」</span>
-                ) : (
-                  <span className="qq-candidates">
-                    {qq.candidates.map((x) => (
-                      <span key={x.openid}>
-                        <span><span className="nw">{when(x.at)}</span> 发来「{x.text || '（没有字）'}」</span>
-                        <button type="button" className="btn small" onClick={() => void call('POST', '/api/settings/qq/owner', { openid: x.openid })}>是我</button>
-                      </span>
-                    ))}
-                  </span>
-                )}
+                <span className="seg" role="group" aria-label="每天早上推不推提醒">
+                  {([[true, '每天 9 点推'], [false, '不推']] as [boolean, string][]).map(([v, label]) => (
+                    <button key={label} type="button" className={v === fs.push ? 'on' : ''} aria-pressed={v === fs.push}
+                      onClick={() => v !== fs.push && void call('PUT', '/api/settings/feishu', { push: v })}>{label}</button>
+                  ))}
+                </span>
+                {fs.push && (fs.user
+                  ? <span className="muted">推给最近给账房说话的人（{fs.user}…）{fs.pushed === ymd(s.today) && '，今天推过了'}</span>
+                  : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
               </dd>
               <dt className="seg-row">问数按</dt>
               <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="问数按哪种本位币折">
-                  {QQ_BASES.map(([v, label]) => (
-                    <button key={v} type="button" className={v === qq.base ? 'on' : ''} aria-pressed={v === qq.base}
-                      onClick={() => v !== qq.base && void call('PUT', '/api/settings/qq', { base: v })}>{label}</button>
+                <span className="seg" role="group" aria-label="问数和提醒按哪种本位币折">
+                  {FEISHU_BASES.map(([v, label]) => (
+                    <button key={v} type="button" className={v === fs.base ? 'on' : ''} aria-pressed={v === fs.base}
+                      onClick={() => v !== fs.base && void call('PUT', '/api/settings/feishu', { base: v })}>{label}</button>
                   ))}
                 </span>
               </dd>
-              {qq.last_error && <><dt>回消息</dt><dd className="neg">{qq.last_error}</dd></>}
+              {fs.last_error && <><dt>回消息</dt><dd className="neg">{fs.last_error}</dd></>}
+              {fs.push_error && <><dt>推提醒</dt><dd className="neg">{fs.push_error}</dd></>}
             </dl>
           )}
         </>
