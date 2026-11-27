@@ -38,11 +38,11 @@ INVEST_OF_WHICH = ["price_realized", "price_unrealized", "stock_realized", "stoc
 # ---------- 提醒 ----------
 
 def missing_fills(ix: dict, me: date) -> list[dict]:
-    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；净值从交易日志算的不算）；那个月才开始记的不算。"""
+    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；净值从交易日志算的、收起来的不算）；那个月才开始记的不算。"""
     out = []
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     for a in ix["accounts"].values():
-        if a["method"] == "polaris" or (a.get("closed_on") and day(a["closed_on"]) <= me):
+        if a["method"] == "polaris" or a["tucked"] or (a.get("closed_on") and day(a["closed_on"]) <= me):
             continue
         bals = ix["balances_by_account"].get(a["id"], [])
         first = min((day(b["on_date"]) for b in bals), default=None)

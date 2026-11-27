@@ -29,7 +29,7 @@ TABLES = [
     "symbol_renames", "symbol_profiles", "journal_bars", "journal_cache", "asset_tags", "transfer_links",
     "monthly_archive", "journal_days",
 ]
-EXTRA_PG_COLUMNS = {"cash_flows": ["seq"]}  # PG 多的列（自动填的），不从 SQLite 搬
+EXTRA_PG_COLUMNS = {"cash_flows": ["seq"], "accounts": ["tucked"]}  # PG 多的列（自动填的、后来加的有默认值），不从 SQLite 搬
 
 
 def sqlite_columns(src: sqlite3.Connection, table: str) -> tuple[list[str], list[str], list[str]]:

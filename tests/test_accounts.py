@@ -5,7 +5,8 @@ from decimal import Decimal
 
 import pytest
 
-from tradeledger import calc, db, importer, transfers
+from tradeledger import calc, db, importer, monthly, transfers
+from tradeledger.server import to_row
 
 from .conftest import add, price, rate, summary
 
@@ -256,3 +257,27 @@ def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
     assert rows["USD"]["value"] == 10300 and rows["USD"]["flow_since"] is None
     assert not rows["USD"]["cash_negative"]
     assert any("招行的人民币余额" in a["text"] and "负数" in a["text"] for a in s["alerts"])
+
+
+def test_tucked_account_still_counts_but_is_not_nagged(conn):
+    """收起来的（第 5 节，11-27）：照样算进资产；不提醒多久没填、月底没填。改账户时一起存、能改回来。"""
+    cmb = add(conn, "accounts", name="招行", region="cn", kind="bank")
+    boc = add(conn, "accounts", name="中转用的卡", region="cn", kind="bank", tucked=True)
+    assert (cmb["tucked"], boc["tucked"]) == (0, 1)
+    for a in (cmb, boc):
+        add(conn, "balances", account_id=a["id"], currency="CNY", on_date="2026-08-01", amount="1000", is_opening=True)
+    s = summary(conn, date(2026, 10, 24))
+    got = {a["id"]: a for a in s["accounts"]}
+    assert got[cmb["id"]]["stale"] and not got[boc["id"]]["stale"]
+    assert got[boc["id"]]["tucked"] == 1 and got[boc["id"]]["value_base"] == 1000
+    assert s["top"]["assets"] == 2000
+    texts = [x["text"] for x in s["alerts"]]
+    assert "招行的余额 84 天没更新了" in texts and not any("中转用的卡" in t for t in texts)
+    ix = calc.index(db.load_all(conn))
+    assert [m["name"] for m in monthly.missing_fills(ix, date(2026, 9, 30))] == ["招行"]
+
+    # 放回来：别的列照旧，又开始提醒
+    cols = {c: boc[c] for c in db.COLUMNS["accounts"]}
+    back = db.update(conn, "accounts", boc["id"], to_row("accounts", {**cols, "tucked": False}), boc["version"])
+    assert (back["tucked"], back["name"]) == (0, "中转用的卡")
+    assert next(a for a in summary(conn, date(2026, 10, 24))["accounts"] if a["id"] == boc["id"])["stale"]
