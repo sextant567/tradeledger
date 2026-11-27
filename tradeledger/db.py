@@ -463,8 +463,8 @@ def now_bj() -> datetime:
 # ---------- 连接 ----------
 
 def target() -> str:
-    """连哪个库：libpq 的连接串，从环境变量 TRADELEDGER_DB 读，没有默认的。真库在 r76s 上：本机 Postgres.app 上要是还留着搬走以前的
-    tradeledger，默认连过去会安静地读写旧数；本机起的服务连到真库又多一条飞书连接。没写的直接报错。"""
+    """连哪个库：libpq 的连接串，从环境变量 TRADELEDGER_DB 读，没有默认的。真库在 r76s 上，本机 Postgres.app 上的 tradeledger
+    11-27 删了；要是默认连 r76s，本机起的服务又多一条飞书连接。没写的直接报错。"""
     if got := os.environ.get("TRADELEDGER_DB"):
         return got
     raise RuntimeError('没写连哪个库：设 TRADELEDGER_DB（脚本也可以给 --db）。'
