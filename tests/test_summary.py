@@ -28,7 +28,7 @@ def test_alerts(conn):
     assert any(t.startswith("车贷 第 1–10 期共 10 期过了还款日还没确认") for t in texts)
     # 先息后本 6 个月内到期要一次还的本金
     assert any(t == "2026-11 经营贷到期，要一次还 ¥100,000.00" for t in texts)
-    assert any("招行的余额 53 天没更新了" in t for t in texts)
+    assert not any("没更新" in t for t in texts)  # 很久没填余额不提醒（11-28 拿掉的）
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
     assert any(t.startswith("内地的现金 ¥20,000.00 不够付 3 个月") for t in texts)

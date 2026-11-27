@@ -39,7 +39,6 @@ RATE_PAIRS = (("USD", "CNY"), ("HKD", "CNY"))
 CFETS_ORDER = ("USD", "EUR", "JPY", "HKD", "GBP", "AUD", "NZD", "SGD", "CHF", "CAD", "MOP", "MYR", "RUB", "ZAR", "KRW",
                "AED", "SAR", "HUF", "PLN", "DKK", "SEK", "NOK", "TRY", "MXN", "THB")
 RATE_UNITS = {"JPY": 100}
-STALE_BALANCE_DAYS = 40
 TRANSIT_ALERT_BUSINESS_DAYS = 5
 
 
@@ -1363,10 +1362,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                                              "gain_pct": (h["cost_value"] - h["cost"]) / h["cost"] * 100 if h["cost"] else None},
                           "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
                           "cash_negative": st["cash"].get(c, ZERO) < 0})
-        # 一个月填一次余额的：券商（值跟着价格和买卖变）、净值从交易日志算的、收起来的不算
         filled = st.get("filled_on")
-        stale = (a["method"] != "polaris" and a["kind"] != "broker" and not st.get("closed") and not a["tucked"] and filled is not None
-                 and (today - filled).days > STALE_BALANCE_DAYS)
         # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
         if a["method"] == "polaris":
             read = polaris_as_of(ix["polaris_reads"], today)
@@ -1385,10 +1381,11 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         balances = [{**b, "check": checks.get(b["id"])}
                     for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
         # 上次更新：上次填余额、改持仓，和那以后算进现值的流水、买卖里最晚的一天（余额很少填，多是记流水，11-28 定的）；
-        # 净值从交易日志算的不跟流水，是日志算到哪天。filled_on 只是上次填余额，看多久没填
+        # 净值从交易日志算的不跟流水，是日志算到哪天。filled_on 只是上次填余额。
+        # 很久没填余额不提醒（11-28 拿掉的：余额很少填，上次更新跟着流水走）
         updated = max([d for d in [st["updated_on"], *(e["date"] for e in st["events"] if e["status"] == "counted")] if d],
                       default=None)
-        accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled, "stale": stale,
+        accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled,
                              "closed": st.get("closed", False), "positions": st["positions"], "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": st["missing_prices"],
@@ -1568,9 +1565,6 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
                                 f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
     # 账户的提醒带上 account_id，页面上点了直接打开那个账户
     for a in accounts_out:
-        if a["stale"]:
-            out.append({"level": "warn", "account_id": a["id"],
-                        "text": f"{a['name']}的{a['cash_word']} {(today - a['filled_on']).days} 天没更新了"})
         for r in a["rows"]:
             if r["cash_negative"]:
                 what = a["cash_word"]

@@ -51,7 +51,7 @@ class AccountIn(BaseModel):
     note: str | None = None
     closed_on: date | None = None
     purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
-    tucked: bool = False  # 收起来（第 5 节）：账户页收在最下面、图上不画、不提醒多久没填，照样算进资产
+    tucked: bool = False  # 收起来（第 5 节）：账户页收在最下面、图上不画、不提醒月底没填，照样算进资产
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
     @model_validator(mode="before")

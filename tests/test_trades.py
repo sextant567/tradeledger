@@ -118,16 +118,16 @@ def test_trades_before_first_snapshot_keep_all_flows(conn):
     assert (row["cash"], row["value"]) == (7995, 9995)
 
 
-def test_stale_balance_for_banks_even_with_stocks(conn):
-    """一个月填一次余额：银行有股票的照样提醒（现金那块要填）；券商的值跟着价格和买卖变，不提醒。"""
+def test_no_reminder_for_balances_not_filled_for_long(conn):
+    """很久没填余额不提醒（11-28 拿掉的：余额很少填，多是记流水）；上次更新是填的和之后的流水里最晚的那天。"""
     hk = add(conn, "accounts", name="某港银", region="hk", kind="bank")["id"]
-    br = add(conn, "accounts", name="某券商", region="hk", kind="broker")["id"]
-    for a in (hk, br):
-        add(conn, "balances", account_id=a, currency="HKD", on_date="2026-08-01", amount="1000", is_opening=True)
-        add(conn, "positions", account_id=a, on_date="2026-08-01", symbol="2800.HK", quantity="100")
+    add(conn, "balances", account_id=hk, currency="HKD", on_date="2026-08-01", amount="1000", is_opening=True)
+    add(conn, "moves", on_date="2026-09-15", from_account=None, from_currency="HKD", from_amount="500",
+        to_account=hk, to_currency="HKD", to_amount="500")
     s = summary(conn, date(2026, 10, 24))
-    assert account(s, hk)["stale"] and not account(s, br)["stale"]
-    assert "某港银的余额 84 天没更新了" in [x["text"] for x in s["alerts"]]
+    a = account(s, hk)
+    assert "stale" not in a and (a["filled_on"], a["updated_on"]) == (date(2026, 8, 1), date(2026, 9, 15))
+    assert not any("没更新" in x["text"] or "没填" in x["text"] for x in s["alerts"])
 
 
 def ok(r):

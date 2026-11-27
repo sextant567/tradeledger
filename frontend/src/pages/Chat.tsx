@@ -957,7 +957,6 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                       {/* 11-28 以前存的没有 filled_on，那时的 updated_on 就是填的那天；以后的 updated_on 算上了之后的流水 */}
                       {('filled_on' in r ? r.filled_on : r.updated_on) && r.method === 'balance'
                         && <div className="muted">{day('filled_on' in r ? r.filled_on : r.updated_on)} 填的加之后的流水</div>}
-                      {r.stale && <> <Tag kind="warn">很久没填了</Tag></>}
                     </td>
                     <td className="num">
                       {(r.rows as Row[]).map((x) => <div key={x.currency} className="nw">{amt(x.value, x.currency)}</div>)}

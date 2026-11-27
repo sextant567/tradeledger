@@ -727,13 +727,13 @@ def _accounts(p: dict, n: Names, base: str, t: _Tables):
         for r in rows:
             money = "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱"
             other = converted and any(x["currency"] != base for x in r["rows"]) and _dec(r.get("value_base"))
-            table.append([r["name"], money, base_money(r["value_base"], base) if other else "", "很久没填了" if r.get("stale") else ""])
+            table.append([r["name"], money, base_money(r["value_base"], base) if other else ""])
         columns = [("name", "账户", "left"), ("money", "有多少", "right")]
         if converted:
             columns.append(("base", f"折{calc.currency_name(base)}", "right"))
         else:
-            table = [r[:2] + r[3:] for r in table]
-        out += t.table(columns + [("note", "说明", "left")], table)
+            table = [r[:2] for r in table]
+        out += t.table(columns, table)
     if top and not converted and len(rows) > 1 and p.get("totals"):
         out.append(md(f"合计 **{total(p, 'totals', 'total_base', base)}**"))
     trend = p.get("trend") or []
