@@ -3,7 +3,7 @@
 
 - 一轮一张卡片：最上面是模型说的那句；一张草稿一块（是什么，要点用大一号的字，下面一行灰的是日期、汇率、费用），块之间一条分割线；
   几张的标上 ①②③，按钮照着写「存①」，两张以上底下多一行「全存」「都不要」；按钮里带着草稿的编号，点了回到账本的服务
-- 问数一块一张表（账本算好的数，和对话页的问数卡片一样）
+- 问数一块一张表（账本算好的数，和对话页的问数卡片一样）；能画的画成飞书卡片的图（方案第 26 节「问数画什么」）
 - 标题栏：有等着存的蓝，都存了绿，都不要了灰，没填好的橙，只有问数的靛蓝；只是说了一句话的没有标题栏
 - 飞书的 markdown 不认反斜杠转义：名称、备注、模型说的话里的 markdown 记号换成全角的；表格里的字是纯文本，不用换
 - 今天的不写日期，昨天、前天写字；问数按原来的币种列、一种货币一个合计，说了「以人民币展示」才折算（payload 的 converted）；
@@ -494,23 +494,106 @@ def text_card(text: str) -> dict:
 
 
 class _Tables:
-    """一张卡片里用了几张表：超过飞书的上限，后面的写成一行行字。"""
+    """一张卡片里用了几张表、几张图：表超过飞书的上限，后面的写成一行行字；图超过 5 张的不画，用表。"""
 
     def __init__(self):
         self.used = 0
+        self.charts = 0
 
     def table(self, columns: list[tuple[str, str, str]], rows: list[list[str]]) -> list[dict]:
-        """columns：（名字，表头，left 或 right）；rows 里是写好的字。"""
+        """columns：（名字，表头，left 或 right）；rows 里是写好的字。一整列都是空的不要（飞书把空的格子写成「--」）。"""
         if not rows:
             return []
         if self.used >= MAX_TABLES:
             return [md("\n".join("- " + " · ".join(plain(x) for x in r if x) for r in rows))]
         self.used += 1
+        keep = [k for k in range(len(columns)) if any(r[k] for r in rows)] or [0]
+        columns, rows = [columns[k] for k in keep], [[r[k] for k in keep] for r in rows]
         return [{"tag": "table", "page_size": 10, "row_height": "low",
                  "header_style": {"text_align": "left", "background_style": "grey", "text_color": "grey", "bold": True},
                  "columns": [{"name": k, "display_name": label, "data_type": "text", "horizontal_align": align}
                              for k, label, align in columns],
                  "rows": [{k: x for (k, _, _), x in zip(columns, r)} for r in rows]}]
+
+    def room(self) -> bool:
+        """还能再画一张图。"""
+        return self.charts < MAX_CHARTS
+
+    def chart(self, spec: dict, height: int, caption: str | None = None) -> list[dict]:
+        """一张图（先看过 room）；caption 是图上面一行灰的小字，说画的是什么。"""
+        self.charts += 1
+        out = [md(plain(caption), size="notation", grey=True)] if caption else []
+        return out + [{"tag": "chart", "chart_spec": spec, "height": f"{height}px"}]
+
+
+# ---------- 图：飞书卡片的图表组件（VChart 的 spec） ----------
+# 飞书的图不跑 JS：条后面的字、点上去看到的字都在这里写好放进数据（text），spec 里用 VChart 的模板「{text}」引用；
+# 轴上的数用模板加单位（万、%）。分涨跌的颜色写死（和页面上的 --up-soft、--down-soft 一样），别的跟飞书的主题（深色浅色都对）。
+
+UP, DOWN = "#69bf95", "#d15b58"
+MAX_CHARTS = 5  # 飞书建议一张卡片最多放 5 张图
+ROW_H = 30  # 横条一行多高（px）
+LINE_H = 200
+
+
+def _num(x) -> float:
+    n = _dec(x)
+    return float(n) if n is not None else 0.0
+
+
+def _signs(spec: dict) -> dict:
+    """按正负上色：进来的、涨的绿，出去的、跌的红（一类一种颜色，叠起来画，同一个位置只有一条）。"""
+    return {**spec, "seriesField": "dir", "stack": True, "legends": {"visible": False},
+            "color": {"type": "ordinal", "domain": ["up", "down"], "range": [UP, DOWN]}}
+
+
+def hbar(items: list[tuple[str, object, str]], signed: bool = False, full: float | None = None) -> tuple[dict, int]:
+    """横条，一行一条：名字在左边，写好的字在条后面；items：（名字，数，字），从上往下按给的顺序。
+    signed 的按正负上色，零在中间；full 是进度条（已还多少）：条从 0 到 full，底下一道灰的底。返回（spec，多高）。"""
+    values = [{"name": name, "value": round(_num(v), 2), "text": text, "dir": "up" if _num(v) >= 0 else "down"}
+              for name, v, text in items]
+    hi, lo = max([0.0] + [v["value"] for v in values]), min([0.0] + [v["value"] for v in values])
+    room = ((hi - lo) or 1) * 0.6  # 条后面要写字：有条的那头留出地方
+    lo, hi = (0, full) if full else (lo - room if lo < 0 else 0, hi + room if hi > 0 else 0)
+    spec = {"type": "bar", "direction": "horizontal", "data": [{"id": "bars", "values": values}],
+            "xField": "value", "yField": "name", "barMaxWidth": 18,
+            "axes": [{"orient": "left", "type": "band", "domainLine": {"visible": False}, "tick": {"visible": False}},
+                     {"orient": "bottom", "type": "linear", "visible": False, "nice": False, "zero": True, "min": lo, "max": hi}],
+            "label": {"visible": True, "position": "outside", "formatter": "{text}"},
+            "tooltip": {"visible": False}}
+    if full:
+        spec["barBackground"] = {"visible": True}
+    return (_signs(spec) if signed else spec), ROW_H * len(values) + 40  # 40：图上下留的空
+
+
+def vbar(items: list[tuple[str, object, str]], key: str) -> dict:
+    """竖的柱子按正负上色（每天的盈亏）：items：（横轴上的字，数，点上去看到的字）；key 是点上去那一行前面写的。"""
+    values = [{"x": x, "value": round(_num(v), 2), "text": text, "dir": "up" if _num(v) >= 0 else "down"} for x, v, text in items]
+    tip = [{"key": key, "valueFormatter": "{text}"}]
+    return _signs({"type": "bar", "data": [{"id": "bars", "values": values}], "xField": "x", "yField": "value",
+                   "axes": [{"orient": "bottom", "type": "band", "tick": {"visible": False}}, {"orient": "left", "type": "linear"}],
+                   "tooltip": {"mark": {"content": tip}, "dimension": {"content": tip}}})
+
+
+def lines(values: list[dict], axis: str, area: bool = False) -> dict:
+    """几条线：values 里每个点（x 横轴上的字、y 数、s 哪条线、text 点上去看到的字）；axis 是纵轴的写法，比如「{label}%」。
+    纵轴不从 0 起（汇率、收益率挤在一小段里）；不止一条线的底下写哪条是哪条。"""
+    names = list(dict.fromkeys(v["s"] for v in values))
+    tip = [{"keyFormatter": "{s}", "valueFormatter": "{text}"}]
+    return {"type": "area" if area else "line", "data": [{"id": "lines", "values": values}],
+            "xField": "x", "yField": "y", "seriesField": "s", "point": {"visible": False},
+            "axes": [{"orient": "bottom", "type": "band", "tick": {"visible": False}},
+                     {"orient": "left", "type": "linear", "zero": False, "label": {"formatter": axis}}],
+            "legends": {"visible": len(names) > 1, "orient": "bottom"},
+            "tooltip": {"mark": {"content": tip}, "dimension": {"content": tip}}}
+
+
+def _month_short(month: str, n: Names) -> str:
+    """横轴上的月份：今年的写「3月」，以前的写「25-12」。"""
+    month = str(month)
+    if len(month) < 7:
+        return month
+    return f"{int(month[5:7])}月" if month[:4] == str(n.today.year) else f"{month[2:4]}-{month[5:7]}"
 
 
 # ---------- 一张草稿：几块元素 ----------
@@ -579,6 +662,10 @@ def _loans(p: dict, n: Names, base: str, t: _Tables):
                     f"{r['done']}/{r['periods']} 期"] for r in rows])
     if len(rows) > 1:
         out.append(md(f"一共还欠 **{total(p, 'totals', 'total_base', base)}**"))
+    paid = [(r["name"], 100 * (1 - _num(r["remaining"]) / _num(r["principal"]))) for r in rows if _num(r.get("principal")) > 0]
+    if paid and t.room():
+        spec, height = hbar([(name, x, f"已还 {pct(x, 0)}") for name, x in paid], full=100)
+        out += t.chart(spec, height, "本金已还多少")
     return "贷款还欠多少", out
 
 
@@ -596,7 +683,7 @@ def _upcoming(p: dict, n: Names, base: str, t: _Tables):
         status = (("还了" if r["kind"] == "loan" else "扣了") if r["done"]
                   else "还没确认" if str(r["due"]) < n.today.isoformat() else "")
         rows.append([n.day(r["due"]), f"{r['name']}{'还款' if r['kind'] == 'loan' else '定投'}", amt(r["amount"], r["currency"]), status])
-    out = t.table([("day", "日子", "left"), ("what", "什么", "left"), ("amount", "多少", "right"), ("status", "", "left")], rows)
+    out = t.table([("day", "日子", "left"), ("what", "什么", "left"), ("amount", "多少", "right"), ("status", "状态", "left")], rows)
     out.append(md(f"一共 {total(p, 'totals', 'total_base', base)}，还没还、没扣的 **{total(p, 'lefts', 'left_base', base)}**"))
     return title, out
 
@@ -628,19 +715,34 @@ def _accounts(p: dict, n: Names, base: str, t: _Tables):
         title, out = "账户现在有多少", []
     if not rows:
         return title, out + [md("这个账户里没有钱" if not top else "一个有钱的账户都没有")]
-    table = []
-    for r in rows:
-        money = "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱"
-        other = converted and any(x["currency"] != base for x in r["rows"]) and _dec(r.get("value_base"))
-        table.append([r["name"], money, base_money(r["value_base"], base) if other else "", "很久没填了" if r.get("stale") else ""])
-    columns = [("name", "账户", "left"), ("money", "有多少", "right")]
-    if converted:
-        columns.append(("base", f"折{calc.currency_name(base)}", "right"))
+    if len(rows) > 1 and t.room():
+        # 一个账户一条，长短按折成本位币的比；条后面写原来的币种（说了以哪种货币展示的写折成它的）
+        items = [(r["name"], r["value_base"],
+                  base_money(r["value_base"], base) if converted
+                  else "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱") for r in rows]
+        spec, height = hbar(items)
+        out += t.chart(spec, height)
     else:
-        table = [r[:2] + r[3:] for r in table]
-    out += t.table(columns + [("note", "", "left")], table)
+        table = []
+        for r in rows:
+            money = "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱"
+            other = converted and any(x["currency"] != base for x in r["rows"]) and _dec(r.get("value_base"))
+            table.append([r["name"], money, base_money(r["value_base"], base) if other else "", "很久没填了" if r.get("stale") else ""])
+        columns = [("name", "账户", "left"), ("money", "有多少", "right")]
+        if converted:
+            columns.append(("base", f"折{calc.currency_name(base)}", "right"))
+        else:
+            table = [r[:2] + r[3:] for r in table]
+        out += t.table(columns + [("note", "说明", "left")], table)
     if top and not converted and len(rows) > 1 and p.get("totals"):
         out.append(md(f"合计 **{total(p, 'totals', 'total_base', base)}**"))
+    trend = p.get("trend") or []
+    if top and len(trend) > 1 and t.room():
+        values = [{"x": _month_short(r["month"], n), "y": round(_num(r["net"]) / 10000, 2), "s": "净资产",
+                   "text": base_money(r["net"], base)} for r in trend]
+        sym = calc.SYMBOLS.get(base, base + " ")
+        out += t.chart(lines(values, sym + "{label}万", area=True), LINE_H,
+                       f"近 {len(trend)} 个月的净资产" + ("" if converted else f"（折成{calc.currency_name(base)}）"))
     return title, out
 
 
@@ -649,15 +751,24 @@ def _month(p: dict, n: Names, base: str, t: _Tables):
     get = lambda k: _dec(c.get(k)) or Decimal(0)
     name = _month_name(str(p.get("month") or ""), n)
     items = p.get("income_items") or []
-    rows = [["收入", base_money(get("income"), base), "、".join(i["name"] for i in items)]]
+    parts = [("收入", get("income"), base_money(get("income"), base))]
     if get("other_in"):
-        rows.append(["其他进来的", base_money(get("other_in"), base), ""])
-    rows += [["花销", base_money(-get("spend"), base), ""], ["投资涨跌", signed(get("invest"), base), ""],
-             ["汇率涨跌", signed(get("fx"), base), ""], ["利息和费用", signed(get("interest") + get("costs"), base), ""]]
+        parts.append(("其他进来的", get("other_in"), base_money(get("other_in"), base)))
+    parts += [("花销", -get("spend"), base_money(-get("spend"), base)), ("投资涨跌", get("invest"), signed(get("invest"), base)),
+              ("汇率涨跌", get("fx"), signed(get("fx"), base)),
+              ("利息和费用", get("interest") + get("costs"), signed(get("interest") + get("costs"), base))]
+    income = "、".join(i["name"] for i in items)
     title = f"{name}的账" + (f"（到 {n.day(p.get('to'))}）" if p.get("partial") else "")
     out = [md(f"净资产 **{signed(p.get('change'), base)}**，{'现在' if p.get('partial') else '月底'} "
               f"{base_money(p.get('net_end'), base)}")]
-    out += t.table([("what", "", "left"), ("amount", "多少", "right"), ("note", "", "left")], rows)
+    if t.room():  # 进来的绿、出去的红，零在中间
+        spec, height = hbar(parts, signed=True)
+        out += t.chart(spec, height)
+        if income:
+            out.append(md(f"收入：{plain(income)}", size="notation", grey=True))
+    else:
+        out += t.table([("what", "哪样", "left"), ("amount", "多少", "right"), ("note", "说明", "left")],
+                       [[what, text, income if what == "收入" else ""] for what, _, text in parts])
     return title, out
 
 
@@ -699,8 +810,25 @@ def _trades(p: dict, n: Names, base: str, t: _Tables):
             rows.append(["手续费", usd(r["fees"]), ""])
         if r.get("open"):
             rows.append(["还拿着", f"{r['open']} 笔", ""])
-        out += t.table([("what", "", "left"), ("value", "", "right"), ("note", "", "left")], rows)
+        out += t.table([("what", "看什么", "left"), ("value", "多少", "right"), ("note", "说明", "left")], rows)
+        days = r.get("days") or []
+        if len(days) > 1 and t.room():
+            out += _pnl_bars(days, n, t)
     return "交易", out
+
+
+def _pnl_bars(days: list[dict], n: Names, t: _Tables) -> list[dict]:
+    """每天平仓的盈亏柱子；超过 60 天的按周加起来（一周记在那周一）。"""
+    if len(days) <= 60:
+        items = [(n.day(d["day"]), d["pnl"], usd(d["pnl"], sign=True)) for d in days]
+        return t.chart(vbar(items, "那天平仓的盈亏"), 180, "每天平仓的盈亏（美元）")
+    weeks: dict[date, Decimal] = {}
+    for d in days:
+        day = date.fromisoformat(str(d["day"])[:10])
+        monday = day - timedelta(days=day.weekday())
+        weeks[monday] = weeks.get(monday, Decimal(0)) + (_dec(d["pnl"]) or Decimal(0))
+    items = [(n.day(w), v, usd(v, sign=True)) for w, v in sorted(weeks.items())]
+    return t.chart(vbar(items, "那周平仓的盈亏"), 180, "每周平仓的盈亏（美元，按周一写）")
 
 
 def _invest(p: dict, n: Names, base: str, t: _Tables):
@@ -708,8 +836,19 @@ def _invest(p: dict, n: Names, base: str, t: _Tables):
     rows = [[r["label"], signed(r.get("gain"), base), pct(r.get("return_pct")),
              pct(r["bench_return_pct"]) if bench and r.get("bench_return_pct") is not None else "",
              pct(r.get("max_drawdown"))] for r in p.get("rows") or []]
-    return "投资收益", t.table([("span", "", "left"), ("gain", "涨跌", "right"), ("ret", "收益率", "right"),
-                              ("bench", bench or "基准", "right"), ("dd", "最大回撤", "right")], rows)
+    out = t.table([("span", "哪段", "left"), ("gain", "涨跌", "right"), ("ret", "收益率", "right"),
+                   ("bench", bench or "基准", "right"), ("dd", "最大回撤", "right")], rows)
+    series = p.get("series") or []
+    if len(series) > 1 and t.room():
+        # 第一个点是这段开始的时候（从 0% 起），横轴上写成前一个月
+        x = lambda k, s: _month_short(calc.month_key(calc.add_months(date.fromisoformat(s["month"] + "-01"), -1)) if k == 0
+                                      else s["month"], n)
+        values = [{"x": x(k, s), "y": round(_num(s["ret"]), 2), "s": "收益率", "text": pct(s["ret"])} for k, s in enumerate(series)]
+        values += [{"x": x(k, s), "y": round(_num(s["bench"]), 2), "s": bench, "text": pct(s["bench"])}
+                   for k, s in enumerate(series) if bench and s.get("bench") is not None]
+        label = (p.get("rows") or [{}])[-1].get("label") or ""
+        out += t.chart(lines(values, "{label}%"), LINE_H, f"{label}的收益率" + (f"和{bench}" if values[-1]["s"] == bench else ""))
+    return "投资收益", out
 
 
 def _moves(p: dict, n: Names, base: str, t: _Tables):
@@ -754,7 +893,15 @@ def _rates(p: dict, n: Names, base: str, t: _Tables):
         old = r.get("date") and (date.fromisoformat(str(p.get("on_date"))[:10]) - date.fromisoformat(str(r["date"])[:10])).days > 3
         rows.append([f"1 {name}", f"{_rate(_dec(r['rate']))} 人民币", f"{n.day(r['date'])} 的，好几天没取到新的了" if old else ""])
     now = str(p.get("on_date"))[:10] == n.today.isoformat()
-    return f"{'现在' if now else n.day(p.get('on_date'))}的汇率", t.table([("cur", "", "left"), ("rate", "合", "right"), ("note", "", "left")], rows)
+    out = t.table([("cur", "货币", "left"), ("rate", "合", "right"), ("note", "说明", "left")], rows)
+    for r in p.get("rows") or []:
+        history = r.get("history") or []
+        if len(history) > 1 and t.room():
+            name = calc.currency_name(r["currency"])
+            values = [{"x": n.day(h["date"]), "y": round(_num(h["rate"]), 6), "s": f"1 {name}",
+                       "text": f"{_rate(_dec(h['rate']))} 人民币"} for h in history]
+            out += t.chart(lines(values, "{label}"), 180, f"1 {name}合多少人民币，近 3 个月")
+    return f"{'现在' if now else n.day(p.get('on_date'))}的汇率", out
 
 
 ANSWERS = {"loans": _loans, "upcoming": _upcoming, "transit": _transit, "accounts": _accounts, "month": _month,
