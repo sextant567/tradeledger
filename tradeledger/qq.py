@@ -446,25 +446,24 @@ class Bot:
             except db.NotFound as e:
                 lines.append(str(e))
                 continue
-            title = qq_text.describe(d, names)[0]
-            head = f"草稿 {i} · {title}"
+            what = qq_text.view(d, names).line()
             if d["kind"] == "answer":
-                lines.append(f"{head}：是账本算给你看的数，不用存")
+                lines.append(f"{what}：是账本算给你看的数，不用存")
             elif d["status"] != "pending":
-                lines.append(f"{head}：{'已经存过了' if d['status'] == 'saved' else '已经说了不要'}")
+                lines.append(f"{'已经存过了' if d['status'] == 'saved' else '已经说了不要'}：{what}")
             elif verb == "不要":
                 chat.mark_draft(c, i, "dropped")
-                lines.append(f"{head}：不要了")
+                lines.append(f"不要了：{what}")
             elif d["problems"]:
-                lines.append(f"{head}：还没填好（{'；'.join(d['problems'])}），直接说哪里不对让它重填，或者去页面上改一下")
+                lines.append(f"⚠️ 还没填好：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者去页面上改一下")
             else:
                 try:
                     self.save(c, i)
-                    lines.append(f"{head}：存了")
+                    lines.append(f"✅ 存了：{what}")
                 except (db.Refused, db.Conflict, db.NotFound) as e:
-                    lines.append(f"{head}：没存成，{e}")
+                    lines.append(f"没存成：{what}，{e}")
                 except HTTPException as e:
-                    lines.append(f"{head}：没存成，{e.detail}")
+                    lines.append(f"没存成：{what}，{e.detail}")
         return "\n".join(lines)
 
     def _latest_pending(self, c, today: date) -> list[int]:
