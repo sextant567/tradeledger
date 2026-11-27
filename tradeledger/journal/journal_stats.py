@@ -45,8 +45,6 @@ FLOW_KINDS = {"deposit": "入金", "withdrawal": "出金", "dividend": "分红",
 RISK_MIN_DAYS = performance.MIN_DAYS  # 交易日少于这么多天不算风险指标；年化收益另要满 performance.ANNUAL_DAYS 天
 WORST_DRAWDOWNS = 6
 OCC = re.compile(r"^([A-Z0-9.]+?)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$")
-# 单笔 K 线：开仓前、平仓后各多画几根
-CHART_BEFORE, CHART_AFTER = 30, 15
 # 概览、每日复盘、交易记录以外的页签，各算一项（trade_stats 的 parts）
 PARTS = ("daily", "reports", "behavior", "report", "winloss", "compare", "playbook")
 SCOPES = ("all", "active")  # 每日盈亏的仓位范围：全部，或者去掉核心仓和现金类短债 ETF 只看主动仓
@@ -1090,8 +1088,6 @@ def winloss_part(s: dict, trades: list[dict]) -> dict:
             ("分批平仓的比例", "rate", lambda items: ratio_of(items, lambda t: t.get("exit_style") == "分批平仓")),
             ("前一天亏损的比例", "rate", lambda items: ratio_of(items, lambda t: _is_num(t.get("previous_day_pnl")) and t["previous_day_pnl"] < 0)),
             ("有违规的比例", "rate", lambda items: ratio_of(items, violations_of)),
-            ("平均最大浮亏", "pct", lambda items: average(t.get("mae_pct") for t in items)),
-            ("平均最大浮盈", "pct", lambda items: average(t.get("mfe_pct") for t in items)),
         ]),
         "day_contrast": contrast([("盈利日", win_days), ("亏损日", loss_days)], [
             ("平均平仓笔数", "num1", lambda days: average(len(d["trades"]) for d in days)),
@@ -1501,38 +1497,6 @@ def account_view(account: dict) -> dict | None:
         "holdings": holdings, "notices": _notices(account),
         "splits": account.get("splits") or [],
     }
-
-
-# ---------- 单笔交易的 K 线 ----------
-
-def trade_chart(data: dict, trade_id: str) -> dict | None:
-    """单笔页的图：标的从开仓前 CHART_BEFORE 根到平仓后 CHART_AFTER 根的日线、持仓期间的阴影和价位线（股票才画入场、出场、写下的
-    止损和目标），running 是按天的盈亏（trade_context.running_pnl）。没有这笔交易时是 None，没有标的的日线时 bars 是空的。"""
-    t = next((t for t in [*(data.get("open_trades") or []), *(data.get("trades") or [])] if t["id"] == trade_id), None)
-    if t is None:
-        return None
-    every = (data.get("bars") or {}).get(t["underlying"]) or []
-    running = (data.get("running") or {}).get(trade_id) or []
-    first = next((i for i, b in enumerate(every) if b[0] >= t["entry_date"]), None)
-    until = t.get("exit_date") or data["as_of"]
-    stock, long = t.get("asset") == "stock", t.get("direction") == "long"
-    if first is None:
-        return {"bars": [], "shade": None, "lines": [], "fills_at_price": stock, "running": running}
-    last = first
-    while last + 1 < len(every) and every[last + 1][0] <= until:
-        last += 1
-    note = t.get("note") or {}
-    stop = t.get("stop") or {}
-    # 入场线和入场那一侧的买卖点同色：做多是买入的蓝，做空是卖出的橙
-    lines = [
-        {"price": t.get("avg_entry"), "title": "入场", "tone": "buy" if long else "sell", "style": "solid"},
-        {"price": t.get("avg_exit"), "title": "已平部分" if t.get("open") else "出场", "tone": "sell" if long else "buy", "style": "solid"},
-        {"price": stop.get("price"), "title": f"止损（{stop['source']}）" if stop else "止损", "tone": "warn", "style": "dashed"},
-        {"price": note.get("target") or (t.get("plan") or {}).get("target"), "title": "计划目标", "tone": "text2", "style": "dashed"},
-    ] if stock else []
-    return {"bars": every[max(0, first - CHART_BEFORE):min(len(every), last + CHART_AFTER + 1)],
-            "shade": {"from": t["entry_date"], "to": until},
-            "lines": [line for line in lines if _is_num(line["price"])], "fills_at_price": stock, "running": running}
 
 
 def attach(data: dict) -> dict:

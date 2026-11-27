@@ -1,5 +1,5 @@
-// K 线图（kline.ts）自己管的那部分界面用的 DOM 小工具，和老页面 common.js 里的 el、steadyHeight 一样。
-// React 页面别用：页面用 JSX
+// 图自己管的那部分界面（ECharts 的提示框、time-chart 的读数）用的 DOM 小工具，和老页面 common.js 里的 el、steadyHeight 一样。
+// 页面本身别用：页面用 JSX
 
 import { direction, signed } from "./numbers";
 
