@@ -161,16 +161,17 @@ def test_message_becomes_card_and_buttons_save_it(setup):
     assert ok(c.get("/api/summary"))["moves"] == []
     # 记下给账房说话的人，提醒推给他
     assert ok(c.get("/api/settings"))["feishu"]["user"] == ME[:8]
-    # 点了「存」：和页面上点「存」一样，回一句提示和重画的卡片（存了的那块写已存、按钮没了）
+    # 点了「存」：和页面上点「存」一样，回重画的卡片（存了的那块写已存、按钮没了）；卡片上看得出存了，不再弹提示
     r = click(bot, "save", [draft["id"]])
-    assert r["toast"] == {"type": "success", "content": "✅ 存了：换汇 ¥68,000 → $10,000"}
+    assert "toast" not in r
     new = r["card"]["data"]
     assert (r["card"]["type"], new["header"]["title"]["content"], new["header"]["template"]) == ("raw", "存好了", "green")
     assert "**换汇**　✅ 已存" in texts(new) and buttons(new) == []
     [m] = ok(c.get("/api/summary"))["moves"]
     assert (m["kind"], m["to_amount"]) == ("exchange", "10000")
+    # 网页上已经存过了（手机上还是那张带按钮的）：照库里重画，卡片上写着已存，不弹提示
     r = click(bot, "save", [draft["id"]])
-    assert r["toast"] == {"type": "warning", "content": "已经存过了：换汇 ¥68,000 → $10,000"}
+    assert "toast" not in r and "**换汇**　✅ 已存" in texts(r["card"]["data"])
     # 看不懂的按钮
     assert click(bot, "fly", [draft["id"]])["toast"]["type"] == "error"
     # 同一天接着说，还是这个对话；模型看得到上一句和草稿存了
@@ -195,7 +196,7 @@ def test_several_drafts_typed_commands_and_problems(setup):
     assert "**① 换汇**" in texts(card) and "**② 收入 · 工资**" in texts(card) and "**招行 +¥21,000**" in texts(card)
     assert sum(e["tag"] == "hr" for e in card["body"]["elements"]) == 2  # 两块之间、全存那一行上面
     r = click(bot, "drop", [b])
-    assert r["toast"]["content"] == "不要了：收入 · 工资 招行 +¥21,000"
+    assert "toast" not in r and "**收入 · 工资**　不要了" in texts(r["card"]["data"])
     assert [x[0] for x in buttons(r["card"]["data"])] == ["存", "不要"]  # 只剩一张能存的，不再标 ①②
     # 自己打「存」：最近那张卡片里还没存的
     says(bot, "存")
@@ -217,9 +218,26 @@ def test_several_drafts_typed_commands_and_problems(setup):
     bad_id = max(d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"])
     says(bot, f"存 {bad_id}")
     assert "还没填好" in text_of(last(sent))
-    # 两张都点「全存」：一张存了、一张已经存过了，提示写着各是什么
+    # 两张都点「全存」：一张已经存过了、一张已经说了不要，卡片上都写着，不弹提示
     r = click(bot, "save", [a, b])
-    assert r["toast"]["type"] == "warning" and "已经存过了" in r["toast"]["content"] and "已经说了不要" in r["toast"]["content"]
+    assert "toast" not in r
+    assert "**换汇**　✅ 已存" in texts(r["card"]["data"]) and "**收入 · 工资**　不要了" in texts(r["card"]["data"])
+
+
+def test_button_save_refused_says_why(setup):
+    """点「存」没存成：卡片照库里重画（还是等你存），为什么没存成卡片上看不出来，弹一句。"""
+    c, model, bot, sent, ids = setup
+    model.replies.append(tools(move(ids)))
+    says(bot, "昨天招行换了 6 万 8，到账 1 万美元")
+    [draft] = [d for m in ok(c.get(f"/api/chat/{ok(c.get('/api/chat'))['chats'][0]['id']}"))["messages"] for d in m["drafts"]]
+
+    def refuse(conn, i):
+        raise db.Refused("招行那天的余额不够")
+
+    bot.save = refuse
+    r = click(bot, "save", [draft["id"]])
+    assert r["toast"] == {"type": "warning", "content": "没存成：换汇 ¥68,000 → $10,000，招行那天的余额不够"}
+    assert buttons(r["card"]["data"]) == [("存", "save", [draft["id"]]), ("不要", "drop", [draft["id"]])]
 
 
 def test_new_chat_after_4_quiet_hours_and_on_request(setup):
@@ -353,8 +371,7 @@ def test_files_ask_which_account_then_import(setup):
     assert schwab["name"] in label
     assert value == {"act": "import", "account": schwab["id"], "msg": "om_file", "file": "file_v3_csv", "name": "history.csv"}
     r = bot.click({"open_id": ME, "value": value, "message_id": "om_card"})
-    assert r["toast"] == {"type": "info", "content": f"在导入{schwab['name']}"}
-    assert "在导入" in text_of(r["card"]["data"]) and file_buttons(r["card"]["data"]) == []
+    assert "toast" not in r and "在导入" in text_of(r["card"]["data"]) and file_buttons(r["card"]["data"]) == []
     assert wait(lambda: len(patched) == 1)
     mid, done = patched[0]
     assert mid == "om_card" and done["header"]["title"]["content"] == f"导进了{schwab['name']}"
@@ -616,20 +633,21 @@ def test_reminder_buttons_record_as_planned(setup):
     def press(value):
         return bot.click({"open_id": ME, "value": value, "message_id": "om_remind"})
 
-    # 已扣：记一条定投的流水，这一行打勾、没有按钮
+    # 已扣：记一条定投的流水，这一行打勾、没有按钮；卡片上看得出记了，不再弹提示
     out = press(got[1][1])
-    assert out["toast"] == {"type": "success", "content": "记上了：定投 沪深300 要扣 ¥1,000"}
+    assert "toast" not in out
     again = out["card"]["data"]
     assert "✅ 11-26 定投 沪深300 要扣 ¥1,000" in texts(again)
     assert [label for label, _ in remind_buttons(again)] == ["已还", "已还", "到上个月都按计划还了"]
     # 到上个月都按计划还了：7–10 月的 4 期按应还日记上；网页上已经点了「已还」的装修贷再点不重复记
     out = press(got[3][1])
-    assert out["toast"]["content"] == "记上了 4 期"
+    assert "toast" not in out and "card" in out
     s = ok(c.get("/api/summary"))
     assert {x["name"]: x["confirmed_count"] for x in s["loans"]} == {"车贷": 4, "装修贷": 0}
     ok(c.post(f"/api/loans/{home['id']}/confirm", json={"period": 1}))
+    # 网页上已经点过的：不再记，重画的那张上这一行打了勾，不弹提示
     out = press(got[2][1])
-    assert out["toast"] == {"type": "info", "content": "已经确认过了"}
+    assert "toast" not in out and any(x.startswith("✅") and "装修贷" in x for x in texts(out["card"]["data"]))
     out = press(got[0][1])
     final = out["card"]["data"]
     assert remind_buttons(final) == [] and final["header"]["template"] == "green"
@@ -737,7 +755,7 @@ def test_all_match_records_month_end_balances(setup):
     ok(c.post("/api/moves", json={"on_date": "2026-11-25", "from_account": ant, "from_currency": "CNY", "from_amount": "100",
                                   "to_currency": "CNY", "to_amount": "100"}))
     r = press(bot, card)
-    assert r["toast"] == {"type": "warning", "content": "记了 2 个 11 月底的余额；1 个按流水算的变了，再对一下"}
+    assert "toast" not in r  # 记了几个、哪个变了，卡片上一行一行写着
     redrawn = r["card"]["data"]
     text = text_of(redrawn)
     assert "- 招行 ¥12,345.67 · ✅ 记了" in text and "- 汇丰 $50 · ✅ 记了" in text
@@ -751,13 +769,13 @@ def test_all_match_records_month_end_balances(setup):
     assert bals == {(ids["cmb"], "CNY"): d("12345.67"), (ids["hsbc"], "USD"): d("50"), (ids["hsbc"], "HKD"): d("790")}
     # 再点一次重画的：余额宝也记了，卡片绿了、没有按钮
     r = press(bot, redrawn)
-    assert r["toast"] == {"type": "success", "content": "记了 1 个 11 月底的余额"}
+    assert "toast" not in r
     done = r["card"]["data"]
     assert done["header"]["title"]["content"] == "11 月底的余额 · 对完了" and done["header"]["template"] == "green"
     assert month_end_buttons(done) == [] and "要改到网页的「每月」里改" in text_of(done)
     # 原来那张再点：都填过了，什么都不记
     r = press(bot, card)
-    assert r["toast"] == {"type": "success", "content": "都填过了，没再记"}
+    assert "toast" not in r and "填过了，没再记" in text_of(r["card"]["data"])
     with c.app.state.feishu.open_conn() as conn:
         assert monthly.month_end_check(db.load_all(conn), date(2026, 12, 2)) is None
         assert len(db.rows(conn, "SELECT id FROM balances WHERE on_date = '2026-11-30'")) == 4
@@ -868,7 +886,7 @@ def test_long_connection_delivers_messages_and_clicks(tmp_path):
         ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
         assert wait(lambda: "click" in results)
         assert results["sent"] == ({"receive_id_type": "open_id"}, ME, "interactive", "Bearer t-made-up")
-        assert results["click"]["toast"]["type"] == "success" and results["click"]["card"]["type"] == "raw"
+        assert "toast" not in results["click"] and results["click"]["card"]["type"] == "raw"
         assert len(ok(c.get("/api/summary"))["moves"]) == 1
         s = ok(c.get("/api/settings"))["feishu"]
         assert (s["state"], s["running"], s["user"]) == ("on", True, ME[:8])
@@ -1102,7 +1120,7 @@ def test_account_purpose_reopen_and_month_confirm(setup):
     card = run(model, bot, sent, "确认 10 月的账", fn("accept_month", "m2", month="2026-10"))
     assert texts(card)[1:3] == ["**确认 10 月的账**", "**月底净资产按现在算的变了 +¥10,000**"] and buttons(card)[0][0] == "确认"
     r = click(bot, "save", buttons(card)[0][2])
-    assert r["toast"]["content"].startswith("✅ 存了：确认 10 月的账") and "**确认 10 月的账**　✅ 确认了" in texts(r["card"]["data"])
+    assert "toast" not in r and "**确认 10 月的账**　✅ 确认了" in texts(r["card"]["data"])
     with bot.open_conn() as conn:
         saved = json.loads(conn.execute("SELECT body FROM monthly_archive WHERE month = '2026-10' AND base = 'CNY'").fetchone()[0])
     assert saved["net_end"].startswith("30000")
