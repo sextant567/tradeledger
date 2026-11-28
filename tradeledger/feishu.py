@@ -531,7 +531,7 @@ class Bot:
                 ids = self._latest_pending(c)
                 if not ids:
                     return feishu_card.text_card("没有等着存的草稿；要记什么直接说")
-            lines, rich = self.act(c, cmd.group(1), ids, today)
+            lines, rich, _ = self.act(c, cmd.group(1), ids, today)
             # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
             return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
         return self._chat(c, conf, text, today)
@@ -558,7 +558,8 @@ class Bot:
 
     def click(self, d: dict) -> dict:
         """点了卡片上的按钮（{"act": "save" 或 "drop", "ids": [12, 13]}）：和页面上点「存」「不要了」一样，
-        回一句提示和按库里现在的样子重画的这张卡片（飞书要 3 秒内回）。月初对余额那张的「都对上了」见 month_end_ok。"""
+        回按库里现在的样子重画的这张卡片（飞书要 3 秒内回）。卡片上看得出的（存了、不要了、已经存过、没填好）不再弹提示
+        （手机上是一块黑底的，和卡片说的一样），只有没存成的原因卡片上看不出来，弹一句。月初对余额那张的「都对上了」见 month_end_ok。"""
         value = d.get("value") or {}
         act = value.get("act")
         if act == feishu_card.MONTH_END_OK:
@@ -578,7 +579,7 @@ class Bot:
                 # AI 复盘要等模型一阵子，飞书 3 秒就不等了：先回一句，后台跑完把结论接在这张卡片上
                 self._enqueue({"job": "save", "ids": ids, "message_id": d.get("message_id"), "open_id": d.get("open_id")})
                 return {"toast": {"type": "info", "content": "在复盘，要一会儿，好了结论接在这张卡片上"}}
-            lines, _ = self.act(c, "存" if act == "save" else "不要", ids, today)
+            lines, _, failed = self.act(c, "存" if act == "save" else "不要", ids, today)
             got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
                              "WHERE d.id = %s", (ids[0],))
             card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
@@ -587,17 +588,17 @@ class Bot:
             return {"toast": {"type": "error", "content": "账本这边出错了，没存成，再点一次试试"}}
         finally:
             c.close()
-        good = not any(x.startswith(("没存成", "⚠️", "已经", "没复盘成", "没有")) or "不用存" in x for x in lines)
-        tip = lines[0] if len(ids) == 1 else (f"{'存了' if act == 'save' else '不要了'} {len(lines)} 张" if good else "；".join(lines))
-        out = {"toast": {"type": "success" if good else "warning", "content": tip[:120]}}
-        if card:
-            out["card"] = {"type": "raw", "data": card}
+        if not card:  # 找不到是哪一轮的：只能说一句
+            return {"toast": {"type": "warning" if failed else "success", "content": "；".join(lines)[:120]}}
+        out = {"card": {"type": "raw", "data": card}}
+        if failed:  # 卡片上看不出没存成的原因
+            out["toast"] = {"type": "warning", "content": "；".join(failed)[:120]}
         return out
 
     def month_end_ok(self, value: dict) -> dict:
         """月初对余额那张点了「都对上了」（{"month_end": "2026-11-30", "rows": [[账户, 货币, 卡片上的数], …]}）：重新按流水算一遍，
         还没填过、数也没变的按这个数记成月底的余额，几行一起记或者都不记（和「每月」里填月底的余额一样过字段检查、进修改记录）；
-        之前填过的不再记；按流水算的变了的（中间补记了流水）不记，卡片上写新的数再对一下。回一句提示和重画的这张卡片。"""
+        之前填过的不再记；按流水算的变了的（中间补记了流水）不记，卡片上写新的数再对一下。回重画的这张卡片，不弹提示。"""
         today = self.today()
         try:
             me = date.fromisoformat(value.get("month_end") or "")
@@ -631,19 +632,13 @@ class Bot:
             return {"toast": {"type": "error", "content": "账本这边出错了，没记成，再点一次试试"}}
         finally:
             c.close()
-        changed = sum(r["status"] == "changed" for r in out)
-        tip = f"记了 {len(save)} 个 {me.month} 月底的余额" if save else "一个都没记"
-        if changed:
-            tip += f"；{changed} 个按流水算的变了，再对一下"
-        elif not save:
-            tip = "都填过了，没再记"
-        return {"toast": {"type": "warning" if changed else "success", "content": tip},
-                "card": {"type": "raw", "data": feishu_card.month_end_card(me, out)}}
+        # 卡片上每行写着记了、填过了、按流水算的变了，不再弹提示
+        return {"card": {"type": "raw", "data": feishu_card.month_end_card(me, out)}}
 
     def remind(self, value: dict) -> dict:
         """每天提醒上点了「已还」「已扣」「到上个月都按计划还了」（{"day": 推的那天, "do": {"k": loan / dca / through, …}}）：
-        和网页上点一样按计划记（金额、日子不一样的在对话里说）；网页上已经点过的不再记。回一句提示，那天推的那张照记下的重画，
-        办了的打勾；以前哪天推的那张只回提示、不重画。"""
+        和网页上点一样按计划记（金额、日子不一样的在对话里说）；网页上已经点过的不再记。那天推的那张照记下的重画，
+        办了的打勾，不弹提示；以前哪天推的那张不重画，回一句提示。"""
         do, day_ = value.get("do"), value.get("day")
         if not (isinstance(do, dict) and _remind_act(do) and isinstance(day_, str) and self.confirm is not None):
             return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
@@ -674,10 +669,9 @@ class Bot:
             return {"toast": {"type": "error", "content": "账本这边出错了，没记成，再点一次试试"}}
         finally:
             c.close()
-        out = {"toast": {"type": kind, "content": tip[:120]}}
-        if card:
-            out["card"] = {"type": "raw", "data": card}
-        return out
+        if card:  # 重画的那张上这一行打了勾（点的、网页上点过的都是），不再弹提示
+            return {"card": {"type": "raw", "data": card}}
+        return {"toast": {"type": kind, "content": tip[:120]}}
 
     # ---------- 交易记录的文件：不认是哪家的，问你是哪个账户的，点了照网页「导入交易记录」导入 ----------
 
@@ -707,8 +701,7 @@ class Bot:
             return {"toast": {"type": "error", "content": "没有这个账户了"}}
         self._enqueue({"job": "import", "account": account, "msg": value["msg"], "file": value["file"], "name": name,
                        "message_id": d.get("message_id"), "open_id": d.get("open_id")})
-        return {"toast": {"type": "info", "content": f"在导入{acct['name']}"},
-                "card": {"type": "raw", "data": feishu_card.file_busy(name, acct["name"])}}
+        return {"card": {"type": "raw", "data": feishu_card.file_busy(name, acct["name"])}}
 
     def import_file(self, job: dict) -> dict:
         """后台导入：从飞书取文件，和网页上传一样存下（去掉账号）、导入，再排一次重算。回结果的卡片。"""
@@ -760,7 +753,7 @@ class Bot:
         today = self.today()
         c = self.open_conn()
         try:
-            lines, rich = self.act(c, "存", job["ids"], today)
+            lines, rich, _ = self.act(c, "存", job["ids"], today)
             got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
                              "WHERE d.id = %s", (job["ids"][0],))
             card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
@@ -780,16 +773,18 @@ class Bot:
                 with self.lock:
                     self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
 
-    def act(self, c, verb: str, ids: list[int], today: date) -> tuple[list[str], bool]:
+    def act(self, c, verb: str, ids: list[int], today: date) -> tuple[list[str], bool, list[str]]:
         """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果；AI 复盘是点了才跑，结论接在后面
-        （几行 markdown，第二个回的是 True）。"""
+        （几行 markdown，第二个回的是 True）。第三个回的是重画的卡片上看不出来的几行：没有这张草稿、没存成和为什么
+        （存了、不要了、已经存过、没填好，卡片上都写着）。"""
         names = self._names(c, today)
-        lines, rich = [], False
+        lines, rich, failed = [], False, []
         for i in ids:
             try:
                 d = chat.get_draft(c, i)
             except db.NotFound as e:
                 lines.append(str(e))
+                failed.append(lines[-1])
                 continue
             what = feishu_card.view(d, names).line()
             if d["kind"] in chat.NO_SAVE:
@@ -811,11 +806,14 @@ class Bot:
                         lines.append(f"✅ 存了：{what}")
                 except (db.Refused, db.Conflict, db.NotFound) as e:
                     lines.append(f"没存成：{what}，{e}")
+                    failed.append(lines[-1])
                 except HTTPException as e:
                     lines.append(f"没存成：{what}，{e.detail}")
+                    failed.append(lines[-1])
                 except chat.LLMError as e:
                     lines.append(f"没复盘成：{e}")
-        return lines, rich
+                    failed.append(lines[-1])
+        return lines, rich, failed
 
     def _names(self, c, today: date) -> feishu_card.Names:
         return feishu_card.Names(db.rows(c, "SELECT id, name, region FROM accounts"), today)
