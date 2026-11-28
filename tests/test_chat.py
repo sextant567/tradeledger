@@ -990,6 +990,91 @@ def test_holdings_and_cards_the_model_lays_out(tmp_path):
     assert card["payload"]["blocks"] == [{"type": "text", "text": "饼图画不了"}] and card["problems"] == []
 
 
+def test_a_few_months_and_more_kinds_of_charts(setup):
+    """几个月的账一个月一行（近半年每月花了多少）；卡片能画几组柱子（叠起来、并排）、进度条（贷款本金已还多少）；
+    贷款给本金已还多少，进度条上的数照抄对得上。"""
+    c, model, ids = setup
+    today = calc.today_bj()
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-09-01", "amount": "15000"}))
+    ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                  "months": 12, "first_due": "2026-03-12", "method": "annuity", "account_id": ids["cmb"]}))
+    ok(c.post("/api/loans/1/confirm", json={"period": 1}))
+    months = []
+    m = date(2026, 9, 1)
+    while m <= today:
+        months.append(calc.month_key(m))
+        m = calc.add_months(m, 1)
+    def looked(msgs, cid):  # 模型看到的账本算好的数
+        return json.loads(notes(msgs)[cid].split("：", 1)[1])
+
+    def lay_out(msgs):
+        rows, [loan] = looked(msgs, "q1")["rows"], looked(msgs, "q2")["rows"]
+        return tools(call("show", "s1", title="这几个月", blocks=[
+            {"type": "column", "title": "净资产从哪来", "unit": "CNY", "stack": True, "series": [
+                {"name": "花销", "points": [{"x": r["month"], "y": r["components"]["spend"]} for r in rows]},
+                {"name": "收入", "points": [{"x": r["month"], "y": r["components"]["income"]} for r in rows]}]},
+            {"type": "column", "title": "并排", "unit": "CNY", "series": [{"name": "月底", "points": [{"x": "9月", "y": 123.45}]}]},
+            {"type": "progress", "title": "本金已还", "unit": "CNY", "items": [
+                {"label": "装修贷", "value": loan["paid_principal"], "total": 48000}]}]))
+
+    model.replies += [tools(call("get_month", "q1", from_month="2026-09"), call("get_loans", "q2")), lay_out]
+    out = send(c, "这几个月净资产怎么变的，贷款还了多少")
+    mon, loans, card = out["messages"][1]["drafts"]
+    data = mon["payload"]["data"]
+    assert [r["month"] for r in data["rows"]] == months and (data["from"], data["to"]) == ("2026-09", months[-1])
+    assert set(data["rows"][0]["components"]) == {"income", "other_in", "spend", "invest", "fx", "interest", "costs"}
+    [row] = loans["payload"]["data"]["rows"]
+    assert row["paid_principal"] == round(48000 - row["remaining"], 2) and 0 < row["paid_principal"] < 48000
+    stacked, side, bars = card["payload"]["blocks"]
+    assert (stacked["type"], stacked["stack"], [s["name"] for s in stacked["series"]]) == ("column", True, ["花销", "收入"])
+    assert all(p["y"]["ok"] for s in stacked["series"] for p in s["points"])
+    assert side["stack"] is False and side["series"][0]["points"] == [{"x": "9月", "y": {"value": "123.45", "unit": "CNY", "ok": False}}]
+    [item] = bars["items"]
+    assert item["label"] == "装修贷" and item["value"]["ok"] and item["total"] == {"value": "48000", "unit": "CNY", "ok": True}
+
+    # 只说到哪个月的按它往前 6 个月，还没开始记的那几个月说一声；先后写反了、进度条一共是 0、柱子没给点的告诉模型
+    model.replies += [tools(call("get_month", "q3", to_month=months[-1]), call("get_month", "q4", from_month="2026-11", to_month="2026-10")),
+                      tools(call("show", "s2", blocks=[{"type": "progress", "items": [{"label": "a", "value": 1, "total": 0}]},
+                                                       {"type": "column", "series": [{"name": "a", "points": []}]}])),
+                      say("好")]
+    out = send(c, "近半年", out["chat"]["id"])
+    got = notes(model.sent[-2])
+    assert "以前还没开始记" in got["q3"] and "比到 2026-10 还晚" in got["q4"]
+    assert "total 要大于 0" in notes(model.sent[-1])["s2"] and "柱子：series 写" in notes(model.sent[-1])["s2"]
+
+
+def test_several_loan_periods_paid_as_planned_at_once(setup):
+    """「到上个月都按计划还了」：一次填成一张，列的是到那天为止还没确认的几期，存了按应还日、计划的金额记；能撤销；
+    账本的情况里写着过了应还日还没确认的有几期；和金额一起说的、到那天没有没确认的退回去。"""
+    c, model, ids = setup
+    today = calc.today_bj()
+    last_month_end = today.replace(day=1) - timedelta(days=1)
+    loan = ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                         "months": 24, "first_due": "2026-01-12", "method": "annuity", "account_id": ids["cmb"]}))
+    model.replies += [tools(call("pay_loan", loan=loan["id"], until=last_month_end.isoformat()))]
+    out = send(c, "装修贷到上个月都按计划还了")
+    assert "过了应还日还没确认的一共" in model.sent[-1][0]["content"]
+    d = first_draft(out)
+    dues = {k + 1: calc.add_months(date(2026, 1, 12), k) for k in range(24)}
+    late = [k for k, due in dues.items() if due <= last_month_end]
+    assert d["kind"] == "pay_through" and d["problems"] == []
+    assert [x["period"] for x in d["payload"]["periods"]] == late
+    saved = save(c, d)
+    assert saved["status"] == "saved"
+    pays = ok(c.get("/api/summary"))["loans"][0]["schedule"]
+    assert [x["period"] for x in pays if x["confirmed"]] == late
+    assert ok(c.get("/api/summary"))["loans"][0]["confirmed_count"] == len(late)
+    # 撤销：记的那几期都删掉
+    model.replies.append(tools(call("undo_saved", draft=d["id"])))
+    save(c, first_draft(send(c, "撤销刚才那张", out["chat"]["id"])))
+    assert ok(c.get("/api/summary"))["loans"][0]["confirmed_count"] == 0
+    # 带了金额的、到那天没有要确认的退回去
+    model.replies += [tools(call("pay_loan", "c2", loan=loan["id"], until="2025-12-31", amount=3000)), say("好")]
+    send(c, "去年的也都还了，每期 3000", out["chat"]["id"])
+    got = notes(model.sent[-1])["c2"]
+    assert "不写第几期、金额" in got and "到 2025-12-31 为止没有还没确认的" in got
+
+
 def test_arrival_amount_close_to_recorded_still_matches(setup):
     """用户说的「到账 21580」模型填进了汇了多少：和当时记的到账金额差不到 3% 也算这一笔，当成实际到账；差远了的对不上。"""
     c, model, ids = setup

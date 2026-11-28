@@ -405,14 +405,14 @@ class Bot:
     ask_for(model) 给出问模型的函数（对话页同一个）；check 是存草稿前的字段检查；save(c, draft_id) 和页面上点「存」一样。
     send(open_id, card) 发一张卡片，patch(message_id, card) 换掉发出去的一张。today、now 是测试换成固定的日子用的。
     fetch(message_id, key, kind) 从飞书取你发的图、文件；see(images) 让看图的模型把几张图抄成字；rebuild(account_id) 导入交易记录
-    以后排一次重算（和网页上传一样）。"""
+    以后排一次重算（和网页上传一样）；confirm(c, act) 是每天提醒上的按钮：和网页上点「已还」「已扣」「到上个月都按计划还了」一样。"""
 
     def __init__(self, open_conn: Callable, send: Callable, ask_for: Callable, check: chat.Check, save: Callable,
                  today: Callable[[], date] = calc.today_bj, now: Callable[[], datetime] = db.now_bj,
                  patch: Callable | None = None, fetch: Callable | None = None, see: Callable | None = None,
-                 rebuild: Callable[[int], None] | None = None):
+                 rebuild: Callable[[int], None] | None = None, confirm: Callable | None = None):
         self.open_conn, self.send, self.ask_for, self.check, self.save = open_conn, send, ask_for, check, save
-        self.patch, self.fetch, self.see, self.rebuild = patch, fetch, see, rebuild
+        self.patch, self.fetch, self.see, self.rebuild, self.confirm = patch, fetch, see, rebuild, confirm
         self.today, self.now = today, now
         self.lock = threading.Lock()
         self.seen: deque[str] = deque(maxlen=500)
@@ -565,6 +565,8 @@ class Bot:
             return self.month_end_ok(value)
         if act == feishu_card.IMPORT:
             return self.import_click(d)
+        if act == feishu_card.REMIND:
+            return self.remind(value)
         ids =[x for x in value.get("ids") or [] if isinstance(x, int)]
         if act not in ("save", "drop") or not ids:
             return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
@@ -637,6 +639,45 @@ class Bot:
             tip = "都填过了，没再记"
         return {"toast": {"type": "warning" if changed else "success", "content": tip},
                 "card": {"type": "raw", "data": feishu_card.month_end_card(me, out)}}
+
+    def remind(self, value: dict) -> dict:
+        """每天提醒上点了「已还」「已扣」「到上个月都按计划还了」（{"day": 推的那天, "do": {"k": loan / dca / through, …}}）：
+        和网页上点一样按计划记（金额、日子不一样的在对话里说）；网页上已经点过的不再记。回一句提示，那天推的那张照记下的重画，
+        办了的打勾；以前哪天推的那张只回提示、不重画。"""
+        do, day_ = value.get("do"), value.get("day")
+        if not (isinstance(do, dict) and _remind_act(do) and isinstance(day_, str) and self.confirm is not None):
+            return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
+        today = self.today()
+        c = self.open_conn()
+        try:
+            stored = json.loads(db.setting(c, REMINDER) or "null")
+            same = isinstance(stored, dict) and stored.get("day") == day_
+            what = next((x["text"] for x in ([*stored.get("due", []), *stored.get("alerts", [])] if same else [])
+                         if x.get("act") == do), None)
+            try:
+                got = self.confirm(c, do)
+                tip = f"记上了 {got} 期" if do["k"] == "through" else "记上了" + (f"：{what}" if what else "")
+                kind = "success"
+            except db.Conflict:
+                tip, kind = "已经确认过了", "info"
+            except (db.NotFound, db.Refused) as e:
+                return {"toast": {"type": "error", "content": str(e)[:120]}}
+            except HTTPException as e:
+                return {"toast": {"type": "error", "content": str(e.detail)[:120]}}
+            card = None
+            if same:
+                due = [{**r, "done": bool(r.get("act")) and done_already(c, r["act"], today)} for r in stored.get("due", [])]
+                alerts = [{**a, "done": bool(a.get("act")) and done_already(c, a["act"], today)} for a in stored.get("alerts", [])]
+                card = feishu_card.reminders(date.fromisoformat(day_), due, alerts)
+        except Exception:  # noqa: BLE001
+            log.exception("飞书提醒上的按钮没处理成")
+            return {"toast": {"type": "error", "content": "账本这边出错了，没记成，再点一次试试"}}
+        finally:
+            c.close()
+        out = {"toast": {"type": kind, "content": tip[:120]}}
+        if card:
+            out["card"] = {"type": "raw", "data": card}
+        return out
 
     # ---------- 交易记录的文件：不认是哪家的，问你是哪个账户的，点了照网页「导入交易记录」导入 ----------
 
@@ -856,9 +897,13 @@ def _image_type(raw: bytes) -> str | None:
 
 # ---------- 每天的提醒 ----------
 
+REMINDER = "feishu_reminder"
+
+
 class Pusher:
-    """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面的提醒，合成一张卡片推给你；每月 1–7 号另推一张
-    上个月底按流水算的余额，对一下（monthly.month_end_check，填过的不列）。没有要提醒的不推。
+    """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面要你做点什么的提醒（🔵 只是写出来的不推），
+    合成一张卡片推给你；每月 1–7 号另推一张上个月底按流水算的余额，对一下（monthly.month_end_check，填过的不列）。
+    没有要提醒的不推。
     那会儿服务没在跑的，起来了当天补；推过的记在 settings 的 feishu_pushed，一天一次。"""
 
     def __init__(self, open_conn: Callable, send: Callable, now: Callable[[], datetime] = db.now_bj):
@@ -887,6 +932,8 @@ class Pusher:
             self.tried = time.time()
             due, alerts, check = collect(c, today, conf["base"])
             if due or alerts:
+                # 按钮点了以后照推的这张重画（办了的打勾）：记在 settings 的 feishu_reminder，一天一份
+                db.set_setting(c, REMINDER, json.dumps({"day": today.isoformat(), "due": due, "alerts": alerts}, ensure_ascii=False))
                 self.send(conf["user"], feishu_card.reminders(today, due, alerts))
             if check:  # 单独一张：点了「都对上了」只换这张
                 self.send(conf["user"], feishu_card.month_end_card(check["month_end"], check["rows"]))
@@ -905,19 +952,66 @@ class Pusher:
 
 def collect(c, today: date, base: str) -> tuple[list[dict], list[dict], dict | None]:
     """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，总览最上面的提醒（和打开总览算的一样），
-    每月 1–7 号上个月底按流水算、还没填过的余额。"""
+    每月 1–7 号上个月底按流水算、还没填过的余额。
+    提醒里 info 级的不推（内地的现金不够付 3 个月、明年的放假安排还没发）：只是写出来、没什么要做的，天天一样，
+    推到手机上只是每天一张一样的卡片（11-28 定的）；总览上照样写。"""
     dca.sync(c, today)  # 每个交易日扣的定投记到今天，和打开总览一样
     data = db.load_all(c)
     s = monthly.add_to_summary(calc.build_summary(data, today, db.now_bj(), base=base), data, today)
+    # 一笔贷款好几期没确认的（刚开始用）：提醒里一行加一个「到上个月都按计划还了」，到上个月的几期不再一期一行
+    until = (today.replace(day=1) - timedelta(days=1)).isoformat()
+    alerts, through = [], set()
+    for a in s["alerts"]:
+        if a["level"] == "info":
+            continue
+        alerts.append({"level": a["level"], "text": a["text"]})
+        if a.get("loan_id"):
+            alerts[-1]["act"] = {"k": "through", "id": a["loan_id"], "until": until}
+            through.add(a["loan_id"])
     due = []
     for r in s["this_month"]["loans"]:
-        if r["due"] <= today and not r["confirmed"]:
-            due.append({"due": r["due"], "text": f"{r['name']} 第 {r['period']} 期要还 {feishu_card.amt(r['payment'], r['currency'])}"})
+        if r["due"] <= today and not r["confirmed"] and not (r["loan_id"] in through and r["due"].isoformat() <= until):
+            due.append({"due": r["due"].isoformat(), "act": {"k": "loan", "id": r["loan_id"], "p": r["period"]},
+                        "text": f"{r['name']} 第 {r['period']} 期要还 {feishu_card.amt(r['payment'], r['currency'])}"})
     for r in s["this_month"]["dca"]:
         if r.get("due") and r["due"] <= today and not r.get("confirmed") and not r.get("skipped"):
-            due.append({"due": r["due"], "text": f"定投 {r['name']} 要扣 {feishu_card.amt(r['amount'], r['currency'])}"})
+            due.append({"due": r["due"].isoformat(), "act": {"k": "dca", "id": r["plan_id"], "due": r["due"].isoformat()},
+                        "text": f"定投 {r['name']} 要扣 {feishu_card.amt(r['amount'], r['currency'])}"})
     due.sort(key=lambda r: r["due"])
-    return due, [{"level": a["level"], "text": a["text"]} for a in s["alerts"]], monthly.month_end_check(data, today, base)
+    return due, alerts, monthly.month_end_check(data, today, base)
+
+
+def _remind_act(do: dict) -> bool:
+    """提醒上按钮带回来的「点了做什么」认不认得（按钮被改过的不认）。"""
+    def iso(v) -> bool:
+        try:
+            date.fromisoformat(v)
+            return True
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(do.get("id"), int) or isinstance(do.get("id"), bool):
+        return False
+    if do.get("k") == "loan":
+        return isinstance(do.get("p"), int) and not isinstance(do.get("p"), bool) and set(do) == {"k", "id", "p"}
+    if do.get("k") == "dca":
+        return iso(do.get("due")) and set(do) == {"k", "id", "due"}
+    if do.get("k") == "through":
+        return iso(do.get("until")) and set(do) == {"k", "id", "until"}
+    return False
+
+
+def done_already(c, act: dict, today: date) -> bool:
+    """提醒上的一项现在办了没有（网页上点了、对话里说了的也算）：那一期确认了、那一期定投扣了、到那天的几期都确认了。"""
+    if act["k"] == "loan":
+        return bool(db.rows(c, "SELECT 1 FROM loan_payments WHERE loan_id = %s AND period = %s", (act["id"], act["p"])))
+    if act["k"] == "dca":
+        return bool(db.rows(c, "SELECT 1 FROM moves WHERE dca_plan_id = %s AND dca_due = %s", (act["id"], act["due"])))
+    loan = db.get(c, "loans", act["id"])
+    if loan is None:
+        return True
+    pays = db.rows(c, "SELECT * FROM loan_payments WHERE loan_id = %s ORDER BY id", (act["id"],))
+    s = calc.loan_schedule(loan, pays, today)
+    return not any(not p["confirmed"] and p["due"].isoformat() <= act["until"] for p in s["periods"])
 
 
 # ---------- 合起来 ----------
@@ -928,11 +1022,11 @@ class Service:
 
     def __init__(self, open_conn: Callable, ask_for: Callable, check: chat.Check, save: Callable,
                  transport: httpx.BaseTransport | None = None, session: Session | None = None, base: str = BASE,
-                 see: Callable | None = None, rebuild: Callable[[int], None] | None = None):
+                 see: Callable | None = None, rebuild: Callable[[int], None] | None = None, confirm: Callable | None = None):
         self.open_conn = open_conn
         self.link = Link(open_conn, self._message, self._card, base=base, transport=transport, session=session)
         self.bot = Bot(open_conn, self.link.send, ask_for, check, save, patch=self.link.patch, fetch=self.link.resource,
-                       see=see, rebuild=rebuild)
+                       see=see, rebuild=rebuild, confirm=confirm)
         self.pusher = Pusher(open_conn, self.link.send)
         self.started = False
         self.stopping = threading.Event()

@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import chat, db, feishu, feishu_card, monthly
+from tradeledger import calc, chat, db, feishu, feishu_card, monthly
 from tradeledger.journal import store
 from tradeledger.server import create_app
 from tests.pgtest import testdb
@@ -554,7 +554,7 @@ def test_reminders_are_pushed_once_a_morning(setup):
     [(to, card)] = pushed
     text = text_of(card)
     assert to == ME and card["header"]["title"]["content"] == "今天的提醒 · 11-27 周五"
-    assert "- 11-27 装修贷 第 1 期要还 ¥4,0" in text and "（过了还没确认）" not in text
+    assert "11-27 装修贷 第 1 期要还 ¥4,080.62" in text.splitlines() and "（过了还没确认）" not in text
     assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
     # 一天一次
     pusher.tried = 0
@@ -579,6 +579,71 @@ def test_reminders_are_pushed_once_a_morning(setup):
     assert "推提醒没成" in s["push_error"] and s["pushed"] == "2026-11-28"
 
 
+def test_reminder_buttons_record_as_planned(setup):
+    """提醒上一行一个按钮：「已还」「已扣」和网页上点一样按计划记；一笔贷款好几期没确认的那条带「到上个月都按计划还了」，
+    到上个月的几期不再一期一行；点了照推的那张重画，办了的打勾，都办了变绿；网页上已经点了的不再记；以前哪天的那张只回一句；
+    按钮被改过的不认。"""
+    c, model, bot, sent, ids = setup
+    car = ok(c.post("/api/loans", json={"name": "车贷", "currency": "CNY", "principal": "60000", "annual_rate_pct": "3.6",
+                                        "months": 24, "first_due": "2026-07-15", "method": "annuity", "account_id": ids["cmb"]}))
+    home = ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                         "months": 12, "first_due": "2026-11-27", "method": "annuity", "account_id": ids["cmb"]}))
+    plan = ok(c.post("/api/dca_plans", json={"account_id": ids["cmb"], "name": "沪深300", "amount": "1000", "currency": "CNY",
+                                             "freq": "monthly", "day": 26, "start_on": "2026-11-01"}))
+    pusher = c.app.state.feishu.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append(card)
+    pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    assert pusher.tick() is True
+    [card] = pushed
+
+    def remind_buttons(card):
+        return [(e["text"]["content"], e["behaviors"][0]["value"]) for e in elements(card) if e["tag"] == "button"]
+
+    lines = texts(card)
+    # 车贷 7–10 月的几期合成提醒里一条，11-15 那期照旧一行
+    assert [x for x in lines if "车贷 第" in x] == [
+        "11-15 车贷 第 5 期要还 ¥2,594.83（过了还没确认）",
+        "🔴 车贷 第 1–5 期共 5 期过了还款日还没确认，按计划还了的话在「贷款」里点「到上个月都按计划还了」"]
+    got = remind_buttons(card)
+    assert [label for label, _ in got] == ["已还", "已扣", "已还", "到上个月都按计划还了"]
+    assert got[1][1] == {"act": "remind", "day": "2026-11-27", "do": {"k": "dca", "id": plan["id"], "due": "2026-11-26"}}
+    assert got[3][1]["do"] == {"k": "through", "id": car["id"], "until": "2026-10-31"}
+    assert card["header"]["template"] == "red"
+
+    def press(value):
+        return bot.click({"open_id": ME, "value": value, "message_id": "om_remind"})
+
+    # 已扣：记一条定投的流水，这一行打勾、没有按钮
+    out = press(got[1][1])
+    assert out["toast"] == {"type": "success", "content": "记上了：定投 沪深300 要扣 ¥1,000"}
+    again = out["card"]["data"]
+    assert "✅ 11-26 定投 沪深300 要扣 ¥1,000" in texts(again)
+    assert [label for label, _ in remind_buttons(again)] == ["已还", "已还", "到上个月都按计划还了"]
+    # 到上个月都按计划还了：7–10 月的 4 期按应还日记上；网页上已经点了「已还」的装修贷再点不重复记
+    out = press(got[3][1])
+    assert out["toast"]["content"] == "记上了 4 期"
+    s = ok(c.get("/api/summary"))
+    assert {x["name"]: x["confirmed_count"] for x in s["loans"]} == {"车贷": 4, "装修贷": 0}
+    ok(c.post(f"/api/loans/{home['id']}/confirm", json={"period": 1}))
+    out = press(got[2][1])
+    assert out["toast"] == {"type": "info", "content": "已经确认过了"}
+    out = press(got[0][1])
+    final = out["card"]["data"]
+    assert remind_buttons(final) == [] and final["header"]["template"] == "green"
+    assert all(x.startswith(("✅", "今天的提醒", "**要还")) for x in texts(final))
+    assert "按计划还了、扣了的点一下" not in text_of(final)
+    # 以前哪天推的那张：只回一句、不重画；按钮被改过的不认
+    out = press({"act": "remind", "day": "2026-11-26", "do": {"k": "loan", "id": home["id"], "p": 2}})
+    assert out["toast"]["content"] == "记上了" and "card" not in out
+    for bad in ({"act": "remind", "day": "2026-11-27", "do": {"k": "loan", "id": "1", "p": 2}},
+                {"act": "remind", "day": "2026-11-27", "do": {"k": "through", "id": car["id"], "until": "上个月"}},
+                {"act": "remind", "do": {"k": "loan", "id": home["id"], "p": 3}}):
+        assert press(bad)["toast"]["content"] == "看不懂这个按钮"
+
+
 def test_nothing_to_remind_pushes_nothing(setup):
     c, model, bot, sent, ids = setup
     pusher = c.app.state.feishu.pusher
@@ -589,6 +654,34 @@ def test_nothing_to_remind_pushes_nothing(setup):
         feishu.set_user(conn, ME)
     assert pusher.tick() is False and pushed == []
     assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
+
+
+def test_info_alerts_alone_push_nothing(setup):
+    """🔵 只是写出来的提醒（现金不够付 3 个月）不推：没什么要做的，天天一样（11-28 定的）；总览上照样写。
+    没有能点的按钮，底下不写「点一下」。"""
+    c, model, bot, sent, ids = setup
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-01", "amount": "1000"}))
+    ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
+                                  "months": 12, "first_due": "2026-12-20", "method": "annuity"}))
+    with c.app.state.feishu.open_conn() as conn:
+        data = db.load_all(conn)
+        s = calc.build_summary(data, date(2026, 11, 27))
+        assert any("不够付 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
+        due, alerts, _ = feishu.collect(conn, date(2026, 11, 27), "CNY")
+    assert due == [] and alerts == []
+    pusher = c.app.state.feishu.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append(card)
+    pusher.now = lambda: datetime(2026, 11, 27, 9, 1)
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    assert pusher.tick() is False and pushed == []
+    # 有要你做的提醒、没有能点的：推，底下不写「点一下」
+    card = feishu_card.reminders(date(2026, 11, 27), [], [{"level": "warn", "text": "定投 沪深300 11-30 要扣 ¥500.00"}])
+    assert "点一下" not in text_of(card) and card["header"]["template"] == "orange"
+    card = feishu_card.reminders(date(2026, 11, 27), [{"due": "2026-11-27", "text": "装修贷 第 1 期要还 ¥4,084.48",
+                                                       "act": {"k": "loan", "id": 1, "p": 1}}], [])
+    assert "按计划还了、扣了的点一下" in text_of(card)
 
 
 def test_month_start_pushes_last_month_end_balances_until_filled(setup):
@@ -1070,6 +1163,31 @@ def test_cards_the_model_lays_out(setup):
     bar, line = charts(card)
     assert [(v["name"], v["text"]) for v in bar["data"][0]["values"]] == [("招行", "¥12,345.67")]
     assert [(v["x"], v["text"]) for v in line["data"][0]["values"]] == [("10月", "¥12,000 ※"), ("11月", "¥12,345.67")]
+
+
+def test_grouped_columns_and_progress_bars():
+    """模型排的几组柱子（叠起来的 x 是一个字段、并排的是两个）和进度条（条后面写百分之几，点上去看做了多少、一共多少）。"""
+    n = feishu_card.Names([], date(2026, 11, 27))
+
+    def y(v, unit="CNY"):
+        return {"value": v, "unit": unit, "ok": True}
+
+    payload = {"title": "这几个月", "blocks": [
+        {"type": "column", "title": "净资产从哪来", "unit": "CNY", "stack": True, "series": [
+            {"name": "收入", "points": [{"x": "2026-10", "y": y("20000")}]}, {"name": "花销", "points": [{"x": "2026-10", "y": y("-14000")}]}]},
+        {"type": "column", "title": "收益率", "unit": "%", "stack": False, "series": [
+            {"name": "嘉信", "points": [{"x": "10月", "y": y("2.5", "%")}]}, {"name": "富途", "points": [{"x": "10月", "y": y("-1", "%")}]}]},
+        {"type": "progress", "title": "本金已还", "unit": "CNY", "items": [
+            {"label": "装修贷", "value": y("12000"), "total": y("48000")}, {"label": "车贷", "value": y("0"), "total": y("80000")}]}]}
+    card = feishu_card.turn({"content": "", "drafts": [{"id": 1, "kind": "card", "status": "pending", "payload": payload, "info": {}}]}, n)
+    stacked, side, bars = charts(card)
+    assert (stacked["xField"], stacked["stack"], stacked["seriesField"]) == ("x", True, "s")
+    assert [(v["s"], v["value"]) for v in stacked["data"][0]["values"]] == [("收入", 20000), ("花销", -14000)]
+    assert (side["xField"], side["stack"], side["axes"][1]["label"]["formatter"]) == (["x", "s"], False, "{label}%")
+    assert [(v["name"], v["value"], v["text"], v["tip"]) for v in bars["data"][0]["values"]] == \
+        [("装修贷", 25.0, "25%", "¥12,000 / ¥48,000"), ("车贷", 0.0, "0%", "¥0 / ¥80,000")]
+    assert bars["axes"][1]["max"] == 100 and bars["tooltip"]["visible"] is True
+    assert "本金已还" in texts(card)
 
 
 def test_chart_pieces():
