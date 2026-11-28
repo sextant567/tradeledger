@@ -534,14 +534,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             today = calc.today_bj()
             until = min(body.until or (today.replace(day=1) - timedelta(days=1)), today)
-            loan, s = _schedule(c, id)
-            done = []
-            for p in s["periods"]:
-                if p["due"] <= until and not p["confirmed"]:
-                    done.append(db.insert(c, "loan_payments", {
-                        "loan_id": id, "period": p["period"], "paid_on": p["due"].isoformat(),
-                        "amount": str(p["payment"]), "kind": "scheduled", "recalc": None, "note": None}))
-            return {"confirmed": len(done)}
+            return {"confirmed": confirm_loan_through(c, id, until)}
         finally:
             c.close()
 
@@ -785,6 +778,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         return chat.read_images(images, llm)
 
     feishu_service = feishu.Service(conn, asker, to_row, save_and_follow, see=see, rebuild=lambda account_id: jobs.rebuild(account_id),
+                                    confirm=confirm_due,
                                     **(feishu_options or {}))
     app.state.feishu = feishu_service
 
@@ -957,6 +951,33 @@ def check_paid_on(row: dict) -> None:
         raise db.Refused(f"{row['paid_on']} 还没到：还款记真正还的那天，还了再记")
 
 
+def confirm_due(c, act: dict) -> int:
+    """飞书每天提醒上的按钮（feishu.Bot.remind）：和网页上点「已还」「已扣」「到上个月都按计划还了」一样按计划记；
+    已经确认过的抛 db.Conflict。返回记了几条。"""
+    if act["k"] == "loan":
+        confirm_loan_payment(c, act["id"], ConfirmLoanIn(period=act["p"]))
+        return 1
+    if act["k"] == "dca":
+        confirm_dca_due(c, act["id"], ConfirmDcaIn(due=date.fromisoformat(act["due"])))
+        return 1
+    n = confirm_loan_through(c, act["id"], min(date.fromisoformat(act["until"]), calc.today_bj()))
+    if n == 0:
+        raise db.Conflict("都确认过了")
+    return n
+
+
+def confirm_loan_through(c, id: int, until: date) -> int:
+    """到 until 为止到期、还没确认的几期都按计划记（应还日、计划的金额），一起记或者都不记；返回记了几期。"""
+    loan, s = _schedule(c, id)
+    rows = [{"loan_id": id, "period": p["period"], "paid_on": p["due"].isoformat(), "amount": str(p["payment"]),
+             "kind": "scheduled", "recalc": None, "note": None}
+            for p in s["periods"] if p["due"] <= until and not p["confirmed"]]
+    with c.transaction():
+        for row in rows:
+            db.insert_in_tx(c, "loan_payments", row)
+    return len(rows)
+
+
 def confirm_loan_payment(c, id: int, body: ConfirmLoanIn) -> dict:
     """「已还」：按计划的金额和日期记一条，还没到应还日的按今天；填了就按填的。"""
     return db.insert(c, "loan_payments", loan_payment_row(c, id, body))
@@ -1121,6 +1142,12 @@ def _write(c, kind: str, p: dict, replacing: bool) -> None:
     elif kind == "pay_loan":
         body = _parse(ConfirmLoanIn, {k: p.get(k) for k in ("period", "paid_on", "amount", "principal", "note")})
         db.insert_in_tx(c, "loan_payments", loan_payment_row(c, p["loan_id"], body))
+    elif kind == "pay_through":  # 卡片上列的那几期，按应还日、计划的金额
+        if not p.get("periods"):
+            raise HTTPException(422, "一期都没有")
+        for x in p["periods"]:
+            body = _parse(ConfirmLoanIn, {"period": x["period"], "paid_on": x["due"], "amount": x["payment"]})
+            db.insert_in_tx(c, "loan_payments", loan_payment_row(c, p["loan_id"], body))
     elif kind == "dca":
         body = _parse(ConfirmDcaIn, {"due": p.get("due"), "amount": p.get("amount")})
         db.insert_in_tx(c, "moves", dca_move_row(c, p["plan_id"], body))

@@ -225,6 +225,14 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         return View(named("还款"), [main],
                     [f"{n.when(p.get('paid_on'))}还的" if n.when(p.get("paid_on")) else None, f"{n.day(i.get('due'))} 应还",
                      f"其中本金 {amt(p['principal'], cur)}" if p.get("principal") is not None else None, note(p.get("note"))])
+    if kind == "pay_through":
+        cur, periods = i.get("currency") or "CNY", p.get("periods") or []
+        if not periods:
+            return View(named("还款"))
+        which = f"第 {periods[0]['period']} 期" if len(periods) == 1 else f"第 {periods[0]['period']}–{periods[-1]['period']} 期"
+        total = sum((_dec(x.get("payment")) or Decimal(0) for x in periods), Decimal(0))
+        return View(named("还款"), [f"{which}共 {len(periods)} 期，按计划 {amt(total, cur)}"],
+                    [f"到 {n.day(p.get('until'))} 为止应还的", "还款日按应还日记"])
     if kind == "prepay":
         r, cur = p.get("row") or {}, i.get("currency") or "CNY"
         if i.get("payoff"):
@@ -578,6 +586,27 @@ def vbar(items: list[tuple[str, object, str]], key: str) -> dict:
     return _signs({"type": "bar", "data": [{"id": "bars", "values": values}], "xField": "x", "yField": "value",
                    "axes": [{"orient": "bottom", "type": "band", "tick": {"visible": False}}, {"orient": "left", "type": "linear"}],
                    "tooltip": {"mark": {"content": tip}, "dimension": {"content": tip}}})
+
+
+def vbars(values: list[dict], axis: str, stack: bool) -> dict:
+    """几组柱子按月、按天一起比：values 里每根（x 横轴上的字、value 数、s 哪一组、text 点上去看到的字）。
+    stack 的叠起来（正的往上、负的往下，几块加起来是一个数），不然并排；底下写哪组是哪组，颜色跟飞书的主题。"""
+    tip = [{"keyFormatter": "{s}", "valueFormatter": "{text}"}]
+    return {"type": "bar", "data": [{"id": "bars", "values": values}], "xField": "x" if stack else ["x", "s"],
+            "yField": "value", "seriesField": "s", "stack": stack,
+            "axes": [{"orient": "bottom", "type": "band", "tick": {"visible": False}},
+                     {"orient": "left", "type": "linear", "label": {"formatter": axis}}],
+            "legends": {"visible": True, "orient": "bottom"},
+            "tooltip": {"mark": {"content": tip}, "dimension": {"content": tip}}}
+
+
+def progress(items: list[tuple[str, float, str]]) -> tuple[dict, int]:
+    """进度条，一行一条：items：（名字，做了百分之几，点上去看到的字），条后面写百分之几，底下一道灰的底。返回（spec，多高）。"""
+    spec, height = hbar([(name, x, pct(x, 0)) for name, x, _ in items], full=100)
+    for v, (_, _, tip) in zip(spec["data"][0]["values"], items):
+        v["tip"] = tip
+    spec["tooltip"] = {"visible": True, "mark": {"content": [{"key": "{name}", "value": "{tip}"}]}}
+    return spec, height
 
 
 def lines(values: list[dict], axis: str, area: bool = False) -> dict:
@@ -948,6 +977,25 @@ def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
             numeric = [any("value" in r[k] for r in b["rows"]) for k in range(len(b["columns"]))]
             columns = [(f"c{k}", col, "right" if numeric[k] else "left") for k, col in enumerate(b["columns"])]
             out += t.table(columns, [[fmt_value(c) if "value" in c else c.get("text", "") for c in r] for r in b["rows"]])
+        elif kind == "column" and b.get("series") is not None:
+            unit = b.get("unit") or ""
+            values = [{"x": pt["x"], "value": round(_num(pt["y"].get("value")), 4), "s": s["name"] or title or "",
+                       "text": fmt_value(pt["y"])} for s in b["series"] for pt in s["points"]]
+            if t.room():
+                out += t.chart(vbars(values, _axis(unit), bool(b.get("stack"))), LINE_H, title)
+            else:
+                out += t.table([("x", title or "", "left"), ("s", "", "left"), ("y", "", "right")],
+                               [[v["x"], v["s"], v["text"]] for v in values])
+        elif kind == "progress":
+            items = [(i["label"], 100 * _num(i["value"].get("value")) / _num(i["total"].get("value"))
+                      if _num(i["total"].get("value")) > 0 else 0.0, f"{fmt_value(i['value'])} / {fmt_value(i['total'])}")
+                     for i in b["items"]]
+            if t.room():
+                spec, height = progress(items)
+                out += t.chart(spec, height, title)
+            else:
+                out += t.table([("label", title or "", "left"), ("value", "", "right"), ("pct", "", "right")],
+                               [[name, tip, pct(x, 0)] for name, x, tip in items])
         elif kind in ("bar", "column"):
             items = [(i["label"], i["value"].get("value"), fmt_value(i["value"])) for i in b["items"]]
             if not t.room():
@@ -962,14 +1010,18 @@ def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
             values = [{"x": pt["x"], "y": round(_num(pt["y"].get("value")), 4), "s": s["name"] or title or "", "text": fmt_value(pt["y"])}
                       for s in b["series"] for pt in s["points"]]
             if t.room():
-                axis = "{label}%" if unit == "%" else calc.SYMBOLS.get(unit, "") + "{label}"
-                out += t.chart(lines(values, axis), LINE_H, title)
+                out += t.chart(lines(values, _axis(unit)), LINE_H, title)
             else:
                 out += t.table([("x", title or "", "left"), ("s", "", "left"), ("y", "", "right")],
                                [[v["x"], v["s"], v["text"]] for v in values])
     if any(c.get("ok") is False for c in _number_cells(p)):
         out.append(md(f"{CALC_MARK} 是模型自己算的，这一句看过的账本数里没有这个数", size="notation", grey=True))
     return p.get("title") or "账本里的数", out
+
+
+def _axis(unit: str) -> str:
+    """纵轴上的数怎么写：% 的写「12%」，币种的前面带符号。"""
+    return "{label}%" if unit == "%" else calc.SYMBOLS.get(unit, "") + "{label}"
 
 
 ANSWERS = {"loans": _loans, "upcoming": _upcoming, "transit": _transit, "accounts": _accounts, "month": _month,
@@ -1037,22 +1089,48 @@ def _header(drafts: list[dict], can: list[dict], answer_titles: list[str]) -> tu
 LEVEL = {"red": "🔴", "warn": "🟠", "info": "🔵"}
 
 
+REMIND = "remind"
+DONE_LABEL = {"loan": "已还", "dca": "已扣", "through": "到上个月都按计划还了"}
+
+
 def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
-    """每天早上一张：今天要还要扣、过了日期还没确认的（「这个月」那张表里的），和总览最上面的提醒。都是账本算好的字。"""
+    """每天早上一张：今天要还要扣、过了日期还没确认的（「这个月」那张表里的），和总览最上面的提醒。都是账本算好的字。
+    带 act 的一行后面一个按钮（「已还」「已扣」「到上个月都按计划还了」），点了和网页上点一样按计划记；
+    done 的是办了的（点了、网页上点了、对话里说了），打勾、没有按钮。day 是推的那天：点了以后照推的这张重画。"""
     n = Names([], today)
     elements = []
     if due:
         elements.append(md("**要还、要扣的**"))
-        elements.append(md("\n".join(
-            f"- {plain(n.day(r['due']))} {plain(r['text'])}" + ("（过了还没确认）" if str(r["due"]) < today.isoformat() else "")
-            for r in due)))
+        for r in due:
+            late = "（过了还没确认）" if str(r["due"]) < today.isoformat() and not r.get("done") else ""
+            elements.append(_remind_line(f"{plain(n.day(r['due']))} {plain(r['text'])}{late}", r, today))
     if alerts:
         if elements:
             elements.append(HR)
-        elements.append(md("\n".join(f"{LEVEL.get(a.get('level'), '🔵')} {plain(a['text'])}" for a in alerts)))
-    elements.append(md("在网页的「总览」点「已还」「已扣」，或者在这里说一句", size="notation", grey=True))
-    red = any(a.get("level") == "red" for a in alerts) or any(str(r["due"]) < today.isoformat() for r in due)
-    return card(elements, f"今天的提醒 · {n.day_week(today)}", "red" if red else "orange")
+        for a in alerts:
+            elements.append(_remind_line(f"{LEVEL.get(a.get('level'), '🔵')} {plain(a['text'])}", a, today))
+    todo = [x for x in [*due, *alerts] if x.get("act") and not x.get("done")]
+    if todo:
+        elements.append(md("按计划还了、扣了的点一下；金额、日子和计划不一样的，在这里直接说一句", size="notation", grey=True))
+    red = any(a.get("level") == "red" and not a.get("done") for a in alerts) or \
+        any(str(r["due"]) < today.isoformat() and not r.get("done") for r in due)
+    left = todo or [x for x in [*due, *alerts] if not x.get("act") and not x.get("done")]
+    return card(elements, f"今天的提醒 · {n.day_week(today)}", "red" if red else "orange" if left else "green")
+
+
+def _remind_line(text: str, item: dict, today: date) -> dict:
+    """提醒的一行：办了的前面打勾、字是灰的；能点的后面一个按钮，带着推的那天和点了做什么。"""
+    act = item.get("act")
+    if item.get("done"):
+        return md(f"✅ <font color='grey'>{text}</font>")
+    if not act:
+        return md(text)
+    button = {"tag": "button", "type": "primary" if act["k"] != "through" else "default", "size": "small",
+              "text": {"tag": "plain_text", "content": DONE_LABEL[act["k"]]},
+              "behaviors": [{"type": "callback", "value": {"act": REMIND, "day": today.isoformat(), "do": act}}]}
+    return {"tag": "column_set", "flex_mode": "none", "horizontal_spacing": "8px",
+            "columns": [{"tag": "column", "width": "weighted", "weight": 1, "vertical_align": "center", "elements": [md(text)]},
+                        {"tag": "column", "width": "auto", "vertical_align": "center", "elements": [button]}]}
 
 
 MONTH_END_OK = "month_end_ok"

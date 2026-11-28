@@ -463,6 +463,23 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         go: ['loans', '贷款'],
       }
     }
+    case 'pay_through': {
+      // 好几期一起按计划确认（和贷款页的「到上个月都按计划还了」一样）
+      const cur = d.info.currency ?? 'CNY'
+      const periods: Row[] = p.periods ?? []
+      const total = periods.reduce((sum, x) => sum + Number(x.payment), 0)
+      const which = periods.length === 1 ? `第 ${periods[0].period} 期` : `第 ${periods[0]?.period}–${periods[periods.length - 1]?.period} 期`
+      return {
+        title: '还款', sub: d.info.name,
+        lines: periods.length ? [
+          ['哪几期', <span className="nw">{which}，共 {periods.length} 期</span>],
+          ['到哪天为止', day(p.until)],
+          ['按计划', amt(total, cur)],
+          ['还款日', '按应还日记'],
+        ] : [],
+        go: ['loans', '贷款'],
+      }
+    }
     case 'prepay': {
       const r = p.row ?? {}
       const cur = d.info.currency ?? 'CNY'

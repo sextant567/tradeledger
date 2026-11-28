@@ -426,11 +426,18 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 问账本里的数（有多少、还欠多少、要还要扣的、持仓、收入花销、投资收益、交易、流水、汇率……）：
 - 先用 get_ 开头的工具看：一个工具管一块，默认给概要，点了名（账户、贷款、月份、日期）才给明细；要几块的一次调几个，
   看了还缺的再调。看到的数用户看不到，是给你回答用的
-- 看完了回答：先用一两句话说结论；要列数、比大小、看走势的，用 show 排一张卡片给用户看（表、横条、柱子、折线）。
+- 看完了回答：先用一两句话说结论；有三个以上的数、要比大小、看走势的，再用 show 排一张卡片给用户看。
   卡片上的数照看到的结果抄，带上单位（币种、%、股）；不要自己加减乘除、换算货币，要折成一种货币的，看的时候写 base；
   实在要算的（两个数的差、几项的合计）卡片上会标成「模型算的」
-- 卡片怎么排：比各账户、各只多少用横条（从大到小，最多 15 条）；按月、按天的走势用折线或柱子；明细用表（5 列以内）；
-  只放问到的，一张卡片别塞太多。用户没说以哪种货币展示的，按原来的币种列
+- 卡片上能画图就画图（用户多半在手机上看，图比表一眼看得清），表只放图画不了的明细、放在图下面：
+  - 比几样多少（各账户、各只、各类、各地区）：横条 bar，从大到小，最多 15 条；币种不一样的用折成一种货币的数（*_base）
+  - 按天、按月的多少（每天的盈亏、每月的花销）：柱子 column；几样按月一起比（每月的收入和花销）用 column 的 series；
+    几块加起来是一个数的（净资产每月的涨跌从哪来：收入、花销、投资涨跌……）series 叠起来，stack 写 true
+  - 走势（净资产、汇率、收益率）：折线 line，几条一起比的放在一张
+  - 还了多少、做完多少（贷款的本金已还多少）：进度条 progress
+  - 一样东西有好几个数的（持仓的股数、市值、成本、赚了多少；账户的几种货币）：先把最要紧的那个数画成横条，
+    明细的表（5 列以内）放在图下面
+  - 只放问到的，一张卡片 1 到 3 块。用户没说以哪种货币展示的，表里按原来的币种列
 - 账户列表里标着收起来的，用户点了名才看
 - 问的账本里没有、工具给不了的，直说查不到，不要拿相近的凑
 - 用中文，简短，不用 Markdown
@@ -476,6 +483,8 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 新开了一个账户、要记一个新账户用 add_account；改名、收起来（不常用、只是中转的，问数时不列）、放回来、改尾号、改备注、
   改用途（定投、主动交易）、重新打开关掉的账户用 edit_account
 - 贷款一次性全部还清用 prepay_loan，all 写 true；银行一共扣了多少写 amount，没说就不写，剩的本金账本自己算
+- 一笔贷款好几期都按计划还了（「到上个月都还了」「之前的都按计划还了」，刚开始用补以前的）：调一次 pay_loan、写 until，
+  不要一期一期调；金额、日子和计划不一样的那几期一期一期说
 
 股票（银行、券商的账户都能买）：
 - 这次买了、卖了多少股用 record_trade：买的金额是一共付了多少（含佣金、印花税这些），卖的是扣完费用到手多少；用户没说金额的不写
@@ -552,6 +561,9 @@ def _loan_line(loan: dict, data: dict, today: date) -> str | None:
     if s["settled"] or not todo:
         return None
     due = "、".join(f"第 {p['period']} 期 {p['due'].isoformat()} 应还 {_amount_text(p['payment'])}" for p in todo[:2])
+    late = [p for p in todo if p["due"] < today]
+    if len(late) > 2:
+        due += f"（过了应还日还没确认的一共 {len(late)} 期：第 {late[0]['period']}–{late[-1]['period']} 期）"
     return f"{loan['id']}：{loan['name']}｜{calc.CURRENCY_NAMES.get(loan['currency'], loan['currency'])}｜{due}"
 
 
@@ -654,6 +666,8 @@ TOOLS = [
         "paid_on": _date("实际还款那天"),
         "amount": _num("实际还了多少"),
         "principal": _num("其中本金（银行写了才写）"),
+        "until": _date("好几期一起确认（「到上个月都按计划还了」「之前的都还了」）才写：到哪天为止，那天以前到期、还没确认的"
+                       "几期都按计划记上；只还了一期的不写"),
         "note": _NOTE,
         "replaces": _REPLACES,
     }, ["loan"]),
@@ -826,7 +840,8 @@ TOOLS = [
     _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
         "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。和投资页的合并持仓一样。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
-    _fn("get_loans", "看贷款：每笔还欠多少、下一期哪天还多少、已还几期、哪天还清；写了 loan 的再给这一笔每期的还款计划。", {
+    _fn("get_loans", "看贷款：每笔借了多少（principal）、还欠多少（remaining）、本金已还多少（paid_principal）、下一期哪天还多少、"
+        "已还几期、哪天还清；写了 loan 的再给这一笔每期的还款计划。", {
         "loan": _id("只看某一笔的写编号"), "base": _BASE}, []),
     _fn("get_plans", "看定投计划：每个计划买什么、每期多少、多久扣一次、从哪个账户扣、下次哪天扣、停了没有。", {}, []),
     _fn("get_upcoming", "看一段日子里要还的贷款、要扣的定投（这个月要还多少、这周要扣什么），还了、扣了的也列上。", {
@@ -840,8 +855,14 @@ TOOLS = [
                  "只看哪一种：exchange 换汇、transfer 转账、remit 跨境汇款、deposit 存入、withdraw 取出、income 收入、"
                  "dca 定投；没说的不写（不列定投）"},
         "base": _BASE}, []),
-    _fn("get_month", "看某个月的账：收入、花销、投资涨跌、汇率影响、净资产变化（折成一种货币算的）。", {
-        "month": {"type": "string", "description": "哪个月，写成 2026-09；没说的不写，按这个月"}, "base": _BASE}, []),
+    _fn("get_month", "看每月的账（折成一种货币算的）：净资产这个月涨跌了多少（change）、从哪来（components：income 收入、"
+        "other_in 其他进来的、spend 花销、invest 投资涨跌、fx 汇率涨跌、interest 利息、costs 费用，往下的是负数，加起来是 change）、"
+        "月底净资产（net_end）。看一个月写 month，再给收入是哪几笔；看几个月一起比（近半年每月花了多少、净资产怎么变的）"
+        "写 from_month、to_month，一个月一行。", {
+        "month": {"type": "string", "description": "看一个月：哪个月，写成 2026-09；没说的不写，按这个月"},
+        "from_month": {"type": "string", "description": "看几个月：从哪个月起，写成 2026-06；只写了 to_month 的按它往前 6 个月"},
+        "to_month": {"type": "string", "description": "看几个月：到哪个月，写成 2026-11；没写的按这个月"},
+        "base": _BASE}, []),
     _fn("get_invest", "看投资收益：今年、近 12 个月、全部的投资涨跌、收益率、最大回撤，和基准比；按账户、按类别拆；"
         "按月的收益率走势。", {
             "period": {"type": "string", "enum": ["ytd", "12m", "all"], "description":
@@ -861,7 +882,10 @@ TOOLS = [
                        "几块：{type: text, text}一段话；{type: table, columns: [列名], rows: [[格]]}一张表，格是字或者 {value, unit}；"
                        "{type: bar, title, unit, items: [{label, value}]}横条（比多少）；"
                        "{type: column, title, unit, items: [{label, value}]}柱子（按天、按月的多少，正负分颜色）；"
-                       "{type: line, title, unit, series: [{name, points: [{x, y}]}]}折线（走势，x 写日期或月份）",
+                       "几样按天、按月一起比的柱子写 {type: column, title, unit, stack, series: [{name, points: [{x, y}]}]}"
+                       "（stack 是 true 的叠起来，false 的并排）；"
+                       "{type: line, title, unit, series: [{name, points: [{x, y}]}]}折线（走势，x 写日期或月份）；"
+                       "{type: progress, title, unit, items: [{label, value, total}]}进度条（value 是做了多少、total 是一共多少）",
                        "items": {"type": "object"}}}, ["blocks"]),
 ]
 
@@ -1117,6 +1141,8 @@ def _pay_loan(x: _Fill, a: dict):
     loan = x.loan(a.get("loan"))
     if loan is None:
         return "pay_loan", {}, {}
+    if a.get("until") not in (None, ""):
+        return _pay_through(x, a, loan)
     s = _schedule(loan, x.data, x.today)
     if a.get("period") in (None, ""):
         p = next((p for p in s["periods"] if not p["confirmed"]), None)
@@ -1137,6 +1163,26 @@ def _pay_loan(x: _Fill, a: dict):
     if not x.problems:
         x.row("loan_payments", {**body, "kind": "scheduled", "recalc": None})
     return "pay_loan", body, {**info, "due": p["due"].isoformat(), "planned": _plain_number(p["payment"])}
+
+
+def _pay_through(x: _Fill, a: dict, loan: dict):
+    """好几期一起按计划确认（和贷款页的「到上个月都按计划还了」一样）：到 until 为止到期、还没确认的几期，
+    还款日是应还日、金额是计划的。卡片上列的是哪几期，存的时候就记哪几期。"""
+    info = {"name": loan["name"], "currency": loan["currency"]}
+    until = x.paid_day(a.get("until"), "到哪天为止", x.today)
+    if a.get("amount") not in (None, "") or a.get("period") not in (None, ""):
+        x.bad("几期一起确认的都按计划记，不写第几期、金额；和计划不一样的那几期一期一期记")
+    if not until:
+        return "pay_through", {"loan_id": loan["id"]}, info
+    s = _schedule(loan, x.data, x.today)
+    todo = [p for p in s["periods"] if not p["confirmed"] and p["due"].isoformat() <= until]
+    if not todo:
+        x.bad(f"{loan['name']}到 {until} 为止没有还没确认的")
+    periods = [{"period": p["period"], "due": p["due"].isoformat(), "payment": _plain_number(p["payment"])} for p in todo]
+    for p in periods:
+        x.row("loan_payments", {"loan_id": loan["id"], "period": p["period"], "paid_on": p["due"], "amount": p["payment"],
+                                "kind": "scheduled", "recalc": None, "note": None})
+    return "pay_through", {"loan_id": loan["id"], "until": until, "periods": periods}, info
 
 
 def _prepay(x: _Fill, a: dict):
@@ -1752,7 +1798,8 @@ def _ask_loans(x: _Fill, a: dict) -> dict:
             continue
         nxt = v["next"]
         rows.append({"loan_id": v["id"], "name": v["name"], "currency": v["currency"], "remaining": v["remaining"],
-                     "principal": v["principal"], "remaining_base": v["remaining_base"], "done": v["confirmed_count"],
+                     "principal": v["principal"], "paid_principal": calc.D(v["principal"]) - calc.D(v["remaining"]),
+                     "remaining_base": v["remaining_base"], "done": v["confirmed_count"],
                      "periods": v["total_periods"],
                      "payoff_due": v["payoff_due"], "settled": v["settled"],
                      "next": {"period": nxt["period"], "due": nxt["due"], "payment": nxt["payment"]} if nxt else None})
@@ -1843,13 +1890,25 @@ def _by_currency(pairs) -> dict[str, Decimal]:
     return dict(sorted(out.items(), key=lambda kv: _currency_rank(kv[0])))
 
 
-def _ask_month(x: _Fill, a: dict) -> dict:
-    raw = str(a.get("month") or calc.month_key(x.today)).strip()
+MAX_MONTHS = 24  # 几个月一起看，最多给几个月
+
+
+def _month_arg(x: _Fill, v) -> str | None:
+    """写成 2026-09 的月份；看不懂的记进 problems。"""
+    raw = str(v).strip()
     m = re.fullmatch(r"(\d{4})-(\d{1,2})", raw)
     if not m or not 1 <= int(m.group(2)) <= 12:
         x.bad(f"月份「{raw}」看不懂，写成 2026-09")
+        return None
+    return f"{m.group(1)}-{int(m.group(2)):02d}"
+
+
+def _ask_month(x: _Fill, a: dict) -> dict:
+    if a.get("from_month") or a.get("to_month"):
+        return _ask_months(x, a)
+    key = _month_arg(x, a.get("month") or calc.month_key(x.today))
+    if key is None:
         return {}
-    key = f"{m.group(1)}-{int(m.group(2)):02d}"
     report = monthly.build_monthly(x.data, x.today, x.base)
     months = report["months"]
     row = next((r for r in months if r["month"] == key), None)
@@ -1860,6 +1919,33 @@ def _ask_month(x: _Fill, a: dict) -> dict:
             "change": row["change"], "net_end": row["net_end"],
             "income_items": [{"name": i["name"], "base": i["base"]} for i in row["income_items"]],
             "missing": report["missing_rates"]}
+
+
+def _ask_months(x: _Fill, a: dict) -> dict:
+    """几个月的账一个月一行（和每月页的表同一份）：净资产的涨跌、从哪来、月底净资产。没说从哪个月起的往前 6 个月。"""
+    hi = _month_arg(x, a.get("to_month") or calc.month_key(x.today))
+    lo = _month_arg(x, a["from_month"]) if a.get("from_month") else (
+        calc.month_key(calc.add_months(date.fromisoformat(hi + "-01"), -5)) if hi else None)
+    if not (lo and hi):
+        return {}
+    if lo > hi:
+        x.bad(f"从 {lo} 比到 {hi} 还晚")
+        return {}
+    report = monthly.build_monthly(x.data, x.today, x.base)
+    months = report["months"]
+    rows = [r for r in months if lo <= r["month"] <= hi]
+    if not rows:
+        x.bad(f"{lo} 到 {hi} 没有账" + (f"（从 {months[0]['month']} 开始记的）" if months else "（还没开始记）"))
+        return {}
+    out = {"from": rows[0]["month"], "to": rows[-1]["month"],
+           "rows": [{"month": r["month"], "partial": r["partial"], "change": r["change"], "components": r["components"],
+                     "net_end": r["net_end"]} for r in rows[-MAX_MONTHS:]],
+           "missing": report["missing_rates"]}
+    if len(rows) > MAX_MONTHS:
+        out["note"] = f"一次最多给 {MAX_MONTHS} 个月，给的是最后 {MAX_MONTHS} 个月"
+    if rows[0]["month"] > lo:
+        out["note"] = (out.get("note", "") + f"；{rows[0]['month']} 以前还没开始记").lstrip("；")
+    return out
 
 
 def _span(x: _Fill, a: dict) -> tuple[date, date] | None:
@@ -2086,12 +2172,12 @@ def _look(name: str) -> Callable[[_Fill, dict], tuple]:
 # ---------- 模型排的卡片（show） ----------
 
 SHOW_UNITS = [*calc.CURRENCY_NAMES, "%", "股", ""]
-SHOW_TYPES = ("text", "table", "bar", "column", "line")
+SHOW_TYPES = ("text", "table", "bar", "column", "line", "progress")
 MAX_BLOCKS, MAX_COLUMNS, MAX_ROWS, MAX_ITEMS, MAX_SERIES, MAX_POINTS = 8, 6, 50, 30, 4, 60
 
 
 def _show(x: _Fill, a: dict):
-    """模型排的卡片：一段话、表、横条、柱子、折线。数统一写成 {"value": "12000.5", "unit": "CNY"}（字是 {"text": …}），
+    """模型排的卡片：一段话、表、横条、柱子（一组或者几组）、折线、进度条。数统一写成 {"value": "12000.5", "unit": "CNY"}（字是 {"text": …}），
     页面和飞书照单位写；每个数在这一句看过的账本数里找不找得到，_converse 里对（_check_card），对不上的标「模型算的」。"""
     raw = a.get("blocks")
     if not isinstance(raw, list) or not raw:
@@ -2128,6 +2214,24 @@ def _block(x: _Fill, b, k: int) -> dict | None:
             x.bad(f"第 {k} 块的表最多 {MAX_ROWS} 行")
         return {"type": "table", "title": title, "columns": [c.strip()[:20] for c in cols],
                 "rows": [[_cell(x, v, k) for v in r] for r in rows[:MAX_ROWS]]}
+    if kind == "column" and b.get("series") is not None and b.get("items") is None:
+        got = _series(x, b, unit, k, "柱子")
+        return {"type": "column", "title": title, "unit": unit, "stack": b.get("stack") is True, "series": got} if got else None
+    if kind == "progress":
+        items = b.get("items")
+        if not (isinstance(items, list) and items and all(isinstance(i, dict) for i in items)):
+            x.bad(f"第 {k} 块的进度条：items 写 [{{label, value, total}}]")
+            return None
+        if len(items) > MAX_ITEMS:
+            x.bad(f"第 {k} 块的进度条最多 {MAX_ITEMS} 条")
+        out = []
+        for i in items[:MAX_ITEMS]:
+            u = _unit(x, i.get("unit"), k) or unit
+            done, total = _value(x, i.get("value"), u, k), _value(x, i.get("total"), u, k)
+            if total["value"] is not None and Decimal(total["value"]) <= 0:
+                x.bad(f"第 {k} 块的进度条：total 要大于 0")
+            out.append({"label": str(i.get("label") or "")[:20], "value": done, "total": total})
+        return {"type": "progress", "title": title, "unit": unit, "items": out}
     if kind in ("bar", "column"):
         items = b.get("items")
         if not (isinstance(items, list) and items and all(isinstance(i, dict) for i in items)):
@@ -2138,19 +2242,25 @@ def _block(x: _Fill, b, k: int) -> dict | None:
         out = [{"label": str(i.get("label") or "")[:20], "value": _value(x, i.get("value"), _unit(x, i.get("unit"), k) or unit, k)}
                for i in items[:MAX_ITEMS]]
         return {"type": kind, "title": title, "unit": unit, "items": out}
+    got = _series(x, b, unit, k, "折线")
+    return {"type": "line", "title": title, "unit": unit, "series": got} if got else None
+
+
+def _series(x: _Fill, b: dict, unit: str, k: int, what: str) -> list[dict] | None:
+    """折线、几组柱子的 series：[{name, points: [{x, y}]}]。"""
     series = b.get("series")
     if not (isinstance(series, list) and 1 <= len(series) <= MAX_SERIES and all(isinstance(s, dict) for s in series)
             and all(isinstance(s.get("points"), list) and s["points"] for s in series)):
-        x.bad(f"第 {k} 块的折线：series 写 1 到 {MAX_SERIES} 条 [{{name, points: [{{x, y}}]}}]")
+        x.bad(f"第 {k} 块的{what}：series 写 1 到 {MAX_SERIES} 条 [{{name, points: [{{x, y}}]}}]")
         return None
     out = []
     for s in series:
         if len(s["points"]) > MAX_POINTS:
-            x.bad(f"第 {k} 块的折线一条最多 {MAX_POINTS} 个点")
+            x.bad(f"第 {k} 块的{what}一条最多 {MAX_POINTS} 个点")
         pts = [{"x": str(p.get("x") or "")[:12], "y": _value(x, p.get("y"), unit, k)}
                for p in s["points"][:MAX_POINTS] if isinstance(p, dict)]
         out.append({"name": str(s.get("name") or "")[:20], "points": pts})
-    return {"type": "line", "title": title, "unit": unit, "series": out}
+    return out
 
 
 def _unit(x: _Fill, v, k: int) -> str:
@@ -2234,10 +2344,12 @@ def _number_cells(card: dict) -> list[dict]:
     for b in card.get("blocks") or []:
         if b["type"] == "table":
             out += [c for r in b["rows"] for c in r if "value" in c]
+        elif b["type"] == "progress":
+            out += [v for i in b["items"] for v in (i["value"], i["total"])]
+        elif b.get("series") is not None:  # 折线、几组的柱子
+            out += [p["y"] for s in b["series"] for p in s["points"]]
         elif b["type"] in ("bar", "column"):
             out += [i["value"] for i in b["items"]]
-        elif b["type"] == "line":
-            out += [p["y"] for s in b["series"] for p in s["points"]]
     return out
 
 BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _balances, "pay_loan": _pay_loan,
@@ -2250,7 +2362,7 @@ BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _ba
 # 能带 replaces 改刚才那张的；草稿的哪几种是记进账本、能改能撤销的
 CAN_REPLACE = set(BUILDERS) - {"skip_dca", "undo_saved", "ask_ledger", "show", "write_diary", "note_trade", "ai_review",
                                 "change_record", "accept_month", *LOOKS}
-REPLACEABLE = {"move", "income", "balances", "pay_loan", "prepay", "dca", "positions", "trade", "arrive", "dca_change",
+REPLACEABLE = {"move", "income", "balances", "pay_loan", "pay_through", "prepay", "dca", "positions", "trade", "arrive", "dca_change",
                "close_account", "account_new", "account_edit", "loan_new", "plan_new", "diary", "trade_note", "record_edit",
                "record_delete"}
 NO_SAVE = {"answer", "look", "card"}  # 不用存的：看过的数、模型排的卡片、以前的问数卡片

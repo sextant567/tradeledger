@@ -1523,7 +1523,7 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
     在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
     每个交易日扣的定投自动记，不提醒哪天要扣；放假安排没取到的写一句（今年的没取到；12 月起明年的还没发）。
     缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
-    tab、account_id：页面上点了去哪个页签、打开哪个账户。"""
+    tab、account_id：页面上点了去哪个页签、打开哪个账户；loan_id：好几期没确认的那笔贷款。"""
     out = []
     soon = today + timedelta(days=3)
     for x in loans:
@@ -1531,7 +1531,7 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         listed = {r["period"] for r in month_loans if r["loan_id"] == loan["id"]}
         late = [p for p in s["periods"] if not p["confirmed"] and p["due"] < today]
         if len(late) > 2:  # 刚开始用时一次确认，不一期一行
-            out.append({"level": "red", "tab": "loans",
+            out.append({"level": "red", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
                         "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期共 {len(late)} 期"
                                 f"过了还款日还没确认，按计划还了的话在「贷款」里点「到上个月都按计划还了」"})
         for p in s["periods"]:
