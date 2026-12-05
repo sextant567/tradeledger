@@ -303,7 +303,15 @@ def test_lifetime_gains_count_closed_and_archived_accounts(conn):
     add(conn, "trades", account_id=hsbc, on_date="2026-10-20", symbol="0005.HK", side="sell", quantity="50",
         amount="3500", currency="HKD")
     price(conn, "2026-10-23", "0005.HK", "HKD", "70")
-    g = summary(conn)["gains"]
+    s = summary(conn)
+    # 账户表里销户的照样一种货币一行，写销户那天的现值、投入、收益（12-05）；不算进资产，账户的折本位币是 0
+    a = next(x for x in s["accounts"] if x["id"] == old)
+    assert a["closed"] and a["value_base"] == 0 and a["updated_on"] == date(2026, 10, 12)
+    assert [(r["currency"], r["value"], r["invested"], r["gain"], r["cash_negative"]) for r in a["rows"]] == \
+        [("HKD", 200, 20200, -20000, False)]
+    assert [e["move_id"] for e in a["flow_events"]]  # 点开照样有流水
+    assert s["top"]["assets"] == sum((x["value_base"] for x in s["accounts"]), Decimal(0)) + s["top"]["in_transit"]
+    g = s["gains"]
     rows = {r["account_id"]: r for r in g["rows"]}
     assert [r["account_id"] for r in g["rows"]] == [old, gone, hsbc]  # 招行没有股票，不列；按赚亏从亏到赚排
     r = rows[old]

@@ -3,9 +3,10 @@ import { useCallback } from 'react'
 import { CLASS_COLOR, useWidth } from './charts'
 import { baseOption, blend, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { cls, money, pct, signed } from './fmt'
+import { Tag } from './ui'
 
-// sub：数下面再写一行小字（账户页写开了多久、年化）
-export type GainRow = { key: string; label: string; note?: string; value: number; sub?: React.ReactNode }
+// note：名字后面括号里的小字（投资页写资产类别）；tag：名字后面的标签（账户页写折叠、销户）；sub：数下面再写一行小字（账户页写开了多久、年化）
+export type GainRow = { key: string; label: string; note?: string; tag?: string; value: number; sub?: React.ReactNode }
 
 // 一只一行，都从同一根 0 线出发；数写在最右边，红绿和表里的数一样
 export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: string; totalSub?: React.ReactNode; currency: string; label: string }) {
@@ -20,7 +21,7 @@ export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: st
         const w = (Math.abs(r.value) / span) * 100
         return (
           <div className="hbar" key={r.key}>
-            <span className="name" title={r.note ? `${r.label}（${r.note}）` : r.label}>{r.label}{r.note && <span className="muted">（{r.note}）</span>}</span>
+            <span className="name" title={r.note ? `${r.label}（${r.note}）` : r.label}>{r.label}{r.note && <span className="muted">（{r.note}）</span>}{r.tag && <Tag>{r.tag}</Tag>}</span>
             <span className="track" style={{ '--zero': `${zero}%` } as React.CSSProperties}>
               <span className={r.value >= 0 ? 'up' : 'down'} style={{ left: `${r.value >= 0 ? zero : zero - w}%`, width: `${w}%` }} />
             </span>
