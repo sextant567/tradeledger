@@ -9,6 +9,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import math
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tradeledger import calc, db, importer
-from tradeledger.journal import fake_market, pipeline
+from tradeledger.journal import amp, fake_amp, fake_market, pipeline, store
 
 CHECKLIST = {
     "accounts": [
@@ -141,6 +142,11 @@ CHECKLIST = {
          "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
         {"on_date": "2026-10-02", "from_account": "chase", "from_currency": "USD", "from_amount": "260",
          "to_account": None, "to_currency": "USD", "to_amount": "260"},
+        # 汇到 AMP 的：和编的月结单里 10-22 那笔入金配对（汇款配对，期货账户的出入金也对）
+        {"on_date": "2026-10-21", "from_account": None, "from_currency": "USD", "from_amount": "1500",
+         "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
+        {"on_date": "2026-10-22", "from_account": "chase", "from_currency": "USD", "from_amount": "1500",
+         "to_account": "amp", "to_currency": "USD", "to_amount": "1500"},
         {"on_date": "2026-08-20", "from_account": "gone", "from_currency": "HKD", "from_amount": "39800",
          "to_account": "hsbc", "to_currency": "HKD", "to_amount": "39800", "note": "以前的券商转回汇丰"},
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",
@@ -273,6 +279,13 @@ def main(target: str = DEMO, journal: bool = True) -> None:
                                                "Quantity": "2", "Price": "$6.40", "Fees & Comm": "$1.30", "Amount": "-$1,281.30"})
     pipeline.add_file(conn, schwab, "编的导出.json", json.dumps(export, ensure_ascii=False))
     print(pipeline.update_journal(conn, schwab))
+    # AMP 以前的成交：编的月结单（PDF）一次存进去，和 scripts/import_amp.py 一样；9 月没有月结单（当月没动过）
+    amp_id = conn.execute("SELECT id FROM accounts WHERE institution = 'amp'").fetchone()[0]
+    for name, raw in fake_amp.statements():
+        text = amp.read_pdf(raw)
+        store.add_file(conn, amp_id, name, hashlib.sha256(text.encode()).hexdigest(), text)
+    pipeline.import_inbox(conn, amp_id)
+    pipeline.update_journal(conn, amp_id)
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()
     from_hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]

@@ -203,6 +203,7 @@ export type AccountView = {
 
 /** /api/journal：页头和各页签都要的几项。各页签的数据另取：统计（TradeStats）、交易明细（JournalTrades）、业绩（AccountView） */
 export type JournalHead = {
+  kind?: "futures";        // 期货账户（AMP）：页面换成 futures.tsx 的那一套，下面股票的几项没有
   as_of: string;
   generated_at?: string;   // 存档才有
   warnings: string[];
