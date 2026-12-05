@@ -3,7 +3,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { MultiSelect } from "@mantine/core";
-import { Info } from "../ui";
+import { Info, Loading } from "../ui";
 import { api, keepPreviousData, useQuery } from "./client";
 import { useJournal } from "./context";
 import { DEFAULT_FILTERS } from "./filters";
@@ -106,7 +106,7 @@ function TrendCard({ chosen, onChange, filters }: { chosen: Chosen; onChange: (n
         </div>
       </div>
       {got.error ? <p className="error small">{got.error.message}</p> : null}
-      {!data ? <p className="muted">加载中…</p> : !data.labels.length ? <p className="muted">这段时间没有这些指标的数</p>
+      {!data ? <Loading height={280} /> : !data.labels.length ? <p className="muted">这段时间没有这些指标的数</p>
         : <EChart build={build} height={280} label={shown.map((m) => m.name).join("、")} />}
       {data ? (
         <dl className="trend-totals">
