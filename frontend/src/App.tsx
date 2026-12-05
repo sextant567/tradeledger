@@ -1,6 +1,5 @@
 import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
 import { api, Summary } from './api'
-import { curName } from './fmt'
 import { ICONS, Logo } from './icons'
 import { ErrorBoundary } from './ui'
 
@@ -46,7 +45,6 @@ export default function App() {
   const [tab, setTab] = useState(currentTab)
   const [s, setS] = useState<Summary | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
   const [dlg, setDlg] = useState<ReactNode | null>(null)
 
   // 汇总、折算按设置页上挑的本位币（s.base），各页签取数时带上它
@@ -61,13 +59,11 @@ export default function App() {
 
   // 取汇率、价格：打开页面时问一下（服务器一小时内取过的不再去取）；不想等的话「汇率」页签上能马上取一次
   const refresh = useCallback(async () => {
-    setRefreshing(true)
     try {
       await api('POST', '/api/refresh')
     } catch (e: any) {
       setErr(e.message)
     }
-    setRefreshing(false)
     await reload()
   }, [reload])
 
@@ -119,8 +115,8 @@ export default function App() {
         ))}
       </nav>
       <main className="page">
+        {/* 最上面只写出错（取不到数这种）；缺哪种货币的汇率不写（12-05 去掉的：按 0 算，问数的卡片上会说折的数不全） */}
         {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
-        {s && <MissingRates s={s} refreshing={refreshing} />}
         {!props ? <div className="muted">读数中…</div> : (
           <ErrorBoundary resetKeys={[tab]}>
             <Suspense fallback={<div className="muted">读数中…</div>}>
@@ -142,14 +138,4 @@ export default function App() {
       {dlg}
     </div>
   )
-}
-
-// 缺汇率的货币按 0 折算，总数会少，每个页签最上面都写。现在的汇率在「汇率」页签最上面，不在每个页签上都写一遍；
-// 汇率、价格后台这一次没取全不写（10-25 定的）：用的是上次的，差不了多少。汇率旧了几天的，汇率页签那张卡片上写是哪天的；
-// 持仓的价格是哪天的写在账户的持仓表里，一次都没取到的在提醒里写。
-// 在「取数中」的时候不写：多半是新加的货币，取完就有了；取完还缺才写（10-26 定的）
-function MissingRates({ s, refreshing }: { s: Summary; refreshing: boolean }) {
-  const missing: string[] = refreshing ? [] : s.missing_rates ?? []
-  if (!missing.length) return null
-  return <div className="error" style={{ marginBottom: 'var(--gap)' }}>缺{missing.map(curName).join('、')}的汇率，先按 0 算</div>
 }
