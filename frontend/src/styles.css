@@ -66,6 +66,11 @@
   --rail-bar: #a897ff;
   --logo-1: #8b74ff;
   --logo-2: #5a3fd0;
+  /* 骨架（等数时）的灰条和扫过去的光；图那一大块浅一档 */
+  --skel: var(--surface-3);
+  --skel-hi: var(--surface-2);
+  --skel-area: var(--surface-2);
+  --skel-area-hi: var(--bg-2);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23666a88' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 图的颜色按财务含义配，都过了配色检查（色弱分得清、对比度够）：
@@ -154,6 +159,8 @@
   --shadow-card: none;
   --focus: rgba(156, 149, 254, 0.32);
   --rail-bg: #12102a;
+  --skel-hi: var(--line-strong);
+  --skel-area-hi: var(--surface-3);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238887a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   --series-1: #3987e5;
@@ -213,16 +220,23 @@ a:hover { text-decoration: underline; }
 .stack { display: flex; flex-direction: column; gap: var(--gap); }
 .stack > :is(.card, .grid2, .split, .tiles, .alerts) { margin-bottom: 0; }
 
-/* 等数（ui.tsx 的 Loading）：Logo 的三根 K 线轮流长高。晚 0.2 秒才淡出来，读得快的什么都不闪；
-   系统里关了动画的（最后的 prefers-reduced-motion）不跳也不淡，直接是 Logo */
-.wait-page, .wait-card { display: flex; align-items: center; justify-content: center; animation: wait-in 0.3s ease-out 0.2s both; }
-.wait-page { flex: 1; min-height: 50vh; }
-.wait-card { min-height: 72px; padding: 12px 0; }
-.wait-mark g rect { transform-box: fill-box; transform-origin: 50% 100%; animation: wait-bar 1.1s ease-in-out infinite; }
-.wait-mark g rect:nth-child(2) { animation-delay: 0.15s; }
-.wait-mark g rect:nth-child(3) { animation-delay: 0.3s; }
-@keyframes wait-in { from { opacity: 0; } }
-@keyframes wait-bar { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1); } }
+/* 等数（skeleton.tsx）：画这一页的骨架，卡片、表格的框马上画在最后的位置，里面的灰条晚 0.15 秒淡出来、一道光慢慢扫过；
+   数到了原地填进去。读得快的只看到框，不闪。灰条在字的地方高 1em（跟着那一行的字号），图的地方是一整块。
+   系统里关了动画的（最后的 prefers-reduced-motion）不淡不扫，直接是灰条 */
+.skel {
+  display: inline-block; width: 100%; max-width: 100%; height: 1em; border-radius: 4px; vertical-align: middle;
+  background: linear-gradient(90deg, var(--skel) 40%, var(--skel-hi) 50%, var(--skel) 60%) 100% 0 / 300% 100%;
+  animation: skel-in 0.3s ease-out 0.15s both, skel-wave 1.6s ease-in-out 0.15s infinite;
+}
+.skel.block { display: block; border-radius: var(--r-md); }
+.skel.area { background-image: linear-gradient(90deg, var(--skel-area) 40%, var(--skel-area-hi) 50%, var(--skel-area) 60%); }
+.skel-lines { display: flex; flex-direction: column; gap: 12px; padding: 6px 0; }
+.skel-lines > .skel { height: 12px; }
+.skel-lines > .skel:nth-child(3n + 2) { width: 86%; }
+.skel-lines > .skel:nth-child(3n) { width: 62%; }
+.skel-nav { margin-bottom: var(--gap); }
+@keyframes skel-in { from { opacity: 0; } }
+@keyframes skel-wave { to { background-position: 0 0; } }
 
 /* ---------- 外壳：左边一列深色的图标导航（深色、浅色都是它），右边是内容 ---------- */
 .shell { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100dvh; }
@@ -250,6 +264,10 @@ a:hover { text-decoration: underline; }
 /* 超宽屏上两边留白一起算 */
 .page { flex: 1; min-width: 0; width: 100%; padding-block: var(--gap) 64px; padding-inline: max(var(--page-x), calc((100% - var(--page-w)) / 2)); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 页签最上面那一排筛选（每月的时间范围、交易页的账户）：和筛选条一样是小一档的控件，左边挑看什么，右边是返回这类；
+   下面隔开一点，不贴着数字块 */
+.page-head { --seg-h: var(--h-sm); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.page-head > .tools { gap: 8px; }
 .j-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* ---------- 按钮 ---------- */
