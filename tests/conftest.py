@@ -85,7 +85,7 @@ def summary(conn, today=date(2026, 10, 24)):
 
 
 def page_summary(conn, today=date(2026, 10, 24), base="CNY"):
-    """和 /api/summary 一样：calc.build_summary 加上 monthly.add_to_summary（资产构成、目标配置、花销、现金够付几个月）。"""
+    """和 /api/summary 一样：calc.build_summary 加上 monthly.add_to_summary（资产构成、花销、现金够付几个月）。"""
     data = db.load_all(conn)
     return monthly.add_to_summary(calc.build_summary(data, today, base=base), data, today)
 

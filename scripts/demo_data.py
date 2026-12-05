@@ -244,8 +244,6 @@ def main(target: str = DEMO, journal: bool = True) -> None:
                      (hsbc, bought.isoformat(), str(cost)))
         # 汇丰港币里的美股标成资产在美国：总览的资产构成按地区看，才有「按账户开在哪」那一行
         conn.execute("INSERT INTO asset_tags (key, region) VALUES ('AMD', 'us')")
-        # 目标配置（12-05）：现金放多了、股票少了，资产构成里标黄
-        db.set_setting(conn, "targets", json.dumps({"classes": {"cash": 25, "stock": 40, "fund": 20, "wealth": 5, "option": 0, "futures": 10}, "band": 5}))
     # 编的飞书：设置页上看得到提醒、每周的账户下次什么时候推。检查页面（TRADELEDGER_FAKE_MARKET）不连飞书，编的 App ID 发不出去
     db.set_setting(conn, "feishu", json.dumps({"app_id": "cli_demo0000000000", "secret": "demo-not-a-real-secret-0000",
                                                "user": "ou_demo0000000000"}))
