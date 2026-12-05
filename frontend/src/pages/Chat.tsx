@@ -605,10 +605,10 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return {
         title: '销户', sub: d.info.name,
         lines: p.account_id ? [
-          ['哪天关的', day(p.closed_on)],
+          ['销户日期', day(p.closed_on)],
           ...(left.length ? line('里面还有', <Names items={left.map((r) => amt(r.value, r.currency))} />) : []),
         ] : [],
-        warn: left.length && d.status === 'pending' ? '关掉以后这些钱不再算进资产：还在的先转走、记一笔，再关' : undefined,
+        warn: left.length && d.status === 'pending' ? '销户以后这些钱不再算进资产：还在的先转走、记一笔，再销户' : undefined,
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
     }
@@ -632,11 +632,11 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         title: '改账户', sub: d.info.name,
         lines: [
           ...('name' in ch ? line('改名', <span className="nw">{before.name} → {ch.name}</span>) : []),
-          ...('tucked' in ch ? line(ch.tucked ? '收起来' : '放回来', ch.tucked ? '问数时不列，照样算进资产' : '账户表里照常列') : []),
+          ...('tucked' in ch ? line(ch.tucked ? '折叠' : '取消折叠', ch.tucked ? '问数时不列，照样算进资产' : '账户表里照常列') : []),
           ...('last4' in ch ? line('尾号', ch.last4) : []),
           ...('note' in ch ? line('备注', ch.note) : []),
           ...('purpose' in ch ? line('用途', ch.purpose === 'dca' ? '长期定投' : ch.purpose === 'active' ? '主动交易' : '不写') : []),
-          ...('closed_on' in ch ? line('重新打开', '关掉的账户重新算进资产') : []),
+          ...('closed_on' in ch ? line('重新打开', '销户的账户重新算进资产') : []),
         ],
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
