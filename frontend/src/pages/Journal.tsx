@@ -1,16 +1,13 @@
-// 交易日志（方案第 21 节）：/journal/<页签>，每日复盘、每日盈亏打开某天是 /journal/days/<日期>、/journal/daily/<日期>，单笔页是 /journal/trades/<编号>。
-// 筛选（range、start、end、asset、direction、symbol）、对比页签选的维度（compare、a、b、rows、cols、metric）和散点图的两项（sx、sy）、
-// 每日盈亏的仓位范围（scope）、看哪个账户（account）都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易」）打开上次看的那个。
+// 交易日志（方案第 21 节）：/journal/<页签>，分析的子页签是 /journal/reports/<子页签>，单笔页是 /journal/trades/<编号>。
+// 筛选（range、start、end、asset、direction、symbol、status、outcome、hold_min、hold_max）、显示单位（unit）、看哪个账户（account）
+// 都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易日志」）打开上次看的那个；地址里是已经删掉的页签（days、daily 这些）打开概览。
 // 数据和统计都从 tradeledger/journal/api.py 取，按页签分开：页头一份，正在看的页签要哪几份再取哪几份，取过的留着。不筛选时后端给存好的；
-// 换了筛选、对比的维度或者仓位范围，后端按它现算。重算、AI 复盘在后台跑，这里隔两秒问一次跑完了没有。
-// 指标走势、日记自己取数（trend.tsx、diary.tsx）。导入在设置页（pages/Settings.tsx）。
+// 换了筛选，后端按它现算。重算在后台跑，这里隔两秒问一次跑完了没有。导入在设置页（pages/Settings.tsx）。
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api as call } from '../api'
 import type { PageProps } from '../App'
 import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
-import { type CompareChoice, DEFAULT_CHOICE, SCATTER_KEYS } from '../journal/compare'
-import { JournalContext, type JournalContextValue } from '../journal/context'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
 import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
 import { usePrivacy } from '../journal/lib/privacy'
@@ -21,10 +18,6 @@ import { Bar, JournalBodySkeleton, PageSkeleton } from '../skeleton'
 import '../journal/journal.css'
 
 const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
-// 地址里的参数名 → 对比的选择；metric 只是透视表换个指标显示，sx、sy 是散点图的两项，都不用重算
-const CHOICE_PARAMS: [string, keyof CompareChoice][] = [['compare', 'key'], ['a', 'a'], ['b', 'b'], ['rows', 'rows'], ['cols', 'cols'], ['metric', 'metric'],
-  ['sx', 'sx'], ['sy', 'sy']]
-const LOCAL_CHOICES = new Set<keyof CompareChoice>(['metric', ...SCATTER_KEYS])
 const LAST_ACCOUNT = 'tradeledger.journal.account' // 上次看的账户，记在这个浏览器里
 
 function lastAccount(): number | null {
@@ -47,16 +40,12 @@ function readFilters(params: URLSearchParams): Filters {
   return Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? DEFAULT_FILTERS[k]])) as Filters
 }
 
-function readChoice(params: URLSearchParams): CompareChoice {
-  return Object.fromEntries(CHOICE_PARAMS.map(([name, k]) => [k, params.get(name) ?? DEFAULT_CHOICE[k]])) as CompareChoice
-}
-
 /** 和默认不一样的筛选，放进地址和接口的查询参数 */
 function changed(filters: Filters): Record<string, string> {
   return Object.fromEntries(FILTER_KEYS.filter((k) => filters[k] !== DEFAULT_FILTERS[k]).map((k) => [k, filters[k]]))
 }
 
-export default function Journal({ open, reload, go }: PageProps) {
+export default function Journal({ reload, go }: PageProps) {
   const { tab: rawTab, focus } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -79,25 +68,13 @@ export default function Journal({ open, reload, go }: PageProps) {
   }, [loadAccounts, reload])
   const [job, poke] = useJob(account, finished)
 
-  // 对话框画在 App 那一层，不在这个页面里面：开的时候把现在的账户一起带过去
-  const context = useMemo(() => {
-    const value: JournalContextValue = {
-      account: account ?? 0,
-      poke,
-      open: (el) => open(el ? <JournalContext.Provider value={value}>{el}</JournalContext.Provider> : null),
-    }
-    return value
-  }, [account, poke, open])
-
   if (loadError) return <Alert tone="bad">{loadError}</Alert>
   if (!accounts) return <PageSkeleton tab="journal" />
   // 哪个账户都没传过：给引导，不落在某一个账户上
   if (!current || !accounts.some((a) => a.files || a.built_at)) return <JournalGuide go={go} />
   return (
-    <JournalContext.Provider value={context}>
-      <Loaded key={current.id} account={current} accounts={accounts} job={job} rawTab={rawTab} focus={focus} params={params} setParams={setParams}
-        navigate={navigate} go={go} poke={poke} />
-    </JournalContext.Provider>
+    <Loaded key={current.id} account={current} accounts={accounts} job={job} rawTab={rawTab} focus={focus} params={params} setParams={setParams}
+      navigate={navigate} go={go} poke={poke} />
   )
 }
 
@@ -115,27 +92,21 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
 }) {
   const id = account.id
   const filters = readFilters(params)
-  const choice = readChoice(params)
   const extra = changed(filters)
-  const [accountRange, setAccountRange] = useState('all') // 账户页签自己的时间范围，切页签时留着
+  const [accountRange, setAccountRange] = useState('all') // 业绩页签自己的时间范围，切页签时留着
 
   const head = useQuery({ queryKey: ['journal', id], queryFn: () => api.journal(id) })
   // 地址里的页签这个账户没有时打开默认页签，地址不改：切回有这个页签的账户还在原来的页签
   const tab = rawTab && (!head.data || hasTab(rawTab, head.data)) ? rawTab : 'overview'
   const sub = tab === 'reports' ? reportSub(focus) : null
-  const parts = sub ? REPORT_PARTS[sub] : tab === 'daily' ? ['daily'] : []
-  const unit: Unit = params.get('unit') === 'nav' ? 'nav' : params.get('unit') === 'r' ? 'r' : 'pnl'
-  const scope = params.get('scope') === 'active' ? 'active' : 'all'
-  // 对比页签换了维度、每日盈亏换了仓位范围也要现算；参数名和接口一样（key 是维度）
-  const picked = sub === 'compare'
-    ? Object.fromEntries(CHOICE_PARAMS.filter(([, k]) => !LOCAL_CHOICES.has(k) && choice[k] !== DEFAULT_CHOICE[k]).map(([, k]) => [k, choice[k]]))
-    : tab === 'daily' && scope !== 'all' ? { scope } : {}
-  const query: Record<string, string> = { ...extra, ...picked, ...(parts.length ? { tab: parts.join(',') } : {}) }
-  const compute = Object.keys(extra).length > 0 || Object.keys(picked).length > 0
+  const parts = sub ? REPORT_PARTS[sub] : []
+  const unit: Unit = params.get('unit') === 'nav' ? 'nav' : 'pnl'
+  const query: Record<string, string> = { ...extra, ...(parts.length ? { tab: parts.join(',') } : {}) }
+  const compute = Object.keys(extra).length > 0
   const [privacy, setPrivacy] = usePrivacy()
   const ready = !!head.data
   const usesStats = !UNFILTERED.has(tab)
-  const usesTrades = needsTrades(tab, sub)
+  const usesTrades = needsTrades(tab)
   const stats = useQuery({
     queryKey: ['journal-stats', id, query], queryFn: () => api.journalStats(id, query),
     enabled: ready && usesStats, placeholderData: keepPreviousData,
@@ -143,9 +114,8 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const trades = useQuery({ queryKey: ['journal-trades', id], queryFn: () => api.journalTrades(id), enabled: ready && usesTrades })
   // 仪表盘上的净值、回撤也用它，没取到不挡着别的
   const accountView = useQuery({ queryKey: ['journal-account', id], queryFn: () => api.journalAccount(id), enabled: ready && (tab === 'account' || (tab === 'overview' && !!head.data?.has_account)) })
-  const reviews = useQuery({ queryKey: ['journal-reviews', id], queryFn: () => api.journalReviews(id), enabled: ready && sub === 'review' })
   // 这个页签要的数据里没取到的那份（取到过的旧数据还在就先显示着）
-  const needed = [[usesStats, stats], [usesTrades, trades], [tab === 'account', accountView], [sub === 'review', reviews]] as const
+  const needed = [[usesStats, stats], [usesTrades, trades], [tab === 'account', accountView]] as const
   const loadError = needed.find(([used, q]) => used && q.error && q.data === undefined)?.[1].error ?? null
 
   const search = useMemo(() => {
@@ -154,35 +124,18 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     return `?${next}`
   }, [params, id])
   const tabUrl = useCallback((key: string, at?: string) => `/journal/${key}${at ? `/${at}` : ''}${search}`, [search])
-  const openDay = useCallback((d: string) => navigate(tabUrl('days', d)), [navigate, tabUrl])
-  const pickDay = useCallback((d: string) => navigate(tabUrl('daily', d), { replace: true }), [navigate, tabUrl])
   const onUnit = (next: Unit) => {
     const kept = new URLSearchParams(params)
     if (next === 'pnl') kept.delete('unit')
     else kept.set('unit', next)
     setParams(kept, { replace: true })
   }
-  const onScope = (next: string) => {
-    const kept = new URLSearchParams(params)
-    if (next === 'all') kept.delete('scope')
-    else kept.set('scope', next)
-    setParams(kept, { replace: true })
-  }
   const onFilters = (next: Filters) => {
     const kept = Object.fromEntries([...params].filter(([k]) => !FILTER_KEYS.includes(k as keyof Filters)))
     setParams({ ...kept, ...changed(next) }, { replace: true })
   }
-  const onChoice = (patch: Partial<CompareChoice>) => {
-    const next = new URLSearchParams(params)
-    const merged = { ...choice, ...patch }
-    for (const [name, k] of CHOICE_PARAMS) {
-      if (merged[k] === DEFAULT_CHOICE[k]) next.delete(name)
-      else next.set(name, merged[k])
-    }
-    setParams(next, { replace: true })
-  }
 
-  // 换账户不带筛选、不带打开的那天，那些是这个账户的；页签照地址里的，没写的还是没写（每个账户的默认页签不一样）
+  // 换账户不带筛选、不带打开的那笔，那些是这个账户的；页签照地址里的，没写的还是没写
   const switcher = accounts.length > 1 ? (
     <div className="seg" role="group" aria-label="账户">
       {accounts.map((a) => (
@@ -195,7 +148,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const rebuild = () => void call('POST', '/api/journal/rebuild', { account: id }).then(poke)
   const toolbar = (
     <div className="j-tools">
-      {running && account.built_at && <span className="muted small">{running === 'review' ? 'AI 复盘生成中…' : '计算中…'}</span>}
+      {running && account.built_at && <span className="muted small">计算中…</span>}
       {/* 隐私模式：金额显示成 •••，能换成百分比的换成百分比；记在这台电脑的浏览器里 */}
       {account.built_at && <button className={'btn' + (privacy ? ' primary' : '')} aria-pressed={privacy} onClick={() => setPrivacy(!privacy)}>隐私</button>}
       {head.data && !!account.files && (
@@ -218,10 +171,9 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
     )
   }
   return (
-    <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data} reviews={reviews.data}
+    <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data}
       loadError={loadError} filters={filters} computing={stats.isPlaceholderData} statsError={compute ? stats.error : null}
-      tab={tab} sub={sub} unit={unit} onUnit={onUnit} focus={tab === 'days' || tab === 'daily' || tab === 'trades' ? focus ?? null : null} accountName={account.name} tabUrl={tabUrl} onFilters={onFilters} openDay={openDay}
-      pickDay={pickDay} scope={scope} onScope={onScope} notices={notices}
-      accountRange={accountRange} onAccountRange={setAccountRange} choice={choice} onChoice={onChoice} switcher={switcher} toolbar={toolbar} />
+      tab={tab} sub={sub} unit={unit} onUnit={onUnit} focus={tab === 'trades' ? focus ?? null : null} accountName={account.name} tabUrl={tabUrl}
+      onFilters={onFilters} notices={notices} accountRange={accountRange} onAccountRange={setAccountRange} switcher={switcher} toolbar={toolbar} />
   )
 }

@@ -15,10 +15,9 @@ from pathlib import Path
 import pandas as pd
 
 from .. import db
-from . import account, brokers, journal_stats, renames, review, store, trade_context, trading_calendar
+from . import account, brokers, journal_stats, renames, store, trade_context, trading_calendar
 from .journal import SPLIT, Execution, build_journal, execution_ids, held_symbols, match_trades, parse_option, trade_ids
 from .market import NEW_YORK, expected_session, fetch_prices, split_events
-from .policy import Policy
 from .schwab import ParseResult
 from .util import num
 
@@ -265,8 +264,7 @@ def fetch_trade_bars(conn, account_id: int) -> None:
         log.info("日线：删了 %d 行第一笔成交以前的", pruned)
 
 
-def account_data(conn, account_id: int, executions: list[Execution], flows: list[account.CashFlow], imported: dict,
-                 policy: Policy) -> dict:
+def account_data(conn, account_id: int, executions: list[Execution], flows: list[account.CashFlow], imported: dict) -> dict:
     """账户页签的数据：从开户第一条记录起逐日算净值，存进库里的账户快照。
 
     交易日按交易日历，净值不靠基准：基准、无风险利率（13 周国库券，^IRX 的贴现率换成债券等价收益率）取不到只少对比线和夏普。持仓的实际收盘价走日线缓存，只有还拿着的、或者缓存不够新的才联网取。净值不从记录倒推的券商
@@ -294,7 +292,6 @@ def account_data(conn, account_id: int, executions: list[Execution], flows: list
                                 warnings=imported.get("warnings", []),
                                 riskfree={d.date().isoformat(): num(account.bill_yield(v)) for d, v in rates.items()
                                           if not pd.isna(v)} if rates is not None else None,
-                                core=policy.core,
                                 splits=[[e.trade_date.isoformat(), e.symbol, e.quantity]
                                         for e in sorted(executions, key=lambda e: e.trade_date) if e.side == SPLIT])
 
@@ -311,10 +308,9 @@ def load_journal(conn, account_id: int) -> dict:
     held = held_symbols(trades, datetime.now(NEW_YORK).date())
     prices = fetch_prices(held, period="1mo") if held else {}
     today = max((df.index[-1].date() for df in prices.values()), default=date.today())
-    policy = Policy()  # 第一版不做账户规矩的页面，违规的线都用默认值
-    equity = account_data(conn, account_id, executions, flows, imported, policy)
+    equity = account_data(conn, account_id, executions, flows, imported)
     last_prices = {s: float(df["Close"].iloc[-1]) for s, df in prices.items()}
-    data = journal_data(conn, account_id, executions, last_prices, today, equity, policy)
+    data = journal_data(conn, account_id, executions, last_prices, today, equity)
     return {**data, "ledger": ledger_part(executions, equity)}
 
 
@@ -343,10 +339,9 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
     return {"days": out, "open": held, "benchmark": [[r[0], r[7]] for r in series], "benchmark_name": equity.get("benchmark")}
 
 
-def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date, equity: dict,
-                 policy: Policy) -> dict:
-    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易标的的类别（要取行情）、
-    交易笔记、AI 复盘存档。"""
+def journal_data(conn, account_id: int, executions: list[Execution], last_prices: dict[str, float], today: date,
+                 equity: dict) -> dict:
+    """交易日志页的数据：成交配对、账户汇总（equity，account_data 算好的）、每笔交易标的的类别（要取行情）。"""
     trades = match_trades(executions)
     try:
         context = trade_context.gather(conn, db.cache_dir(), trades, trade_ids(trades), today,
@@ -354,9 +349,7 @@ def journal_data(conn, account_id: int, executions: list[Execution], last_prices
     except Exception as e:  # noqa: BLE001  行情取不到不影响交易日志的其他部分
         log.warning("交易日志的标的类别没取到：%s: %s", type(e).__name__, e)
         context = {"note": f"这次没有取到行情，标的的类别（个股 / ETF）缺失（{type(e).__name__}）"}
-    return build_journal(executions, [], last_prices, today, account=equity, context=context,
-                         notes=store.load_notes(conn, account_id), reviews=review.load_reviews(conn, account_id),
-                         policy=policy)
+    return build_journal(executions, [], last_prices, today, account=equity, context=context)
 
 
 def write_journal(conn, account_id: int, data: dict) -> str:
@@ -403,27 +396,3 @@ def due_accounts(conn, now: datetime | None = None) -> list[int]:
     return out
 
 
-# ---------- AI 复盘 ----------
-
-def trade_review(conn, account_id: int, ask, model: str | None, start: date | None = None, end: date | None = None,
-                 days: int = 7) -> dict:
-    """AI 复盘：[start, end] 之间平仓的交易交给模型复盘（ask，review.ask_review），存档后刷新这个账户的交易日志。
-
-    不给日期时复盘截至最新数据日的 days 天。只用存好的数据，不重算、不取行情。返回存下的复盘。"""
-    data = store.load_journal(conn, account_id)
-    if data is None:
-        raise db.Refused("该账户暂无交易日志数据，请先导入交易记录")
-    end = end or date.fromisoformat(data["as_of"])
-    start = start or end - timedelta(days=days - 1)
-    if start > end:
-        raise db.Refused("开始日期晚于结束日期")
-    payload = review.review_input(data, start, end)
-    if not payload["stats"]["count"]:
-        raise db.Refused(f"{start} 至 {end} 无已平仓交易，无法复盘")
-    result = ask(payload)
-    doc = {"period": payload["period"], "generated_at": datetime.now(NEW_YORK).isoformat(timespec="seconds"), "model": model,
-           "stats": payload["stats"], "review": review.drop_unknown_impacts(result, payload), "input": payload}
-    review.save_review(conn, account_id, doc)
-    data["reviews"] = review.load_reviews(conn, account_id)
-    store.update_journal_body(conn, account_id, data)
-    return doc

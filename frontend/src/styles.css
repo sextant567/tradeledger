@@ -5,7 +5,7 @@
    - 字号：12 说明和表头、13 表格和次要文字、14 正文、15 小节标题；数字块 24，最要紧的那个 34
    - 数字：和正文一个字体，每一位一样宽（tabular-nums）；涨跌只用 --good / --bad
    - 间距：--gap 卡片之间、--pad 卡片里面；同一排控件用同一档高度
-   - 同一排的卡片等高（.grid2.even、.split，交易页的 .grid-2、.dash-*）：图、月历、键值表占满剩下的高度，矮的那张不留空；
+   - 同一排的卡片等高（.grid2.even、.split，交易日志的 .grid-2、.dash-*）：图、键值表占满剩下的高度，矮的那张不留空；
      两张并排的列表长短不一样时不撑行距，短的那张下面空着，撑了两边的行对不齐更难看
    ========================================================================== */
 
@@ -50,7 +50,7 @@
   --accent-soft: #e9eef7;
   --accent-line: rgba(31, 79, 168, 0.32);
   --focus: rgba(31, 79, 168, 0.24);
-  /* 涨跌：只给盈亏和净资产变动（文字、柱和面积、月历格子）；危险标签借跌的红，警示是琥珀 */
+  /* 涨跌：只给盈亏和净资产变动（文字、柱和面积）；危险标签借跌的红，警示是琥珀 */
   --good: #008053;
   --bad: #c92035;
   --up-fill: #03a26b;
@@ -712,11 +712,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .settings-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; }
 .settings-save .neg { overflow-wrap: anywhere; }
 .kv.settings-more { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
-/* 对话页的草稿：照原话写的（日记、笔记）保留换行；AI 复盘的结论 */
-.draft .draft-text { white-space: pre-wrap; }
-.draft-result { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
-.draft-result p, .draft-result ul { margin: 0; }
-.draft-result ul { padding-left: 18px; }
 .import-card { scroll-margin-top: var(--gap); }
 .import-account + .import-account { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
 .import-account > * + * { margin-top: 10px; }

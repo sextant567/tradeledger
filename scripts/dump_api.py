@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from psycopg.conninfo import conninfo_to_dict, make_conninfo  # noqa: E402
 
 from tradeledger import calc, db  # noqa: E402
-from tradeledger.journal import journal_stats, trend  # noqa: E402
+from tradeledger.journal import journal_stats  # noqa: E402
 
 HOST = "http://127.0.0.1:8100"
 
@@ -49,7 +49,7 @@ def dump(db_target: str, now: datetime) -> dict:
     freeze(now)
     app = create_app(db_path=db_target, static_dir=None, auto_refresh=False, journal_background=False,
                      fetch_chart=no_network, fetch_holidays=no_network, fetch_rates=no_network,
-                     fetch_models=no_network, ask_llm=no_network, ask_review=no_network)
+                     fetch_models=no_network, ask_llm=no_network)
     out: dict[str, object] = {}
     with TestClient(app, base_url=HOST) as client:
         def get(path: str, **params):
@@ -73,23 +73,15 @@ def dump(db_target: str, now: datetime) -> dict:
         for c in chats["chats"]:
             get(f"/api/chat/{c['id']}")
 
-        get("/api/journal/diary")
-        for d in get("/api/journal/diary") or []:
-            get(f"/api/journal/diary/{d['day']}")
         for a in get("/api/journal/accounts") or []:
             account = a["id"]
             get("/api/journal/files", account=account)
-            get("/api/journal/notes", account=account)
             if get("/api/journal", account=account) is None:
                 continue
             get("/api/journal/account", account=account)
-            get("/api/journal/reviews", account=account)
             get("/api/journal/stats", account=account)
             for part in journal_stats.PARTS:
                 get("/api/journal/stats", account=account, tab=part)
-            get("/api/journal/stats", account=account, tab="daily", scope="active")
-            for period in trend.PERIODS:
-                get("/api/journal/trend", account=account, period=period, keys=",".join(sorted(trend.KEYS)))
             get("/api/journal/trades", account=account)
     return out
 

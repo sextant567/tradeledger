@@ -73,7 +73,7 @@ function Head({ left, right }: { left: number[]; right?: number }) {
 export function JournalBodySkeleton() {
   return (
     <>
-      <Tiles n={5} hero={false} />
+      <Tiles n={4} hero={false} />
       <div className="grid2 even"><SkelCard chart={260} /><SkelCard chart={260} /></div>
       <SkelCard rows={6} cols={6} />
     </>

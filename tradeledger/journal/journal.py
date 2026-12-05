@@ -7,26 +7,19 @@
 from __future__ import annotations
 
 import hashlib
-import math
 import re
-from bisect import bisect_left
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from statistics import mean
 
-from . import trade_checks, trade_marks, trade_tags
+from . import trade_tags
 from .etfs import CASH_LIKE
-from .notes import annotate
-from .policy import Policy
 from .util import div, num, pct
 
 EPSILON = 1e-9
 # 加仓价比当时的持仓均价差 0.5% 以上才算摊低或顺势加仓：同一个价位附近的几笔成交多半是一张单子分批成交
 SCALE_THRESHOLD = 0.005
-PREVIOUS_DAY_WINDOW = 4  # 开仓前几天内最近一个有平仓的日子算"前一个交易日"（跨周末、节假日）
-SIZE_UP = trade_tags.SIZE_UP  # 仓位是之前中位数的几倍算"加大仓位"（trade_tags.measure 的 size_ratio）
-REENTRY_DAYS = 3         # 同一个标的亏损平仓后几天内又进场
 # OCC 期权代码（Yahoo 也用它）：标的 + 到期日 YYMMDD + C/P + 行权价 × 1000（8 位），如 NVDA261121C00220000
 OCC_SYMBOL = re.compile(r"(?P<underlying>[A-Z0-9.]+?)(?P<expiry>\d{6})(?P<right>[CP])(?P<strike>\d{8})")
 STRATEGIES = {("long", None): "做多", ("short", None): "做空", ("long", "C"): "买入看涨", ("long", "P"): "买入看跌",
@@ -310,7 +303,7 @@ def held_symbols(trades: list[Trade], today: date) -> list[str]:
 def trade_ids(trades: list[Trade]) -> list[str]:
     """每笔交易的编号：代码-开仓日，同一个代码同一天开了几笔的，从第二笔起加 -2、-3。
 
-    只要成交记录不变，编号就不变，交易笔记（trade_notes）用它对应到交易。match_trades 里同一个代码的交易按时间先后排列。
+    只要成交记录不变，编号就不变，页面的地址用它找到交易。match_trades 里同一个代码的交易按时间先后排列。
     """
     seen: Counter = Counter()
     ids = []
@@ -319,74 +312,6 @@ def trade_ids(trades: list[Trade]) -> list[str]:
         seen[key] += 1
         ids.append(key if seen[key] == 1 else f"{key}-{seen[key]}")
     return ids
-
-
-# ---------- 开仓时的处境：用来看亏损之后的行为 ----------
-
-def behavior(trades: list[Trade]) -> list[dict]:
-    """每笔交易开仓时的处境，和 trades 一一对应：
-
-    - previous_day：开仓前最近一个有平仓的日子（PREVIOUS_DAY_WINDOW 天内）的已实现盈亏，太久没交易为 None
-    - streak：开仓之前（平仓日早于开仓日）的已平仓交易里，最近连续盈利几笔（正数）或连续亏损几笔（负数）
-    - reentry_days：同一个标的（股票和它的期权算一起）上一笔亏损平仓后几天又进场，超过 REENTRY_DAYS 天为 None
-
-    现金类 ETF（etfs.CASH_LIKE，ETF 资料里标了现金类的）不算：卖 SGOV 的几块钱盈亏不是「前一天亏损」，也不打断连胜连亏。
-    仓位倍数（size_ratio）按占净值算，在 trade_tags.measure 里。
-
-    嘉信导出没有成交时间，不同代码同一天里的先后分不清，所以前一天、连胜连亏都只看开仓日之前的日子。
-    """
-    daily = {date.fromisoformat(day): value for day, value in daily_pnl([t for t in trades if not t.cash_like])}
-    days = sorted(daily)
-    closed = sorted((t for t in trades if t.closed and not t.cash_like), key=lambda t: (t.exit_date, t.entry_date))
-    exits = [t.exit_date for t in closed]
-    order = {id(t): i for i, t in enumerate(trades)}
-    by_underlying: dict[str, list[Trade]] = defaultdict(list)
-    for t in closed:
-        by_underlying[t.underlying].append(t)
-
-    out = []
-    for i, t in enumerate(trades):
-        k = bisect_left(days, t.entry_date)
-        previous = days[k - 1] if k and (t.entry_date - days[k - 1]).days <= PREVIOUS_DAY_WINDOW else None
-        streak = 0
-        for done in reversed(closed[:bisect_left(exits, t.entry_date)]):
-            sign = 1 if done.realized_pnl > 0 else -1 if done.realized_pnl < 0 else 0
-            if sign == 0 or (streak and (streak > 0) != (sign > 0)):
-                break
-            streak += sign
-        reentry = None
-        for done in [] if t.cash_like else by_underlying.get(t.underlying, []):
-            # 同一天先平后开：同一个代码看 match_trades 里的先后；股票和期权之间分不清，算作先平后开
-            earlier = done.exit_date < t.entry_date or (
-                done.exit_date == t.entry_date and (done.symbol != t.symbol or order[id(done)] < i))
-            if done is t or done.realized_pnl >= 0 or not earlier or done.entry_date > t.entry_date:
-                continue
-            gap = (t.entry_date - done.exit_date).days
-            if gap <= REENTRY_DAYS and (reentry is None or gap < reentry):
-                reentry = gap
-        previous_pnl = daily[previous] if previous else None
-        out.append({
-            "previous_day": previous.isoformat() if previous else None,
-            "previous_day_pnl": num(previous_pnl),
-            "streak": streak,
-            "reentry_days": reentry,
-        })
-    return out
-
-
-# ---------- 交易计划、止损、R ----------
-
-def plan_for(trade: Trade, plans: list | None) -> dict | None:
-    """开仓时有效的交易计划（plans.Plan）：同一只、同方向（期权看押的是涨还是跌）、计划写在开仓日之前、开仓日没过有效期。
-    几个都对得上时用最近写的。"""
-    found = [p for p in plans or [] if trade_checks.code(p.symbol) == trade_checks.code(trade.underlying)
-             and (p.side == "long") == trade.bullish and p.since < trade.entry_date
-             and (p.until is None or trade.entry_date <= p.until)]
-    if not found:
-        return None
-    p = max(found, key=lambda p: p.since)
-    return {"id": p.id, "stop": p.stop, "target": p.target, "setup": p.setup, "risk_pct": p.risk_pct,
-            "since": p.since.isoformat(), "until": p.until.isoformat() if p.until else None}
 
 
 ASSIGNED = {"assigned": "被指派", "exchange or exercise": "行权"}
@@ -415,49 +340,6 @@ def assignment_links(trades: list[Trade], ids: list[str]) -> dict[str, dict]:
             links[ids[j]] = {"kind": kind, "stock_id": ids[i]}
             break
     return links
-
-
-def first_entry(trade: Trade) -> tuple[float, float] | None:
-    """首日开仓（开仓那天开仓方向的几笔成交）的均价和数量（券商记录的原样，不复权）。"""
-    side = "buy" if trade.direction == "long" else "sell"
-    fills = [f for f in trade.fills if f.side == side and f.date == trade.entry_date]
-    quantity = sum(f.quantity for f in fills)
-    return (sum(f.quantity * f.price for f in fills) / quantity, quantity) if quantity else None
-
-
-def resolve_stop(view: dict) -> dict | None:
-    """这笔的止损：笔记里写的、交易计划的失效价、下单前检查记的止损，按这个先后；都没有是 None。只给正股：期权的风险按
-    权利金（买）算。打法的止损规则（财报前收盘价这类）要当时的价格，没有接进来。"""
-    if view.get("asset") == "option":
-        return None
-    note, plan, check = view.get("note") or {}, view.get("plan") or {}, view.get("check") or {}
-    for price, source in ((note.get("stop"), "笔记"), (plan.get("stop"), "交易计划"), (check.get("stop"), "下单前检查")):
-        if isinstance(price, (int, float)) and price > 0:
-            return {"price": float(price), "source": source}
-    return None
-
-
-def risk_multiples(view: dict) -> dict:
-    """真正的 R（Van Tharp：盈亏 ÷ 开仓时定下的风险）：正股有写下的止损时，风险 = 首日开仓的数量 × |首日开仓均价 − 止损|，
-    不被之后的加仓摊薄；买入期权的风险是首日付的权利金。没有止损的正股、还没平仓的不算 R。止损在开仓价错误一侧的写进 problems。"""
-    first, quantity = view.get("first_price"), view.get("first_quantity")
-    if not first or not quantity:
-        return {}
-    multiplier = view.get("multiplier") or 1
-    if view.get("asset") == "option":
-        if view.get("direction") != "long" or "pnl" not in view:
-            return {}
-        return {"r": num(view["pnl"] / (first * quantity * multiplier))}
-    stop = (view.get("stop") or {}).get("price")
-    if stop is None:
-        return {}
-    sign = 1 if view.get("direction") == "long" else -1
-    per_share = sign * (first - stop)
-    if per_share <= 0:
-        return {"stop_problem": f"止损 {stop:g} 在首日开仓价 {first:g} 的{'上方' if sign > 0 else '下方'}，无法计算 R"}
-    if "pnl" in view and not view.get("open"):
-        return {"r": num(view["pnl"] / (quantity * per_share * multiplier))}
-    return {}
 
 
 def _add_fill(trade: Trade, e: Execution, side: str, quantity: float, fee_per_share: float) -> None:
@@ -535,77 +417,38 @@ def build_journal(
     last_prices: dict[str, float],
     today: date,
     put_risk: dict | None = None,
-    account_size: float | None = None,
     account: dict | None = None,
     context: dict | None = None,
-    notes: dict | None = None,
-    reviews: list[dict] | None = None,
-    system_start: str | None = None,
-    checks: list[dict] | None = None,
-    plans: list | None = None,
-    policy: Policy | None = None,
 ) -> dict:
     """交易日志页需要的全部数据。
 
     signals 是数据库里的 AI 结论（每条含 symbol、as_of、波段和中长线观点）；last_prices 是持仓的最新收盘价
     （期权按 OCC 代码）。期权的 AI 观点看的是标的股票。put_risk 是卖出看跌的风险，第一版没有。
-    已平仓交易逐笔给出，胜率、日历、分组这些统计由页面按当前的筛选条件（时间、品种、方向、标的）计算，
-    盈亏一律算在平仓那天；还没平完的交易单独放在 open_trades，带已实现和浮动盈亏，只在交易记录和每日复盘里列出，
-    不进统计。account 是 account.account_view 算好的账户汇总（净值、收益率、出入金），放在「账户」页签；回撤占账户
-    按它的逐日净值取每笔开仓那天的账户规模（journal_stats.account_sizes），没有逐日净值时才用 account_size（第一版不填
-    的 [account] size）。
+    已平仓交易逐笔给出，胜率、分组这些统计由页面按当前的筛选条件（时间、品种、方向、标的）计算，
+    盈亏一律算在平仓那天；还没平完的交易单独放在 open_trades，带已实现和浮动盈亏，只在概览和交易记录里列出，
+    不进统计。account 是 account.account_view 算好的账户汇总（净值、收益率、出入金），放在「业绩」页签。
 
-    context 是 trade_context.gather 取的每笔交易标的的类别（按交易编号）和取行情的说明；notes 是 store.load_notes
-    读到的交易笔记；reviews 是存档的 AI 复盘；system_start 是开始使用的日期，对比页签用它分出上线前后；checks 是库里的下单前检查（trade_checks.load），每笔开仓配上那之前的
-    检查（check），没读到时是 None，都不配。
-
-    plans 是交易计划（plans.Plan），开仓时有效的那份配到交易上；policy 是账户规矩（违规的线：单只、杠杆 ETF、回撤、单笔风险、
-    总风险），不给用默认值。每笔交易先配上笔记、交易计划、开仓前的下单前检查，定下止损和 R，再按 trade_tags 打标签
-    （每个面一个值和违规清单），按账户算的几个（仓位、开仓风险、回撤……）用 account 里每天的净值，没有账户数据时是「算不出」。
+    context 是 trade_context.gather 取的每笔交易标的的类别（按交易编号）和取行情的说明。每笔交易按 trade_tags 分进
+    品种和方向、仓位两组；仓位按开仓时的净值（account 里每天的净值）算，没有账户数据时是「无法计算」。
     """
-    policy = policy or Policy()
     trades = match_trades(executions)
     ids = trade_ids(trades)
-    situations = behavior(trades)
-    checked = trade_checks.attach(trades, checks)
-    series = (account or {}).get("series")
-    days = trade_tags.day_context(trades, ids, series)
+    equity_at = trade_tags.equity_lookup((account or {}).get("series"))
     by_symbol: dict[str, list[dict]] = defaultdict(list)
     for s in signals:
         by_symbol[s["symbol"]].append(s)
     entry_signals = {id(t): signal_before(by_symbol.get(t.underlying, []), t.entry_date) for t in trades}
     measured = (context or {}).get("trades", {})
-    noted = (notes or {}).get("trades", {})
-    scores = (notes or {}).get("scores", {})
-    setups = (notes or {}).get("playbook", {})
     links = assignment_links(trades, ids)
 
     def details(i: int, t: Trade) -> dict:
-        """编号、加减仓方式、开仓时的处境（含当天的处境、账户净值、交易计划和开仓前的下单前检查）、行情算出来的字段。"""
-        view = {"id": ids[i], "scaling": t.scaling, "entry_style": t.entry_style, "exit_style": t.exit_style, "rating": None, "reviewed": False,
-                **scores.get(ids[i], {}), **situations[i], **days[i], **measured.get(ids[i], {})}
-        started = first_entry(t)
-        if started:
-            view["first_price"], view["first_quantity"] = num(started[0], 4), num(started[1], 4)
+        """编号、加减仓方式、开仓时的账户净值、行情算出来的字段。"""
+        view = {"id": ids[i], "scaling": t.scaling, "entry_style": t.entry_style, "exit_style": t.exit_style,
+                "account_equity": equity_at(t.entry_date.isoformat()), **measured.get(ids[i], {})}
         if t.cash_like:
             view["cash_like"] = True
-        if checked[i] is not None:
-            view["check"] = checked[i]
-        plan = plan_for(t, plans)
-        if plan:
-            view["plan"] = plan
         if ids[i] in links:
             view["assignment"] = links[ids[i]]
-        return view
-
-    def finish(view: dict, raw_note: dict | None) -> dict:
-        """配上笔记，定下止损和 R（risk_multiples）。标签等全部交易都齐了再打（trade_tags.measure 要跨交易算）。"""
-        if raw_note is not None:
-            view["note"] = annotate(view, raw_note)
-        stop = resolve_stop(view)
-        if stop:
-            view["stop"] = stop
-        view.update(risk_multiples(view))
         return view
 
     def trade_view(i: int, t: Trade) -> dict:
@@ -620,9 +463,6 @@ def build_journal(
             "avg_exit": num(t.avg_exit),
             "fees": num(t.fees),
             "fills": [[f.date.isoformat(), f.side, num(f.quantity, 4), num(f.price)] for f in t.fills],
-            # 按日期记的已实现盈亏（卖出那天记平掉那部分的盈亏，手续费记在成交那天）：每日盈亏页签的「当天平仓」用
-            "realized_by_day": [[day.isoformat(), num(value)] for day, value in sorted(t.realized_by_date.items())
-                                if abs(value) >= 0.005],
             "ai": _signal_view(entry_signals[id(t)]),
             "relation": ai_relation(t, entry_signals[id(t)]),
             **details(i, t),
@@ -640,7 +480,7 @@ def build_journal(
         unrealized = t.unrealized_pnl(last)
         view = {**trade_view(i, t), "open": True, "open_quantity": num(t.open_quantity, 4), "last": num(last),
                 "realized": num(t.realized_pnl), "unrealized": num(unrealized)}
-        holding.append(finish(view, noted.get(ids[i])))
+        holding.append(view)
         held.append(i)
 
     closed = sorted((i for i, t in enumerate(trades) if t.closed),
@@ -650,7 +490,7 @@ def build_journal(
         t = trades[i]
         view = {**trade_view(i, t), "exit_date": t.exit_date.isoformat(), "pnl": num(t.realized_pnl),
                 "return_pct": t.return_pct}
-        views.append(finish(view, noted.get(ids[i])))
+        views.append(view)
     by_id = {v["id"]: v for v in [*views, *holding]}
     for view in by_id.values():  # 被指派、行权连成的仓位：两笔合起来（还拿着的按浮动 + 已实现）
         link = view.get("assignment")
@@ -659,9 +499,8 @@ def build_journal(
             total = lambda v: v["pnl"] if "pnl" in v else (v.get("realized") or 0) + (v.get("unrealized") or 0)  # noqa: E731
             link["combined_pnl"] = num(total(view) + total(other))
             link["open"] = bool(view.get("open") or other.get("open"))
-    trade_tags.measure([*views, *holding], series, policy)
     for view in [*views, *holding]:
-        view.update(trade_tags.tag(view, policy, setups=setups, series=series, system_start=system_start))
+        view.update(trade_tags.tag(view))
         # 盈亏占开仓时净值（%）：统计一律按它比，不按美元（账户陆续存钱、规模变化大，按美元加总后期的权重大十倍）；
         # 持仓中的按收盘价估值（已实现 + 浮动）
         equity = view.get("account_equity")
@@ -670,7 +509,6 @@ def build_journal(
         view["gross_pnl"] = num(total + (view.get("fees") or 0))
         if view.get("open"):  # 已平仓的 return_pct 上面给了；持仓中的按收盘估值
             view["return_pct"] = pct(div(total, view.get("cost")))
-    trade_marks.attach([*views, *holding])
 
     positions = []
     for i, view in zip(held, holding):
@@ -688,18 +526,11 @@ def build_journal(
             "entry_date": t.entry_date.isoformat(),
             "days": t.holding_days(today),
             "ai_now": _signal_view(latest),
-            "violations": view["violations"],
-            "note": view.get("note"),
         })
     summary = summarize(trades)
     summary["unrealized_pnl"] = num(sum(p["unrealized"] or 0 for p in positions))
-    known = set(ids)
-    note_warnings = list((notes or {}).get("errors", []))
-    note_warnings += [f"笔记中的 {key} 无对应交易（编号格式：代码-开仓日，同一天第二笔起加 -2）"
-                      for key in noted if key not in known]
     return {
         "as_of": today.isoformat(),
-        "account_size": account_size,
         "account": account or {},
         "summary": summary,
         "positions": sorted(positions, key=lambda p: (p["underlying"], p["symbol"])),
@@ -708,14 +539,6 @@ def build_journal(
         "trades": views,
         "open_trades": sorted(holding, key=lambda t: (t["entry_date"], t["symbol"]), reverse=True),
         "context_note": (context or {}).get("note"),
-        "notes": {"path": (notes or {}).get("path"), "setups": (notes or {}).get("setups", {}),
-                  "warnings": note_warnings},
-        "reviews": reviews or [],
-        "system_start": system_start,
-        "checks_since": trade_checks.SINCE.isoformat() if checks is not None else None,  # 检查记录从哪天起才有
-        # 仓位、开仓风险分档的线（按账户规矩），下单前检查给新的一笔归档要用同一套：[[上限（含，最后一档是 None）, 名字]]
-        "tag_edges": {key: [[None if edge == math.inf else edge, name] for edge, name in edges(policy)]
-                      for key, edges in (("size", trade_tags.size_edges), ("risk", trade_tags.risk_edges))},
         "executions": {
             "count": len([e for e in executions if e.side != SPLIT]),
             "first": min(e.trade_date for e in executions).isoformat() if executions else None,

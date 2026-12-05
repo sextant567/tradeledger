@@ -310,17 +310,15 @@ def _json_setting(c, key: str):
         return None
 
 
-def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None,
-              tool_choice: str | dict = "auto", max_tokens: int = MAX_TOKENS, timeout: float = TIMEOUT) -> dict:
+def ask_model(messages: list[dict], tools: list[dict], llm: LLM, transport: httpx.BaseTransport | None = None) -> dict:
     """调一次对话补全，返回模型那条消息（content、tool_calls）。只照 OpenAI 的写法发，不管接的是哪家。
-    挑了想多想少的带上 reasoning_effort；模型不认（回 400 说到它）的去掉再发一次，按模型自己的来。
-    tool_choice、max_tokens、timeout：AI 复盘要指定调哪个工具、写得长、等得久；对话都用默认的。"""
-    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": tool_choice, "max_tokens": max_tokens}
+    挑了想多想少的带上 reasoning_effort；模型不认（回 400 说到它）的去掉再发一次，按模型自己的来。"""
+    body = {"model": llm.model, "messages": messages, "tools": tools, "tool_choice": "auto", "max_tokens": MAX_TOKENS}
     if llm.reasoning:
         body["reasoning_effort"] = llm.reasoning
-    r = _post(llm, body, transport, timeout)
+    r = _post(llm, body, transport)
     if llm.reasoning and r.status_code == 400 and re.search(r"reasoning", r.text, re.I):
-        r = _post(llm, {k: v for k, v in body.items() if k != "reasoning_effort"}, transport, timeout)
+        r = _post(llm, {k: v for k, v in body.items() if k != "reasoning_effort"}, transport)
     if r.status_code != 200:
         raise LLMError(_explain(r, llm))
     try:
@@ -383,12 +381,12 @@ def mask_numbers(text: str) -> str:
 _MASK = re.compile(r"(?<!\d)\d{17}[Xx]|" + _CARD.pattern)  # 身份证末位的 X 一起算进去
 
 
-def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None, timeout: float = TIMEOUT) -> httpx.Response:
+def _post(llm: LLM, body: dict, transport: httpx.BaseTransport | None) -> httpx.Response:
     try:
-        with httpx.Client(timeout=timeout, transport=transport) as h:
+        with httpx.Client(timeout=TIMEOUT, transport=transport) as h:
             return h.post(llm.url, json=body, headers={"Authorization": f"Bearer {llm.key}"})
     except httpx.TimeoutException:
-        raise LLMError(f"模型 {timeout:g} 秒都没回，再发一次试试")
+        raise LLMError(f"模型 {TIMEOUT:g} 秒都没回，再发一次试试")
     except httpx.HTTPError:
         raise LLMError("连不上模型的接口地址，看看有没有联网")
 
@@ -449,11 +447,6 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 新借了一笔贷款用 add_loan：借了多少、年利率（写 3.6 就是年利率 3.6%）、几期、第一期哪天还、还款方式（等额本息、等额本金、
   先息后本，没说的不写）、从哪个账户扣；缺了借多少、利率、期数、第一期哪天的问一句
 - 新开了一个定投用 add_dca_plan：买什么、定投账户、每期多少、多久扣一次（每月几号、每周几、每个交易日）、从哪个账户扣
-
-交易日志：
-- 记交易日记（这一天的想法、感受、复盘）用 write_diary，照用户说的原话写，不要改写、不要总结
-- 给某一笔交易记笔记（为什么做、打法、犯了什么错、情绪、止损、目标价）用 note_trade：写代码，说了哪天的写日子
-- 要 AI 复盘一段时间的交易用 ai_review；发出去以前用户要点「开始」
 
 改、删以前记的（不是这个会话里的）：
 - 以前记的流水、余额、买卖记错了、要删掉用 change_record：写清楚是哪一条（哪天、哪个账户、多少），账本去找
@@ -794,26 +787,6 @@ TOOLS = [
         "note": {"type": "string", "description": "备注"},
         "replaces": _REPLACES,
     }, ["account", "amount", "freq"]),
-    _fn("write_diary", "记交易日记：这一天的想法、感受、复盘，接在那天的日记后面。照用户说的原话写。", {
-        "text": {"type": "string", "description": "日记的内容，照用户说的原话"},
-        "on_date": _date("哪天的日记；没说的不写，按今天"),
-    }, ["text"]),
-    _fn("note_trade", "给交易日志里的一笔交易记笔记：为什么做、打法、犯了什么错、情绪、止损、目标价。只写说了的。", {
-        "symbol": {"type": "string", "description": "代码（NVDA、TSLA）"},
-        "on_date": _date("那笔交易哪天开的或者哪天平的；没说的不写（按最近的一笔）"),
-        "account": _id("哪个账户的；只有一个能看交易日志的账户时不写"),
-        "note": {"type": "string", "description": "笔记，照用户说的原话；接在以前的笔记后面"},
-        "setup": {"type": "string", "description": "打法、策略的名字"},
-        "mistakes": {"type": "array", "items": {"type": "string"}, "description": "犯了什么错（追高、没止损、仓位太重……），一项一个"},
-        "emotion": {"type": "string", "description": "当时的情绪"},
-        "stop": _num("止损价"),
-        "target": _num("目标价"),
-    }, ["symbol"]),
-    _fn("ai_review", "让 AI 复盘交易日志里一段时间平掉的交易（用户点了「开始」才发出去）。", {
-        "account": _id("哪个账户的；只有一个能看交易日志的账户时不写"),
-        "from_date": _date("从哪天起；没说的不写，按最近 7 天"),
-        "to_date": _date("到哪天；没说的不写，按交易日志最新的那天"),
-    }, []),
     _fn("change_record", "改、删以前记的一条流水、余额、买卖（不是这个会话里的）。写清楚是哪一条，账本去找。", {
         "what": {"type": "string", "enum": list(RECORDS), "description": "move 流水（换汇、汇款、转账、收入、存取现金）、balance 余额、trade 买卖股票"},
         "action": {"type": "string", "enum": ["edit", "delete"], "description": "edit 改、delete 删掉"},
@@ -908,7 +881,7 @@ class _Fill:
     def __init__(self, data: dict, today: date, check: Check, said: str = "", drafts: dict | None = None,
                  base: str = "CNY", journal: Callable[[int], dict | None] | None = None, convert: bool = True, conn=None):
         self.data, self.today, self.check, self.said = data, today, check, said
-        self.conn = conn  # 记日记、笔记、认某个月的账时要读库里那天的日记、那笔的笔记、那个月的存档
+        self.conn = conn  # 认某个月的账时要读库里那个月的存档
         self.convert = convert  # 问数时折不折成本位币：页面上折（设置页上挑的），飞书上说了「以人民币展示」才折
         self.journal = journal or (lambda _account_id: None)  # 问交易时读一个账户的交易日志
         self.accounts = {a["id"]: a for a in data["accounts"]}
@@ -1595,86 +1568,6 @@ def _new_plan(x: _Fill, a: dict):
     if freq in ("monthly", "weekly", "biweekly") and body["day"] is None:
         x.bad("没说哪天扣：每月几号，或者每周的星期几")
     return "plan_new", {"row": body if x.problems else x.row("dca_plans", body)}, {"currency_said": bool(a.get("currency"))}
-
-
-def _diary(x: _Fill, a: dict):
-    """交易日记：照原话接在那天的日记后面（一天一份，不分账户）。"""
-    text = str(a.get("text") or "").strip()
-    if not text:
-        x.bad("没说日记写什么")
-    on = x.day(a.get("on_date"), "哪天的日记", x.today)
-    if on and on > x.today.isoformat():
-        x.bad(f"{on} 还没到")
-    exists = bool(x.conn is not None and on and x.conn.execute("SELECT 1 FROM journal_days WHERE day = %s", (on,)).fetchone())
-    return "diary", {"day": on, "text": text}, {"exists": exists}
-
-
-def _journal_accounts(x: _Fill, v, what: str) -> list[dict]:
-    """能看交易日志、导入过的账户；说了哪个的只要那一个。"""
-    from .journal import brokers
-    mine = [acc for acc in x.data["accounts"] if brokers.of(acc) and x.journal(acc["id"])]
-    if v not in (None, "", 0):
-        aid = x.account(v, what, required=False)
-        if aid is not None and not any(acc["id"] == aid for acc in mine):
-            x.bad(f"{x.accounts[aid]['name']}没有交易日志")
-        return [acc for acc in mine if acc["id"] == aid]
-    if not mine:
-        x.bad("还没有导入过交易记录：在「设置」页签导入券商的导出")
-    return mine
-
-
-def _trade_note(x: _Fill, a: dict):
-    """给一笔交易记笔记：按代码（和哪天）在交易日志里找；没说哪天的是最近的一笔。存的时候接在以前的笔记后面。"""
-    symbol = str(a.get("symbol") or "").strip().upper()
-    if not symbol:
-        x.bad("没说是哪只的交易")
-    on = x.day(a.get("on_date"), "哪天的交易", None)
-    found = []
-    for acc in _journal_accounts(x, a.get("account"), "账户") if symbol else []:
-        data = x.journal(acc["id"]) or {}
-        for t in [*(data.get("trades") or []), *(data.get("open_trades") or [])]:
-            if symbol in (str(t.get("symbol") or "").upper(), str(t.get("underlying") or "").upper()) and \
-                    (on is None or on in (t.get("entry_date"), t.get("exit_date"))):
-                found.append((acc, t))
-    if symbol and not found and not x.problems:
-        x.bad(f"交易日志里没找到{on + ' ' if on else ''}{symbol} 的交易")
-    elif on and len(found) > 1:
-        x.bad(f"{on} {symbol} 有 {len(found)} 笔，去交易日志那一笔里写")
-    add = {"note": x.note(a.get("note")), "setup": x.note(a.get("setup")), "emotion": x.note(a.get("emotion")),
-           "mistakes": [str(m).strip() for m in (a.get("mistakes") or []) if str(m).strip()] if isinstance(a.get("mistakes"), list) else [],
-           "stop": x.amount(a.get("stop"), "止损价", required=False), "target": x.amount(a.get("target"), "目标价", required=False)}
-    add = {k: v for k, v in add.items() if v not in (None, [], "")}
-    if not add:
-        x.bad("没说笔记写什么")
-    if x.problems or not found:
-        return "trade_note", {"add": add}, {"symbol": symbol}
-    acc, t = max(found, key=lambda f: (f[1].get("exit_date") or "9999", f[1].get("entry_date") or ""))
-    return "trade_note", {"account_id": acc["id"], "trade_id": t["id"], "add": add}, \
-        {"label": t.get("label") or t["symbol"], "entry_date": t.get("entry_date"), "exit_date": t.get("exit_date"),
-         "account_name": acc["name"]}
-
-
-def _review(x: _Fill, a: dict):
-    """AI 复盘：哪个账户、哪段日子（没说的是最近 7 天），草稿上写这段平了几笔；用户点了「开始」才发给模型。"""
-    from .journal import journal_stats
-    mine = _journal_accounts(x, a.get("account"), "账户")
-    if len(mine) > 1:
-        x.bad("说是哪个账户的：" + "、".join(acc["name"] for acc in mine))
-    if x.problems or not mine:
-        return "review", {}, {}
-    acc = mine[0]
-    data = x.journal(acc["id"])
-    end = x.day(a.get("to_date"), "到哪天", date.fromisoformat(data["as_of"]))
-    start = x.day(a.get("from_date"), "从哪天起", calc.day(end) - timedelta(days=6) if end else None)
-    if not (start and end):
-        return "review", {}, {}
-    if start > end:
-        x.bad("从哪天起比到哪天还晚")
-        return "review", {}, {}
-    count = journal_stats.trade_stats(data, journal_stats.Filters(range="custom", start=start, end=end), ())["summary"]["count"]
-    if not count:
-        x.bad(f"{start} 到 {end} 没有已平仓的交易，没有可复盘的")
-    return "review", {"account_id": acc["id"], "start": start, "end": end}, {"name": acc["name"], "count": count}
 
 
 def _find_record(x: _Fill, a: dict, what: str) -> list[dict]:
@@ -2434,14 +2327,12 @@ BUILDERS = {"record_move": _move, "record_income": _income, "fill_balances": _ba
             "prepay_loan": _prepay, "confirm_dca": _dca, "skip_dca": _dca_skip, "set_positions": _positions,
             "record_trade": _trade, "mark_arrived": _arrive, "change_dca": _dca_change, "close_account": _close,
             "add_account": _new_account, "edit_account": _edit_account, "add_loan": _new_loan, "add_dca_plan": _new_plan,
-            "write_diary": _diary, "note_trade": _trade_note, "ai_review": _review, "change_record": _change_record,
-            "accept_month": _accept_month,
+            "change_record": _change_record, "accept_month": _accept_month,
             "undo_saved": _undo, "ask_ledger": _ask, "show": _show, **{name: _look(name) for name in LOOKS}}
 # 能带 replaces 改刚才那张的；草稿的哪几种是记进账本、能改能撤销的
-CAN_REPLACE = set(BUILDERS) - {"skip_dca", "undo_saved", "ask_ledger", "show", "write_diary", "note_trade", "ai_review",
-                                "change_record", "accept_month", *LOOKS}
+CAN_REPLACE = set(BUILDERS) - {"skip_dca", "undo_saved", "ask_ledger", "show", "change_record", "accept_month", *LOOKS}
 REPLACEABLE = {"move", "income", "balances", "pay_loan", "pay_through", "prepay", "dca", "positions", "trade", "arrive", "dca_change",
-               "close_account", "account_new", "account_edit", "loan_new", "plan_new", "diary", "trade_note", "record_edit",
+               "close_account", "account_new", "account_edit", "loan_new", "plan_new", "record_edit",
                "record_delete"}
 NO_SAVE = {"answer", "look", "card"}  # 不用存的：看过的数、模型排的卡片、以前的问数卡片
 
@@ -2761,16 +2652,7 @@ def draft_out(d: dict) -> dict:
     return {"id": d["id"], "kind": d["kind"], "status": d["status"], "payload": data.get("final") or data["payload"],
             "info": data.get("info") or {}, "problems": [] if d["status"] == "saved" else data.get("problems") or [],
             "edited": bool(data.get("final")), "saved": json.loads(d["saved"]) if d["saved"] else None,
-            "replaced_by": data.get("replaced_by"), "undone_by": data.get("undone_by"), "result": data.get("result")}
-
-
-def set_result(c, draft_id: int, result: dict) -> None:
-    """存了以后跑出来的结果（AI 复盘的结论），写在草稿上给页面和飞书看。"""
-    row = c.execute("SELECT data FROM chat_drafts WHERE id = %s", (draft_id,)).fetchone()
-    data = json.loads(row[0])
-    data["result"] = result
-    with c.transaction():
-        c.execute("UPDATE chat_drafts SET data = %s WHERE id = %s", (_dumps(data), draft_id))
+            "replaced_by": data.get("replaced_by"), "undone_by": data.get("undone_by")}
 
 
 def chat_drafts(c, chat_id: int) -> dict[int, dict]:
