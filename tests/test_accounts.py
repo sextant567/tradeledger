@@ -462,11 +462,43 @@ def test_tags_upgrade_from_tucked_and_old_changes_revert(tmp_path, monkeypatch):
     db.revert(conn, renamed["id"])  # 放回以前的名字：记法照现在的叫 journal，标签照升级时的打常用
     back = db.get(conn, "accounts", sw["id"])
     assert (back["name"], back["method"], back["tags"]) == ("嘉信以前的名字", "journal", ["frequent"])
-    # 标签要认得、常用和归档只能有一个
-    for bad, msg in ((["frequent", "archived"], "常用和归档只能挑一个"), (["vip"], "没有这些标签：vip")):
+    # 标签要认得、状态（常用、归档、待销户）最多一个；只分类的八个第 14 版删了
+    for bad, msg in ((["frequent", "archived"], "常用、归档、待销户只能挑一个"), (["frequent", "to_close"], "常用、归档、待销户只能挑一个"),
+                     (["vip"], "没有这些标签：vip"), (["spending"], "没有这些标签：spending")):
         with pytest.raises(HTTPException) as e:
             to_row("accounts", {"name": "x", "region": "cn", "kind": "bank", "tags": bad})
         assert msg in e.value.detail
     assert to_row("accounts", {"name": "x", "region": "cn", "kind": "bank", "tags": ["salary", "frequent", "salary"]})["tags"] == \
         ["frequent", "salary"]
+    conn.close()
+
+
+def test_tags_upgrade_drops_plain_labels_and_keeps_one_state(monkeypatch):
+    """第 14 版升级（12-05 晚上，第 28 节）：只分类、不管事的八个标签删掉；待销户以前能和常用、归档一起打，留待销户。
+    以前记的修改（带着删掉的标签、两个状态）放回去也照这样。"""
+    name = "t_upgrade_tags14"
+    with pgtest.CLUSTER._admin() as admin:
+        admin.execute(f"CREATE DATABASE {name} TEMPLATE template0")
+    pgtest.CLUSTER.made.append(name)
+    dsn = pgtest.CLUSTER.dsn(name)
+    monkeypatch.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] < 14])
+    old = db.connect(dsn)
+    old.execute("""INSERT INTO accounts (name, region, kind, method, tags) VALUES
+        ('招行', 'cn', 'bank', 'balance', '["frequent", "salary", "spending", "savings"]'),
+        ('中行', 'cn', 'bank', 'balance', '["frequent", "to_close", "family"]'),
+        ('老卡', 'cn', 'bank', 'balance', '["archived", "to_close"]'),
+        ('养老金', 'cn', 'fund', 'balance', '["retirement", "tax_favored"]'),
+        ('Wise', 'other', 'other', 'balance', '["archived", "transit", "term"]')""")
+    cmb = db.rows(old, "SELECT * FROM accounts WHERE name = '招行'")[0]
+    db.log_change(old, "accounts", str(cmb["id"]), "update", {**cmb, "tags": ["frequent", "to_close", "high_risk"]}, cmb)
+    old.close()
+    monkeypatch.undo()
+    conn = db.connect(dsn, upgrade=False)
+    db.migrate(conn)
+    got = {r["name"]: r["tags"] for r in db.rows(conn, "SELECT name, tags FROM accounts")}
+    assert got == {"嘉信": ["frequent"], "招行": ["frequent", "salary"], "中行": ["to_close"], "老卡": ["to_close"],
+                   "养老金": [], "Wise": ["archived", "transit"]}
+    [change] = db.rows(conn, "SELECT id FROM changes WHERE tbl = 'accounts'")
+    db.revert(conn, change["id"])
+    assert db.get(conn, "accounts", cmb["id"])["tags"] == ["to_close"]
     conn.close()

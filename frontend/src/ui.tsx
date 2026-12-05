@@ -55,7 +55,7 @@ export type Field = {
   key: string
   label: string
   // secret：key 这类，打的字显示成圆点（截图也看不到）
-  // tags：账户的标签，一个一张能勾的卡片，下面一行说明；常用、归档只能勾一个
+  // tags：账户的标签，状态单选、用途多选
   type?: 'text' | 'money' | 'int' | 'date' | 'select' | 'cards' | 'check' | 'note' | 'currency' | 'fees' | 'institution' | 'secret' | 'tags'
   options?: [string | number, string][]
   // cards：几个选项摊开成卡片，每张下面一行说明（按选项的值找）
@@ -73,6 +73,9 @@ export type Field = {
   // 金额前面挑币种：币种那一项放在这里，和金额拼成一个框，存的时候还是两项
   unit?: Field
 }
+
+// 账户状态里的「一般」：哪个状态都不打，不存
+const NORMAL = 'normal'
 
 const withUnits = (fields: Field[]) => fields.flatMap((f) => (f.unit ? [f, f.unit] : [f]))
 
@@ -220,24 +223,26 @@ function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: a
         </div>
       )
     case 'tags': {
-      // 按维度一排一排的小勾选块，只写名字；常用、归档勾了一个另一个去掉
-      const pick = (next: string[]) => {
-        const added = next.find((k) => !v.includes(k))
-        set(added && TAG_STATUS.includes(added) ? next.filter((k) => k === added || !TAG_STATUS.includes(k)) : next)
-      }
+      // 状态一排单选（常用、一般、归档、待销户；一般就是哪个都不打），用途一排多选；只写名字。存的时候按清单的先后
+      const state: string = v.find((k: string) => TAG_STATUS.includes(k)) ?? NORMAL
+      const uses: string[] = v.filter((k: string) => !TAG_STATUS.includes(k))
+      const put = (st: string, u: string[]) => set(ACCOUNT_TAGS.map((t) => t[0]).filter((k) => k === st || u.includes(k)))
+      const states: [string, string][] = ACCOUNT_TAGS.filter((t) => t[2] === 'state').map(([k, n]) => [k, n])
+      states.splice(1, 0, [NORMAL, '一般'])
+      const group = Object.fromEntries(TAG_GROUPS)
       return (
         <div className="field full" role="group" aria-label={f.label}>
           <span>{f.label}</span>
-          <Chip.Group multiple value={v} onChange={pick}>
-            <div className="tag-pick">
-              {TAG_GROUPS.map(([g, name]) => (
-                <Fragment key={g}>
-                  <span>{name}</span>
-                  <Group gap={6}>{ACCOUNT_TAGS.filter((t) => t[2] === g).map(([k, n]) => <Chip key={k} size="xs" value={k}>{n}</Chip>)}</Group>
-                </Fragment>
-              ))}
-            </div>
-          </Chip.Group>
+          <div className="tag-pick">
+            <span>{group.state}</span>
+            <Chip.Group value={state} onChange={(st) => put(st, uses)}>
+              <Group gap={6}>{states.map(([k, n]) => <Chip key={k} size="xs" value={k}>{n}</Chip>)}</Group>
+            </Chip.Group>
+            <span>{group.use}</span>
+            <Chip.Group multiple value={uses} onChange={(u) => put(state, u)}>
+              <Group gap={6}>{ACCOUNT_TAGS.filter((t) => t[2] === 'use').map(([k, n]) => <Chip key={k} size="xs" value={k}>{n}</Chip>)}</Group>
+            </Chip.Group>
+          </div>
           {f.hint && <span className="hint">{f.hint}</span>}
         </div>
       )

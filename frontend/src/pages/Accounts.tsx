@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { GainBars } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
-import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_NAME, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_IN_TABLE, TAG_NAME, TAG_STATUS, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
@@ -131,7 +131,8 @@ export default function Accounts(props: PageProps) {
     if (backOpen && back.some((a: any) => a.id === openId)) show(null)
     setShowBack(!backOpen)
   }
-  // 这一行只写「更多账户（N）」（12-05 晚上改的：以前分开写归档、中转、销户各几个，窄的时候折成三行；点开每个名字后面有标签，不用再数）。
+  // 这一行只写「更多账户（N）」（12-05 晚上改的：以前分开写归档、中转、销户各几个，窄的时候折成三行）；点开中转、销户的名字后面有标签，
+  // 不写的就是归档的（每行都挂「归档」看不出什么，同一天晚上去掉的）。
   // 和别的账户一样按列写现值、投入、收益，都折成本位币加起来（12-05 去掉了一个个的名字）；
   // 销户的不加（数是销户那天的、不算进资产），银行的只加现值，没有投入、收益
   const backLive = back.filter((a: any) => !a.closed)
@@ -151,7 +152,7 @@ export default function Accounts(props: PageProps) {
     }
     const head = (
       <>
-        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed ? <Tag>销户</Tag> : a.tags.map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}</td>
+        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed ? <Tag>销户</Tag> : a.tags.filter((k: string) => TAG_IN_TABLE.includes(k)).map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}</td>
         <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
         <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
       </>
@@ -334,12 +335,12 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
   const trades = allTrades ? a.trades : a.trades.slice(0, FIRST)
   const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
-  // 归档、取消归档：改账户里的那个标签，一下改好（归档和常用只能有一个）；归档的这一行收进最下面，点开的跟着合上
+  // 归档、取消归档：改账户里的状态，一下改好（状态最多一个，归档换掉常用、待销户；取消归档是一般）；归档的这一行收进最下面，点开的跟着合上
   const archived = a.tags.includes('archived')
   async function tuck() {
     try {
       const row = Object.fromEntries(['method', ...accountFields.map((f) => f.key)].map((k) => [k, a[k]]))
-      const tags = archived ? a.tags.filter((k: string) => k !== 'archived') : [...a.tags.filter((k: string) => k !== 'frequent'), 'archived']
+      const tags = archived ? a.tags.filter((k: string) => k !== 'archived') : [...a.tags.filter((k: string) => !TAG_STATUS.includes(k)), 'archived']
       await save('accounts', a, { ...row, tags })
       if (!archived && !a.folded) onTucked()
       await reload()
@@ -384,9 +385,10 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
         {!a.closed && <button className="btn" onClick={tuck}>{archived ? '取消归档' : '归档'}</button>}
       </div>
       {err && <div className="error">{err}</div>}
-      {(inst || a.note || a.closed || a.auto_tags.length > 0) && (
+      {/* 标签都写在这里（状态、用途、自动的）；账户表上只写待销户、中转（TAG_IN_TABLE）。销户的只写哪天销的 */}
+      {(inst || a.note || a.closed || a.tags.length > 0 || a.auto_tags.length > 0) && (
         <div className="muted">{[inst && `${inst.name} · ${inst.en}`, a.note, a.closed && `${a.closed_on} 销户`].filter(Boolean).join(' · ')}
-          {a.auto_tags.map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}
+          {[...(a.closed ? [] : a.tags), ...a.auto_tags].map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}
         </div>
       )}
 

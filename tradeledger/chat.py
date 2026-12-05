@@ -758,7 +758,7 @@ TOOLS = [
         "name": {"type": "string", "description": "新名字"},
         "add_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS},
                      "description": "打上哪些标签：" + "；".join(f"{t['key']} {t['name']}（{t['hint']}）" for t in account_tags.TAGS)
-                                    + "。常用和归档只能有一个，打了一个另一个自动去掉"},
+                                    + "。常用、归档、待销户是状态，最多一个，打了一个另外两个自动去掉；都去掉就是一般"},
         "remove_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS}, "description": "去掉哪些标签"},
         "last4": {"type": "string", "description": "新的后四位"},
         "note": {"type": "string", "description": "新的备注"},
@@ -1526,7 +1526,7 @@ def _edit_account(x: _Fill, a: dict):
     drop = {k for k in a.get("remove_tags") or [] if k in account_tags.KEYS}
     if add or drop:
         had = account_tags.of(acc)
-        if account_tags.STATUS & set(add):  # 常用、归档只能有一个：打了一个另一个去掉
+        if account_tags.STATUS & set(add):  # 状态最多一个：打了一个另外的去掉
             drop |= account_tags.STATUS - set(add)
         changes["tags"] = [k for k in account_tags.KEYS if (k in had or k in add) and k not in drop]
     if a.get("last4") not in (None, ""):

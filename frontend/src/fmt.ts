@@ -69,27 +69,22 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 // 账户还没有余额时，填余额先给的币种（挑了机构的先用机构常用的）
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', futures: '期货', fund: '基金', wealth: '理财 / 保险', other: '其他' }
-// 账户的标签（方案第 28 节，代号、名字、哪组跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：常用、归档最多一个；
-// 扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改。页面上只写名字，说明只给模型
-export const TAG_GROUPS: [string, string][] = [['state', '状态'], ['use', '用途'], ['trait', '性质']]
+// 账户的标签（方案第 28 节，代号、名字、哪组跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：状态最多一个（都没打是「一般」），
+// 用途可以几个；扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改。页面上只写名字，说明只给模型
+export const TAG_GROUPS: [string, string][] = [['state', '状态'], ['use', '用途']]
 export const ACCOUNT_TAGS: [string, string, string][] = [
   ['frequent', '常用', 'state'],
   ['archived', '归档', 'state'],
   ['to_close', '待销户', 'state'],
   ['salary', '工资卡', 'use'],
-  ['spending', '日常消费', 'use'],
-  ['savings', '储蓄', 'use'],
   ['emergency', '应急金', 'use'],
   ['transit', '中转', 'use'],
-  ['retirement', '养老', 'use'],
-  ['education', '教育金', 'use'],
-  ['term', '定期', 'trait'],
-  ['tax_favored', '税优', 'trait'],
-  ['high_risk', '高风险', 'trait'],
-  ['family', '家人名下', 'trait'],
 ]
 export const TAG_NAME: Record<string, string> = { ...Object.fromEntries(ACCOUNT_TAGS.map(([k, n]) => [k, n])), loan_debit: '扣还款', dca_debit: '扣定投' }
-export const TAG_STATUS = ['frequent', 'archived']
+export const TAG_STATUS = ['frequent', 'archived', 'to_close']
+// 账户表名字后面只写这几个（12-05 晚上定的）：待销户是要去办的事，中转在「更多账户」里和归档的分开；归档不写（收在「更多账户」里已经看得出），
+// 常用、工资卡、应急金看余额时用不上，点开账户才写
+export const TAG_IN_TABLE = ['to_close', 'transit']
 // 净值从交易日志算的那条账户叫什么：现在是嘉信，换了账户在「改账户」里改了名称就跟着变
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'journal')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }

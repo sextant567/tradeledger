@@ -1255,6 +1255,9 @@ def test_original_currencies_archived_accounts_and_account_tools(setup):
     # 设成常用：归档自动去掉
     card = run(model, bot, sent, "汇丰常用", call("edit_account", "e2", account=ids["hsbc"], add_tags=["frequent"]))
     assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**添加「常用」；移除「归档」**"]
+    # 状态最多一个：待销户也换掉归档
+    card = run(model, bot, sent, "汇丰要销户了", call("edit_account", "e3", account=ids["hsbc"], add_tags=["to_close"]))
+    assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**添加「待销户」；移除「归档」**"]
 
     card = run(model, bot, sent, "新开了一张招行卡，尾号 6789",
                fn("add_account", "n1", institution="招商银行", name="招行储蓄卡", last4="6222 6789"))
