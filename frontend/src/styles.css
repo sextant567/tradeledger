@@ -332,15 +332,20 @@ a:hover { text-decoration: underline; }
 .tile .label { display: flex; align-items: center; gap: 4px; min-height: 18px; color: var(--text-2); font-size: 12px; line-height: 18px; }
 /* 大数字不折（数字里没有空格）；「+$1,202 / -$455」这种两个数的，放不下在空格处折行，不把这一块挤到下一排 */
 .tile .value { margin-top: 6px; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; word-break: keep-all; }
-.tiles:has(> :nth-child(6):last-child) .value { font-size: 22px; }
+.tiles:has(> :nth-child(6):last-child) > .tile:not(.hero) .value { font-size: 22px; }
 .tile .value small { margin-left: 2px; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
 .tile .note, .tile .delta { margin-top: 6px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.tile .note .btn.link { padding-left: 0; }
 /* 有主角的一排：主角宽一些、字大一些 */
 .tiles:has(> .hero) > .tile { flex: 1 1 140px; }
 .tiles > .tile.hero { flex: 1.5 1 200px; }
 .tile.hero .value { margin-top: 2px; font-size: 34px; line-height: 1.25; }
 /* 一排放不下时主角自己占一排，别的排在下面，不留一个落单 */
 @media (max-width: 900px) { .tiles > .tile.hero { flex-basis: 100%; } }
+/* 主角 + 5 个（总览加了总盈亏）：一排放不下时主角自己一排、另外 5 个一排；再窄每排 3 个；手机上每排 2 个，最后一个撑满 */
+@media (max-width: 1240px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile.hero { flex-basis: 100%; } }
+@media (max-width: 900px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile:not(.hero) { flex-basis: calc((100% - 28px) / 3); } }
+@media (max-width: 560px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile:not(.hero) { flex-basis: calc((100% - 14px) / 2); } }
 
 /* ---------- 标签、提醒 ---------- */
 .tag {
