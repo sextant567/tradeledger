@@ -21,7 +21,7 @@ from decimal import Decimal
 from . import tags as account_tags, transfers
 from .assets import BALANCE_CLASS, Tags, account_items, allocation, breakdown, targets_of
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
-                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, money, month_end, month_key, move_kind,
+                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, market_of, money, month_end, month_key, move_kind,
                    read_as_of, remaining_as_of, start_day)
 
 from .journal.journal import parse_option
@@ -308,7 +308,7 @@ class _Book:
     def __init__(self, data: dict, today: date):
         self.today = today
         self.ix = ix = index(data)
-        self.market = Market(data["rates"], data["prices"])
+        self.market = market_of(data)
         self.accounts = ix["accounts"]
         self.moves = {m["id"]: m for m in data["moves"]}
         self.loans = [(l, loan_schedule(l, ix["payments_by_loan"].get(l["id"], []), today)) for l in data["loans"]]

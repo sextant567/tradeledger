@@ -496,12 +496,13 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         return base
 
-    def page_data(c, base: str | None) -> tuple[str, date, dict]:
-        """算页面的数要的：本位币、今天、库里的数（每个交易日扣的定投先记到今天，记了、删了的再读一遍）。"""
+    def page_data(c, base: str | None, recent: bool = False) -> tuple[str, date, dict]:
+        """算页面的数要的：本位币、今天、库里的数（每个交易日扣的定投先记到今天，记了、删了的再读一遍）。
+        recent：汇率只读最近的，按过去的日子折的读补算时算好的（第 29 节）。"""
         base, today = base_of(c, base), calc.today_bj()
-        data = db.load_all(c)
+        data = db.load_all(c, today if recent else None)
         if dca.sync(c, today, data):
-            data = db.load_all(c)
+            data = db.load_all(c, today if recent else None)
         return base, today, data
 
     def page_json(x) -> JSONResponse:
@@ -514,11 +515,15 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def summary(base: str | None = None):
         c = conn()
         try:
-            base, today, data = page_data(c, base)
-            # 今天的账户、平时的花销（从每月的账倒算）读补算时算好的（ledger.py）；读的时候先补算，上面记了定投的也算进去
-            states = ledger.load_states(c, today)
-            s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states)
-            return page_json(monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base)))
+            # 今天的账户、平时的花销（从每月的账倒算）、按过去的日子折的读补算时算好的（ledger.py）；读的时候先补算，
+            # 上面记了定投的也算进去。汇率只读最近的
+            def compute(recent: bool) -> dict:
+                b, today, data = page_data(c, base, recent)
+                states = ledger.load_states(c, today)
+                hist = ledger.load_past(c, today, b, "fx") if recent else None
+                s = calc.build_summary(data, today, db.now_bj(), base=b, trend=False, states=states, hist=hist)
+                return monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, b))
+            return page_json(ledger.recent_first(compute))
         finally:
             c.close()
 
@@ -527,9 +532,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def trend(base: str | None = None):
         c = conn()
         try:
-            base, today, data = page_data(c, base)
-            # 过去的月底、今天的账户读入库时算好的（ledger.py），以后每个月现算
-            return page_json(calc.summary_trend(data, today, base, ledger.trend_past(c, today, base), ledger.load_states(c, today)))
+            # 过去的月底、今天的账户读入库时算好的（ledger.py），以后每个月现算；汇率只读最近的
+            def compute(recent: bool) -> dict:
+                b, today, data = page_data(c, base, recent)
+                return calc.summary_trend(data, today, b, ledger.trend_past(c, today, b), ledger.load_states(c, today))
+            return page_json(ledger.recent_first(compute))
         finally:
             c.close()
 
@@ -538,7 +545,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def rates():
         c = conn()
         try:
-            return page_json(calc.rate_history(db.load_all(c)))
+            return page_json(calc.rate_history({"rates": db.rate_rows(c, calc.RATE_PAIRS), "prices": []}))
         finally:
             c.close()
 
@@ -562,7 +569,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             base, today = base_of(c, base), calc.today_bj()
             months = ledger.load_monthly(c, today, base)  # 先读算好的每月、今天的账户（换了一天会先记上定投），再读整份的数
             states = ledger.load_states(c, today)
-            return page_json(invest.build(db.load_all(c), today, base, months, states))
+
+            def compute(recent: bool) -> dict:  # 外币成本、投进去的每一笔按过去的日子折的读补算时算好的，汇率只读最近的
+                hist, flows = (ledger.load_past(c, today, base, "fx"), ledger.load_past(c, today, base, "groups")) if recent else (None, None)
+                return invest.build(db.load_all(c, today if recent else None), today, base, months, states, hist, flows)
+            return page_json(ledger.recent_first(compute))
         finally:
             c.close()
 

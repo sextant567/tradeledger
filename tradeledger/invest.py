@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from . import assets, monthly
-from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools,
+from .calc import (ONE, ZERO, Converter, D, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools, market_of,
                    has_holdings, index, read_as_of, start_day, synced_pending)
 from .journal.journal import parse_option
 
@@ -27,7 +27,7 @@ def holdings(data: dict, today: date, base: str, account_id: int | None = None, 
     """合并持仓：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
     account_id：只算这一个账户的（对话里问某个账户的持仓）。states：今天的账户算好了的（ledger.load_states）。"""
     ix = index(data)
-    market = Market(data["rates"], data["prices"])
+    market = market_of(data)
     conv = Converter(market, base)
     now = assets_as_of(ix, market, today, base, states=states)
     tags = assets.Tags(data)
@@ -173,13 +173,17 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
             "by_account": sorted(by_account.values(), key=lambda a: -abs(a["value"])), "series": series}
 
 
-def fx_split(data: dict, today: date, base: str, states: dict[int, dict] | None = None) -> dict:
+def fx_split(data: dict, today: date, base: str, states: dict[int, dict] | None = None, hist: dict | None = None) -> dict:
     """本位币拆解：原币的收益折本位币，加纯汇率，减路费。第 8 节的平均成本已经含费用和点差，不能再减一次：
-    另算一份不含它们的（fx_pools 的 pure），纯汇率 − 路费 = 第 5 节的汇率赚的。银行不算（钱进进出出的地方，第 5 节）。"""
+    另算一份不含它们的（fx_pools 的 pure），纯汇率 − 路费 = 第 5 节的汇率赚的。银行不算（钱进进出出的地方，第 5 节）。
+    hist：补算时算好的两份外币成本（calc.fx_history，ledger.load_past）；没给的现算。"""
     ix = index(data)
-    market = Market(data["rates"], data["prices"])
+    market = market_of(data)
     conv = Converter(market, base)
-    pools, pure = fx_pools(data["moves"], conv)["pools"], fx_pools(data["moves"], conv, pure=True)["pools"]
+    if hist is not None:
+        pools, pure = hist["pools"], hist["pure"]
+    else:
+        pools, pure = fx_pools(data["moves"], conv)["pools"], fx_pools(data["moves"], conv, pure=True)["pools"]
     avg = lambda p, c: p[c]["cost"] / p[c]["qty"] if c in p and p[c]["qty"] > 0 else None  # noqa: E731
     rows: dict[str, dict] = {}
     for aid, acct in ix["accounts"].items():
@@ -216,66 +220,87 @@ def _purpose(acct: dict, data: dict) -> str:
     return "dca" if any(p["account_id"] == acct["id"] for p in data["dca_plans"]) else "active"
 
 
-def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]], bench_name: str | None,
-           states: dict[int, dict] | None = None) -> list[dict]:
-    """定投、主动分开，和「同样的出入金都买基准」比。银行只算股票那块：买的付的算投入。第一次记的数当第一笔投入。"""
-    ix = index(data)
-    market = Market(data["rates"], data["prices"])
-    conv = Converter(market, base)
-    usd = Converter(market, "USD")
-    out: dict[str, dict] = {}
-    last = bench[-1][1] if bench else None
-
-    def flow(g: dict, amount: Decimal, cur: str, d: date) -> None:
-        g["invested"] += conv(amount, cur, d)
-        price = _bench_at(bench, d.isoformat())
-        if price:
-            g["units"] += usd(amount, cur, d) / price
-
+def _group_accounts(ix: dict, today: date):
+    """和基准比的账户：没销户的；银行只算有股票的；还没开始记的不算。"""
     for aid, acct in ix["accounts"].items():
         if acct.get("closed_on") and day(acct["closed_on"]) <= today:
             continue
-        holds = has_holdings(aid, ix)
-        if acct["kind"] == "bank" and not holds:
+        if acct["kind"] == "bank" and not has_holdings(aid, ix):
             continue
         start = start_day(acct, ix)
-        if start is None:
-            continue
-        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
-        key = _purpose(acct, data)
-        g = out.setdefault(key, {"key": key, "label": {"dca": "定投", "active": "主动"}[key], "accounts": [], "invested": ZERO, "value": ZERO, "units": ZERO})
-        g["accounts"].append(acct["name"])
+        if start is not None:
+            yield aid, acct, start
+
+
+def group_flows(data: dict, today: date, base: str) -> dict[int, list[tuple[date, Decimal, Decimal]]]:
+    """和基准比的每个账户投进去的每一笔：哪天、按那天的汇率折本位币多少、折美元多少（「同样的出入金都买基准」按美元买）。
+    银行只算股票那块：买的付的算投入；第一次记的数当第一笔投入。按过去的日子折，补算时算好存着（ledger.load_past 的 groups）。"""
+    ix = index(data)
+    market = market_of(data)
+    conv, usd = Converter(market, base), Converter(market, "USD")
+    out: dict[int, list[tuple[date, Decimal, Decimal]]] = {}
+    for aid, acct, start in _group_accounts(ix, today):
+        got = out[aid] = []
+
+        def flow(amount: Decimal, cur: str, d: date) -> None:
+            got.append((d, conv(amount, cur, d), usd(amount, cur, d)))
+
         if acct["method"] == "journal":
             prev = ZERO
             for r in ix["journal_reads"]:
                 delta = D(r["deposits"]) - prev
                 prev = D(r["deposits"])
                 if delta:
-                    flow(g, delta, "USD", day(r["day"]))
+                    flow(delta, "USD", day(r["day"]))
             read = read_as_of(ix["journal_reads"], today)
             for leg in synced_pending(aid, ix, read, today) if read else []:  # 券商记录还没到的转账：现值算了，投入也要算
-                flow(g, leg["amount"], "USD", leg["date"])
-            g["value"] += conv(st["values"].get("USD", ZERO), "USD", today)
-            continue
-        if acct["kind"] == "bank":  # 只算股票那块
+                flow(leg["amount"], "USD", leg["date"])
+        elif acct["kind"] == "bank":  # 只算股票那块
             s0 = account_state(acct, ix, market, start)
             for cur, v in s0["values"].items():
                 if v - s0["cash"].get(cur, ZERO):
-                    flow(g, v - s0["cash"].get(cur, ZERO), cur, start)
+                    flow(v - s0["cash"].get(cur, ZERO), cur, start)
             for t in ix["trades_by_account"].get(aid, []):
                 if day(t["on_date"]) > start:
-                    flow(g, D(t["amount"]) if t["side"] == "buy" else -D(t["amount"]), t["currency"], day(t["on_date"]))
+                    flow(D(t["amount"]) if t["side"] == "buy" else -D(t["amount"]), t["currency"], day(t["on_date"]))
+        else:
+            for cur, v in account_state(acct, ix, market, start)["values"].items():
+                if v:
+                    flow(v, cur, start)
+            for e in account_flow_events(aid, ix):
+                if e["role"] != "trade" and e["date"] is not None and start < e["date"] <= today:
+                    flow(e["amount"], e["currency"], e["date"])
+    return out
+
+
+def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]], bench_name: str | None,
+           states: dict[int, dict] | None = None, flows: dict[int, list] | None = None) -> list[dict]:
+    """定投、主动分开，和「同样的出入金都买基准」比。投进去的每一笔见 group_flows（flows：补算时算好的，没给的现算），
+    现值按今天的。"""
+    ix = index(data)
+    market = market_of(data)
+    conv = Converter(market, base)
+    flows = group_flows(data, today, base) if flows is None else flows
+    out: dict[str, dict] = {}
+    last = bench[-1][1] if bench else None
+    for aid, acct, _start in _group_accounts(ix, today):
+        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
+        key = _purpose(acct, data)
+        g = out.setdefault(key, {"key": key, "label": {"dca": "定投", "active": "主动"}[key], "accounts": [], "invested": ZERO, "value": ZERO, "units": ZERO})
+        g["accounts"].append(acct["name"])
+        for d, in_base, in_usd in flows[aid]:
+            g["invested"] += in_base
+            price = _bench_at(bench, d.isoformat())
+            if price:
+                g["units"] += in_usd / price
+        if acct["method"] == "journal":
+            g["value"] += conv(st["values"].get("USD", ZERO), "USD", today)
+        elif acct["kind"] == "bank":  # 只算股票那块
             for cur, v in st["values"].items():
                 g["value"] += conv(v - st["cash"].get(cur, ZERO), cur, today)
-            continue
-        for cur, v in account_state(acct, ix, market, start)["values"].items():
-            if v:
-                flow(g, v, cur, start)
-        for e in account_flow_events(aid, ix):
-            if e["role"] != "trade" and e["date"] is not None and start < e["date"] <= today:
-                flow(g, e["amount"], e["currency"], e["date"])
-        for cur, v in st["values"].items():
-            g["value"] += conv(v, cur, today)
+        else:
+            for cur, v in st["values"].items():
+                g["value"] += conv(v, cur, today)
     rows = []
     for g in sorted(out.values(), key=lambda g: g["key"] != "dca"):
         shadow = conv(g["units"] * last, "USD", today) if bench and last else None
@@ -284,12 +309,14 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
     return rows
 
 
-def build(data: dict, today: date, base: str = "CNY", report: dict | None = None, states: dict[int, dict] | None = None) -> dict:
-    """report 是按 base 的整份每月、states 是今天的账户（页面上读入库时算好的，ledger.load_monthly、load_states）；没给的现算。"""
+def build(data: dict, today: date, base: str = "CNY", report: dict | None = None, states: dict[int, dict] | None = None,
+          hist: dict | None = None, flows: dict[int, list] | None = None) -> dict:
+    """report 是按 base 的整份每月、states 是今天的账户，hist、flows 是按过去的日子折的外币成本、每个账户投进去的每一笔
+    （页面上读补算时算好的，ledger.load_monthly、load_states、load_past）；没给的现算。"""
     report = report or monthly.build_monthly(data, today, base)
     bench_name, bench = _benchmark(data)
     months = report["months"]
     return {"base": base, "today": today, "holdings": holdings(data, today, base, states=states),
-            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "fx": fx_split(data, today, base, states),
-            "groups": groups(data, today, base, bench, bench_name, states), "bench": bench_name,
+            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "fx": fx_split(data, today, base, states, hist),
+            "groups": groups(data, today, base, bench, bench_name, states, flows), "bench": bench_name,
             "places": assets.PLACES, "classes": assets.CLASSES, "missing_rates": report["missing_rates"]}

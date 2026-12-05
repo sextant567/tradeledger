@@ -13,7 +13,7 @@ import json
 import os
 import re
 import threading
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -660,6 +660,10 @@ CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON settings FOR EACH ROW 
     # 平时每月的花销（总览上现金够付几个月用，monthly.usual_spend）三种本位币各一个，补算的时候算好（ledger.py）：
     # 读总览不用把每个月都折一遍。空着的下次补算算上
     (10, "ALTER TABLE ledger_state ADD COLUMN spend jsonb"),
+    # 按过去的日子折本位币的（第 29 节）：三种本位币各一份，补算时用全部的汇率算好（ledger.py）。读页面的只读最近的汇率
+    # （load_all 的 recent），不用从 2024 年读起。part：fx 是流水的费用和点差、外币成本、今年的费用、销户那天的汇率；
+    # groups 是和基准比的账户投进去的每一笔；trend 是走势过去的月底；months 是「每月」折算用到的月初、月底的汇率
+    (11, "CREATE TABLE ledger_past (base text NOT NULL, part text NOT NULL, body jsonb NOT NULL, PRIMARY KEY (base, part))"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -811,11 +815,15 @@ def journal_account(conn: psycopg.Connection) -> dict:
     return rows(conn, "SELECT * FROM accounts WHERE method = 'journal'")[0]
 
 
-def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
-    """算页面要的数时一次读全部（个人账本，几千行以内）。"""
+def load_all(conn: psycopg.Connection, recent: date | None = None) -> dict[str, list[dict]]:
+    """算页面要的数时一次读全部（个人账本，几千行以内）。
+    recent（今天）：汇率只读最近的（recent_rates），总览、走势、投资页用；按过去的日子折的读补算时算好的（ledger.load_past）。"""
     out = {t: rows(conn, f"SELECT * FROM {t} ORDER BY id") for t in COLUMNS}
-    out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date")
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
+    if recent is None:
+        out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date")
+    else:
+        out["rates"], out["rate_floors"] = recent_rates(conn, recent, _currencies(out))
     # 嘉信那条（净值从交易日志算的）每个交易日的净值和累计入金：交易日志算好存在 account_snapshots 里，账本直接读
     # （12-05 起；以前抄一份进 polaris_reads）。updated_at 是这天的数什么时候算的
     out["journal_reads"] = rows(conn, "SELECT s.day, s.equity, s.net_deposits AS deposits, s.updated_at FROM account_snapshots s "
@@ -837,6 +845,46 @@ def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
     # （feishu.config），都不跟着整页的数走
     out["settings"] = {r["key"]: r["value"] for r in
                        conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('llm', 'feishu') ORDER BY key")}
+    return out
+
+
+def recent_rates(conn: psycopg.Connection, today: date, book: set[str]) -> tuple[list[dict], dict[tuple[str, str], date]]:
+    """最近的汇率（第 29 节）：两边都是账本里的币种的（book），读上个月 1 号以后的，加每一对在那以前的最后一条（上个月 1 号
+    那天查得到）；别的币种（外汇交易中心报的全部，汇率页签写现在的）只读今天或以前最新的一条。
+    还给每一对从哪天起是全的（calc.Market 的 floors），按更早的日子查报错。"""
+    floor = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    got = rows(conn, """SELECT r.*, p.cut, p.mine FROM rates r JOIN (
+                            SELECT currency, quote, currency = ANY(%(book)s) AND quote = ANY(%(book)s) AS mine,
+                                   CASE WHEN currency = ANY(%(book)s) AND quote = ANY(%(book)s)
+                                        THEN max(on_date) FILTER (WHERE on_date < %(floor)s)
+                                        ELSE max(on_date) FILTER (WHERE on_date <= %(today)s) END AS cut
+                            FROM rates GROUP BY currency, quote) p
+                          ON p.currency = r.currency AND p.quote = r.quote AND (p.cut IS NULL OR r.on_date >= p.cut)
+                        ORDER BY r.currency, r.quote, r.on_date""", {"book": sorted(book), "floor": floor.isoformat(), "today": today.isoformat()})
+    floors: dict[tuple[str, str], date] = {}
+    for r in got:
+        cut, mine = r.pop("cut"), r.pop("mine")
+        if mine:
+            floors[r["currency"], r["quote"]] = floor
+        elif cut is not None:
+            floors[r["currency"], r["quote"]] = date.fromisoformat(cut)
+    return got, floors
+
+
+def rate_rows(conn: psycopg.Connection, pairs) -> list[dict]:
+    """几对货币每天的汇率（汇率页签的图）。"""
+    return rows(conn, "SELECT * FROM rates WHERE (currency, quote) IN (SELECT * FROM unnest(%s::text[], %s::text[])) "
+                      "ORDER BY currency, quote, on_date", ([a for a, _ in pairs], [b for _, b in pairs]))
+
+
+def _currencies(data: dict) -> set[str]:
+    """账本里用到的币种：本位币，和读出来的各张表里写着的币种（流水两边、余额、贷款、买卖、定投、价格……）。"""
+    out = set(BASES)
+    for t in data.values():
+        for r in t if isinstance(t, list) else ():
+            for k, v in r.items():
+                if k.endswith("currency") and v:
+                    out.add(v)
     return out
 
 

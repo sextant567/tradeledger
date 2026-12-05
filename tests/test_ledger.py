@@ -40,13 +40,13 @@ def diffs(a, b, path="", out=None) -> list:
     return out
 
 
-def pages(data, today, b, report, past=None, states=None, spend=None) -> dict:
+def pages(data, today, b, report, past=None, states=None, spend=None, hist=None, flows=None) -> dict:
     """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、投资页。"""
     at = datetime.combine(today, time(9), calc.BJ)
-    s = calc.build_summary(data, today, at, base=b, trend=False, states=states)
+    s = calc.build_summary(data, today, at, base=b, trend=False, states=states, hist=hist)
     return {"monthly": report, "trend": calc.summary_trend(data, today, b, past, states),
             "summary": monthly.add_to_summary(s, data, today, None if spend else report, states, spend),
-            "invest": invest.build(data, today, b, report, states)}
+            "invest": invest.build(data, today, b, report, states, hist, flows)}
 
 
 def live(conn, today=TODAY) -> dict:
@@ -57,17 +57,21 @@ def live(conn, today=TODAY) -> dict:
 
 def same(conn, today=TODAY) -> dict:
     """补算以后读表的和现算的一样，改了没算的清空了；存着的今天的账户和 calc.account_state 一模一样（金额的位数、元组都一样），
-    存着的平时的花销和拿读出来的整份每月算的一模一样。"""
-    got = {b: (ledger.load_monthly(conn, today, b), ledger.trend_past(conn, today, b), ledger.load_spend(conn, today, b)) for b in BASES}
+    存着的平时的花销和拿读出来的整份每月算的一模一样。读表的那份汇率只读最近的（db.load_all 的 recent）：
+    按更早的日子查了的报 calc.PastRate（补算时该存的没存）。"""
+    got = {b: (ledger.load_monthly(conn, today, b), ledger.trend_past(conn, today, b), ledger.load_spend(conn, today, b),
+               ledger.load_past(conn, today, b, "fx"), ledger.load_past(conn, today, b, "groups")) for b in BASES}
     states = ledger.load_states(conn, today)
     assert dirty(conn) == []
     data = db.load_all(conn)
     ix, market = calc.index(data), calc.Market(data["rates"], data["prices"])
     assert {aid: repr(st) for aid, st in states.items()} == {a["id"]: repr(calc.account_state(a, ix, market, today)) for a in data["accounts"]}
+    recent = db.load_all(conn, today)
+    assert not data["rates"] or len(recent["rates"]) < len(data["rates"])  # 真的少读了
     now = live(conn, today)
     for b in BASES:
         assert got[b][2] == monthly.usual_spend(got[b][0])
-        assert diffs(pages(data, today, b, got[b][0], got[b][1], states, got[b][2]), now[b], b) == []
+        assert diffs(pages(recent, today, b, got[b][0], got[b][1], states, got[b][2], got[b][3], got[b][4]), now[b], b) == []
     return now
 
 
@@ -266,7 +270,7 @@ def test_every_table_is_watched_or_has_a_reason(conn):
     """新加的表要想好：「每月」用得上的加触发器，用不上的写在这里为什么。"""
     reason = {
         # 算出来的
-        "ledger_dirty": "改了没算的", "ledger_state": "算好的", "ledger_months": "算好的", "account_months": "算好的",
+        "ledger_dirty": "改了没算的", "ledger_state": "算好的", "ledger_past": "算好的", "ledger_months": "算好的", "account_months": "算好的",
         "account_month_gains": "算好的", "account_month_items": "算好的", "account_states": "算好的", "loan_splits": "算好的",
         "monthly_archive": "存档",
         # 读的时候取的
@@ -332,6 +336,8 @@ def as_live(m) -> None:
     m.setattr(ledger, "load_monthly", lambda conn, today=None, base="CNY": monthly.build_monthly(db.load_all(conn), today, base))
     m.setattr(ledger, "trend_past", lambda *_a, **_k: None)
     m.setattr(ledger, "load_states", lambda *_a, **_k: None)
+    m.setattr(ledger, "load_past", lambda *_a, **_k: None)
+    m.setattr(db, "load_all", lambda conn, recent=None, load=db.load_all: load(conn))
 
 
 def test_chat_and_feishu_read_the_same(conn, monkeypatch):
@@ -388,3 +394,69 @@ def test_chat_in_a_transaction_reads_what_it_just_wrote(conn):
     with pytest.MonkeyPatch.context() as m:
         as_live(m)
         assert diffs(got, chat_says(conn, w, data)) == []
+
+
+# ---------- 读页面的汇率只读最近的（第 29 节，按过去的日子折的读补算时算好的） ----------
+
+def test_reading_takes_only_recent_rates(conn):
+    """账本里的币种读上个月 1 号以后的，加每一对在那以前的最后一条；别的币种（外汇交易中心报的）只读今天或以前最新的一条。
+    读到的那几天查出来和读全部的一样，更早的日子报错，不拿手上最早的一条凑；每天的整串（汇率页签的图）也不给。"""
+    for d, usd in (("2026-08-31", "7.2"), ("2026-09-30", "7.1"), ("2026-10-15", "7.08"), ("2026-11-09", "7.05")):
+        rate(conn, d, "USD", usd)
+    for d, eur in (("2026-09-30", "8.1"), ("2026-11-05", "8.2"), ("2026-11-20", "8.3")):
+        rate(conn, d, "EUR", eur, source="cfets")
+    data = db.load_all(conn, TODAY)
+    assert sorted((r["currency"], r["on_date"]) for r in data["rates"]) == [
+        ("EUR", "2026-11-05"), ("EUR", "2026-11-20"), ("USD", "2026-09-30"), ("USD", "2026-10-15"), ("USD", "2026-11-09")]
+    assert data["rate_floors"] == {("USD", "CNY"): date(2026, 10, 1), ("EUR", "CNY"): date(2026, 11, 5)}
+    recent, full = calc.market_of(data), calc.market_of(db.load_all(conn))
+    for cur, d, quote in (("USD", date(2026, 10, 1), "CNY"), ("USD", date(2026, 10, 20), "CNY"), ("USD", TODAY, "CNY"),
+                          ("EUR", TODAY, "CNY"), ("CNY", TODAY, "USD"), ("EUR", TODAY, "USD")):
+        assert recent.rate_info(cur, d, quote) == full.rate_info(cur, d, quote)
+    for cur, d, quote in (("USD", date(2026, 9, 30), "CNY"), ("CNY", date(2026, 9, 30), "USD"), ("EUR", date(2026, 11, 4), "CNY"),
+                          ("EUR", date(2026, 11, 4), "USD")):
+        with pytest.raises(calc.PastRate):
+            recent.rate_info(cur, d, quote)
+    with pytest.raises(calc.PastRate):
+        recent.history("USD")
+    assert [r["date"] for r in calc.rate_history({"rates": db.rate_rows(conn, calc.RATE_PAIRS), "prices": []})[0]["points"]] == [
+        date(2026, 8, 31), date(2026, 9, 30), date(2026, 10, 15), date(2026, 11, 9)]
+
+
+def test_a_missed_past_rate_falls_back_to_all_rates(monkeypatch):
+    """补算时该存的没存（读的时候按更早的日子查了）：记一笔，用全部的汇率再算一遍；测试里直接报错，好知道漏了哪里。"""
+    calls = []
+
+    def compute(recent):
+        calls.append(recent)
+        if recent:
+            raise calc.PastRate("USD/CNY 只读了 2026-10-01 以后的，查的是 2026-09-30")
+        return "全部的汇率算的"
+    monkeypatch.delenv("TRADELEDGER_STRICT_RATES")
+    assert ledger.recent_first(compute) == "全部的汇率算的" and calls == [True, False]
+    monkeypatch.setenv("TRADELEDGER_STRICT_RATES", "1")
+    with pytest.raises(calc.PastRate):
+        ledger.recent_first(compute)
+
+
+def test_pages_read_recent_rates_and_match_live(tmp_path, monkeypatch):
+    """总览的卡片、走势、投资页、汇率页签的图：网页上读的（只读最近的汇率，按过去的日子折的读算好的）和读全部现算的一样。"""
+    monkeypatch.setattr(calc, "today_bj", lambda: TODAY)
+    dsn = testdb(tmp_path / "t.db")
+    conn = db.connect(dsn)
+    w = world(conn)
+    EDITS["加一笔流水"](conn, w)
+    conn.execute("UPDATE accounts SET closed_on = '2026-09-30' WHERE id = %s", (w["hsbc"],))  # 销户的按销户那天的汇率折
+    client = TestClient(create_app(dsn, static_dir=None), base_url="http://127.0.0.1:8100")
+    j = lambda r: (r.raise_for_status(), r.json())[1]  # noqa: E731
+    as_json = lambda x: json.loads(json.dumps(calc.plain(x)))  # noqa: E731
+    data = db.load_all(conn)
+    at = datetime.combine(TODAY, time(9), calc.BJ)
+    for b in BASES:
+        got = j(client.get("/api/summary", params={"base": b}))
+        want = as_json(monthly.add_to_summary(calc.build_summary(data, TODAY, at, base=b, trend=False), data, TODAY))
+        assert got["moves"] and any(a["closed"] for a in got["accounts"])
+        assert diffs({**got, "now": None}, {**want, "now": None}, b) == []
+        assert diffs(j(client.get("/api/trend", params={"base": b})), as_json(calc.summary_trend(data, TODAY, b)), b) == []
+        assert diffs(j(client.get("/api/invest", params={"base": b})), as_json(invest.build(data, TODAY, b)), b) == []
+    assert j(client.get("/api/rates")) == as_json(calc.rate_history(data))

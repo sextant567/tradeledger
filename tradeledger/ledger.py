@@ -3,8 +3,10 @@
 今天每个账户的现值、现金、持仓、流水（calc.account_state，原币）也存着（第 2 步）：总览、资产构成、投资页和走势「现在」那个点读它。
 对话里看数、问数，飞书早上推的提醒、休息日的「这周的账户」也读这几张表（第 3 步）。
 
-- 存的是原币的数（monthly._Book.facts），读的时候按本位币折（monthly.assemble）：换本位币、改汇率都不用重算存着的账，
+- 存的是原币的数（monthly._Book.facts），读的时候按本位币折（monthly.assemble）：换本位币不用重算存着的账，
   和现算的（monthly.build_monthly）一分不差
+- 按过去的日子折本位币的（每月折算用的汇率、走势过去的月底、流水那天的费用和点差、外币成本、和基准比投进去的每一笔）
+  三种本位币各算好一份（ledger_past，第 11 版）：读页面的汇率只读最近的（db.load_all 的 recent），不用从 2024 年读起
 - 改了账（流水、余额、持仓、买卖、还款、贷款、汇率、价格、交易日志……）触发器在 ledger_dirty 记下这个事务改到的最早一天；
   改东西的请求一完、后台每 5 分钟、读表以前都补算一次（refresh）：从那个月起重算到这个月，今天的账户每次都整个重算。
   换了一天也重算（这个月算到今天）
@@ -14,10 +16,15 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import os
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TypeVar
 
 from psycopg import pq
 from psycopg.types.json import Jsonb
@@ -27,6 +34,8 @@ from .assets import Tags
 from .calc import (ZERO, Converter, D, Market, account_state, add_months, first_positions_day, has_holdings, month_end, month_key,
                    remaining_as_of, synced_from, trend_from)
 
+log = logging.getLogger(__name__)
+T = TypeVar("T")
 LOCK = 2026_1205_28  # pg_advisory_lock：同时只有一个在算
 MONTH_TABLES = ("ledger_months", "account_months", "account_month_gains", "account_month_items")
 START = date.min  # 从头算
@@ -60,9 +69,9 @@ def refresh(conn: db.Connection, today: date | None = None) -> bool:
 
 
 def _due(conn: db.Connection, today: date) -> bool:
-    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）。"""
+    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）、按过去的日子折的还没算过（刚升到第 11 版）。"""
     return conn.execute("SELECT (SELECT computed_on FROM ledger_state) IS DISTINCT FROM %s OR EXISTS (SELECT 1 FROM ledger_dirty) "
-                        "OR (SELECT spend FROM ledger_state) IS NULL", (today,)).fetchone()[0]
+                        "OR (SELECT spend FROM ledger_state) IS NULL OR NOT EXISTS (SELECT 1 FROM ledger_past)", (today,)).fetchone()[0]
 
 
 def global_facts(book: monthly._Book, data: dict) -> dict:
@@ -127,18 +136,44 @@ def _compute(conn: db.Connection, data: dict, today: date, state, dirty: list[da
                               [(aid, Jsonb(_enc(account_state(a, book.ix, book.market, today)))) for aid, a in book.accounts.items()])
     conn.execute("""INSERT INTO ledger_state (id, computed_on, facts) VALUES (1, %s, %s)
                     ON CONFLICT (id) DO UPDATE SET computed_on = excluded.computed_on, facts = excluded.facts""", (today, Jsonb(facts)))
-    conn.execute("UPDATE ledger_state SET spend = %s", (Jsonb(_spends(conn, today)),))
+    _store_past(conn, data, today, book)
 
 
-def _spends(conn: db.Connection, today: date) -> dict[str, list]:
-    """平时每月的花销（monthly.usual_spend）三种本位币各一个：用的是全部月份按本位币折完的（从哪个月起记全、最近几个整月的花销），
-    读的时候算要 0.14 秒（r76s），总览、飞书的提醒、对话里看总览每次都要。读刚存好的表，和 load_monthly 读到的一样。"""
+def _store_past(conn: db.Connection, data: dict, today: date, book: monthly._Book) -> None:
+    """三种本位币各算一份按过去的日子折的（ledger_past，第 29 节），用全部的汇率：读页面的只读最近的汇率，不用从 2024 年读起。
+    - months：「每月」每个月折算用到的汇率（月初、月底、上个月底……，monthly.Ctx.rate 查过的），和缺汇率的币种
+    - trend：总览走势过去的月底（月底已经开始记的账户加在途，负债是那天剩的本金，都按那天的汇率）
+    - fx：每笔流水的费用和点差、外币成本、今年的费用、销户那天的汇率（calc.fx_history）
+    - groups：和基准比的账户投进去的每一笔（invest.group_flows）
+    还有平时每月的花销（monthly.usual_spend，ledger_state.spend）：用的是全部月份按本位币折完的，读的时候算要 0.14 秒（r76s），
+    总览、飞书的提醒、对话里看总览每次都要。都读刚存好的表，和 load_monthly 读到的一样。"""
+    from . import invest  # invest 引 monthly，monthly 不引这里；放这免得以后绕成圈
     facts = _facts(conn)
-    out = {}
-    for base, ctx in _ctxs(conn, calc.BASES).items():
+    ends = db.rows(conn, "SELECT month, to_day, assets FROM ledger_months WHERE month < %s ORDER BY month", (today.replace(day=1),))
+    spends, past = {}, []
+    for base, ctx in _ctxs(conn, calc.BASES, book.market).items():
         months = [monthly.assemble(f, ctx) for f in facts]
         spend, n = monthly.usual_spend({"months": months, "full_from": monthly.full_from(months)})
-        out[base] = [None if spend is None else str(spend), n]
+        spends[base] = [None if spend is None else str(spend), n]
+        past += [(base, "months", {"rates": ctx._rates, "missing": set(ctx.conv.missing)}),
+                 (base, "trend", _trend(ends, ctx, base)),
+                 (base, "fx", calc.fx_history(data, today, Converter(book.market, base), book.ix)),
+                 (base, "groups", invest.group_flows(data, today, base))]
+    conn.execute("UPDATE ledger_state SET spend = %s", (Jsonb(spends),))
+    conn.execute("DELETE FROM ledger_past")
+    conn.cursor().executemany("INSERT INTO ledger_past (base, part, body) VALUES (%s, %s, %s)",
+                              [(b, part, Jsonb(_enc(body))) for b, part, body in past])
+
+
+def _trend(ends: list[dict], ctx: monthly.Ctx, base: str) -> list[dict]:
+    """走势过去的每个月底（和 calc.build_trend 现算的一样）：资产是月底已经开始记的账户加在途，负债是那天剩的本金。"""
+    conv = Converter(ctx.conv.market, base)
+    out = []
+    for r in ends:
+        me = month_end(r["month"])
+        assets = sum((conv(D(v), c, me) for c, v in r["assets"]), ZERO)
+        debt = sum((conv(remaining_as_of(loan, s, me), loan["currency"], me) for loan, s in ctx.loans), ZERO)
+        out.append({"month": month_key(r["month"]), "assets": assets, "debt": debt, "net": assets - debt, "kind": "past"})
     return out
 
 
@@ -179,30 +214,41 @@ def load_monthly(conn: db.Connection, today: date | None = None, base: str = "CN
     if _in_tx(conn):
         return monthly.build_monthly(db.load_all(conn), today, base)
     refresh(conn, today)
-    with _reading(conn):
-        ctx = _ctx(conn, base)
-        months = [monthly.assemble(f, ctx) for f in _facts(conn)]
-    return monthly.from_months(months, today, base, ctx)
+
+    def assemble(recent: bool) -> dict:
+        with _reading(conn):
+            ctx = _ctx(conn, base, today if recent else None)
+            months = [monthly.assemble(f, ctx) for f in _facts(conn)]
+        return monthly.from_months(months, today, base, ctx)
+    return recent_first(assemble)
 
 
 def trend_past(conn: db.Connection, today: date | None = None, base: str = "CNY") -> list[dict] | None:
-    """总览走势过去的每个月底（和 calc.build_trend 现算的一样）：资产是月底已经开始记的账户加在途，负债是那天剩的本金。
+    """总览走势过去的每个月底（和 calc.build_trend 现算的一样）：补算时按那天的汇率折好的（_trend）。
     在事务里的是 None（calc.build_trend 现算）。"""
+    return load_past(conn, today, base, "trend")
+
+
+def load_past(conn: db.Connection, today: date | None = None, base: str = "CNY", part: str = "fx"):
+    """补算时按过去的日子折好的一份（ledger_past，见 _store_past）：先补算再读。在事务里的是 None（现算）。"""
     today = today or calc.today_bj()
     if _in_tx(conn):
         return None
     refresh(conn, today)
-    with _reading(conn):
-        ctx = _ctx(conn, base)
-        rows = db.rows(conn, "SELECT month, to_day, assets FROM ledger_months WHERE month < %s ORDER BY month", (today.replace(day=1),))
-    conv = Converter(ctx.conv.market, base)
-    out = []
-    for r in rows:
-        me = month_end(r["month"])
-        assets = sum((conv(D(v), c, me) for c, v in r["assets"]), ZERO)
-        debt = sum((conv(remaining_as_of(loan, s, me), loan["currency"], me) for loan, s in ctx.loans), ZERO)
-        out.append({"month": month_key(r["month"]), "assets": assets, "debt": debt, "net": assets - debt, "kind": "past"})
-    return out
+    got = conn.execute("SELECT body::text FROM ledger_past WHERE base = %s AND part = %s", (base, part)).fetchone()
+    return None if got is None else _loads(got[0])
+
+
+def recent_first(compute: Callable[[bool], T]) -> T:
+    """先只读最近的汇率、用补算时折好的算（compute(True)）；按更早的日子查了（calc.PastRate：该存的没存）记一笔，
+    用全部的汇率再算一遍（compute(False)）。测试里（TRADELEDGER_STRICT_RATES）直接报错，好知道哪里漏存了。"""
+    try:
+        return compute(True)
+    except calc.PastRate:
+        if os.environ.get("TRADELEDGER_STRICT_RATES"):
+            raise
+        log.exception("只读最近的汇率不够，用全部的汇率重算")
+        return compute(False)
 
 
 def load_states(conn: db.Connection, today: date | None = None) -> dict[int, dict] | None:
@@ -212,8 +258,8 @@ def load_states(conn: db.Connection, today: date | None = None) -> dict[int, dic
         return None
     refresh(conn, today)
     with _reading(conn):
-        rows = db.rows(conn, "SELECT account_id, state FROM account_states ORDER BY account_id")
-    return {r["account_id"]: _dec(r["state"]) for r in rows}
+        rows = conn.execute("SELECT account_id, state::text FROM account_states ORDER BY account_id").fetchall()
+    return {aid: _loads(state) for aid, state in rows}
 
 
 def load_spend(conn: db.Connection, today: date | None = None, base: str = "CNY") -> tuple[Decimal | None, int] | None:
@@ -242,11 +288,22 @@ def _in_tx(conn: db.Connection) -> bool:
     return conn.info.transaction_status != pq.TransactionStatus.IDLE
 
 
-def _ctx(conn: db.Connection, base: str) -> monthly.Ctx:
-    return _ctxs(conn, (base,))[base]
+def _ctx(conn: db.Connection, base: str, today: date | None) -> monthly.Ctx:
+    """读「每月」时折本位币要的：每个月折算用到的汇率是补算时查好的（ledger_past 的 months），汇率表只读最近的（today；
+    给 None 的读全部）。"""
+    if today is None:
+        return _ctxs(conn, (base,), Market(db.rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date"), []))[base]
+    got = conn.execute("SELECT body::text FROM ledger_past WHERE base = %s AND part = 'months'", (base,)).fetchone()
+    past = _loads(got[0]) if got else {"rates": {}, "missing": set()}
+    book = set(calc.BASES) | {cur for cur, _ in past["rates"]}
+    rates, floors = db.recent_rates(conn, today, book)
+    ctx = _ctxs(conn, (base,), Market(rates, [], floors))[base]
+    ctx._rates.update(past["rates"])
+    ctx.conv.missing |= past["missing"]
+    return ctx
 
 
-def _ctxs(conn: db.Connection, bases) -> dict[str, monthly.Ctx]:
+def _ctxs(conn: db.Connection, bases, market: Market) -> dict[str, monthly.Ctx]:
     """折本位币要的（monthly.Ctx），几种本位币读一遍库。"""
     state = conn.execute("SELECT facts FROM ledger_state").fetchone()
     starts = {int(a): _day(d) for a, d in (state[0]["starts"] if state else {}).items()}
@@ -259,7 +316,6 @@ def _ctxs(conn: db.Connection, bases) -> dict[str, monthly.Ctx]:
         events[p["loan_id"]].append((p["paid_on"], p["principal"]))
         pays.append({"loan": by_id[p["loan_id"]], "date": p["paid_on"], "amount": p["amount"], "principal": p["principal"],
                      "interest": p["interest"]})
-    market = Market(db.rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date"), [])
     tags = Tags({"symbol_profiles": db.rows(conn, "SELECT symbol, type, name, country FROM symbol_profiles ORDER BY symbol")})
     schedules = [(x, {"principal": D(x["principal"]), "events": events[x["id"]]}) for x in loans]
     return {b: monthly.Ctx(accounts, starts, schedules, pays, market, b, tags) for b in bases}
@@ -307,6 +363,8 @@ def _enc(x):
         return {"t": x.isoformat()}
     if isinstance(x, tuple):
         return {"u": [_enc(v) for v in x]}
+    if isinstance(x, set):
+        return {"s": sorted(_enc(v) for v in x)}
     if isinstance(x, dict):
         return {"k": [[_enc(k), _enc(v)] for k, v in x.items()]}
     if isinstance(x, list):
@@ -316,21 +374,27 @@ def _enc(x):
     raise TypeError(f"存不了 {type(x).__name__}")
 
 
-def _dec(x):
-    if isinstance(x, list):
-        return [_dec(v) for v in x]
-    if not isinstance(x, dict):
-        return x
-    (tag, v), = x.items()
+def _loads(text: str):
+    """_enc 存的 jsonb 按文字读出来换回原来的：_enc 存的每个 {} 都是带标记的一个键，json 解析的时候一个一个换
+    （比解析完再整个走一遍快一倍）。"""
+    return json.loads(text, object_hook=_hook)
+
+
+def _hook(o: dict):
+    (tag, v), = o.items()
     if tag == "d":
         return Decimal(v)
     if tag == "t":
         return date.fromisoformat(v)
+    if tag == "k":
+        return dict(v)
+    if tag == "u":
+        return tuple(v)
+    if tag == "s":
+        return set(v)
     if tag == "dt":
         return datetime.fromisoformat(v)
-    if tag == "u":
-        return tuple(_dec(y) for y in v)
-    return {_dec(k): _dec(y) for k, y in v}
+    raise ValueError(f"不认识的标记 {tag}")
 
 
 def _plain(x):
