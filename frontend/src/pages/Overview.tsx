@@ -5,7 +5,7 @@ import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, inBase, money, pct, signed } from '../fmt'
 import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
-import { Field, FormDialog, Info, Tag } from '../ui'
+import { Field, FormDialog, Info, Loading, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
@@ -115,6 +115,11 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   useEffect(() => {
     api('GET', `/api/invest?base=${s.base}`).then((r: any) => setInv(r.holdings.rows.length || r.holdings.balances.length ? r : null), () => setInv(null))
   }, [s])
+  // 走势和以后每个月另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
+  const [tr, setTr] = useState<{ trend: any[]; future: any[] } | null>(null)
+  useEffect(() => {
+    api('GET', `/api/trend?base=${s.base}`).then(setTr, (e) => setErr(e.message))
+  }, [s])
   const ytdInv = inv?.periods.ytd
   const benchEnd: number | null = ytdInv?.series.length ? ytdInv.series[ytdInv.series.length - 1].bench : null
   const month = months.find((m: any) => m.partial) ?? null
@@ -126,7 +131,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const ytdLabel = ytd.length && ytd[0].month > `${year}-01` ? `${Number(ytd[0].month.slice(5))} 月以来` : '今年'
   const ytdChange = ytd.reduce((a: number, m: any) => a + m.change, 0)
   // 走势过去的点也从记全的那个月起画，和「净资产从哪来」一样（12-05 改的）；每月的账没取到的照样全画
-  const trend = s.trend.filter((p: any) => (showFuture || p.kind !== 'future') && (p.kind !== 'past' || !notFull || p.month >= fullFrom!))
+  const trend = (tr?.trend ?? []).filter((p: any) => (showFuture || p.kind !== 'future') && (p.kind !== 'past' || !notFull || p.month >= fullFrom!))
   const canSources = months.length > 1
   const shown = canSources ? view : 'trend'
   // 资产构成：按资产类别、按地区（资产在哪：跟账户走，标过的按标的），合计都是资产合计（含在途）
@@ -249,7 +254,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </span>
         </h2>
         {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去 */}
-        {shown === 'trend' && fullFrom !== undefined && <TrendChart points={trend} currency={s.base} />}
+        {shown === 'trend' && (fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Loading height={280} />)}
         {shown === 'sources' && (
           <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
             net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
@@ -290,7 +295,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             <table>
               <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月底的负债</th></tr></thead>
               <tbody>
-                {s.future.map((r: any) => (
+                {(tr?.future ?? []).map((r: any) => (
                   <tr key={r.month}>
                     <td className="date">{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
                     <td className="num">{B(r.loan_payments + r.dca)}</td><td className="num">{B(r.debt_end)}</td>

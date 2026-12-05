@@ -15,9 +15,9 @@ from datetime import date
 from . import calc, db
 
 
-def sync(conn: db.Connection, today: date) -> int:
-    """记上、删掉了几条。打开页面（GET /api/summary、/api/monthly）和改计划、标没扣时跑。"""
-    data = db.load_all(conn)
+def sync(conn: db.Connection, today: date, data: dict | None = None) -> int:
+    """记上、删掉了几条。打开页面（GET /api/summary、/api/monthly）和改计划、标没扣时跑。data 是刚读的 load_all（没给的这里读）。"""
+    data = db.load_all(conn) if data is None else data
     plans = [p for p in data["dca_plans"] if p["freq"] == "daily"]
     if not plans:
         return 0
