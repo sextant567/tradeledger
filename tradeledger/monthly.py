@@ -79,10 +79,10 @@ def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None,
     """calc.build_summary 以外、要别的几份数的。总览、飞书每天推的提醒、对话里看总览都用这一份，三处一样：
     - 资产构成、多快能用上（assets.breakdown）
     - 每月要付的：月供加花销（每月的账倒算的，usual_spend），内地的现金（打了应急金标签的只算那几个，calc 里算好，
-      s["cash"]["word"] 是叫什么）够付几个月，不够付 3 个月的提醒（kind 是 liquidity：总览上标在流动性那张卡片里，不进最上面）。
+      s["cash"]["word"] 是叫什么）够付几个月。不够 3 个月不提醒、不上色（12-05 晚上定的，docs/ui.md 第 13 节：是指标，写数）。
       12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算。
       花销还没算出来的（记全以后不到 3 个整月）：合计和够付几个月都是空的，不再只拿月供除（12-05 晚上改的，除出来偏长）；
-      months_max 是只按月供算的够付几个月，真的只会更短，它不够 3 个月的照样提醒
+      months_max 是只按月供算的够付几个月，真的只会更短
     - 券商出入金没对上的（transfers）
     上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（12-05 起常用账户的余额每周在飞书上推着对一下，weekly）。
     report 是按 s["base"] 的整份每月、states 是今天的账户、spend 是平时的花销（usual_spend 那两个数）：页面上读入库时算好的
@@ -95,11 +95,6 @@ def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None,
     cash = s["cash"]["amount"]
     s["cash"]["months"] = cash / out["total"] if out["total"] else None
     s["cash"]["months_max"] = cash / out["loans"] if out["total"] is None and out["loans"] > 0 else None
-    if s["cash"]["months"] is not None and s["cash"]["months"] < 3:
-        s["alerts"].append({"level": "info", "kind": "liquidity", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
-    elif s["cash"]["months_max"] is not None and s["cash"]["months_max"] < 3:
-        s["alerts"].append({"level": "info", "kind": "liquidity",
-                            "text": f"{s['cash']['word']}不足 3 个月月供（{s['cash']['months_max']:.1f} 个月）"})
     return transfers.add_to_summary(s, data)
 
 

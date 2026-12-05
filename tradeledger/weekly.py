@@ -185,7 +185,7 @@ def collect(conn, data: dict, today: date, spec: dict) -> dict:
         states = {a["id"]: stored.get(a["id"]) or calc.account_state(a, ix, market, today) for a in data["accounts"]
                   if a["method"] != "journal" and not _closed(a, today)}
         out["rows"] = balance_rows(data, ix, states, today, since)
-        out["short"] = short(data, states, today, end)
+        out["short"] = calc.funding_short(data, states, today, end)
         out["transit"] = transit(data, states, today, since)
         out["to_close"] = [{"name": a["name"], "left": [(cur, calc.cents(v)) for cur, v in _ranked(states[a["id"]]["values"]) if v]}
                            for a in data["accounts"] if a["id"] in states and account_tags.has(a, "to_close")]
@@ -242,52 +242,6 @@ def balance_rows(data: dict, ix: dict, states: dict, today: date, since: date) -
                          "cash_word": calc.cash_word(a, ix) if holdings else None,
                          "filled": any(b["currency"] == cur and since < calc.day(b["on_date"]) <= today for b in bals)})
     return rows
-
-
-def short(data: dict, states: dict, today: date, end: date) -> list[dict]:
-    """从今天到 end 那天（下一段休息的第一天）要扣的：没确认的还款、还没扣的定投（每个交易日扣的按那几天的交易日数），
-    按扣款账户、货币加起来，比现在按流水算的现金多的一行。"""
-    need: dict[tuple[int, str], dict] = {}
-
-    def add(aid, cur, label, amount, when):
-        if aid not in states:
-            return
-        x = need.setdefault((aid, cur), {"total": Decimal(0), "items": []})
-        x["total"] += amount
-        x["items"].append((when, label, amount))
-
-    for loan in data["loans"]:
-        if not loan["account_id"] or loan.get("settled_on"):
-            continue
-        pays = [p for p in data["loan_payments"] if p["loan_id"] == loan["id"]]
-        for p in calc.loan_schedule(loan, pays, today)["periods"]:
-            if not p["confirmed"] and today <= p["due"] <= end:
-                add(loan["account_id"], loan["currency"], f"{loan['name']} {p['due']:%m-%d}", p["payment"], p["due"])
-    cal = calc.trading_days(data)
-    done = {(m["dca_plan_id"], m["dca_due"]) for m in data["moves"] if m.get("dca_plan_id")}
-    skipped = {(s["plan_id"], s["due"]) for s in data["dca_skips"]}
-    for plan in data["dca_plans"]:
-        if not plan["from_account"] or not calc.dca_active(plan, today):
-            continue
-        dues = [d for d in calc.dca_dues(plan, today, end, cal)
-                if (plan["id"], d.isoformat()) not in done and (plan["id"], d.isoformat()) not in skipped]
-        if not dues:
-            continue
-        amount = calc.D(plan["amount"])
-        if plan["freq"] == "daily":
-            add(plan["from_account"], plan["currency"], f"定投{plan['name']} {len(dues)} 期", amount * len(dues), dues[0])  # 扣款按期数
-        else:
-            for d in dues:
-                add(plan["from_account"], plan["currency"], f"定投{plan['name']} {d:%m-%d}", amount, d)
-    names = {a["id"]: a["name"] for a in data["accounts"]}
-    out = []
-    for (aid, cur), x in need.items():
-        have = calc.cents(states[aid]["cash"].get(cur, Decimal(0)))
-        if x["total"] > have:
-            items = [(label, calc.cents(amount)) for _, label, amount in sorted(x["items"], key=lambda i: i[0])]
-            out.append({"account_id": aid, "name": names[aid], "currency": cur, "total": calc.cents(x["total"]),
-                        "have": have, "gap": calc.cents(x["total"] - have), "items": items})
-    return sorted(out, key=lambda r: (r["account_id"], calc.CURRENCY_RANK.get(r["currency"], 9)))
 
 
 def transit(data: dict, states: dict, today: date, since: date) -> list[dict]:
