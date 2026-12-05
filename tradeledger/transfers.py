@@ -107,11 +107,11 @@ def reconcile(data: dict) -> dict:
 
 
 def add_to_summary(s: dict, data: dict) -> dict:
-    """流水页列出没对上的；提醒只写一条「待对账 N 笔」（docs/ui.md 第 8.4 节）。"""
+    """流水页列出没对上的；提醒只写一条「待对账 N 笔」（docs/ui.md 第 8.4 节；记账维护的，kind 是 upkeep，calc.build_alerts）。"""
     r = reconcile(data)
     s["transfers"] = r
     moves, flows = len(r["open_moves"]), len(r["open_flows"])
     if moves or flows:
-        s["alerts"] = [*s["alerts"], {"level": "warn", "kind": "unmatched", "tab": "moves", "text": f"待对账 {moves + flows} 笔"}]
+        s["alerts"] = [*s["alerts"], {"level": "warn", "kind": "upkeep", "tab": "moves", "text": f"待对账 {moves + flows} 笔"}]
     return s
 

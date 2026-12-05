@@ -776,7 +776,7 @@ def _loans(p: dict, n: Names, base: str, t: _Tables):
 
 def _upcoming(p: dict, n: Names, base: str, t: _Tables):
     items = p.get("items") or []
-    title = f"{n.span(p.get('from'), p.get('to'))}到期"  # 和总览的「本月到期」一个叫法
+    title = f"{n.span(p.get('from'), p.get('to'))}到期"  # 期间加「到期」：本月到期、下月到期
     if not items:
         return title, [md("暂无数据")]
     rows, today = [], n.today.isoformat()

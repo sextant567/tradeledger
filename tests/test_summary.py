@@ -28,11 +28,16 @@ def test_alerts(conn):
     assert "车贷 第 1–10 期逾期" in texts
     # 先息后本 6 个月内到期要一次还的本金
     assert any(t == "2026-11 经营贷到期还本 ¥100,000.00" for t in texts)
+    assert all(a["kind"] != "upkeep" for a in s["alerts"] if "逾期" in a["text"] or "到期还本" in a["text"])  # 要掏钱的不收起来
     assert not any("没更新" in t for t in texts)  # 很久没填余额不提醒（11-28 拿掉的）
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300；记全以后只有 9 月一个整月，花销不算
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
     assert (s["monthly_out"]["spend"], s["monthly_out"]["spend_months"]) == (None, 1)
-    assert "现金覆盖月数 2.3，不足 3 个月" in texts  # ¥20,000 ÷ 每月刚性支出 ¥8,796.73
+    # 花销没算出来：不拿月供当每月刚性支出，够付几个月是空的；只按月供算也不够 3 个月，照样提醒
+    assert s["monthly_out"]["total"] is None and s["cash"]["months"] is None
+    assert s["cash"]["months_max"] == Decimal(20000) / Decimal("8796.73")
+    assert "内地现金不足 3 个月月供（2.3 个月）" in texts
+    assert next(a for a in s["alerts"] if "月供（" in a["text"])["kind"] == "liquidity"  # 总览上标在流动性里
     # 这个月：过了日期没确认的也列出来，能直接点「已还」
     rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
     assert [r["period"] for r in rows] == list(range(1, 11))
@@ -63,7 +68,7 @@ def test_cash_only_mainland(conn):
     s = page_summary(conn)
     assert s["cash"]["amount"] == 29000 + 1000  # 内地银行 ¥30,000 − 花掉的 ¥1,000，券商 ¥5,000 − 买股票的 ¥4,000
     texts = [a["text"] for a in s["alerts"]]
-    assert not any("现金覆盖月数" in t for t in texts)  # 月供 ¥8,496.73，¥30,000 够付 3 个月
+    assert not any("不足 3 个月" in t for t in texts)  # 月供 ¥8,496.73，¥30,000 够付 3 个月
     # 多快能用上（12-05）：随时能用的就是上面「内地的现金」；境外的现金几天能到；股票、基金要卖；期货权益锁住
     tiers = {r["key"]: r["value"] for r in s["assets"]["liquidity"]}
     assert tiers["now"] == s["cash"]["amount"]
@@ -71,7 +76,6 @@ def test_cash_only_mainland(conn):
     assert tiers["sell"] == 20000 + 1000 * 4  # 基金平台的余额、内地券商的股票
     assert tiers["locked"] == 40000
     assert sum(tiers.values()) == s["top"]["assets"]
-    assert s["assets"]["risk"] == 20000 + 4000 + 40000
 
 
 def test_debt_cost(conn):
@@ -112,7 +116,8 @@ def test_cash_months_count_spending_not_dca(conn):
     assert (s["monthly_out"]["spend"], s["monthly_out"]["spend_months"]) == (None, 0)
     assert monthly.usual_spend({"full_from": "2026-06", "months": [
         {"month": m, "partial": False, "components": {"spend": -x}} for m, x in (("2026-07", 5000), ("2026-08", 50000))]}) == (None, 2)
-    assert s["monthly_out"]["total"] == Decimal("8496.73")  # 只有月供
+    assert s["monthly_out"]["total"] is None and s["cash"]["months"] is None  # 不再只拿月供除
+    assert s["cash"]["months_max"] == s["cash"]["amount"] / Decimal("8496.73")
 
 
 def test_alerts_leave_this_month_rows_to_the_table(conn):

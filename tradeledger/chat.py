@@ -838,8 +838,8 @@ TOOLS = [
     }, ["draft"]),
     # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
     _fn("get_overview", "看总览：净资产、资产、负债（平均年利率、一年利息）、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
-        "各币种、各地区有多少；资产按类别分、流动性（即时可用、数日到账、需变现、锁定），和定的目标配置差多少；"
-        "每月刚性支出（月供加月均支出）、现金覆盖月数；近两年每月末的净资产；累计盈亏（total_gain：各账户从开户起的盈亏合计，"
+        "各币种、各地区有多少；资产按类别分、流动性（即时可用、数日到账、需变现、锁定）；"
+        "每月刚性支出（月供加月均支出；月均支出还没有的 total 是空的）、现金覆盖月数（同样空着时 months_max 是只按月供算的上限）；近两年每月末的净资产；累计盈亏（total_gain：各账户从开户起的盈亏合计，"
         "销户的也算，比投资收益的「全部」早，那个从开始记账起）。", {"base": _BASE}, []),
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
@@ -2161,14 +2161,14 @@ TREND_MONTHS = 24  # 总览给近几个月的净资产
 
 def _look_overview(x: _Fill, a: dict) -> dict:
     """总览最上面那些（和总览页同一份）：净资产、资产、负债、在路上的，提醒，这个月要还要扣的，各币种、各地区，
-    资产构成和多快能用上、目标配置差多少（allocation，没定的是空的），每月要付多少、现金够付几个月；
+    资产构成和多快能用上，每月要付多少、现金够付几个月；
     近两年每月底的净资产（不要以后按计划推的；从记全的那个月起，那以前的不给，note 里写）。
     总盈亏（12-05 加的）：账户页各账户赚亏的合计，拆成投资和汇率；投进去、拿回来的合计不给（账户之间转的两边都算，不是一共投了多少），
     没有一个账户有赚亏的不给，和总览页一样。"""
     s = x.summary()
-    keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "allocation", "fees_year", "rates_now")
+    keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "fees_year", "rates_now")
     out = {k: s.get(k) for k in keys}
-    out["assets"] = {k: s["assets"][k] for k in ("by_class", "liquidity", "risk", "transit")}
+    out["assets"] = {k: s["assets"][k] for k in ("by_class", "liquidity", "transit")}
     if s["gains"]["rows"]:
         t = s["gains"]["total"]
         out["total_gain"] = {"gain": t["gain"], "investment_gain": t["investment_gain"], "fx_gain": t["fx_gain"],

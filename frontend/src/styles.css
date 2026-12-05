@@ -61,6 +61,7 @@
   --warn-bg: #fdf3e2;
   --overlay: rgba(15, 23, 42, 0.42);
   --shadow: 0 16px 44px rgba(15, 23, 42, 0.16);
+  --shadow-tip: 0 6px 20px rgba(15, 23, 42, 0.12);
   --shadow-card: none;
   /* 菜单：近黑的深蓝 */
   --rail-bg: #0f1b2d;
@@ -77,11 +78,10 @@
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235f6b7a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 图的颜色（对应关系在 charts.tsx，docs/ui.md 第 6.3 节）：
-     --asset-line 走势图的资产合计线；--debt-* 负债（石板灰，按剩余本金从多到少）；
+     --debt-* 负债（石板灰，按剩余本金从多到少）；
      --cat-* 并列的类别，不分好坏（资产类别、地区、币种、账户、收支归因、对比的几条线）；
      --seq-* 有先后的档位（流动性、热力格），从要紧到不要紧。
      收入、支出不是盈亏，不用涨跌色。都过了配色检查：正常、绿弱、红弱下两两分得开，和涨跌、主色、警示不撞 */
-  --asset-line: #8a93a0;
   --debt-1: #3e4a5a;
   --debt-2: #5d6b7e;
   --debt-3: #7f8b9b;
@@ -138,13 +138,13 @@
   --warn-bg: #2c2415;
   --overlay: rgba(4, 6, 10, 0.66);
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --shadow-tip: 0 6px 20px rgba(0, 0, 0, 0.4);
   --rail-bg: #0a0f16;
   --skel-hi: var(--line-strong);
   --skel-area-hi: var(--surface-3);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b96a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 深色底上反过来：越要紧的越亮 */
-  --asset-line: #646f7e;
   --debt-1: #d0d7e0;
   --debt-2: #a9b4c2;
   --debt-3: #8592a3;

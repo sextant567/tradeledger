@@ -343,18 +343,6 @@ class BaseSettingIn(BaseModel):
     base: Literal["CNY", "USD", "HKD"]  # 本位币：网页的汇总、折算和飞书都按它
 
 
-class TargetsIn(BaseModel):
-    """总览资产构成里定的目标配置：每类占资产合计的百分之几（整数，空着算 0，加起来要是 100；都空着是不定了），
-    band 是差几个百分点算离得远（空着是 5）。加起来、范围在 assets.clean_targets 里查，说中文。"""
-    cash: int | None = None
-    stock: int | None = None
-    fund: int | None = None
-    wealth: int | None = None
-    option: int | None = None
-    futures: int | None = None
-    band: int | None = None
-
-
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
@@ -805,20 +793,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             db.set_base(c, body.base)
             return settings(c)
-        finally:
-            c.close()
-
-    # 目标配置（12-05）：总览资产构成里点「定目标」填，存在 settings 的 targets；都空着是清掉
-    @app.put("/api/settings/targets")
-    def settings_targets(body: TargetsIn):
-        c = conn()
-        try:
-            t = assets.clean_targets(body.model_dump())
-            if t is None:
-                c.execute("DELETE FROM settings WHERE key = 'targets'")
-            else:
-                db.set_setting(c, "targets", json.dumps(t))
-            return {"targets": t}
         finally:
             c.close()
 

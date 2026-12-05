@@ -1842,8 +1842,9 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
     缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
     内地的现金不够付 3 个月的要每个月的花销，在 monthly.add_to_summary 里加（12-05）。
     tab、account_id：页面上点了去哪个页签、打开哪个账户；loan_id：好几期没确认的那笔贷款。
-    kind：总览按它分待办和别的（docs/ui.md 第 8.4 节）：overdue 逾期、due 三天内到期、short 部分还款、principal 到期还本、
-    dca 待扣款、holiday 节假日、transit 在途超时、negative 余额为负、price 无报价；transfers 加 unmatched、monthly 加 cash"""
+    kind：要掏钱的（overdue 逾期、due 三天内到期、short 部分还款、principal 到期还本、dca 待扣款、transit 在途超时）总览上一条一行；
+    upkeep 是记账维护的（放假安排、账面为负、没取到价格、券商出入金没对上）：总览上收成一行「记账待处理」（12-05 晚上分开的）；
+    monthly 加的现金不够付 3 个月是 liquidity。写法照 docs/ui.md 第 8.4 节"""
     out = []
     soon = today + timedelta(days=3)
     for x in loans:
@@ -1872,9 +1873,9 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
             out.append({"level": "warn", "kind": "dca", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
     if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
         if not cal.cn_known(today.year):
-            out.append({"level": "warn", "kind": "holiday", "text": f"{today.year} 年节假日安排未获取，定投暂按周一至周五扣款"})
+            out.append({"level": "warn", "kind": "upkeep", "text": f"{today.year} 年节假日安排未获取，定投暂按周一至周五扣款"})
         elif today.month == 12 and not cal.cn_known(today.year + 1):
-            out.append({"level": "info", "kind": "holiday", "text": f"{today.year + 1} 年节假日安排未发布，定投暂按周一至周五扣款"})
+            out.append({"level": "info", "kind": "upkeep", "text": f"{today.year + 1} 年节假日安排未发布，定投暂按周一至周五扣款"})
     # 在途超过 TRANSIT_ALERT_BUSINESS_DAYS 个工作日的，写法照 docs/ui.md 第 8.4 节：「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」
     names = {a["id"]: a["name"] for a in data["accounts"]}
     for m in moves_out:
@@ -1887,10 +1888,10 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         for r in a["rows"]:
             if r["cash_negative"]:
                 what = a["cash_word"]
-                out.append({"level": "warn", "kind": "negative", "account_id": a["id"],
+                out.append({"level": "warn", "kind": "upkeep", "account_id": a["id"],
                             "text": f"{a['name']}{currency_name(r['currency'])}账面{what}为负"})
         if a["missing_prices"]:
-            out.append({"level": "warn", "kind": "price", "account_id": a["id"],
+            out.append({"level": "warn", "kind": "upkeep", "account_id": a["id"],
                         "text": f"{a['name']}未取到价格：{'、'.join(a['missing_prices'])}"})
     return out
 
