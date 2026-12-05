@@ -130,13 +130,13 @@ def held_symbols(data: dict) -> list[str]:
     return sorted({r["symbol"] for r in [*data["positions"], *data["trades"]]})
 
 
-def breakdown(data: dict, today: date, base: str = "CNY") -> dict:
+def breakdown(data: dict, today: date, base: str = "CNY", states: dict[int, dict] | None = None) -> dict:
     """今天的资产按类别、按资产在哪，合计都是资产合计（含在途）；tag_items 是能手动标的那些，没标的排在前面。
-    没标的同一只放在几个地区的账户里，就有几个地区（places）。"""
+    没标的同一只放在几个地区的账户里，就有几个地区（places）。states：今天的账户算好了的（ledger.load_states）。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
-    now = assets_as_of(ix, market, today, base)
+    now = assets_as_of(ix, market, today, base, states=states)
     tags = Tags(data)
     by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_place: dict[str, Decimal] = defaultdict(lambda: ZERO)

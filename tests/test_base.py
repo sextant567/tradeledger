@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import calc, db, feishu, server
+from tradeledger import assets, calc, db, feishu, server
 from tradeledger.server import create_app
 
 from .conftest import add, fake_rates, journal_read, rate, summary
@@ -160,6 +160,27 @@ def test_summary_endpoint_takes_base(tmp_path):
     assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"
     assert client.get("/api/summary").json()["base"] == "CNY"
     assert client.get("/api/summary?base=EUR").status_code == 422
+
+
+def test_summary_is_split_for_the_overview(tmp_path):
+    """总览拆成几个接口（12-05）：卡片、提醒、账户、资产构成这些在 /api/summary；走势和以后每个月、汇率历史各自另取，
+    数和对话、飞书用的整份（build_summary）一样。"""
+    client = make_client(tmp_path, counting_fetch())
+    with client.app.state.feishu.open_conn() as conn:
+        rate(conn, "2026-10-01", "USD", "6.66")
+        rate(conn, "2026-10-01", "HKD", "0.849")
+        add(conn, "loans", name="消费贷", currency="CNY", principal="12000", annual_rate_pct="3.6", months=12,
+            first_due="2026-11-15", method="annuity")
+        data, today = db.load_all(conn), calc.today_bj()
+    full = calc.plain(calc.build_summary(data, today, base="HKD"))
+    s = client.get("/api/summary?base=HKD").json()
+    assert not {"trend", "future", "rate_history"} & set(s)
+    assert s["top"] == full["top"] and s["loans"] == full["loans"]
+    assert s["assets"] == calc.plain(assets.breakdown(data, today, "HKD"))
+    got = client.get("/api/trend?base=HKD").json()
+    assert got == {"trend": full["trend"], "future": full["future"]} and got["future"]
+    assert client.get("/api/rates").json() == full["rate_history"] != []
+    assert client.get("/api/trend?base=EUR").status_code == 422
 
 
 def test_base_is_picked_on_settings_page_and_every_page_follows(tmp_path):

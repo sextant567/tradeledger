@@ -10,7 +10,7 @@ import json
 from datetime import date, datetime
 from decimal import Decimal
 
-from . import db, monthly
+from . import db, ledger, monthly
 from .calc import ZERO, D, add_months, day, month_end, month_key
 
 BASES = ("CNY", "USD", "HKD")
@@ -32,36 +32,39 @@ def _due(m: dict, today: date) -> bool:
     return not m["missing_fills"] or today > grace
 
 
-def sync(conn: db.Connection, data: dict, today: date) -> list[str]:
-    """该存的存上；第一次跑记下从哪个月开始（上线那个月，以前的不存）。返回这次存了哪几个月。"""
+def sync(conn: db.Connection, today: date, report: dict | None = None) -> list[str]:
+    """该存的存上；第一次跑记下从哪个月开始（上线那个月，以前的不存）。返回这次存了哪几个月。
+    report 是按人民币的整份每月（ledger.load_monthly，有的话不再读一遍）。"""
     start = db.setting(conn, FROM_KEY)
     if not start:
         db.set_setting(conn, FROM_KEY, month_key(today))
         return []
     have = {r[0] for r in conn.execute("SELECT DISTINCT month FROM monthly_archive")}
-    report = monthly.build_monthly(data, today, "CNY")
+    if report is None:
+        report = ledger.load_monthly(conn, today, "CNY")
     due = [m["month"] for m in report["months"] if m["month"] >= start and m["month"] not in have and _due(m, today)]
     if due:
-        _store(conn, data, today, due)
+        _store(conn, today, due)
     return due
 
 
-def _store(conn: db.Connection, data: dict, today: date, months: list[str]) -> None:
+def _store(conn: db.Connection, today: date, months: list[str]) -> None:
     at = db.now_bj().isoformat(timespec="seconds")
+    reports = {base: ledger.load_monthly(conn, today, base) for base in BASES}  # 先读好：读表要自己开事务
     with conn.transaction():
         for base in BASES:
-            for m in monthly.build_monthly(data, today, base)["months"]:
+            for m in reports[base]["months"]:
                 if m["month"] in months:
                     conn.execute("""INSERT INTO monthly_archive (month, base, body, archived_at) VALUES (%s, %s, %s, %s)
                                     ON CONFLICT (month, base) DO UPDATE SET body = excluded.body, archived_at = excluded.archived_at""",
                                  (m["month"], base, _body(m), at))
 
 
-def accept(conn: db.Connection, data: dict, today: date, month: str) -> None:
+def accept(conn: db.Connection, today: date, month: str) -> None:
     """按现在的存：认了现在的数。"""
     if not conn.execute("SELECT 1 FROM monthly_archive WHERE month = %s", (month,)).fetchone():
         raise db.NotFound(f"{month} 还没有存档")
-    _store(conn, data, today, [month])
+    _store(conn, today, [month])
 
 
 def _cents(x) -> Decimal:

@@ -55,29 +55,29 @@ export default function App() {
     }
   }, [])
 
-  // 取汇率、价格：打开页面时问一下（服务器一小时内取过的不再去取）；不想等的话「汇率」页签上能马上取一次
+  // 取汇率、价格：打开页面时问一下（服务器一小时内取过的不再去取，回 cached，这时不用再读一遍）；不想等的话「汇率」页签上能马上取一次
   const refresh = useCallback(async () => {
     try {
-      await api('POST', '/api/refresh')
+      if ((await api('POST', '/api/refresh')).cached) return
     } catch (e: any) {
       setErr(e.message)
     }
     await reload()
   }, [reload])
 
-  // 开着页面每 10 分钟重读一次（设置页换了本位币当场重读）
+  // 开着页面每 10 分钟重读一次（设置页换了本位币当场重读）。打开页面先读数，读到了再问汇率、价格：
+  // 两个一起发的话服务器同时算，页面出来得更慢
   useEffect(() => {
-    reload()
+    reload().then(refresh)
     const t = setInterval(reload, RELOAD_MS)
     return () => clearInterval(t)
-  }, [reload])
+  }, [reload]) // eslint-disable-line react-hooks/exhaustive-deps -- refresh 只在打开页面时问一次
 
   useEffect(() => {
-    refresh()
     const onPop = () => setTab(currentTab())
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开页面时问一次
+  }, [])
 
   // 窄屏导航横着一行放不下、横着拖：换了页签把它拖到中间看得见的地方（只横着拖导航那一行，不动整页）
   useEffect(() => {
