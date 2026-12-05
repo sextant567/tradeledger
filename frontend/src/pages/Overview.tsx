@@ -234,8 +234,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <div className="card main">
         <h2>
           <span className="t">净资产
-            {shown === 'trend' && (showFuture || notFull) && <Info>{[showFuture && '虚线按计划推算，资产按当前数不变', notFull && `${fullFrom} 以前账户未记全，不画`].filter(Boolean).join('；')}</Info>}
-            {shown === 'sources' && <Info>{notFull ? `${full[0].month} 以前账户未记全，不画；` : ''}柱子为累计值</Info>}
+            {shown === 'trend' && (showFuture || notFull) && <Info>{[showFuture && '虚线按计划推算，资产不变', notFull && `${fullFrom} 以前账户未记全`].filter(Boolean).join('；')}</Info>}
+            {shown === 'sources' && <Info>{notFull ? `${full[0].month} 以前账户未记全；` : ''}柱子为累计值</Info>}
           </span>
           <span className="tools">
             {shown === 'trend' && <button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '未来各月'}</button>}
@@ -253,7 +253,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         {shown === 'sources' && (
           <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
             net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
-            label="月末净资产拆成期初、收入与其他流入、支出（轧差）、投资盈亏、汇兑盈亏、利息与费用" />
+            label="净资产归因" />
         )}
       </div>
       <div className="card side">
@@ -306,7 +306,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <h2>
           <span className="t">按币种</span>
         </h2>
-        {s.by_currency.length === 0 ? <div className="muted">还没有账户</div> : <div className="scroll keep-rows">
+        {s.by_currency.length === 0 ? <div className="muted">暂无账户</div> : <div className="scroll keep-rows">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">资产占比</th><th className="num">汇率变动 1%</th>
               <th className="num">汇兑盈亏</th></tr></thead>
@@ -340,7 +340,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <table>
           <tbody>
             <tr><td>月供</td><td className="num">{B(mo.loans)}</td></tr>
-            <tr><td>月均支出<span className="muted">{mo.spend === null ? '（满 3 个整月后计算）' : `（近 ${mo.spend_months} 个月中位数）`}</span></td>
+            <tr><td>月均支出<span className="muted">{mo.spend === null ? '（不足 3 个月）' : `（近 ${mo.spend_months} 个月中位数）`}</span></td>
               <td className="num">{mo.spend === null ? '—' : B(mo.spend)}</td></tr>
             <tr className="total"><td>每月刚性支出</td><td className="num">{B(mo.total)}</td></tr>
             <tr><td>现金覆盖月数<span className="muted">（{s.cash.word}）</span></td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
@@ -355,7 +355,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <span className="t">本月</span>
           {t.month_due > 0 && <span className="tools"><span className="hint">应还 {B(t.month_due)}，已还 {B(t.month_paid)}</span></span>}
         </h2>
-        {s.this_month.loans.length === 0 && s.this_month.dca.length === 0 && <div className="muted">本月没有应还款和应扣定投</div>}
+        {s.this_month.loans.length === 0 && s.this_month.dca.length === 0 && <div className="muted">本月无还款和定投</div>}
         {(s.this_month.loans.length > 0 || s.this_month.dca.length > 0) && (
           <div className="scroll">
             <table>
@@ -384,7 +384,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                     <td>定投 {r.name}</td>
                     <td>每个交易日</td>
                     <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">本月 {r.month_days} 天</span></div></td>
-                    <td>自动入账，<span className="nw">已扣款 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 天</Tag>}</td>
+                    <td><span className="nw">已扣款 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 天</Tag>}</td>
                     <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
                   </tr>
                 ) : (
