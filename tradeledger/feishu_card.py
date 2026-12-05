@@ -7,8 +7,9 @@
 - 问数一块一张表（账本算好的数，和对话页的问数卡片一样）；能画的画成飞书卡片的图（方案第 26 节「问数画什么」）
 - 叫法、数字格式、颜色照 docs/ui.md、docs/terms.md（12-05 定的，和网页一套）：原币两位小数，折本位币取整，盈亏、变动、
   收益率带正负号，利率两位小数，未知写「—」；卡片上的标题、表头、状态是名词短语；模型说的那句、账房回的话照旧口语
-- 标题栏的颜色只表达一件事：等你操作的蓝（待保存、待核对、选账户），要处理但没出问题的橙（没填好、到期、余额不足），
-  出了问题的红（逾期、查询失败、导入失败），别的灰（已保存、已放弃、已核对这类完成的，只是看数的问数、导入中）；
+- 标题栏的颜色只表达一件事（docs/ui.md 第 13 节，12-05 晚上定的）：等你操作的蓝（待保存、待核对、待确认、没填好、选账户），
+  有期限、不处理会出事的橙（3 天内扣款余额不足、部分还款、在途超时、余额为负），已经出事的红（今天扣款余额不足、查询失败、导入失败），
+  别的灰（已保存、已放弃、已核对这类完成的，只是看数的问数、导入中）；
   只是说了一句话的没有标题栏。<font color='green'>、'red' 只给盈亏和净资产变动的数字
 - 飞书的 markdown 不认反斜杠转义：名称、备注、模型说的话里的 markdown 记号换成全角的；表格里的字是纯文本，不用换
 - 今天的不写日期，昨天、前天写字；问数按原来的币种列、一种货币一个合计，说了「以人民币展示」才折算（payload 的 converted）；
@@ -33,7 +34,7 @@ QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "J
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "账户"}
 LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_only": "先息后本"}
 RECORD_NAMES = {"move": "流水", "balance": "余额", "trade": "买卖"}
-COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出（轧差）", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
+COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
               "costs": "费用"}
 SAVE_LABEL = {"month_accept": "确认"}  # 「保存」按钮写什么
 MARKS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
@@ -540,7 +541,7 @@ class _Tables:
 # 轴上的数用模板加单位（万、%）。颜色照 docs/ui.md 第 6 节（和网页一套，一种颜色只代表一件事），写死浅色的值
 # （飞书的图分不了深色浅色，挑的这几个在深色底上也看得见）：
 # - 涨跌（--up-fill、--down-fill）只给盈亏：每天平仓的盈亏、模型画的有正有负的
-# - 并列的类别用分类色（--cat-1…）：收支归因按第 6.3 节那一行（收入天蓝、投资盈亏青、汇兑盈亏金、其他流入紫、支出（轧差）珊瑚），
+# - 并列的类别用分类色（--cat-1…）：收支归因按第 6.3 节那一行（收入天蓝、投资盈亏青、汇兑盈亏金、其他流入紫、支出珊瑚），
 #   账户按余额排第几，几条线、几组柱子按先后；一张图最多 5 个分类色，再多的用中性
 # - 负债用石板灰（--debt-…）：利息与费用、各笔贷款
 # - 中性（--text-3）：基准线、第 6 笔起的贷款、净资产走势（网页上是 --text 的近黑，飞书深色下看不见，用它）
@@ -549,7 +550,7 @@ UP, DOWN = "#03a26b", "#e5484d"  # --up-fill、--down-fill
 CAT = ["#4a9dc5", "#008d89", "#c1983a", "#8467bd", "#ee8f63", "#762e61"]  # --cat-1…6：天蓝、青、金、紫、珊瑚、梅
 DEBT = ["#3e4a5a", "#5d6b7e", "#7f8b9b", "#a3adb9", "#c5ccd5"]  # --debt-1…5
 NEUTRAL = "#5f6b7a"  # --text-3
-FLOW_COLORS = {"收入": CAT[0], "投资盈亏": CAT[1], "汇兑盈亏": CAT[2], "其他流入": CAT[3], "支出（轧差）": CAT[4],
+FLOW_COLORS = {"收入": CAT[0], "投资盈亏": CAT[1], "汇兑盈亏": CAT[2], "其他流入": CAT[3], "支出": CAT[4],
                "利息与费用": DEBT[2], "新纳入账户": NEUTRAL}
 MAX_CHARTS = 5  # 飞书建议一张卡片最多放 5 张图
 ROW_H = 30  # 横条一行多高（px）
@@ -749,7 +750,7 @@ def _upcoming(p: dict, n: Names, base: str, t: _Tables):
             continue
         due = str(r["due"])[:10]
         status = (("已还" if r["kind"] == "loan" else "已扣款") if r["done"]
-                  else "逾期" if due < today else "今天到期" if due == today else "未到期")
+                  else "待确认" if due < today else "今天到期" if due == today else "未到期")
         rows.append([n.day(r["due"]), f"{r['name']}{'还款' if r['kind'] == 'loan' else '定投'}", amt(r["amount"], r["currency"]), status])
     out = t.table([("day", "到期日", "left"), ("what", "项目", "left"), ("amount", "金额", "right"), ("status", "状态", "left")], rows)
     out.append(md(f"合计 {total(p, 'totals', 'total_base', base)} · 未还款、未扣款 **{total(p, 'lefts', 'left_base', base)}**"))
@@ -827,7 +828,7 @@ def _month(p: dict, n: Names, base: str, t: _Tables):
     parts = [("收入", get("income"))]
     if get("other_in"):
         parts.append(("其他流入", get("other_in")))
-    parts += [("支出（轧差）", -get("spend")), ("投资盈亏", get("invest")), ("汇兑盈亏", get("fx")),
+    parts += [("支出", -get("spend")), ("投资盈亏", get("invest")), ("汇兑盈亏", get("fx")),
               ("利息与费用", get("interest") + get("costs"))]
     parts = [(what, v, signed(v, base)) for what, v in parts]
     income = "、".join(i["name"] for i in items)
@@ -1116,13 +1117,13 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
 
 
 def _header(drafts: list[dict], can: list[dict], answer_titles: list[str]) -> tuple[str | None, str]:
-    """标题栏写什么、什么颜色（docs/ui.md 第 6.1 节，一种颜色一件事）：等你点「保存」的蓝；没填好的橙（要处理、没出问题）；
+    """标题栏写什么、什么颜色（docs/ui.md 第 13 节，一种颜色一件事）：等你点「保存」、等你补的（没填好）蓝；
     查询失败的红（出了问题）；存了、不要了的灰（完成不上色，绿只给盈利）；只是看数的问数也灰（不用你操作，蓝留给等你点的）。"""
     records = [d for d in drafts if d["kind"] not in ("answer", "card")]
     if can:
         return ("草稿 · 待保存" if len(can) == 1 else f"{len(can)} 张草稿 · 待保存"), "blue"
     if any(d.get("problems") and d["status"] == "pending" for d in records):
-        return "草稿未填完整", "orange"
+        return "草稿未填完整", "blue"
     if records:
         if any(d["status"] == "saved" for d in records):
             return "已保存", "grey"
@@ -1135,7 +1136,7 @@ def _header(drafts: list[dict], can: list[dict], answer_titles: list[str]) -> tu
 
 # ---------- 每天的提醒 ----------
 
-LEVEL = {"red": "🔴", "warn": "🟠"}  # 出了问题、要处理（docs/ui.md 第 6.1 节的危险、警示）；info 的不标（也不推）
+LEVEL = {"red": "🔴", "warn": "🟠"}  # 危险、警示（docs/ui.md 第 13 节）；info 的不标，只有带「批量确认至上月」的推
 
 
 REMIND = "remind"
@@ -1146,14 +1147,14 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
     """每天早上一张：今天要还要扣、过了日期还没确认的（「这个月」那张表里的），和总览最上面的提醒。都是账本算好的字。
     带 act 的一行后面一个按钮（「确认还款」「确认扣款」「批量确认至上月」），点了和网页上点一样按计划记；
     done 的是办了的（点了、网页上点了、对话里说了），灰的打勾、没有按钮。day 是推的那天：点了以后照推的这张重画。
-    标题栏：有逾期、出了问题的红，还有要办的橙，都办了灰（完成不上色）。"""
+    标题栏（docs/ui.md 第 13 节）：有危险的红，有警示的橙，只剩等你确认的蓝，都办了灰（完成不上色）。
+    过了日期没确认的不说逾期：账本只知道没确认，不知道没还。"""
     n = Names([], today)
     elements = []
     if due:
         elements.append(md("**待确认**"))
         for r in due:
-            late = " · 逾期" if str(r["due"]) < today.isoformat() and not r.get("done") else ""
-            elements.append(_remind_line(f"{plain(n.day(r['due']))} · {plain(r['text'])}{late}", r, today))
+            elements.append(_remind_line(f"{plain(n.day(r['due']))} · {plain(r['text'])}", r, today))
     if alerts:
         if elements:
             elements.append(HR)
@@ -1163,10 +1164,10 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
     todo = [x for x in [*due, *alerts] if x.get("act") and not x.get("done")]
     if todo:
         elements.append(md("已按计划还款、扣款的点按钮确认；金额、日期与计划不同的，直接在这里说明", size="notation", grey=True))
-    red = any(a.get("level") == "red" and not a.get("done") for a in alerts) or \
-        any(str(r["due"]) < today.isoformat() and not r.get("done") for r in due)
+    live = [a.get("level") for a in alerts if not a.get("done")]
     left = todo or [x for x in [*due, *alerts] if not x.get("act") and not x.get("done")]
-    return card(elements, f"今日提醒 · {n.day_week(today)}", "red" if red else "orange" if left else "grey")
+    color = "red" if "red" in live else "orange" if "warn" in live else "blue" if left else "grey"
+    return card(elements, f"今日提醒 · {n.day_week(today)}", color)
 
 
 def _remind_line(text: str, item: dict, today: date) -> dict:
@@ -1341,8 +1342,9 @@ def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
         names = "、".join(plain(r["name"]) + (f"（剩余 {'、'.join(amt(v, c) for c, v in r['left'])}）" if r["left"] else "")
                          for r in parts["to_close"])
         elements.append(md(f"待销户：{names}；销户后在网页填写销户日期", size="notation", grey=True))
-    # 标题栏：扣款余额不足、中转账户余额未清是要处理的（橙）；只等你导入、核对的蓝（等你操作）；都办完了灰（完成不上色）
-    pending = bool((s and not s["done"]) or waiting)
-    color = "orange" if parts.get("short") or parts.get("transit") else "blue" if pending else "grey"
+    # 标题栏（docs/ui.md 第 13 节）：扣款余额不足是有期限、不处理会扣款失败的（橙）；中转账户余额未清多半是漏记、没有损失，
+    # 和只等你导入、核对的一样蓝（等你操作）；都办完了灰（完成不上色）
+    pending = bool((s and not s["done"]) or waiting or parts.get("transit"))
+    color = "orange" if parts.get("short") else "blue" if pending else "grey"
     title = f"本周账户核对 · {n.day_week(today)}" + ("（今日最后一次）" if spec.get("last") and pending else "")
     return card(elements, title, color)

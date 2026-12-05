@@ -399,9 +399,10 @@ def _versus(points: list[dict], whole: bool, ret: float | None, index: list, ben
     }
 
 
-def _risk(points: list[dict], drawdown: float, riskfree: list[float]) -> dict | None:
-    """年化波动、夏普（带 95% 区间）、索提诺、最差的一天；满一年（performance.ANNUAL_DAYS 个交易日）的另给年化收益和
-    卡玛比率。交易日不到 RISK_MIN_DAYS 天时是 None。riskfree 是从区间起点起每天的无风险收益（performance.riskfree_daily）。"""
+def _risk(points: list[dict], riskfree: list[float]) -> dict | None:
+    """年化波动、夏普（带 95% 区间）、最差的一天；满一年（performance.ANNUAL_DAYS 个交易日）的另给年化收益。
+    交易日不到 RISK_MIN_DAYS 天时是 None。riskfree 是从区间起点起每天的无风险收益（performance.riskfree_daily）。
+    索提诺、卡玛 12-05 去掉了：卡玛是年化收益 ÷ 最大回撤，两个数页面上都有；索提诺和夏普几乎总是同向"""
     rows = [(p["index"] / q["index"] - 1, f) for q, p, f in zip(points, points[1:], riskfree[1:]) if q["index"]]
     if len(rows) < RISK_MIN_DAYS:
         return None
@@ -415,13 +416,10 @@ def _risk(points: list[dict], drawdown: float, riskfree: list[float]) -> dict | 
     n = len(rows)
     annual = ((points[-1]["index"] / points[0]["index"]) ** (performance.ANNUAL_DAYS / n) - 1) * 100 \
         if n >= performance.ANNUAL_DAYS else None
-    downside = math.sqrt(mean([min(0, x) ** 2 for x in excess]))
     sharpe = performance.sharpe(excess) or {}
     return {
         "days": n, "annual": annual, "volatility": sd(r) * math.sqrt(performance.ANNUAL_DAYS) * 100,
         "sharpe": sharpe.get("value"), "sharpe_low": sharpe.get("low"), "sharpe_high": sharpe.get("high"),
-        "sortino": mean(excess) / downside * math.sqrt(performance.ANNUAL_DAYS) if downside else None,
-        "calmar": annual / -drawdown if annual is not None and drawdown else None,
         "worst_day": min(r) * 100, "worst_5pct": quantile(r, 0.05) * 100,
     }
 
@@ -491,15 +489,16 @@ def _period_table(series: list[dict], unit: str, benches: list[dict]) -> list[di
 
 
 def _notices(account: dict) -> dict:
-    """会影响账户数字的提醒（记录有缺口、导出不是最新）放最上面，估算了哪些持仓之类的写成一行小字。"""
+    """会影响账户数字的提醒（记录有缺口）放最上面；导出不是最新、估算了哪些持仓之类的写成一行小字
+    （docs/ui.md 第 13 节：导出截至哪天是隔几天就有的，不当警示）。"""
     coverage, estimated = account.get("coverage") or {}, account.get("estimated") or {}
     warnings = list(account.get("warnings") or [])
     for start, end in coverage.get("gaps") or []:
         warnings.append(f"{start} – {end} 未被任何一份 JSON 导出覆盖。期间如有成交或出入金，现金和持仓会算错：请从嘉信导出这段时间的"
                         "交易历史，在「设置」页签导入。")
-    if coverage.get("to") and coverage["to"] < (account.get("as_of") or ""):
-        warnings.append(f"导出的交易历史截至 {coverage['to']}，之后的成交和出入金未计入，近几日净值按当时持仓估算。")
     notes = []
+    if coverage.get("to") and coverage["to"] < (account.get("as_of") or ""):
+        notes.append(f"导出的交易历史截至 {coverage['to']}，之后的成交和出入金未计入，近几日净值按当时持仓估算。")
     if estimated.get("days"):
         symbols = estimated.get("symbols") or []
         notes.append(f"{estimated['days']} 个交易日有持仓无收盘价，按最近一次成交价估算："
@@ -523,7 +522,7 @@ def account_view(account: dict) -> dict | None:
     for key in ACCOUNT_RANGES:
         period = _period(series, key)
         points, start = period.pop("_points"), period["start"]
-        ranges[key] = {**period, "risk": _risk(points, period["drawdown"], riskfree[start:]),
+        ranges[key] = {**period, "risk": _risk(points, riskfree[start:]),
                        "versus": [_versus(points, period["all"], period["ret"], b["index"][start:], b) for b in benches],
                        **_drawdowns(points), "flows": _flows(account, period["from"], period["to"])}
     holdings = [{"name": p.get("label") or p["symbol"], "estimated": p.get("source") == "fill", "asset": p.get("asset"),

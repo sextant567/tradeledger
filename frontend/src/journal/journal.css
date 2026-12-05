@@ -86,8 +86,6 @@
   @media (max-width: 1000px) { & .grid-2 { grid-template-columns: minmax(0, 1fr); } }
   & .grid-2 > * { min-width: 0; }
   & .tiles { margin: 0; }
-  /* 概览、交易记录的四个数带着仪表，窄了一排放不下：排两行两个，不留一个落单 */
-  @media (max-width: 900px) { & .tiles:has(> :nth-child(4):last-child) { --cols: 2; } }
   & tr.clickable { scroll-margin-top: 12px; }
 
   & .up { color: var(--up-text); }
@@ -203,7 +201,6 @@
   & .tp-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
   & .tp-period, & .tp-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   & .tp-step .btn { min-width: var(--h-sm); padding: 0; }
-  & #trades > .tiles { margin-bottom: var(--gap); }
 
   /* 仪表盘 */
   & .win-ring { justify-self: end; width: 54px; }

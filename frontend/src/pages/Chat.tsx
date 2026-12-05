@@ -383,7 +383,7 @@ const line = (k: string, v: ReactNode): [string, ReactNode][] => [[k, v]]
 const DCA_ACTION: Record<string, string> = { pause: '暂停', resume: '恢复', stop: '终止', amount: '修改金额' }
 const RECORD: Record<string, string> = { move: '流水', balance: '余额', trade: '买卖' }
 const RECORD_FIELD: Record<string, string> = { on_date: '日期', from_amount: '转出金额', to_amount: '到账金额', amount: '金额', quantity: '股数', arrived_on: '到账日期', note: '备注' }
-const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他流入', spend: '支出（轧差）', invest: '投资盈亏', fx: '汇兑盈亏', interest: '利息', costs: '费用' }
+const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他流入', spend: '支出', invest: '投资盈亏', fx: '汇兑盈亏', interest: '利息', costs: '费用' }
 // 草稿上「存」按钮写什么；能「改一下」的几种（和 editDraft 里的一样）
 const SAVE_LABEL: Record<string, string> = { month_accept: '确认' }
 const EDITABLE = new Set(['move', 'income', 'balances', 'positions', 'pay_loan', 'prepay', 'dca', 'dca_skip', 'trade', 'arrive', 'dca_change',
@@ -864,7 +864,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                   <div className="muted">
                     {r.next ? (
                       <><span className="nw">下一期 {day(r.next.due)}</span> <span className="nw">应还 {amt(r.next.payment, r.currency)}</span>
-                        {r.next.due < todayBJ() && <span className="nw">，逾期</span>}</>
+                        {r.next.due < todayBJ() && <span className="nw">，待确认</span>}</>
                     ) : '已结清'}
                     {' · '}<span className="nw">已还 {r.done}/{r.periods} 期</span>
                   </div>
@@ -880,7 +880,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
     case 'upcoming': {
       const items: Row[] = p.items ?? []
       const status = (r: Row) => (r.kind === 'dca_daily' ? `已扣款 ${r.done_days}/${r.days} 天`
-        : r.done ? (r.kind === 'loan' ? '已还' : '已扣款') : r.due < todayBJ() ? '逾期' : '')
+        : r.done ? (r.kind === 'loan' ? '已还' : '已扣款') : r.due < todayBJ() ? '待确认' : '')
       return [`${day(p.from)} 到 ${day(p.to)} 待还款、待扣款`, items.length === 0 ? empty('期间无待还款、待扣款') : (
         <table className="mini">
           <tbody>
@@ -964,7 +964,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
         <dl className="draft-lines">
           <dt>收入</dt><dd>{b(n('income'))}{items.length > 0 && <span className="muted">（<Names items={items.map((i) => i.name)} />）</span>}</dd>
           {n('other_in') !== 0 && <><dt>其他流入</dt><dd>{b(n('other_in'))}</dd></>}
-          <dt>支出（轧差）</dt><dd>{b(-n('spend'))}</dd>
+          <dt>支出</dt><dd>{b(-n('spend'))}</dd>
           <dt>投资盈亏</dt><dd>{signed(n('invest'), base, 0)}</dd>
           <dt>汇兑盈亏</dt><dd>{signed(n('fx'), base, 0)}</dd>
           <dt>利息与费用</dt><dd>{signed(n('interest') + n('costs'), base, 0)}</dd>

@@ -182,13 +182,11 @@ function ReportCards({ dim, name, unit }: { dim: ReportDim; name: string; unit: 
   const show = showUnit(unit);
   const { best, worst } = dim.cards[unit];
   const note = (r?: ReportRow) => (r ? `${r.count} 笔 · ${show(r[unit])}` : undefined);
-  const active = row(dim.cards.active), win = row(dim.cards.win);
+  // 只留最佳、最差（12-05）：最活跃就是表按笔数排的第一行；胜率最高没有最少笔数，只做了一笔赚了的就是 100%
   return (
-    <div className="tiles quad">
+    <div className="tiles">
       <Tile label={`最佳${name}`} value={best ?? "—"} note={note(row(best))} />
       <Tile label={`最差${name}`} value={worst ?? "—"} note={note(row(worst))} />
-      <Tile label={`最活跃${name}`} value={active?.name ?? "—"} note={active ? `${active.count} 笔` : undefined} />
-      <Tile label="胜率最高" value={win?.name ?? "—"} note={win ? `${rate(win.win_rate)} · ${win.count} 笔` : undefined} />
     </div>
   );
 }
