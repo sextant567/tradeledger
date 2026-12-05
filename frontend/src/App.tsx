@@ -5,7 +5,6 @@ import { ErrorBoundary } from './ui'
 
 // 图表库大，每个页签用到才加载
 const Overview = lazy(() => import('./pages/Overview'))
-const Reports = lazy(() => import('./pages/Reports'))
 const Invest = lazy(() => import('./pages/Invest'))
 const Loans = lazy(() => import('./pages/Loans'))
 const Accounts = lazy(() => import('./pages/Accounts'))
@@ -19,7 +18,6 @@ const Journal = lazy(() => import('./pages/Journal'))
 // 左边一列导航，分三段：账本、交易、对话；设置贴在最下面。本位币在设置页上挑（12-05 从侧栏挪过去，存在库里，飞书也按它）
 const TABS: { path: string; label: string; line?: boolean; end?: boolean }[] = [
   { path: 'overview', label: '总览' },
-  { path: 'reports', label: '报表' },
   { path: 'monthly', label: '每月' },
   { path: 'loans', label: '贷款' },
   { path: 'accounts', label: '账户' },
@@ -121,7 +119,6 @@ export default function App() {
           <ErrorBoundary resetKeys={[tab]}>
             <Suspense fallback={<div className="muted">读数中…</div>}>
               {tab === 'overview' && <Overview {...props} />}
-              {tab === 'reports' && <Reports {...props} />}
               {tab === 'monthly' && <Monthly {...props} />}
               {tab === 'loans' && <Loans {...props} />}
               {tab === 'accounts' && <Accounts {...props} />}
