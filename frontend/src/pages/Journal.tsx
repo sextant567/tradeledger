@@ -10,7 +10,7 @@ import type { PageProps } from '../App'
 import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
 import { FuturesView, type FuturesHead } from '../journal/futures'
-import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
+import { DEFAULT_FILTERS, hasTab, JournalTop, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
 import type { Filters, Unit } from '../journal/types'
@@ -170,7 +170,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   if (!head.data) {
     return (
       <div className="report journal">
-        <header className="page-title j-top"><div className="t"><h1>交易日志</h1><div className="j-head">{switcher}</div></div>{toolbar}</header>
+        <JournalTop switcher={switcher}>{toolbar}</JournalTop>
         {notices}
         {!account.built_at ? <AccountEmpty account={account} running={!!running} rebuild={rebuild} go={go} />
           : head.error ? <Alert tone="bad">{head.error.message}</Alert> : <Wait />}

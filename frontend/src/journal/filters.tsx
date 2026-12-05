@@ -1,6 +1,6 @@
 // 顶栏的期间和筛选弹层（docs/tradezella-replace.md 第 4.2 节）。筛选存在地址里，点「应用」才生效，后端按它现算；已选的在下面列成可以关掉的小标签。
 
-import { useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { NumberInput, Popover, Select } from "@mantine/core";
 import type { Filters, TradeStats } from "./types";
 import { Period, periodRange } from "../period";
@@ -63,7 +63,7 @@ function Pair({ draft, set, pair }: { draft: Filters; set: (p: Partial<Filters>)
   );
 }
 
-function Segment({ name, value, options, onChange }: { name: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
+export function Segment({ name, value, options, onChange }: { name: string; value: string; options: [string, string][]; onChange: (v: string) => void }) {
   return (
     <div className="j-field">
       <span className="j-field-name">{name}</span>
@@ -74,53 +74,70 @@ function Segment({ name, value, options, onChange }: { name: string; value: stri
   );
 }
 
-/** 筛选按钮和弹层：几项排两列，点「应用」才生效 */
-export function FilterButton({ filters, stats, onFilters }: { filters: Filters; stats?: TradeStats; onFilters: (f: Filters) => void }) {
+/** 筛选按钮和弹层（股票、期货共用）：几项排两列，打开时从现在的筛选起草，点「应用」才生效；cleared 是点「清空」以后的草稿 */
+export function FilterPop<T extends object>({ value, count, cleared, onApply, children }: {
+  value: T; count: number; cleared: (draft: T) => T; onApply: (next: T) => void;
+  children: (draft: T, set: (patch: Partial<T>) => void) => ReactNode;
+}) {
   const [opened, setOpened] = useState(false);
-  const [draft, setDraft] = useState(filters);
-  useEffect(() => { if (opened) setDraft(filters); }, [opened, filters]);
-  const set = (patch: Partial<Filters>) => setDraft((d) => ({ ...d, ...patch }));
-  const count = activeFilters(filters, () => filters).length;
-  const reset = { ...DEFAULT_FILTERS, range: draft.range, start: draft.start, end: draft.end };
+  const [draft, setDraft] = useState(value);
+  const set = (patch: Partial<T>) => setDraft((d) => ({ ...d, ...patch }));
   return (
     <Popover opened={opened} onChange={setOpened} position="bottom-end" shadow="md" withinPortal width="min(480px, calc(100vw - 24px))" trapFocus={false}>
       <Popover.Target>
-        <button type="button" className={"btn j-drop" + (count ? " on" : "")} aria-expanded={opened} onClick={() => setOpened((o) => !o)}>{count ? `筛选 · ${count}` : "筛选"}</button>
+        <button type="button" className={"btn j-drop" + (count ? " on" : "")} aria-expanded={opened}
+          onClick={() => { if (!opened) setDraft(value); setOpened(!opened); }}>{count ? `筛选 · ${count}` : "筛选"}</button>
       </Popover.Target>
       <Popover.Dropdown className="j-pop">
-        <div className="j-filter-body">
-          <Segment name="品种" value={draft.asset} options={ASSET} onChange={(asset) => set({ asset })} />
-          <Segment name="开仓方向" value={draft.direction} options={DIRECTION} onChange={(direction) => set({ direction })} />
-          <Segment name="状态" value={draft.status} options={STATUS} onChange={(status) => set({ status })} />
-          <Segment name="盈亏" value={draft.outcome} options={OUTCOME} onChange={(outcome) => set({ outcome })} />
-          <div className="j-field">
-            <span className="j-field-name">标的</span>
-            <Select size="xs" searchable clearable comboboxProps={{ withinPortal: false }} placeholder="全部" data={stats?.underlyings ?? []} value={draft.symbol || null}
-              onChange={(v) => set({ symbol: v ?? "" })} aria-label="标的" />
-          </div>
-          <Pair draft={draft} set={set} pair={HOLD} />
-        </div>
+        <div className="j-filter-body">{children(draft, set)}</div>
         <div className="j-filter-foot">
-          <button type="button" className="btn" onClick={() => setDraft(reset)}>清空</button>
+          <button type="button" className="btn" onClick={() => setDraft(cleared(draft))}>清空</button>
           <span className="j-filter-gap" />
           <button type="button" className="btn" onClick={() => setOpened(false)}>取消</button>
-          <button type="button" className="btn primary" onClick={() => { onFilters(draft); setOpened(false); }}>应用</button>
+          <button type="button" className="btn primary" onClick={() => { onApply(draft); setOpened(false); }}>应用</button>
         </div>
       </Popover.Dropdown>
     </Popover>
   );
 }
 
-/** 已选的筛选，点叉去掉这一项 */
-export function FilterChips({ filters, onFilters }: { filters: Filters; onFilters: (f: Filters) => void }) {
-  const items = activeFilters(filters, (keys) => ({ ...filters, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_FILTERS[k]])) }));
+/** 股票的筛选 */
+export function FilterButton({ filters, stats, onFilters }: { filters: Filters; stats?: TradeStats; onFilters: (f: Filters) => void }) {
+  return (
+    <FilterPop value={filters} count={activeFilters(filters, () => filters).length} onApply={onFilters}
+      cleared={(d) => ({ ...DEFAULT_FILTERS, range: d.range, start: d.start, end: d.end })}>
+      {(draft, set) => <>
+        <Segment name="品种" value={draft.asset} options={ASSET} onChange={(asset) => set({ asset })} />
+        <Segment name="开仓方向" value={draft.direction} options={DIRECTION} onChange={(direction) => set({ direction })} />
+        <Segment name="状态" value={draft.status} options={STATUS} onChange={(status) => set({ status })} />
+        <Segment name="盈亏" value={draft.outcome} options={OUTCOME} onChange={(outcome) => set({ outcome })} />
+        <div className="j-field">
+          <span className="j-field-name">标的</span>
+          <Select size="xs" searchable clearable comboboxProps={{ withinPortal: false }} placeholder="全部" data={stats?.underlyings ?? []} value={draft.symbol || null}
+            onChange={(v) => set({ symbol: v ?? "" })} aria-label="标的" />
+        </div>
+        <Pair draft={draft} set={set} pair={HOLD} />
+      </>}
+    </FilterPop>
+  );
+}
+
+/** 已选的筛选排成一行小标签，点一个去掉这一项，「全部清除」去掉全部（期间不在这里，它有自己的选择器） */
+export function ChipRow({ items, onClearAll }: { items: { key: string; text: string; clear: () => void }[]; onClearAll: () => void }) {
   if (!items.length) return null;
   return (
     <div className="j-chips">
       {items.map((item) => (
-        <button key={item.key} type="button" className="j-chip" title="清除此项" onClick={() => onFilters(item.next)}>{item.text}<span aria-hidden> ×</span></button>
+        <button key={item.key} type="button" className="j-chip" title="清除此项" onClick={item.clear}>{item.text}<span aria-hidden> ×</span></button>
       ))}
-      <button type="button" className="j-chip-clear" onClick={() => onFilters({ ...DEFAULT_FILTERS, range: filters.range, start: filters.start, end: filters.end })}>全部清除</button>
+      <button type="button" className="j-chip-clear" onClick={onClearAll}>全部清除</button>
     </div>
   );
+}
+
+/** 股票已选的筛选 */
+export function FilterChips({ filters, onFilters }: { filters: Filters; onFilters: (f: Filters) => void }) {
+  const items = activeFilters(filters, (keys) => ({ ...filters, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_FILTERS[k]])) }));
+  return <ChipRow items={items.map(({ key, text, next }) => ({ key, text, clear: () => onFilters(next) }))}
+    onClearAll={() => onFilters({ ...DEFAULT_FILTERS, range: filters.range, start: filters.start, end: filters.end })} />;
 }
