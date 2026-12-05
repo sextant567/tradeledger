@@ -149,7 +149,21 @@ def test_spend_outside_and_income_from_outside(setup):
     add(conn, "moves", on_date="2026-10-03", from_account=hsbc, from_currency="HKD", from_amount="5000",
         to_account=None, to_currency="HKD", to_amount="5000")
     r = pools(conn)
-    assert r["pools"]["HKD"]["qty"] == 5000 and r["realized"][0]["amount"] == 0
+    assert r["pools"]["HKD"]["qty"] == 5000 and r["realized"] == []
+
+
+def test_spend_foreign_outside_does_not_realize(setup):
+    """外币直接花到外面（订阅扣美元）：没换成本位币，汇率跌了也不算实现；成本按比例转出，平均成本不变，费用不进池子。
+    对方收人民币的（拿美元卡在国内刷）是换成了本位币，照样算。"""
+    conn, cmb, *_ = setup
+    mv(conn, "2026-10-02", cmb, "CNY", "68000", cmb, "USD", "10000")  # 成本 6.80，2026-10-01 起估值 6.66
+    spend = mv(conn, "2026-10-03", cmb, "USD", "252", None, "USD", "252", fees=[{"kind": "手续费", "amount": "5", "currency": "CNY"}])
+    r = pools(conn)
+    assert r["realized"] == [] and r["after"].get(spend["id"]) is None
+    assert r["pools"]["USD"]["qty"] == 9748 and r["pools"]["USD"]["cost"] == Decimal("9748") * Decimal("6.8")
+    card = mv(conn, "2026-10-04", cmb, "USD", "100", None, "CNY", "666")
+    r = pools(conn)
+    assert [(x["move_id"], x["amount"]) for x in r["realized"]] == [(card["id"], Decimal("666") - Decimal("680"))]
 
 
 def test_opening_lot(setup):

@@ -787,7 +787,8 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
         outside_in = fa is None and not m.get("is_opening")
         if m.get("is_opening") and tc == home:
             continue  # 本位币的期初没有成本可记（比如按美元看时，嘉信美元的期初）
-        gain = None  # 换回本位币、花到外面的实现汇兑盈亏（还没减费用）
+        gain = None  # 换回本位币的实现汇兑盈亏（还没减费用）
+        spent = False  # 外币直接花到外面：成本跟着钱走掉，没换成本位币，不算实现
         if fc == home:
             if tc != home:  # 本位币换外币：数量加到账金额，成本加付出的本位币和费用（期初也走这里）
                 pools[tc]["qty"] += t_amt
@@ -803,8 +804,10 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
                 pools[fc]["qty"] -= f_amt - t_amt
         else:
             out = take(fc, f_amt, d)
-            if ta is None or tc == home:  # 换回本位币、花到外面：实现汇兑盈亏
-                gain = t_amt * rate(tc, d) - out
+            if tc == home:  # 换回本位币（对方收本位币的也算）：实现汇兑盈亏
+                gain = t_amt - out
+            elif ta is None:  # 外币花到外面：按比例转出的成本就是花掉的，平均成本不变
+                spent = True
             else:  # 外币换外币：成本跟着转过去
                 pools[tc]["qty"] += t_amt
                 if pure and rate(tc, d) and rate(fc, d):  # 点差不进成本：按两边的市场价折
@@ -816,6 +819,8 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
                     for f in parse_fees(m)), ZERO)
         if gain is not None:
             realized.append({"date": d, "currency": fc, "move_id": m.get("id"), "amount": gain - fees})
+        elif spent:
+            continue  # 花到外面的费用就是花掉的；到账那种的池子没进钱，平均成本没变
         elif tc != home and not pure:
             pools[tc]["cost"] += fees
         if tc != home and pools[tc]["qty"] > 0:
