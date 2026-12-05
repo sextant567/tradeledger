@@ -2,7 +2,7 @@
 // 样式按组件引入，不引 Mantine 的全局样式（global.css 会改 body，账本别的页面不想跟着变）。
 
 import { type ReactNode, useEffect, useState } from "react";
-import { createTheme, type CSSVariablesResolver, MantineProvider } from "@mantine/core";
+import { Combobox, createTheme, type CSSVariablesResolver, MantineProvider } from "@mantine/core";
 import "@mantine/core/styles/default-css-variables.css";
 import "@mantine/core/styles/UnstyledButton.css";
 import "@mantine/core/styles/Button.css";
@@ -37,6 +37,19 @@ const theme = createTheme({
   // Mantine 要十档：只用得上中间几档，真正的主色在下面 resolver 里接到 --accent
   colors: { brand: ["#eef3fb", "#d9e3f5", "#b3c7eb", "#8aa8df", "#668dd4", "#4a76c8", "#1f4fa8", "#1a438f", "#163877", "#122d5f"] },
   defaultRadius: "sm",
+  components: {
+    // 下拉（Select、Autocomplete、Combobox）不锁成框的宽度：至少和框一样宽，选项长就往右撑开、不折行，贴着框的左边；
+    // 撑到屏幕边就往里挪，再宽才折行
+    Combobox: Combobox.extend({
+      defaultProps: {
+        width: "max-content",
+        position: "bottom-start",
+        middlewares: { size: { padding: 8, apply: ({ rects, availableWidth, elements }) => {
+          Object.assign(elements.floating.style, { minWidth: `${Math.min(rects.reference.width, availableWidth)}px`, maxWidth: `${availableWidth}px` });
+        } } },
+      },
+    }),
+  },
 });
 
 const shared = {

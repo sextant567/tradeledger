@@ -410,7 +410,7 @@ function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: a
   }
   return (
     <div className="picker">
-      <Combobox store={combobox} withinPortal zIndex={300} onOptionSubmit={(picked) => {
+      <Combobox store={combobox} withinPortal zIndex={300} width="target" onOptionSubmit={(picked) => {
         set(picked, list.find((i) => i.id === picked))
         combobox.closeDropdown()
         input.current?.blur()

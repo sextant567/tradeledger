@@ -119,7 +119,7 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
           {filterable ? <>
             <Select size="xs" w={124} clearable placeholder="全部月份" aria-label="月份" data={months} value={filter.month || null}
               onChange={(v) => onFilter({ month: v ?? "" })} />
-            <Select size="xs" w={168} clearable placeholder="全部品种" aria-label="品种" data={roots} value={filter.root || null}
+            <Select size="xs" w={216} clearable placeholder="全部品种" aria-label="品种" data={roots} value={filter.root || null}
               onChange={(v) => onFilter({ root: v ?? "" })} />
             <div className="seg" role="group" aria-label="方向">
               {[["", "全部"], ["long", "做多"], ["short", "做空"]].map(([k, text]) => (

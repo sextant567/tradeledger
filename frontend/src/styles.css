@@ -535,11 +535,13 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .fees .row { display: grid; grid-template-columns: 1.2fr 0.8fr 1fr auto; gap: 8px; align-items: center; }
 .picker { display: flex; gap: 8px; align-items: center; }
 .picker > .mantine-InputBase-root, .picker > .mantine-Input-wrapper { flex: 1; min-width: 0; }
-/* 一个机构一行，三列对齐：中文名不折、按最长的那个宽，英文放不下打省略号，右边地区和类型 */
-.picker-list { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 10px; align-content: start; max-height: 300px; overflow-y: auto; font-size: 13px; }
+/* 一个机构一行，三列对齐：中文名不折、按最长的那个宽，英文放不下打省略号，右边地区和类型。
+   列间距写在英文名、标签自己身上：窄屏英文那列挤没了，间距跟着没，中文名和标签还放得下；再放不下中文名打省略号，都不折行 */
+.picker-list { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content; align-content: start; max-height: 300px; overflow-y: auto; font-size: 13px; }
 .picker-list .mantine-Combobox-option { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 6px 12px; font-size: 13px; }
-.picker-list .muted { overflow: hidden; text-overflow: ellipsis; }
-.picker-list .tag { margin-left: 0; justify-self: end; }
+.picker-list .mantine-Combobox-option > :first-child, .picker-list .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-list .muted { padding-left: 10px; }
+.picker-list .tag { margin-left: 10px; justify-self: end; }
 .picker-list .mantine-Combobox-empty { grid-column: 1 / -1; padding: 6px 12px; color: var(--text-3); text-align: left; }
 
 /* ---------- 图 ---------- */
