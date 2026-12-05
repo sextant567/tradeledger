@@ -1313,69 +1313,6 @@ def test_new_loan_and_dca_plan(setup):
     assert "**每周三 HK$500.00**" in texts(card)  # 没说币种的按定投账户那个地区的
 
 
-def test_diary_and_trade_notes(setup, monkeypatch):
-    """交易日记照原话接在那天后面；交易笔记按代码找那一笔，接在以前的笔记后面，存完排一次重算。"""
-    c, model, bot, sent, ids = setup
-    card = run(model, bot, sent, "日记：今天追高了 NVDA，下次等回调", fn("write_diary", "d1", text="今天追高了 NVDA\n下次等回调"))
-    assert texts(card)[1:] == ["**日记**", "今天追高了 NVDA\n下次等回调"]
-    says(bot, "存")
-    card = run(model, bot, sent, "再记一句", fn("write_diary", "d2", text="收盘前别再开新仓", on_date="2026-11-27"))
-    assert "追加到当日日记" in text_of(card)
-    says(bot, "存")
-    doc = ok(c.get("/api/journal/diary/2026-11-27"))["body"]
-    assert [x["content"][0]["text"] for x in doc["content"]] == ["今天追高了 NVDA", "下次等回调", "收盘前别再开新仓"]
-
-    schwab = ok(c.post("/api/accounts", json={"institution": "schwab"}))["id"]
-    data = journal([trade("NVDA-1", "2026-11-20", 300, entry="2026-11-18"), trade("NVDA-2", "2026-11-10", -50)], as_of="2026-11-26")
-    monkeypatch.setattr(chat, "_load_journal", lambda conn, aid: data if aid == schwab else None)
-    rebuilt = []
-    monkeypatch.setattr("tradeledger.journal.pipeline.update_journal", lambda conn, aid: rebuilt.append(aid))
-    card = run(model, bot, sent, "NVDA 那笔是追高，有点急", fn("note_trade", "t1", symbol="nvda", note="追高了", mistakes=["追高"], emotion="急躁"))
-    assert texts(card)[1:] == ["**交易笔记 · NVDA**", "- 笔记：追高了\n- 错误：追高\n- 情绪：急躁", "11-18 开仓 · 11-20 平仓 · 嘉信"]
-    says(bot, "存")
-    assert rebuilt == [schwab]
-    run(model, bot, sent, "NVDA 再补一句", fn("note_trade", "t3", symbol="NVDA", note="下次等回调"))
-    says(bot, "存")
-    assert ok(c.get(f"/api/journal/notes?account={schwab}"))["notes"]["NVDA-1"]["note"] == "追高了\n下次等回调"
-    card = run(model, bot, sent, "TSLA 那笔", fn("note_trade", "t4", symbol="TSLA", note="好"), times=3)
-    assert "交易日志里没找到TSLA 的交易" in text_of(card)
-
-
-def test_ai_review_runs_only_when_started(setup, monkeypatch):
-    """AI 复盘：卡片上写这段平了几笔，点「开始复盘」才发给模型；飞书 3 秒不等，先回一句，后台跑完把结论接在这张卡片上。"""
-    c, model, bot, sent, ids = setup
-    schwab = ok(c.post("/api/accounts", json={"institution": "schwab"}))["id"]
-    data = journal([trade("NVDA-1", "2026-11-24", 300), trade("TSLA-1", "2026-11-25", -100)], as_of="2026-11-26")
-    monkeypatch.setattr(chat, "_load_journal", lambda conn, aid: data if aid == schwab else None)
-    asked, patched = [], []
-
-    def review(conn, account_id, ask, model_name, start, end):
-        asked.append((account_id, start.isoformat(), end.isoformat()))
-        return {"stats": {"count": 2}, "review": {"headline": "追高太多", "summary": "这周两笔，一赚一亏",
-                                                   "problems": [{"title": "追高"}], "went_well": [], "rules": [{"rule": "等回调再进"}]}}
-
-    monkeypatch.setattr("tradeledger.journal.pipeline.trade_review", review)
-    with bot.open_conn() as conn:
-        chat.save_llm(conn, base="https://llm.example.com/v1", key="k-made-up")
-        db.set_setting(conn, "chat_model", "m-1")
-    card = run(model, bot, sent, "复盘一下这周", fn("ai_review", "r1"))
-    assert texts(card)[1:4] == ["**AI 复盘 · 嘉信**", "**11-20 – 11-26 已平仓 2 笔**", "点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型"]
-    label, act, draft_ids = buttons(card)[0]
-    assert (label, act) == ("开始复盘", "save") and asked == []
-    bot.patch = lambda message_id, card: patched.append((message_id, card))
-    r = bot.click({"open_id": ME, "value": {"act": act, "ids": draft_ids}, "message_id": "om_review"})
-    assert r == {"toast": {"type": "info", "content": "在复盘，要一会儿，好了结论接在这张卡片上"}}
-    assert wait(lambda: patched)
-    assert asked == [(schwab, "2026-11-20", "2026-11-26")]
-    [(message_id, new)] = patched
-    text = text_of(new)
-    assert message_id == "om_review" and new["header"]["title"]["content"] == "已保存" and buttons(new) == []
-    assert "**追高太多**\n这周两笔，一赚一亏\n问题：\n- 追高\n下期规则：\n- 等回调再进" in text
-    chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
-    [d] = [d for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"] if d["kind"] == "review"]
-    assert d["status"] == "saved" and d["result"]["headline"] == "追高太多"
-
-
 def test_change_old_records(setup):
     """改、删以前记的：只有一条对得上才填；对上好几条的列给你看（模型看不到），让它问你。"""
     c, model, bot, sent, ids = setup

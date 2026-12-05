@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, ledger, market, monthly
 from . import tags as account_tags
-from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
+from .journal import api as journal_api, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
@@ -348,13 +348,12 @@ class BaseSettingIn(BaseModel):
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, ask_review=None,
+               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None,
                journal_background: bool | None = None, feishu_options: dict | None = None, feishu_start: bool | None = None,
                see_images=None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
     （常驻的服务开着，测试不开）。
-    journal_background：交易日志的导入、重算、AI 复盘放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。ask_review：AI 复盘问模型用的
-    （测试换成编好的）。
+    journal_background：交易日志的导入、重算放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。
     fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
     在设置页上填、存在库里。
@@ -734,33 +733,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             c.close()
 
     def save_and_follow(c, draft_id: int, edited: dict | None = None) -> dict:
-        """点「存」（页面上和飞书上都走这里）：AI 复盘是点了才发给模型、当场跑完，结论写在草稿上；交易笔记存完排一次重算
-        （止损、打法会改 R 和标签）；别的和 save_draft 一样。"""
-        d = chat.get_draft(c, draft_id)
-        if d["kind"] == "review" and d["status"] == "pending":
-            return run_review(c, d)
-        out = save_draft(c, draft_id, edited)
-        if out["kind"] == "trade_note" and out["payload"].get("account_id"):
-            jobs.rebuild(out["payload"]["account_id"])
-        return out
-
-    def run_review(c, d: dict) -> dict:
-        if d["problems"] or not d["payload"].get("account_id"):
-            raise db.Refused("这张还没填好，直接说哪里不对")
-        p = d["payload"]
-        llm = chat.chosen(c)
-        if ask_review is None and not (llm.base and llm.key and llm.model):
-            raise db.Refused("模型未配置：请在「设置」页签填写接口地址和 key，并选择默认模型")
-        ask = ask_review or (lambda payload: journal_review.ask_review(payload, llm))
-        doc = journal_pipeline.trade_review(c, p["account_id"], ask, llm.model, date.fromisoformat(p["start"]), date.fromisoformat(p["end"]))
-        chat.mark_draft(c, d["id"], "saved", saved=[])
-        r = doc["review"]
-        chat.set_result(c, d["id"], {
-            "headline": r.get("headline"), "summary": r.get("summary"), "count": doc["stats"].get("count"),
-            "problems": [x.get("title") if isinstance(x, dict) else str(x) for x in r.get("problems") or []][:5],
-            "went_well": [x.get("title") if isinstance(x, dict) else str(x) for x in r.get("went_well") or []][:3],
-            "rules": [x.get("rule") if isinstance(x, dict) else str(x) for x in r.get("rules") or []][:3]})
-        return chat.get_draft(c, d["id"])
+        """点「存」（页面上和飞书上都走这里）。"""
+        return save_draft(c, draft_id, edited)
 
     @app.post("/api/chat/drafts/{id}/drop")
     def draft_drop(id: int):
@@ -884,7 +858,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             c.close()
 
     # 交易日志（方案第 21 节）：放在通用的增改删前面，具体的路径先匹配
-    jobs = journal_api.add_routes(app, conn, auto_refresh if journal_background is None else journal_background, ask_review)
+    jobs = journal_api.add_routes(app, conn, auto_refresh if journal_background is None else journal_background)
 
     @app.get("/api/changes")
     def changes(limit: int = 200):
@@ -1257,10 +1231,6 @@ def _write(c, kind: str, p: dict, replacing: bool) -> None:
         db.insert_in_tx(c, "loans", to_row("loans", p["row"]))
     elif kind == "plan_new":
         db.insert_in_tx(c, "dca_plans", to_row("dca_plans", p["row"]))
-    elif kind == "diary":
-        _append_diary(c, p["day"], p["text"])
-    elif kind == "trade_note":
-        _add_note(c, p["account_id"], p["trade_id"], p["add"])
     elif kind in ("record_edit", "record_delete"):
         table = p["table"]
         if table not in ("moves", "balances", "trades"):
@@ -1283,39 +1253,6 @@ def _write(c, kind: str, p: dict, replacing: bool) -> None:
         db.update_in_tx(c, "accounts", a["id"], to_row("accounts", {**_cols(a, "accounts"), **p["changes"]}), a["version"])
     else:
         raise HTTPException(422, f"不认识的草稿：{kind}")
-
-
-def _append_diary(c, day: str, text: str) -> None:
-    """日记接在那天的后面：一行一段（Tiptap 的文档，和交易页上的日记一样）。"""
-    row = c.execute("SELECT * FROM journal_days WHERE day = %s", (day,)).fetchone()
-    doc = json.loads(row["body"]) if row else {"type": "doc", "content": []}
-    doc.setdefault("content", []).extend(
-        {"type": "paragraph", "content": [{"type": "text", "text": line}]} if line.strip() else {"type": "paragraph"}
-        for line in text.splitlines())
-    values = {"day": day, "body": json.dumps(doc, ensure_ascii=False), "updated_at": db.now_bj().isoformat(timespec="seconds")}
-    if row is None:
-        db.insert_in_tx(c, "journal_days", values)
-    else:
-        db.update_in_tx(c, "journal_days", row["id"], values, row["version"])
-
-
-def _add_note(c, account_id: int, trade_id: str, add: dict) -> None:
-    """一笔交易的笔记：说的话接在以前的笔记后面，犯的错并进去，打法、情绪、止损、目标价换成新说的；评分、已复盘不动。"""
-    row = c.execute("SELECT * FROM trade_notes WHERE account_id = %s AND trade_id = %s", (account_id, trade_id)).fetchone()
-    now = {k: row[k] for k in db.COLUMNS["trade_notes"]} if row else \
-        {**dict.fromkeys(db.COLUMNS["trade_notes"]), "account_id": account_id, "trade_id": trade_id, "reviewed": 0}
-    if add.get("note"):
-        now["note"] = f"{now['note']}\n{add['note']}" if now["note"] else add["note"]
-    for k in ("setup", "emotion", "stop", "target"):
-        if add.get(k) not in (None, ""):
-            now[k] = str(add[k])
-    if add.get("mistakes"):
-        had = json.loads(now["mistakes"] or "[]")
-        now["mistakes"] = json.dumps([*had, *(m for m in add["mistakes"] if m not in had)], ensure_ascii=False)
-    if row is None:
-        db.insert_in_tx(c, "trade_notes", now)
-    else:
-        db.update_in_tx(c, "trade_notes", row["id"], now, row["version"])
 
 
 def _current(c, table: str, id: int, version, replacing: bool, what: str) -> dict:

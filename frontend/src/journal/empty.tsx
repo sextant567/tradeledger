@@ -8,7 +8,7 @@ import type { JournalAccount } from './client'
 const STEPS: [string, string][] = [
   ['导出', '券商网站导出交易历史（JSON 或 CSV），首次从开户起导出'],
   ['导入', '上传到对应账户，可多份、可重叠'],
-  ['复盘', '自动配对成交易'],
+  ['分析', '自动配对成交易'],
 ]
 
 export function JournalGuide({ go }: { go: (path: string) => void }) {

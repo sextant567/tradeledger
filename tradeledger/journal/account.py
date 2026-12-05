@@ -144,7 +144,7 @@ def account_history(
 
     收益率按时间加权：每天按 Modified Dietz（出入金当作日中到账，performance.dietz），连乘得到净值指数。
 
-    每天另记当天的盈亏按代码拆开（moves）和不是成交的收入（income），交易日志的「每日盈亏」页签用（daily_moves）。
+    每天另记当天的盈亏按代码拆开（moves）和不是成交的收入（income），账本的每月拆投资涨跌用（pipeline.ledger_part）。
     """
     marks = _merge_marks(closes, archived or {})
     multipliers = {e.symbol: e.multiplier for e in executions}
@@ -279,13 +279,11 @@ def account_view(
     csv_files: int = 0,
     warnings: list[str] = (),
     riskfree: dict[str, float] | None = None,
-    core: list[str] | tuple[str, ...] = (),
     splits: list[list] = (),
 ) -> dict:
-    """交易日志页「账户」页签的数据。区间收益、回撤、月度表、夏普这些风险指标由页面按选中的时间范围从逐日数据算。
+    """交易日志页「业绩」页签的数据。区间收益、回撤、月度表、夏普这些风险指标由页面按选中的时间范围从逐日数据算。
 
-    riskfree 是每个交易日的无风险年利率（%，13 周国库券的债券等价收益率），算夏普、索提诺用；没有就按 0。core 是账户规矩里的
-    核心仓，「每日盈亏」页签只看主动仓时去掉。
+    riskfree 是每个交易日的无风险年利率（%，13 周国库券的债券等价收益率），算夏普、索提诺用；没有就按 0。
     """
     if not history:
         return {}
@@ -319,9 +317,8 @@ def account_view(
         },
         "warnings": list(warnings),
         # 每天的盈亏按代码拆开和当天的收入：[日期, [[代码, 盈亏, 收盘时的数量, 估算], ...], [[类别, 代码, 金额], ...]]，
-        # 和 series 一天对一天（account_history 的 moves、income）
+        # 和 series 一天对一天（account_history 的 moves、income）；账本的每月拆投资涨跌用（pipeline.ledger_part）
         "daily": [[r["date"], r.get("moves") or [], r.get("income") or []] for r in history],
-        "core": sorted(core),
         "splits": list(splits),  # 按日线比例调过股数的拆股：[日期, 代码, 比例]（pipeline.split_executions）
     }
 
@@ -335,29 +332,3 @@ def exposure(positions: list[dict]) -> tuple[float, float, int]:
 def _label(symbol: str) -> dict:
     option = parse_option(symbol)
     return {"label": option.label if option else symbol, "asset": "option" if option else "stock"}
-
-
-# ---------- 账户规模 ----------
-
-EQUITY_STALE_DAYS = 30  # 交易日志里的净值是这么多天以前的（很久没导入嘉信记录）就不用，退回设置页的账户规模
-
-
-def account_size(journal: dict | None, today: date, fallback: float | None) -> dict:
-    """下单前检查、卖出看跌、期权分析换算「占账户」用的账户规模：交易日志里最近一天的收盘净值（导入嘉信记录时
-    account_view 从券商记录逐日倒推的 series 最后一行），取整到千位——仓位按风险比例算，差几百块无所谓，发给模型的
-    也只是大致的数。没有交易日志、净值不到 $500、或者是 EQUITY_STALE_DAYS 天以前的，用 fallback（设置页「账户」的
-    账户规模）。返回 {"size", "as_of", "source", "text"}：source 是 "equity"（净值）、"config"（设置页填的）或 None
-    （都没有，size 也是 None），as_of 是净值那天，text 是页面上写的来源。"""
-    series = ((journal or {}).get("account") or {}).get("series") or []
-    day, size = (series[-1][0], round((series[-1][1] or 0) / 1000) * 1000) if series else (None, 0)
-    if size > 0 and (today - date.fromisoformat(day)).days <= EQUITY_STALE_DAYS:
-        return {"size": size, "as_of": day, "source": "equity", "text": f"账户净值 {_thousands(size)}，截至 {day[5:]} 导入"}
-    if not fallback:
-        return {"size": None, "as_of": None, "source": None, "text": "没设账户规模"}
-    why = f"交易日志的净值停在 {day}，太久没导入" if size > 0 else "交易日志里还没有账户净值"
-    return {"size": fallback, "as_of": None, "source": "config",
-            "text": f"账户规模 {_thousands(fallback)}（设置页填的；{why}）"}
-
-
-def _thousands(x: float) -> str:
-    return f"${x / 1000:,.4g}K" if x >= 1000 else f"${x:,.0f}"

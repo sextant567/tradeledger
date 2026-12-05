@@ -612,9 +612,8 @@ class Bot:
                 ids = self._latest_pending(c)
                 if not ids:
                     return feishu_card.text_card("没有待保存的草稿；要记什么直接说")
-            lines, rich, _ = self.act(c, cmd.group(1), ids, today, progress)
-            # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
-            return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
+            lines, _ = self.act(c, cmd.group(1), ids, today)
+            return feishu_card.text_card("\n".join(lines))
         return self._chat(c, conf, text, today, progress)
 
     def _chat(self, c, conf: dict, text: str, today: date, progress: chat.Progress = _quiet) -> dict:
@@ -657,12 +656,7 @@ class Bot:
         today = self.today()
         c = self.open_conn()
         try:
-            if act == "save" and db.rows(c, "SELECT id FROM chat_drafts WHERE id = ANY(%s) AND kind = 'review' AND status = 'pending'",
-                                         (ids,)):
-                # AI 复盘要等模型一阵子，飞书 3 秒就不等了：先回一句，后台跑完把结论接在这张卡片上
-                self._enqueue({"job": "save", "ids": ids, "message_id": d.get("message_id"), "open_id": d.get("open_id")})
-                return {"toast": {"type": "info", "content": "在复盘，要一会儿，好了结论接在这张卡片上"}}
-            lines, _, failed = self.act(c, "存" if act == "save" else "不要", ids, today)
+            lines, failed = self.act(c, "存" if act == "save" else "不要", ids, today)
             got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
                              "WHERE d.id = %s", (ids[0],))
             card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
@@ -873,55 +867,30 @@ class Bot:
         return feishu_card.file_done(name, acct["name"], got, rebuilding=self.rebuild is not None)
 
     def later(self, job: dict) -> None:
-        """点了按钮、要跑一阵子的（AI 复盘、导入交易记录）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
-        if job["job"] == "import":
-            try:
-                card = self.import_file(job)
-                self.week_imported(job["account"])
-            except Exception:  # noqa: BLE001  账本这边出了岔子：卡片别一直停在「在导入」
-                log.exception("飞书上的文件没导成")
-                card = feishu_card.file_done(job["name"], "账户", error="账本这边出错了，再发一次文件试试")
-            try:
-                if not job.get("message_id") or self.patch is None:
-                    raise SendError("没有原来那张卡片")
-                self.patch(job["message_id"], card)
-            except Exception as e:  # noqa: BLE001  换不了原来那张：另发一张
-                log.warning("飞书改卡片没成：%r", e)
-                try:
-                    self.send(job["open_id"], card)
-                except Exception as e2:  # noqa: BLE001
-                    with self.lock:
-                        self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 消息回复失败：{e2}"
-            return
-        today = self.today()
-        c = self.open_conn()
+        """点了按钮、要跑一阵子的（导入交易记录）：跑完按库里现在的样子重画那张卡片换上去；换不了的另发一张。"""
         try:
-            lines, rich, _ = self.act(c, "存", job["ids"], today)
-            got = db.rows(c, "SELECT m.chat_id, d.message_id FROM chat_drafts d JOIN chat_messages m ON m.id = d.message_id "
-                             "WHERE d.id = %s", (job["ids"][0],))
-            card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
-        finally:
-            c.close()
+            card = self.import_file(job)
+            self.week_imported(job["account"])
+        except Exception:  # noqa: BLE001  账本这边出了岔子：卡片别一直停在「在导入」
+            log.exception("飞书上的文件没导成")
+            card = feishu_card.file_done(job["name"], "账户", error="账本这边出错了，再发一次文件试试")
         try:
-            if card is None or not job.get("message_id") or self.patch is None:
+            if not job.get("message_id") or self.patch is None:
                 raise SendError("没有原来那张卡片")
             self.patch(job["message_id"], card)
-            if not rich:  # 没复盘成：卡片还是原来的样子，另外说一句为什么
-                self.send(job["open_id"], feishu_card.text_card("\n".join(lines)))
         except Exception as e:  # noqa: BLE001  换不了原来那张：另发一张
             log.warning("飞书改卡片没成：%r", e)
             try:
-                self.send(job["open_id"], card or feishu_card.card([feishu_card.md("\n".join(lines))]))
+                self.send(job["open_id"], card)
             except Exception as e2:  # noqa: BLE001
                 with self.lock:
                     self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 消息回复失败：{e2}"
 
-    def act(self, c, verb: str, ids: list[int], today: date, progress: chat.Progress = _quiet) -> tuple[list[str], bool, list[str]]:
-        """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果；AI 复盘是点了才跑，结论接在后面
-        （几行 markdown，第二个回的是 True；打字「存」的先回一张「在复盘」）。第三个回的是重画的卡片上看不出来的几行：
+    def act(self, c, verb: str, ids: list[int], today: date) -> tuple[list[str], list[str]]:
+        """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果。第二个回的是重画的卡片上看不出来的几行：
         没有这张草稿、没存成和为什么（存了、不要了、已经存过、没填好，卡片上都写着）。"""
         names = self._names(c, today)
-        lines, rich, failed = [], False, []
+        lines, failed = [], []
         for i in ids:
             try:
                 d = chat.get_draft(c, i)
@@ -940,25 +909,16 @@ class Bot:
             elif d["problems"]:
                 lines.append(f"⚠️ 未填完整：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者到网页上编辑")
             else:
-                if d["kind"] == "review":
-                    progress(None, "在复盘")
                 try:
-                    done = self.save(c, i) or {}
-                    if done.get("result"):  # AI 复盘：结论接在后面
-                        lines += feishu_card.review_result(done["result"])
-                        rich = True
-                    else:
-                        lines.append(f"已保存：{what}")  # 完成不上色：不带绿的 ✅
+                    self.save(c, i)
+                    lines.append(f"已保存：{what}")  # 完成不上色：不带绿的 ✅
                 except (db.Refused, db.Conflict, db.NotFound) as e:
                     lines.append(f"保存失败：{what}，{e}")
                     failed.append(lines[-1])
                 except HTTPException as e:
                     lines.append(f"保存失败：{what}，{e.detail}")
                     failed.append(lines[-1])
-                except chat.LLMError as e:
-                    lines.append(f"复盘失败：{e}")
-                    failed.append(lines[-1])
-        return lines, rich, failed
+        return lines, failed
 
     def _names(self, c, today: date) -> feishu_card.Names:
         return feishu_card.Names(db.rows(c, "SELECT id, name, region FROM accounts"), today)

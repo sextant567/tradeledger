@@ -18,7 +18,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tradeledger import calc, db, importer
-from tradeledger.journal import fake_market, pipeline, store
+from tradeledger.journal import fake_market, pipeline
 
 CHECKLIST = {
     "accounts": [
@@ -272,36 +272,12 @@ def main(target: str = DEMO, journal: bool = True) -> None:
     export["BrokerageTransactions"].insert(0, {"Date": bought, "Action": "Buy to Open", "Symbol": f"AMD {expiry} 150.00 C", "Description": "CALL 编的公司",
                                                "Quantity": "2", "Price": "$6.40", "Fees & Comm": "$1.30", "Amount": "-$1,281.30"})
     pipeline.add_file(conn, schwab, "编的导出.json", json.dumps(export, ensure_ascii=False))
-    pipeline.update_journal(conn, schwab)
-    # 编的笔记：报表的策略、错误、情绪和 R 才有东西看
-    setups, mistakes, moods = ["突破", "回踩", "财报后漂移"], [["追高"], ["没等回踩", "仓位太大"], ["拿不住"]], ["平静", "急", "犹豫"]
-    done = store.load_journal(conn, schwab)["trades"]
-    for i, t in enumerate(x for x in done if x["asset"] == "stock" and x["direction"] == "long"):
-        if i % 3 == 0:
-            db.insert(conn, "trade_notes", {
-                "account_id": schwab, "trade_id": t["id"], "setup": setups[i % 9 // 3], "stop": str(round(t["avg_entry"] * 0.96, 2)), "target": None,
-                "mistakes": json.dumps(mistakes[i % 9 // 3], ensure_ascii=False) if i % 2 == 0 else None,
-                "emotion": moods[i % 9 // 3], "note": "回调到位才进的，第二天放量确认。\n卖早了一点，下次等收盘。" if i % 6 == 0 else None,
-                "rating": 3.5 if i % 6 == 0 else None, "reviewed": 1 if i % 6 == 0 else 0})
     print(pipeline.update_journal(conn, schwab))
-    # 编的日记：一天有交易的，一天没交易的（周末写的计划），月历和走势里才看得到
-    closed = sorted({t["exit_date"] for t in store.load_journal(conn, schwab)["trades"]})
-    bold = {"type": "text", "marks": [{"type": "bold"}], "text": "今天没追高"}
-    red = {"type": "text", "marks": [{"type": "textStyle", "attrs": {"color": "var(--bad)"}}], "text": "下午那笔进早了"}
-    item = lambda text: {"type": "listItem", "content": [{"type": "paragraph", "content": [text]}]}  # noqa: E731
-    body = {"type": "doc", "content": [{"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "复盘"}]}, {"type": "paragraph", "content": [bold]},
-                                       {"type": "bulletList", "content": [item(red), item({"type": "text", "text": "止损都按计划"})]}]}
-    plan = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "下周只看半导体。"}]}]}
-    days = {closed[-1]: body, closed[-3]: body, (date.fromisoformat(closed[-2]) + timedelta(days=(5 - date.fromisoformat(closed[-2]).weekday()) % 7 or 7)).isoformat(): plan}
-    for day, doc in days.items():
-        db.insert(conn, "journal_days", {"day": day, "body": json.dumps(doc, ensure_ascii=False), "updated_at": f"{day}T20:00:00+08:00"})
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()
     from_hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]
     db.insert(conn, "moves", {"on_date": today, "from_account": from_hsbc, "from_currency": "USD", "from_amount": "800", "to_account": schwab,
                               "to_currency": "USD", "to_amount": "800", "arrived_on": today, "fees": "[]", "is_opening": 0})
-    for name, rules in (("趋势回调", "回调到 MA20、缩量企稳以后买，止损放前低下面"), ("财报后漂移", "财报超预期、高开不补缺的，第二天买，拿 10 个交易日")):
-        db.insert(conn, "setups", {"name": name, "rules": rules, "position": 0})
 
 
 if __name__ == "__main__":
