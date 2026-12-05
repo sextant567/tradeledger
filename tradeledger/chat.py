@@ -838,7 +838,7 @@ TOOLS = [
                  "dca 定投；没说的不写（不列定投）"},
         "base": _BASE}, []),
     _fn("get_month", "看每月的账（折成一种货币算的）：净资产这个月涨跌了多少（change）、从哪来（components：income 收入、"
-        "other_in 其他流入、spend 支出（轧差）、invest 投资盈亏、fx 汇兑盈亏、interest 利息、costs 费用，往下的是负数，加起来是 change）、"
+        "other_in 其他流入、spend 支出、invest 投资盈亏、fx 汇兑盈亏、interest 利息、costs 费用，往下的是负数，加起来是 change）、"
         "月末净资产（net_end）。看一个月写 month，再给收入是哪几笔；看几个月一起比（近半年每月花了多少、净资产怎么变的）"
         "写 from_month、to_month，一个月一行。", {
         "month": {"type": "string", "description": "看一个月：哪个月，写成 2026-09；没说的不写，按这个月"},

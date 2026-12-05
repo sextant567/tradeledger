@@ -6,10 +6,10 @@ import { columnVisibilityFeature, createColumnHelper, createPaginatedRowModel, c
 import { Checkbox, Drawer, Popover } from "@mantine/core";
 import { Link } from "./router";
 import { Delta } from "./ui";
-import { num, rate } from "./lib/numbers";
-import { amount, factor, Kv, Meter, money, Pnl, strategy, Tile, WinGauge } from "./bits";
+import { num } from "./lib/numbers";
+import { amount, Kv, money, Pnl, strategy } from "./bits";
 import { StatusBadge, totalPnl } from "./trade-page";
-import type { Filters, Trade, TradeStats } from "./types";
+import type { Filters, Trade } from "./types";
 
 const PAGE = 50;  // 一页画多少笔：交易多了以后几千行一次画出来会卡
 const COLUMNS_KEY = "tradeledger.journal.trade-columns";  // 选的列记在这个浏览器里
@@ -229,23 +229,15 @@ function ColumnPicker({ visible, onChange }: { visible: Visibility; onChange: (n
   );
 }
 
-/** 交易记录页签：四张小卡、日 / 周 / 全部、选列，下面是表 */
-export function TradesTab({ trades, opens, stats, filters, onFilters, all }: {
-  trades: Trade[]; opens: Trade[]; stats: TradeStats; filters: Filters; onFilters: (f: Filters) => void; all: Trade[];
+/** 交易记录页签：日 / 周 / 全部、选列，下面是表。上面不放卡：和概览的四张是同一个筛选算的（12-05 去掉） */
+export function TradesTab({ trades, opens, filters, onFilters, all }: {
+  trades: Trade[]; opens: Trade[]; filters: Filters; onFilters: (f: Filters) => void; all: Trade[];
 }) {
   const [visible, setVisible] = useVisibleColumns();
   const closedDays = useMemo(() => [...new Set(all.filter((t) => t.exit_date && !t.open).map((t) => t.exit_date as string))].sort(), [all]);
   const rows = useMemo(() => [...opens, ...trades], [opens, trades]);
-  const s = stats.summary;
   return (
     <section id="trades">
-      <div className="tiles">
-        <Tile label="净盈亏" value={<Pnl value={s.net} />} note={`${s.count} 笔已平仓`} />
-        <Tile label="利润因子" value={factor(s.profit_factor)} extra={<Meter parts={[[s.gross_profit, "--up", "总盈利"], [s.gross_loss, "--down", "总亏损"]]} />} />
-        <Tile label="胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
-        <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
-          extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
-      </div>
       <div className="card">
         <div className="filters tp-bar">
           <PeriodSwitch filters={filters} onFilters={onFilters} closedDays={closedDays} />

@@ -78,16 +78,21 @@ def test_cash_only_mainland(conn):
 
 
 def test_debt_cost(conn):
-    """负债的平均年利率按剩余本金加权，一年利息按现在的剩余本金估（12-05）。"""
+    """负债的平均年利率按剩余本金加权（12-05）；剩余利息是还款计划里没确认的期的利息合计，最晚结清是没还清的里最晚一期。"""
     add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
     add(conn, "loans", name="装修贷", first_due="2026-11-20", method="annuity", **(LOAN | {"principal": "50000", "annual_rate_pct": "4.8"}))
-    top = summary(conn)["top"]
+    s = summary(conn)
+    top = s["top"]
     assert top["debt"] == 150000
-    assert top["debt_interest_year"] == 100000 * Decimal("0.036") + 50000 * Decimal("0.048")
-    assert top["debt_rate"] == top["debt_interest_year"] / 150000 * 100 == 4
+    assert top["debt_rate"] == (100000 * Decimal("0.036") + 50000 * Decimal("0.048")) / 150000 * 100 == 4
+    left = sum((p["interest"] for loan in s["loans"] for p in loan["schedule"] if not p["confirmed"]), Decimal(0))
+    assert top["debt_interest_left"] == left
+    assert 0 < left < 100000 * Decimal("0.036") + 50000 * Decimal("0.048")  # 一年还完，本金越还越少，利息不到一整年的
+    assert top["debt_payoff"] == date(2027, 10, 20)  # 装修贷 12 期，第一期 2026-11-20
     for x in db.load_all(conn)["loans"]:
         conn.execute("DELETE FROM loans WHERE id = %s", (x["id"],))
-    assert summary(conn)["top"]["debt_rate"] is None  # 没欠钱的不写
+    top = summary(conn)["top"]
+    assert top["debt_rate"] is None and top["debt_interest_left"] == 0 and top["debt_payoff"] is None  # 没欠钱的不写
 
 
 def test_cash_months_count_spending_not_dca(conn):

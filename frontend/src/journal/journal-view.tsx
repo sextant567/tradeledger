@@ -91,7 +91,7 @@ export function JournalView(props: JournalViewProps) {
   } else if (tab === "trades") {
     content = focus
       ? <TradePage id={focus} byId={byId!} order={[...opens, ...trades]} accountName={props.accountName} tabUrl={tabUrl} />
-      : <TradesTab trades={trades} opens={opens} stats={stats} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
+      : <TradesTab trades={trades} opens={opens} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
   } else if (tab === "reports") {
     content = !stats.report || (sub === "risk" && !stats.distribution) ? pending : <>
       <ReportPage key={sub} part={stats.report} tab={sub ?? "symbol"} unit={unit} />
