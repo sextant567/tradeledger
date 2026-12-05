@@ -404,7 +404,7 @@ CREATE TABLE journal_days (
   version integer NOT NULL DEFAULT 1
 );
 
--- 嘉信那条（净值从交易日志算，method 是 polaris，名字是历史留下的）建库就有，固定一条：加不了第二条、删不了、记法改不了
+-- 嘉信那条（净值从交易日志算，method 是 polaris，第 7 版改叫 journal）建库就有，固定一条：加不了第二条、删不了、记法改不了
 INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信', 'schwab', 'us', 'broker', 'polaris');
 """),
     # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行；照样算进资产
@@ -425,6 +425,14 @@ WHERE key = 'feishu' AND CASE WHEN value IS JSON OBJECT THEN value::jsonb ? 'bas
 """),
     # 开户日期（12-05，方案第 5 节「各账户赚亏」）：可以不填；填了的，期初投入算那天投进去的，年化从那天算
     (6, "ALTER TABLE accounts ADD COLUMN opened_on text"),
+    # 和 Polaris 没有关系了（12-05，方案第 2、5 节）：嘉信的净值、累计入金直接读交易日志的快照（account_snapshots），
+    # 抄过去的那份 polaris_reads 删掉；记法 polaris 改叫 journal
+    (7, """
+DROP TABLE polaris_reads;
+ALTER TABLE accounts DROP CONSTRAINT accounts_method_check;
+UPDATE accounts SET method = 'journal' WHERE method = 'polaris';
+ALTER TABLE accounts ADD CONSTRAINT accounts_method_check CHECK (method IN ('journal', 'holdings', 'balance'));
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -560,9 +568,9 @@ def get(conn: psycopg.Connection, table: str, id: int, lock: bool = False) -> di
     return dict(r) if r else None
 
 
-def polaris_account(conn: psycopg.Connection) -> dict:
+def journal_account(conn: psycopg.Connection) -> dict:
     """净值从交易日志算的嘉信那条：建库就有，固定一条。"""
-    return rows(conn, "SELECT * FROM accounts WHERE method = 'polaris'")[0]
+    return rows(conn, "SELECT * FROM accounts WHERE method = 'journal'")[0]
 
 
 def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
@@ -570,7 +578,10 @@ def load_all(conn: psycopg.Connection) -> dict[str, list[dict]]:
     out = {t: rows(conn, f"SELECT * FROM {t} ORDER BY id") for t in COLUMNS}
     out["rates"] = rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date")
     out["prices"] = rows(conn, "SELECT * FROM prices ORDER BY symbol, on_date")
-    out["polaris_reads"] = rows(conn, "SELECT * FROM polaris_reads ORDER BY day, id")
+    # 嘉信那条（净值从交易日志算的）每个交易日的净值和累计入金：交易日志算好存在 account_snapshots 里，账本直接读
+    # （12-05 起；以前抄一份进 polaris_reads）。updated_at 是这天的数什么时候算的
+    out["journal_reads"] = rows(conn, "SELECT s.day, s.equity, s.net_deposits AS deposits, s.updated_at FROM account_snapshots s "
+                                "JOIN accounts a ON a.id = s.account_id WHERE a.method = 'journal' ORDER BY s.day")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
     # 资产类别、资产在哪（第 22 节）：嘉信的现金和持仓在快照里，股票的类别和所在国在 symbol_profiles
     out["symbol_profiles"] = rows(conn, "SELECT symbol, type, name, country FROM symbol_profiles ORDER BY symbol")
@@ -651,7 +662,7 @@ def insert_in_tx(conn: psycopg.Connection, table: str, data: dict) -> dict:
     """不自己开事务，给导入用（一份清单全部成功或者一条都不写）。"""
     cols = _clean(table, data)
     check_sensitive(cols)
-    if table == "accounts" and cols.get("method") == "polaris":
+    if table == "accounts" and cols.get("method") == "journal":
         raise Refused("净值从交易日志算的账户只有一条，建库时就有了")
     names = ", ".join(cols)
     marks = ", ".join("%s" for _ in cols)
@@ -675,7 +686,7 @@ def update_in_tx(conn: psycopg.Connection, table: str, id: int, data: dict, vers
         raise NotFound(f"{table} 没有编号 {id}")
     if before["version"] != version:
         raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
-    if table == "accounts" and (before["method"] == "polaris") != (cols.get("method", before["method"]) == "polaris"):
+    if table == "accounts" and (before["method"] == "journal") != (cols.get("method", before["method"]) == "journal"):
         raise Refused("净值从交易日志算的那条记法改不了；别的账户也改不成这种记法")
     sets = ", ".join(f"{c} = %s" for c in cols)
     conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = %s", [*cols.values(), id])
@@ -696,7 +707,7 @@ def delete_in_tx(conn: psycopg.Connection, table: str, id: int, version: int | N
         raise NotFound(f"{table} 没有编号 {id}")
     if version is not None and before["version"] != version:
         raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
-    if table == "accounts" and before["method"] == "polaris":
+    if table == "accounts" and before["method"] == "journal":
         raise Refused("净值从交易日志算的那条删不了；不用了可以填「关掉的日期」")
     for child, fk in CHILDREN.get(table, []):
         for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = %s ORDER BY id", (id,)):

@@ -62,7 +62,7 @@ function currenciesFor(a: any, inst: Institution | null): string[] {
 }
 
 // 能买卖股票的：有过持仓、买卖的，券商，和内地以外的银行（香港的银行里也能买股票；内地的银行不行，不放这几个按钮）
-const canTrade = (a: any) => a.method !== 'polaris' && (a.has_holdings || a.kind === 'broker' || (a.kind === 'bank' && a.region !== 'cn'))
+const canTrade = (a: any) => a.method !== 'journal' && (a.has_holdings || a.kind === 'broker' || (a.kind === 'bank' && a.region !== 'cn'))
 
 // 方案第 5 节：一个账户一行；点开填余额、记买卖、改持仓、看流水和定投计划；最后一列折本位币（右上角切换）
 export default function Accounts(props: PageProps) {
@@ -261,7 +261,7 @@ export default function Accounts(props: PageProps) {
 
 function emptyText(a: any): string {
   if (a.closed) return '没记过余额'
-  if (a.method === 'polaris') return '还没有交易日志的数'
+  if (a.method === 'journal') return '还没有交易日志的数'
   return a.kind === 'broker' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
 }
 
@@ -270,7 +270,7 @@ const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
   in_fill: (e) => <span className="muted">在 {md(e.since)} 填的数里</span>,
   transit: () => <Tag kind="warn">在途，到账以后算</Tag>,
   later: () => <span className="muted">还没到那天</span>,
-  polaris: () => <span className="muted">看交易日志的入金</span>,
+  journal: () => <span className="muted">看交易日志的入金</span>,
   pending: () => <span className="muted">券商记录还没到，先算进现值</span>,
 }
 
@@ -330,7 +330,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
   }
   // 没股票的账户，现值拆成算式：哪天填的 + 之后的流水；一种货币没填过的全是流水算的；没流水的就是填的那个数
   const valueRows = shownRows(a)
-  const fromJournal = s.polaris?.source === 'journal'
+  const last = s.journal_last
   const unmatched = s.transfers.open_moves.some((x: any) => x.account_id === a.id)
   const lastFill = (c: string) => a.balances.filter((b: any) => b.currency === c).map((b: any) => b.on_date as string).sort().pop()
   const valueSum = (r: any) => {
@@ -346,7 +346,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
   return (
     <div className="detail-body">
       <div className="tools">
-        {a.method !== 'polaris' && (
+        {a.method !== 'journal' && (
           <button className="btn primary" onClick={() => open(<BalancesDialog a={a} inst={inst} reload={reload} close={close} />)}>填{what}</button>
         )}
         {canTrade(a) && !a.closed && (
@@ -360,7 +360,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
           <button className="btn" onClick={() => edit(open, reload, `记一笔：从 ${a.name}`, 'moves', moveFields(s), null, undefined,
             { on_date: todayBJ(), from_account: a.id, from_currency: cur, to_currency: cur, fees: [] })}>记一笔流水</button>
         )}
-        <button className="btn" onClick={() => a.method === 'polaris' ? editSync(open, reload, a)
+        <button className="btn" onClick={() => a.method === 'journal' ? editSync(open, reload, a)
           : edit(open, reload, `改 ${a.name}`, 'accounts', accountFields, a)}>改账户</button>
         {!a.closed && <button className="btn" onClick={tuck}>{a.tucked ? '取消折叠' : '折叠'}</button>}
       </div>
@@ -370,15 +370,15 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
       )}
 
       {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}
-      {a.method === 'polaris' && (fromJournal || unmatched || Number(a.pending) !== 0) && (
+      {a.method === 'journal' && (last || unmatched || Number(a.pending) !== 0) && (
         <div className="muted">
-          {fromJournal && <>{whenBJ(s.polaris.fetched_at, s.today)} 从交易日志算的：截至美股 {md(s.polaris.day)} {weekdayOf(s.polaris.day)}收盘，净值 {money(Number(s.polaris.equity), 'USD')}，累计入金 {money(Number(s.polaris.deposits), 'USD')}。</>}
+          {last && <>{whenBJ(last.updated_at, s.today)} 从交易日志算的：截至美股 {md(last.day)} {weekdayOf(last.day)}收盘，净值 {money(Number(last.equity), 'USD')}，累计入金 {money(Number(last.deposits), 'USD')}。</>}
           {Number(a.pending) !== 0 && <>另有 {money(Number(a.pending), 'USD')} 的转账券商记录还没到，先算进现值和投入，导入以后换成券商的数。</>}
           {unmatched && <Tag kind="warn">有流水没对上入金，到「流水」里看</Tag>}
         </div>
       )}
 
-      {a.method !== 'polaris' && !a.has_holdings && valueRows.length > 0 && (
+      {a.method !== 'journal' && !a.has_holdings && valueRows.length > 0 && (
         <section>
           <h4>现值怎么来的</h4>
           {valueRows.map((r: any) => <div key={r.currency}>{valueSum(r)}</div>)}
@@ -454,7 +454,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       <section className="wide">
         <h4>流水
-          <Info>{a.method === 'polaris' ? '流水只用来对入金' : `现值 = ${a.has_holdings ? '持仓 + ' : ''}最近一次填的${what} + 之后的流水`}</Info>
+          <Info>{a.method === 'journal' ? '流水只用来对入金' : `现值 = ${a.has_holdings ? '持仓 + ' : ''}最近一次填的${what} + 之后的流水`}</Info>
         </h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (
           <table className="mini">

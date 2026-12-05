@@ -316,10 +316,10 @@ function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
 
 // 还没说话：几句例子（点了放进输入框，改一改再发），账户名用自己常用的（收起来的不用）
 function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
-  const live = s.accounts.filter((a: Row) => !a.closed && !a.tucked && a.method !== 'polaris')
+  const live = s.accounts.filter((a: Row) => !a.closed && !a.tucked && a.method !== 'journal')
   const bank = live.find((a: Row) => a.region === 'cn' && a.kind === 'bank')?.name ?? '招行'
   const hk = live.find((a: Row) => a.region === 'hk')?.name ?? '汇丰'
-  const sync = s.accounts.find((a: Row) => a.method === 'polaris')?.name ?? '嘉信'
+  const sync = s.accounts.find((a: Row) => a.method === 'journal')?.name ?? '嘉信'
   const other = live.find((a: Row) => a.name !== bank)?.name ?? '蚂蚁基金'
   const stock = live.find((a: Row) => a.has_holdings || a.kind === 'broker')?.name ?? hk
   const examples = [

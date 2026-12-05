@@ -116,7 +116,7 @@ def test_importer_writes_checklist(tmp_path):
     conn = db.connect(testdb(tmp_path / "i.db"))
     counts = importer.run(conn, importer.load(path), dry_run=True)
     assert counts["accounts"] == 2
-    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []  # 只检查，不写
+    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'journal'") == []  # 只检查，不写
     counts = importer.run(conn, importer.load(path))
     assert counts == {"accounts": 2, "loans": 1, "loan_payments": 1, "balances": 1, "positions": 1, "trades": 0,
                       "dca_plans": 1, "moves": 1}
@@ -131,7 +131,7 @@ def test_importer_all_or_nothing_and_refuses_ids(tmp_path):
     bad = {"accounts": [CHECKLIST["accounts"][0], {**CHECKLIST["accounts"][1], "note": "身份证 11010519491231002X"}]}
     with pytest.raises(importer.ImportError_, match="accounts 第 2 条"):
         importer.run(conn, bad)
-    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []
+    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'journal'") == []
     with pytest.raises(importer.ImportError_, match="在清单里没有"):
         importer.run(conn, {"balances": [{"account": "nope", "currency": "CNY", "on_date": "2026-10-24", "amount": "1"}]})
 

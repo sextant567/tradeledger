@@ -115,7 +115,7 @@ def test_a_new_import_is_named(conn):
     add(conn, "balances", account_id=a, currency="CNY", on_date="2026-10-31", amount="52000")
     started(conn)
     sync(conn, NOV_11)
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     conn.execute("UPDATE monthly_archive SET body = replace(body, '52000', '51000'), archived_at = '2026-11-01T00:00:00+08:00'")
     conn.execute("INSERT INTO journal_files (account_id, name, sha256, content, uploaded_at) VALUES (%s, 'x', 'y', 'z', '2026-11-02T00:00:00+08:00')", (schwab,))
     conn.commit()

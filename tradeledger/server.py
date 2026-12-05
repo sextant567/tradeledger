@@ -45,8 +45,8 @@ class AccountIn(BaseModel):
     region: Literal["cn", "hk", "us", "sg", "other"]
     kind: Literal["bank", "broker", "futures", "fund", "wealth", "other"]
     # 记法 10-28 起不分了：任何账户都能填余额、记持仓，都存成 balance（以前的 holdings 也认，存成 balance）；
-    # polaris 是净值从交易日志算的那条（名字是历史留下的），加不了、改不成（db.insert、db.update 里拦）
-    method: Literal["polaris", "holdings", "balance"] = "balance"
+    # journal 是净值从交易日志算的那条（嘉信），加不了、改不成（db.insert、db.update 里拦）
+    method: Literal["journal", "holdings", "balance"] = "balance"
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
     opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
@@ -975,7 +975,7 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
     a = db.get(c, "accounts", row["account_id"])
     if a is None:
         raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
-    if a["method"] == "polaris":
+    if a["method"] == "journal":
         raise db.Refused(f"{a['name']}的净值从交易日志算，不记持仓、买卖")
     if a["kind"] == "futures":
         raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")

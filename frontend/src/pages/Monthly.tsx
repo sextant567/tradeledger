@@ -374,7 +374,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
                 <td className="num">{money(a.expected, a.currency)}</td>
                 <td className="num">{money(a.end, a.currency)}</td>
                 <Residual a={a} />
-                <td>{a.method === 'polaris' ? <span className="muted">按交易日志算{Number(a.pending) !== 0 && `，含券商记录还没到的 ${money(Number(a.pending), a.currency)}`}</span>
+                <td>{a.method === 'journal' ? <span className="muted">按交易日志算{Number(a.pending) !== 0 && `，含券商记录还没到的 ${money(Number(a.pending), a.currency)}`}</span>
                   : a.filled_on ? <span className="muted">{md(a.filled_on)} 填的</span>
                     : <span className="muted">按流水算</span>}</td>
               </tr>
@@ -431,7 +431,7 @@ function ArchiveNote({ m, base, reload }: { m: Row; base: string; reload: () => 
 
 // 一次填完一个月底各账户的余额：日期写月底，空着的不填
 function fillDialog(open: PageProps['open'], reload: () => Promise<void>, m: Row) {
-  const rows: Row[] = m.accounts.filter((a: Row) => a.method !== 'polaris')
+  const rows: Row[] = m.accounts.filter((a: Row) => a.method !== 'journal')
   const key = (a: Row) => `a${a.account_id}_${a.currency}`
   open(
     <FormDialog title={`填 ${m.to} 的余额`} submitLabel="存"

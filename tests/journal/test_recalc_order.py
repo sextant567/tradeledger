@@ -48,7 +48,7 @@ def conn(tmp_path, monkeypatch):
 
 @pytest.fixture
 def account(conn):
-    return ledger_db.polaris_account(conn)["id"]
+    return ledger_db.journal_account(conn)["id"]
 
 
 def test_symbol_profiles_no_longer_keep_sector_and_earnings(conn):

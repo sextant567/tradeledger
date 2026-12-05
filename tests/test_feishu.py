@@ -355,7 +355,7 @@ def test_files_ask_which_account_then_import(setup):
     换成「在导入」，后台照网页「导入交易记录」导入（去掉账号存下、已经有的跳过），导完换成结果、排一次重算。不经过模型。"""
     c, model, bot, sent, ids = setup
     with bot.open_conn() as conn:
-        schwab = db.polaris_account(conn)
+        schwab = db.journal_account(conn)
         db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures", "method": "balance"})
     files = {"file_v3_csv": SCHWAB_CSV.encode(), "file_v3_bad": b"a,b\n1,2\n", "file_v3_gbk": "日期,动作\n".encode("gbk")}
     got, patched, rebuilt = [], [], []

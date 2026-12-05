@@ -70,7 +70,7 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', futures: '期货', fund: '基金', wealth: '理财 / 保险', other: '其他' }
 // 净值从交易日志算的那条账户叫什么：现在是嘉信，换了账户在「改账户」里改了名称就跟着变
-export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
+export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'journal')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
 export const INTEREST_BASIS: Record<string, string> = { monthly: '按月计息', daily: '按天计息' }
 export const FREQ: Record<string, string> = { monthly: '每月', weekly: '每周', biweekly: '每两周', daily: '每个交易日' }

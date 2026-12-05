@@ -49,7 +49,7 @@ const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], [
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
 // 多快能用上：越好拿出来越显眼，和资产类别一样用靛紫一家
 const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--asset-1)', days: 'var(--asset-2)', sell: 'var(--asset-4)', locked: 'var(--asset-5)' }
-// 能定目标的几类（assets.TARGET_CLASSES）；「其他」是分不开的嘉信净值，不定
+// 能定目标的几类（assets.TARGET_CLASSES）；「其他」（类型是其他的账户）说不清是什么，不定
 const TARGET_CLASSES: [string, string][] = [['cash', '现金'], ['stock', '股票'], ['fund', '基金'], ['wealth', '理财和保险'], ['option', '期权'], ['futures', '期货权益']]
 
 // 标资产在哪：没标的跟账户走，排在前面；空着的不存

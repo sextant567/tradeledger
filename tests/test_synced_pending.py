@@ -5,13 +5,7 @@ from decimal import Decimal as D
 from tradeledger import assets, calc, db, invest, monthly
 from tradeledger.journal import pipeline
 
-from .conftest import add, rate
-
-
-def read(conn, day_, equity, deposits, source="journal"):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-10-01T00:00:00', %s, %s, %s, %s)",
-                 (day_, equity, deposits, source))
-    conn.commit()
+from .conftest import add, journal_read as read, rate
 
 
 def flow(conn, schwab, day_, amount, action="MoneyLink Transfer"):
@@ -23,7 +17,7 @@ def flow(conn, schwab, day_, amount, action="MoneyLink Transfer"):
 
 def world(conn):
     """一个美国银行和嘉信：9 月底嘉信 $10,000、银行 $30,000，10-20 嘉信涨到 $10,500，汇率一直是 7。"""
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     bank = add(conn, "accounts", name="美国银行", region="us", kind="bank", method="balance")["id"]
     for d in ("2026-09-30", "2026-10-31", "2026-11-30"):
         rate(conn, d, "USD", "7")
@@ -128,21 +122,21 @@ def test_unmatched_stops_after_the_wait(conn):
 def test_before_check_start_is_new_records_as_before(conn):
     """开始对汇款以前的流水不等券商记录，还是算新记的（第 7 节）。"""
     schwab, bank = world(conn)
-    conn.execute("DELETE FROM polaris_reads")
+    conn.execute("DELETE FROM account_snapshots")
     conn.commit()
-    read(conn, "2026-09-25", "9900", "10000", "history")
+    read(conn, "2026-09-25", "9900", "10000")
     transfer(conn, bank, schwab, "2026-09-30")  # 比最后一天净值新，但在开始对汇款以前
     assert state(conn, schwab, date(2026, 10, 3))["pending"] == 0
 
 
 def test_without_import_only_after_the_last_read(conn):
     """还没导入过（没有 journal_check_from）：只看最后一天净值以后的，以前的流水不动。"""
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     bank = add(conn, "accounts", name="美国银行", region="us", kind="bank", method="balance")["id"]
     rate(conn, "2026-09-30", "USD", "7")
     add(conn, "balances", account_id=bank, currency="USD", on_date="2026-09-01", amount="30000", is_opening=True)
-    read(conn, "2026-09-01", "10000", "10000", "polaris")
-    read(conn, "2026-09-30", "10400", "10000", "polaris")
+    read(conn, "2026-09-01", "10000", "10000")
+    read(conn, "2026-09-30", "10400", "10000")
     transfer(conn, bank, schwab, "2026-09-10")  # 净值那边已经过了这天：不等
     transfer(conn, bank, schwab, "2026-10-05", "3000")  # 比最后一天净值新：等
     st = state(conn, schwab, date(2026, 10, 10))
@@ -167,8 +161,8 @@ def test_still_in_transit_remit_stays_in_transit(conn):
 
 def test_items_and_invest_page_follow(conn):
     schwab, bank = world(conn)
-    conn.execute("INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at) "
-                 "VALUES (%s, '2026-10-20', 10500, 500, 10000, '[{\"symbol\": \"AAPL\", \"quantity\": 10, \"value\": 10000}]', '2026-10-20')", (schwab,))
+    conn.execute("UPDATE account_snapshots SET cash = 500, positions = '[{\"symbol\": \"AAPL\", \"quantity\": 10, \"value\": 10000}]' "
+                 "WHERE account_id = %s AND day = '2026-10-20'", (schwab,))
     conn.commit()
     transfer(conn, bank, schwab, "2026-10-25")
     data = db.load_all(conn)

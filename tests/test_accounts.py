@@ -8,17 +8,11 @@ import pytest
 from tradeledger import calc, db, importer, monthly, transfers
 from tradeledger.server import to_row
 
-from .conftest import add, price, rate, summary
+from .conftest import add, journal_read, price, rate, summary
 
 
 def acct(conn, name, region, kind, method):
     return add(conn, "accounts", name=name, region=region, kind=kind, method=method)["id"]
-
-
-def polaris_read(conn, day, equity, deposits, id_=None):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, 'polaris')",
-                 (day + "T09:00:00+08:00", day, str(equity), str(deposits)))
-    conn.commit()
 
 
 def test_holdings_example(conn):
@@ -52,10 +46,10 @@ def test_opening_invested_defaults_to_balance(conn):
 
 def test_sync_account_is_fixed(conn):
     """净值从交易日志算的那条建库就有：加不了第二条、删不了、记法改不了，别的账户也改不成；换了账户能改名称、机构。"""
-    sync = db.polaris_account(conn)
+    sync = db.journal_account(conn)
     assert (sync["name"], sync["institution"], sync["region"], sync["kind"]) == ("嘉信", "schwab", "us", "broker")
     with pytest.raises(db.Refused):
-        add(conn, "accounts", name="又一个", region="us", kind="broker", method="polaris")
+        add(conn, "accounts", name="又一个", region="us", kind="broker", method="journal")
     with pytest.raises(db.Refused):
         db.delete(conn, "accounts", sync["id"])
     cols = lambda a: {k: a[k] for k in db.COLUMNS["accounts"]}
@@ -63,19 +57,37 @@ def test_sync_account_is_fixed(conn):
         db.update(conn, "accounts", sync["id"], {**cols(sync), "method": "holdings"}, sync["version"])
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
     with pytest.raises(db.Refused):
-        db.update(conn, "accounts", cmb["id"], {**cols(cmb), "method": "polaris"}, cmb["version"])
+        db.update(conn, "accounts", cmb["id"], {**cols(cmb), "method": "journal"}, cmb["version"])
     after = db.update(conn, "accounts", sync["id"], {**cols(sync), "name": "盈透", "institution": "ibkr_us"}, sync["version"])
-    assert (after["name"], after["method"]) == ("盈透", "polaris")
+    assert (after["name"], after["method"]) == ("盈透", "journal")
     # 再挑嘉信加的是另一个户头：记法不分了（10-28），以前的「按持仓」也存成 balance，持仓照样能记
     assert add(conn, "accounts", institution="schwab")["method"] == "balance"
     assert add(conn, "accounts", name="富途", region="hk", kind="broker", method="holdings")["method"] == "balance"
+
+
+def test_upgrade_drops_the_copied_reads_and_renames_the_method(conn):
+    """第 7 版升级：抄过去的 polaris_reads 删掉，嘉信那条的记法 polaris 改叫 journal；净值照旧从交易日志的快照读。"""
+    journal_read(conn, "2026-10-23", "50000", "40000")
+    conn.execute("ALTER TABLE accounts DROP CONSTRAINT accounts_method_check")
+    conn.execute("UPDATE accounts SET method = 'polaris' WHERE method = 'journal'")
+    conn.execute("ALTER TABLE accounts ADD CONSTRAINT accounts_method_check CHECK (method IN ('polaris', 'holdings', 'balance'))")
+    conn.execute("CREATE TABLE polaris_reads (id bigint PRIMARY KEY, fetched_at text, day text, equity text, deposits text, source text)")
+    conn.execute("INSERT INTO polaris_reads VALUES (1, 'x', '2026-10-23', '50000', '40000', 'journal')")
+    conn.execute("DELETE FROM schema_migrations WHERE version = 7")
+    db.migrate(conn)
+    assert conn.execute("SELECT to_regclass('polaris_reads')").fetchone()[0] is None
+    assert db.journal_account(conn)["name"] == "嘉信"
+    assert db.rows(conn, "SELECT method FROM accounts WHERE method NOT IN ('journal', 'holdings', 'balance')") == []
+    with pytest.raises(Exception):
+        conn.execute("UPDATE accounts SET method = 'polaris'")
+    assert [(r["day"], r["equity"], r["deposits"]) for r in db.load_all(conn)["journal_reads"]] == [("2026-10-23", 50000, 40000)]
 
 
 def test_importer_points_schwab_at_sync_account(conn):
     """导入清单里不用加嘉信，流水直接用 schwab 指建库就有的那条；再加一个 ref 叫 schwab 的不收。"""
     importer.run(conn, {"moves": [{"on_date": "2026-10-10", "from_account": None, "from_currency": "USD", "from_amount": "100",
                                    "to_account": "schwab", "to_currency": "USD", "to_amount": "100", "fees": []}]})
-    assert db.rows(conn, "SELECT to_account FROM moves")[0]["to_account"] == db.polaris_account(conn)["id"]
+    assert db.rows(conn, "SELECT to_account FROM moves")[0]["to_account"] == db.journal_account(conn)["id"]
     with pytest.raises(importer.ImportError_, match="建库就有"):
         importer.run(conn, {"accounts": [{"ref": "schwab", "institution": "schwab"}]})
 
@@ -84,10 +96,10 @@ def test_schwab_in_base(conn):
     """累计入金 $40,000，平均成本 6.80，净值 $50,000，现在 6.66：本位币是人民币时投进去 ¥272,000，现值 ¥333,000，
     赚 ¥61,000（投资 +¥66,600、汇率 −¥5,600）。"""
     rate(conn, "2026-10-01", "USD", "6.66")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     add(conn, "moves", on_date="2026-10-01", from_account=None, from_currency="CNY", from_amount="272000",
         to_account=schwab, to_currency="USD", to_amount="40000", is_opening=True)
-    polaris_read(conn, "2026-10-23", "50000", "40000")
+    journal_read(conn, "2026-10-23", "50000", "40000")
     a = next(a for a in summary(conn)["accounts"] if a["id"] == schwab)
     v = a["rows"][0]["in_base"]
     assert v["invested"] == 272000 and v["value"] == 333000 and v["gain"] == 61000
@@ -98,7 +110,7 @@ def test_schwab_in_base(conn):
 def test_in_transit_counts_as_asset_and_alerts(conn):
     rate(conn, "2026-10-01", "USD", "6.66")
     cmb = acct(conn, "招行", "cn", "bank", "balance")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     add(conn, "moves", on_date="2026-10-14", from_account=cmb, from_currency="USD", from_amount="10000",
         to_account=schwab, to_currency="USD", to_amount="9985")
     s = summary(conn, today=date(2026, 10, 16))
@@ -118,7 +130,7 @@ def flow(conn, account, day_, amount, action="Wire Funds", id_=None):
 
 def transfer_setup(conn):
     cmb = acct(conn, "招行", "cn", "bank", "balance")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     db.set_setting(conn, "journal_check_from", "2026-10-01")
     return cmb, schwab
 
@@ -189,9 +201,9 @@ def test_usd_hkd_pegged_group(conn):
     """嘉信 $50,000、富途 HK$102,200，按 6.66 和 0.849 合约 ¥419,800；美元、港币一起跌 5%，净资产少约 ¥21,000。"""
     rate(conn, "2026-10-01", "USD", "6.66")
     rate(conn, "2026-10-01", "HKD", "0.849")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     futu = acct(conn, "富途", "hk", "broker", "balance")
-    polaris_read(conn, "2026-10-23", "50000", "40000")
+    journal_read(conn, "2026-10-23", "50000", "40000")
     add(conn, "balances", account_id=futu, currency="HKD", on_date="2026-10-20", amount="102200")
     add(conn, "loans", name="消费贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
         first_due="2026-11-15", method="annuity")
@@ -209,9 +221,9 @@ def test_balance_follows_moves_between_fills(conn):
     rate(conn, "2026-10-01", "USD", "6.66")
     rate(conn, "2026-10-01", "HKD", "0.849")
     hsbc = acct(conn, "汇丰", "hk", "bank", "balance")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     add(conn, "balances", account_id=hsbc, currency="HKD", on_date="2026-10-01", amount="50000", is_opening=True)
-    polaris_read(conn, "2026-10-01", "45000", "40000")
+    journal_read(conn, "2026-10-01", "45000", "40000")
     add(conn, "moves", on_date="2026-10-10", from_account=hsbc, from_currency="HKD", from_amount="40000",
         to_account=hsbc, to_currency="USD", to_amount="5120")
     add(conn, "moves", on_date="2026-10-11", from_account=hsbc, from_currency="USD", from_amount="5120",
@@ -224,7 +236,7 @@ def test_balance_follows_moves_between_fills(conn):
     assert rows["HKD"]["flow"] == -40100 and rows["HKD"]["flow_since"] == date(2026, 10, 1)
     assert s["top"]["assets"] == Decimal("9900") * Decimal("0.849") + Decimal("50120") * Decimal("6.66")
     # 10-16 到了，嘉信入金涨了：汇丰还是 HK$9,900（改之前是上次填的 HK$50,000，多算约 ¥34,000）
-    polaris_read(conn, "2026-10-16", "50105", "45105")
+    journal_read(conn, "2026-10-16", "50105", "45105")
     s = summary(conn, today=date(2026, 10, 16))
     assert s["top"]["assets"] == Decimal("9900") * Decimal("0.849") + Decimal("50105") * Decimal("6.66")
     # 10-20 再填一次：以填的数为准；填那天的流水算在填的数里，之后的接着加减
@@ -392,9 +404,9 @@ def test_put_in_and_taken_out_add_up_to_invested(conn):
         opening_invested="12000")
     add(conn, "moves", on_date="2026-10-05", from_account=futu, from_currency="USD", from_amount="3000",
         to_account=cmb, to_currency="USD", to_amount="3000")
-    schwab = db.polaris_account(conn)["id"]
-    polaris_read(conn, "2026-10-10", "41000", "40000")
-    polaris_read(conn, "2026-10-20", "36000", "35000")
+    schwab = db.journal_account(conn)["id"]
+    journal_read(conn, "2026-10-10", "41000", "40000")
+    journal_read(conn, "2026-10-20", "36000", "35000")
     s = summary(conn)
     rows = {r["account_id"]: r for r in s["gains"]["rows"]}
     invested = {a["id"]: a["rows"][0]["invested"] for a in s["accounts"] if a["id"] in (futu, schwab)}

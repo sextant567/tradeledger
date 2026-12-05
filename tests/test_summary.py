@@ -11,7 +11,7 @@ LOAN = {"currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "mon
 
 
 def test_empty_book():
-    data = {k: [] for k in db.COLUMNS} | {"rates": [], "prices": [], "polaris_reads": [], "settings": {}}
+    data = {k: [] for k in db.COLUMNS} | {"rates": [], "prices": [], "journal_reads": [], "settings": {}}
     s = calc.build_summary(data, date(2026, 10, 24))
     assert s["top"]["net_worth"] == 0 and s["alerts"] == []
     assert calc.plain(s)  # 能转成 JSON
