@@ -52,7 +52,7 @@ export function ShareBar({ items, currency, marks }: { items: Share[]; currency:
   const shown = items.filter((x) => x.value > 0.5)
   const negative = items.filter((x) => x.value < -0.5 || (Math.abs(x.value) <= 0.5 && marks?.[x.key] !== undefined))
   const total = shown.reduce((a, x) => a + x.value, 0)
-  if (!total) return <div className="muted">还没有资产</div>
+  if (!total) return <div className="muted">暂无资产</div>
   const pctOf = (v: number) => (v / total) * 100
   const mark = (x: Share) => marks && <td className="num">{marks[x.key]}</td>
   return (
