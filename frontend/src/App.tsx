@@ -1,7 +1,7 @@
 import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
 import { api, Summary } from './api'
 import { ICONS, Logo } from './icons'
-import { ErrorBoundary } from './ui'
+import { ErrorBoundary, Loading } from './ui'
 
 // 图表库大，每个页签用到才加载
 const Overview = lazy(() => import('./pages/Overview'))
@@ -115,9 +115,9 @@ export default function App() {
       <main className="page">
         {/* 最上面只写出错（取不到数这种）；缺哪种货币的汇率不写（12-05 去掉的：按 0 算，问数的卡片上会说折的数不全） */}
         {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
-        {!props ? <div className="muted">读数中…</div> : (
+        {!props ? <Loading page /> : (
           <ErrorBoundary resetKeys={[tab]}>
-            <Suspense fallback={<div className="muted">读数中…</div>}>
+            <Suspense fallback={<Loading page />}>
               {tab === 'overview' && <Overview {...props} />}
               {tab === 'monthly' && <Monthly {...props} />}
               {tab === 'loans' && <Loans {...props} />}

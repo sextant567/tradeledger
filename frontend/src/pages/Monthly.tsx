@@ -5,7 +5,7 @@ import { incomeDialog } from '../forms'
 import { CLASS_COLOR, KIND_COLOR, KIND_ORDER, REGION_COLOR } from '../charts'
 import { ACCOUNT_KIND, cls, curName, md, money, REGION, signed, todayBJ } from '../fmt'
 import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
-import { FormDialog, Info, Names, Tag } from '../ui'
+import { FormDialog, Info, Loading, Names, Tag } from '../ui'
 
 // 净资产的变化拆成这几块（利息和手续费合成一块画）；自己的收支贴着 0 线，市场带来的叠在外面。
 // 往上的是绿、往下的是红，深浅分来源：投资最深、汇率中间、自己的收支最浅
@@ -55,7 +55,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
   }, [s, base])
 
   if (err) return <div className="error">{err}</div>
-  if (!r) return <div className="muted">读数中…</div>
+  if (!r) return <Loading page />
   const months: Row[] = r.months
   // 上面的卡片和下面的明细都看表里点的那个月，没点就是这个月（到今天）
   const years: Row[] = r.years ?? []
@@ -381,7 +381,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
               {opened === `${a.account_id}-${a.currency}` && (
                 <tr>
                   <td colSpan={span}>
-                    {detail === null ? <div className="muted">读数中…</div> : detail.length === 0 ? <div className="muted">这个月没有明细</div> : (
+                    {detail === null ? <Loading /> : detail.length === 0 ? <div className="muted">这个月没有明细</div> : (
                       <table className="tight">
                         <thead><tr><th>日期</th><th>是什么</th><th className="num">多少</th><th>从哪来</th></tr></thead>
                         <tbody>

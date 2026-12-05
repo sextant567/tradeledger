@@ -5,7 +5,7 @@ import { CLASS_COLOR } from '../charts'
 import { cls, curName, money, pct, signed } from '../fmt'
 import { GainBars, HoldingMap, MapItem } from '../investCharts'
 import { BarSeries, IndexLines, LegendRow, MonthBars, Waterfall } from '../monthCharts'
-import { Info, Tag } from '../ui'
+import { Info, Loading, Tag } from '../ui'
 
 type Period = 'ytd' | '12m' | 'all'
 type Attr = 'group' | 'class' | 'account'
@@ -50,7 +50,7 @@ export default function Invest({ s }: PageProps) {
     api('GET', `/api/invest?base=${base}`).then((x: any) => { setR(x); setErr(null) }, (e) => setErr(e.message))
   }, [s, base])
   if (err) return <div className="error">{err}</div>
-  if (!r) return <div className="muted">读数中…</div>
+  if (!r) return <Loading page />
   const B = (x: number) => money(x, base, 0)
   const S = (x: number) => signed(x, base, 0)
   const h: Row = r.holdings

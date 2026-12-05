@@ -17,6 +17,7 @@ import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
 import type { Filters, Unit } from '../journal/types'
 import { Alert } from '../journal/ui'
+import { Loading } from '../ui'
 import '../journal/journal.css'
 
 const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
@@ -89,7 +90,7 @@ export default function Journal({ open, reload, go }: PageProps) {
   }, [account, poke, open])
 
   if (loadError) return <Alert tone="bad">{loadError}</Alert>
-  if (!accounts) return <div className="muted">读数中…</div>
+  if (!accounts) return <Loading page />
   // 哪个账户都没传过：给引导，不落在某一个账户上
   if (!current || !accounts.some((a) => a.files || a.built_at)) return <JournalGuide go={go} />
   return (
@@ -210,7 +211,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
       <div className="report journal">
         <header className="page-head"><div className="j-head">{switcher}</div>{toolbar}</header>
         {notices}
-        {!head.error ? <div className="card muted">读数中…</div>
+        {!head.error ? <Loading page />
           : account.built_at ? <Alert tone="bad">{head.error.message}</Alert>
           : <AccountEmpty account={account} running={!!running} rebuild={rebuild} go={go} />}
       </div>
