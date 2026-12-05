@@ -136,16 +136,20 @@ def build_monthly(data: dict, today: date, base: str = "CNY") -> dict:
     """base 是本位币，和总览一样：折算、拆分都按它算。"""
     book = _Book(data, today, base)
     months = []
+    start = None
     first = [d for d in book.starts.values() if d is not None]
     if first:
         # 开始那天的数当期初，从第二天算起：月底最后一天开始记的，从下个月起
         m = (min(first) + timedelta(days=1)).replace(day=1)
+        # 第一个月的月初手里有什么（期初期末那张表从第一个月看起时用），后面的月份用上个月底的
+        start = {"day": m - timedelta(days=1), **book.position(m - timedelta(days=1))}
         while m <= today:
             months.append(book.month(m))
             m = add_months(m, 1)
-    return {"today": today, "base": base, "months": months, "years": build_years(months), "full_from": full_from(months),
+    return {"today": today, "base": base, "months": months, "start": start, "years": build_years(months), "full_from": full_from(months),
             "missing_rates": sorted(book.conv.missing),
-            "accounts": [{k: a[k] for k in ("id", "name", "region", "kind", "method")} for a in book.accounts.values()]}
+            "accounts": [{k: a[k] for k in ("id", "name", "region", "kind", "method")} for a in book.accounts.values()],
+            "loans": [{"id": loan["id"], "name": loan["name"]} for loan, _s in book.loans]}
 
 
 def full_from(months: list[dict]) -> str | None:
@@ -321,6 +325,39 @@ class _Book:
                 out[e["currency"]] += e["amount"]
         return out
 
+    def position(self, d: date, states: dict[int, dict] | None = None) -> dict:
+        """d 那天晚上手里有什么、欠多少，按 d 的汇率折本位币：只算那天已经开始记的账户（和每月的月底一样），
+        按地区、账户、资产类别分（在途单算一块），负债按每笔贷款分。states 是算好的那天的 account_state，没给的现算。"""
+        by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
+        by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        by_loan: dict[int, Decimal] = {}
+        assets = debt = ZERO
+        for aid, acct in self.accounts.items():
+            sd = self.starts[aid]
+            if sd is None or sd > d:
+                continue
+            st = (states or {}).get(aid) or account_state(acct, self.ix, self.market, d)
+            for cur in sorted(st["values"]):
+                x = st["values"][cur] * self.rate(cur, d)
+                assets += x
+                by_region[acct["region"]] += x
+                by_account[aid] += x
+            for it in account_items(acct, st, self.ix, self.tags, d):
+                by_class[it["class"]] += it["value"] * self.rate(it["currency"], d)
+        for cur, amt in self.transit_at(d).items():
+            x = amt * self.rate(cur, d)
+            assets += x
+            by_region["transit"] += x
+            by_class["transit"] += x
+        for loan, s in self.loans:
+            x = remaining_as_of(loan, s, d) * self.rate(loan["currency"], d)
+            debt += x
+            if x:
+                by_loan[loan["id"]] = x
+        return {"assets": assets, "debt": debt, "net": assets - debt, "by_region": dict(by_region), "by_account": dict(by_account),
+                "by_class": dict(by_class), "by_loan": by_loan}
+
     def imported_items(self, aid: int, lo: date, hi: date) -> dict[str, Decimal] | None:
         """导入账户 (lo, hi] 这段的收入、手续费、落袋（原币）。没有明细（上线后还没重算过）、那天还没有净值的拆不了，是 None。"""
         days = self.ledger.get(aid)
@@ -417,11 +454,9 @@ class _Book:
         end = min(me, self.today)
         comps = {k: ZERO for k in COMPONENTS}
         detail = {k: ZERO for k in (*INVEST_PARTS, *INVEST_OF_WHICH)}
-        spent_recorded = opening = net_prev = assets_end = ZERO
+        spent_recorded = opening = net_prev = ZERO
         new_accounts, rows = [], []
-        by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        by_account: dict[int, Decimal] = defaultdict(lambda: ZERO)
-        by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        states: dict[int, dict] = {}  # 每个账户月底那天的，月底手里有什么（position）接着用
         income_items: dict[tuple, dict] = {}
         items_out: dict[str, dict] = {}
         range_base = range_flow = range_new = ZERO
@@ -433,6 +468,7 @@ class _Book:
             ws = max(pe, sd)  # 这个月从哪天算起：上月底，或者这个月才开始记的那天
             new = sd > pe
             st0, st1 = account_state(acct, ix, self.market, ws), account_state(acct, ix, self.market, end)
+            states[aid] = st1
             v0, v1 = st0["values"], st1["values"]
             flows: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
             for e in self.events[aid]:
@@ -504,9 +540,6 @@ class _Book:
                 spent_recorded += f["spent"] * r1
                 opening += f["opening"] * r1 + (q0 * r0 if new else ZERO)
                 net_prev += ZERO if new else q0 * r0
-                assets_end += q1 * r1
-                by_region[acct["region"]] += q1 * r1
-                by_account[aid] += q1 * r1
                 fills = [day(b["on_date"]) for b in bals if b["currency"] == cur and ws < day(b["on_date"]) <= end]
                 fill_me = max((b for b in bals if b["currency"] == cur and day(b["on_date"]) == me),
                               key=lambda b: b["id"], default=None)
@@ -521,8 +554,6 @@ class _Book:
                              "residual_spend": spend_res, "residual_invest": invest_res,
                              "end_base": q1 * r1, "filled_on": max(fills, default=None),
                              "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
-            for it in account_items(acct, st1, ix, self.tags, end):
-                by_class[it["class"]] += it["value"] * self.rate(it["currency"], end)
             if new:
                 new_accounts.append(acct["name"])
 
@@ -532,9 +563,6 @@ class _Book:
             r0, r1 = self.rate(cur, pe), self.rate(cur, end)
             comps["fx"] += t0.get(cur, ZERO) * (r1 - r0)
             net_prev += t0.get(cur, ZERO) * r0
-            assets_end += t1.get(cur, ZERO) * r1
-            by_region["transit"] += t1.get(cur, ZERO) * r1
-            by_class["transit"] += t1.get(cur, ZERO) * r1
         for e in self.transit_ev:
             if pe < e["date"] <= end:
                 x = e["amount"] * self.rate(e["currency"], end)
@@ -544,7 +572,7 @@ class _Book:
                     opening += x
 
         # 负债：借的让负债多，还的本金让负债少，利息算「贷款利息」；放款进、还款出扣款账户的那一笔在上面的还贷里
-        debt_prev = debt_end = ZERO
+        debt_prev = ZERO
         for loan, s in self.loans:
             cur = loan["currency"]
             r0, r1 = self.rate(cur, pe), self.rate(cur, end)
@@ -560,7 +588,6 @@ class _Book:
                 comps["spend"] += borrowed * r1
                 opening -= borrowed * r1
             debt_prev += R0 * r0
-            debt_end += R1 * r1
         for p in self.pays:
             if pe < p["date"] <= end:
                 r1 = self.rate(p["loan"]["currency"], end)
@@ -572,6 +599,8 @@ class _Book:
                     comps["spend"] -= p["amount"] * r1
                     opening += p["amount"] * r1
         net_prev -= debt_prev
+        pos = self.position(end, states)
+        assets_end, debt_end = pos["assets"], pos["debt"]
         net_end = assets_end - debt_end
         change = sum(comps.values(), ZERO)
         return {
@@ -583,7 +612,8 @@ class _Book:
             "spend_recorded": spent_recorded,
             # 按说是 0：几块加起来和净资产的变化对不上的部分
             "unexplained": net_end - net_prev - opening - change,
-            "by_region_end": dict(by_region), "by_account_end": dict(by_account), "by_class_end": dict(by_class),
+            "by_region_end": pos["by_region"], "by_account_end": pos["by_account"], "by_class_end": pos["by_class"],
+            "by_loan_end": pos["by_loan"],
             "income_items": sorted(income_items.values(), key=lambda x: -x["base"]),
             "accounts": rows,
             "missing_fills": [] if end < me else missing_fills(ix, me),
