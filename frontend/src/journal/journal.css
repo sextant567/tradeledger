@@ -39,8 +39,7 @@
   & section:last-child { margin-bottom: 0; }
   & details > summary { cursor: pointer; font-weight: 600; }
 
-  /* 页头：看哪个账户、几笔成交、数据截至哪天，右边隐私、导入、重算 */
-  & .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+  /* 页头（.page-head 在 styles.css）：看哪个账户、几笔成交、数据截至哪天，右边隐私、导入、重算 */
   & .j-head { --seg-h: var(--h-sm); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
   & .j-account { font-size: 15px; font-weight: 600; }
   & .meta { color: var(--muted); font-size: 12px; }

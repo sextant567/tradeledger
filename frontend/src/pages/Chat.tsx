@@ -4,7 +4,8 @@ import { api, Row } from '../api'
 import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
 import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, TAG_NAME, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
-import { ConfirmDialog, Field, FormDialog, Loading, Names, Tag, Vals } from '../ui'
+import { ChatSkeleton, SkelLines } from '../skeleton'
+import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 import { ShownCard } from '../shownCard'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
@@ -207,6 +208,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
             ))}
           </section>
         ))}
+        {!home && <SkelLines n={6} />}
         {home && home.chats.length === 0 && <div className="hint chat-none">暂无历史对话</div>}
       </aside>
       {side && <div className="chat-scrim" onClick={() => setSide(false)} />}
@@ -217,9 +219,9 @@ export default function Chat({ s, reload, open, go }: PageProps) {
           <b>{title ?? '新对话'}</b>
           <button className="btn" onClick={() => pick(null)}>新对话</button>
         </div>
-        {!home ? (err ? <div className="error">{err}</div> : <Loading page />) : (
+        {!home ? (err ? <div className="error">{err}</div> : null) : (
           <>
-            {msgs.length === 0 ? (loading ? <Loading page /> : <Welcome s={s} pick={example} />) : (
+            {msgs.length === 0 ? (loading ? <ChatSkeleton /> : <Welcome s={s} pick={example} />) : (
               <div className="msgs">
                 {msgs.map((m) => (m.role === 'user' ? (
                   <div key={m.id} className="msg user"><div className="bubble">{m.content}</div></div>

@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { PageProps } from '../App'
-import { api, save } from '../api'
+import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, inBase, money, pct, signed } from '../fmt'
 import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
-import { Field, FormDialog, Info, Loading, Tag } from '../ui'
+import { Bar } from '../skeleton'
+import { Field, FormDialog, Info, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
@@ -103,23 +104,17 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
   const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
-  // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）
-  const [months, setMonths] = useState<any[]>([])
-  const [fullFrom, setFullFrom] = useState<string | null | undefined>(undefined)  // undefined：每月的账还没取到
-  useEffect(() => {
-    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => { setMonths(r.months); setFullFrom(r.full_from) },
-      () => { setMonths([]); setFullFrom(null) })
-  }, [s])
+  // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）。三样另取的数都记在 api.ts 的 useData 里，
+  // 换页签回来不用再等；每月的账和「每月」页签是同一份
+  const monthly = useData(`/api/monthly?base=${s.base}`, s)
+  const months: any[] = monthly.data?.months ?? []
+  const fullFrom: string | null | undefined = monthly.data ? monthly.data.full_from : monthly.err ? null : undefined  // undefined：每月的账还没取到
   // 今年投资收益率：所有投资账户合起来、按月连乘（不含汇率，方案第 22 节）；undefined 是还没取到，null 是没有投资账户或者取不到
-  const [inv, setInv] = useState<any>(undefined)
-  useEffect(() => {
-    api('GET', `/api/invest?base=${s.base}`).then((r: any) => setInv(r.empty ? null : r), () => setInv(null))
-  }, [s])
+  const invest = useData(`/api/invest?base=${s.base}`, s)
+  const inv = invest.data ? (invest.data.empty ? null : invest.data) : invest.err ? null : undefined
   // 走势和以后每个月另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
-  const [tr, setTr] = useState<{ trend: any[]; future: any[] } | null>(null)
-  useEffect(() => {
-    api('GET', `/api/trend?base=${s.base}`).then(setTr, (e) => setErr(e.message))
-  }, [s])
+  const trendData = useData<{ trend: any[]; future: any[] }>(`/api/trend?base=${s.base}`, s)
+  const tr = trendData.data ?? null
   const ytdInv = inv?.periods.ytd
   const benchEnd: number | null = ytdInv?.series.length ? ytdInv.series[ytdInv.series.length - 1].bench : null
   const month = months.find((m: any) => m.partial) ?? null
@@ -231,7 +226,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
       </div>
 
-      {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
+      {(err ?? trendData.err) && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err ?? trendData.err}</div>}
 
       {/* 一排一排对齐：净资产挨着资产构成，按币种挨着钱多快能用上，同一排等高；这个月占满一排，右边不空一大块 */}
       <div className="split">
@@ -253,8 +248,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             )}
           </span>
         </h2>
-        {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去 */}
-        {shown === 'trend' && (fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Loading height={280} />)}
+        {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去。没取到时的灰块和图例加图一样高 */}
+        {shown === 'trend' && (fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Bar h={308} />)}
         {shown === 'sources' && (
           <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
             net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}

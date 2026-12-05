@@ -1,18 +1,31 @@
-import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState } from 'react'
+import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState, useTransition } from 'react'
 import { api, Summary } from './api'
 import { ICONS, Logo } from './icons'
-import { ErrorBoundary, Loading } from './ui'
+import { PageSkeleton } from './skeleton'
+import { ErrorBoundary } from './ui'
 
-// 图表库大，每个页签用到才加载
-const Overview = lazy(() => import('./pages/Overview'))
-const Loans = lazy(() => import('./pages/Loans'))
-const Accounts = lazy(() => import('./pages/Accounts'))
-const Moves = lazy(() => import('./pages/Moves'))
-const Rates = lazy(() => import('./pages/Rates'))
-const Monthly = lazy(() => import('./pages/Monthly'))
-const Chat = lazy(() => import('./pages/Chat'))
-const Settings = lazy(() => import('./pages/Settings'))
-const Journal = lazy(() => import('./pages/Journal'))
+// 图表库大，每个页签用到才加载；打开的页签画好了，空下来再把别的页签也取回来，换页签不用再等（12-05 加的）
+const PAGES = {
+  overview: () => import('./pages/Overview'),
+  loans: () => import('./pages/Loans'),
+  accounts: () => import('./pages/Accounts'),
+  moves: () => import('./pages/Moves'),
+  rates: () => import('./pages/Rates'),
+  monthly: () => import('./pages/Monthly'),
+  chat: () => import('./pages/Chat'),
+  settings: () => import('./pages/Settings'),
+  journal: () => import('./pages/Journal'),
+}
+const Overview = lazy(PAGES.overview)
+const Loans = lazy(PAGES.loans)
+const Accounts = lazy(PAGES.accounts)
+const Moves = lazy(PAGES.moves)
+const Rates = lazy(PAGES.rates)
+const Monthly = lazy(PAGES.monthly)
+const Chat = lazy(PAGES.chat)
+const Settings = lazy(PAGES.settings)
+const Journal = lazy(PAGES.journal)
+const preload = () => Object.values(PAGES).forEach((load) => void load().catch(() => {}))
 
 // 左边一列导航，分三段：账本、交易、对话；设置贴在最下面。本位币在设置页上挑（12-05 从侧栏挪过去，存在库里，飞书也按它）
 const TABS: { path: string; label: string; line?: boolean; end?: boolean }[] = [
@@ -38,7 +51,10 @@ function currentTab(): string {
 }
 
 export default function App() {
+  // 侧栏点了马上亮；内容换页签放在 transition 里：新页签的代码还没到时先留着旧的，不先闪一下骨架（12-05 加的）
   const [tab, setTab] = useState(currentTab)
+  const [shown, setShown] = useState(currentTab)
+  const [, startTransition] = useTransition()
   const [s, setS] = useState<Summary | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [dlg, setDlg] = useState<ReactNode | null>(null)
@@ -66,13 +82,20 @@ export default function App() {
   // 开着页面每 10 分钟重读一次（设置页换了本位币当场重读）。打开页面先读数，读到了再问汇率、价格：
   // 两个一起发的话服务器同时算，页面出来得更慢
   useEffect(() => {
-    reload().then(refresh)
+    reload().then(() => {
+      setTimeout(preload, 1000)
+      return refresh()
+    })
     const t = setInterval(reload, RELOAD_MS)
     return () => clearInterval(t)
   }, [reload]) // eslint-disable-line react-hooks/exhaustive-deps -- refresh 只在打开页面时问一次
 
   useEffect(() => {
-    const onPop = () => setTab(currentTab())
+    const onPop = () => {
+      const t = currentTab()
+      setTab(t)
+      startTransition(() => setShown(t))
+    }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -113,18 +136,19 @@ export default function App() {
       <main className="page">
         {/* 最上面只写出错（取不到数这种）；缺哪种货币的汇率不写（12-05 去掉的：按 0 算，问数的卡片上会说折的数不全） */}
         {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
-        {!props ? <Loading page /> : (
-          <ErrorBoundary resetKeys={[tab]}>
-            <Suspense fallback={<Loading page />}>
-              {tab === 'overview' && <Overview {...props} />}
-              {tab === 'monthly' && <Monthly {...props} />}
-              {tab === 'loans' && <Loans {...props} />}
-              {tab === 'accounts' && <Accounts {...props} />}
-              {tab === 'moves' && <Moves {...props} />}
-              {tab === 'rates' && <Rates {...props} />}
-              {tab === 'journal' && <Journal {...props} />}
-              {tab === 'chat' && <Chat {...props} />}
-              {tab === 'settings' && <Settings {...props} />}
+        {/* 等数、等页签的代码都画这个页签的骨架：和页签自己等数时画的一个样子，换的时候不跳 */}
+        {!props ? <PageSkeleton tab={shown} /> : (
+          <ErrorBoundary resetKeys={[shown]}>
+            <Suspense fallback={<PageSkeleton tab={shown} />}>
+              {shown === 'overview' && <Overview {...props} />}
+              {shown === 'monthly' && <Monthly {...props} />}
+              {shown === 'loans' && <Loans {...props} />}
+              {shown === 'accounts' && <Accounts {...props} />}
+              {shown === 'moves' && <Moves {...props} />}
+              {shown === 'rates' && <Rates {...props} />}
+              {shown === 'journal' && <Journal {...props} />}
+              {shown === 'chat' && <Chat {...props} />}
+              {shown === 'settings' && <Settings {...props} />}
             </Suspense>
           </ErrorBoundary>
         )}

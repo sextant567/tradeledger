@@ -1,11 +1,13 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useState } from 'react'
+import { Select } from '@mantine/core'
 import type { PageProps } from '../App'
-import { api, Row } from '../api'
+import { api, Row, useData } from '../api'
 import { incomeDialog } from '../forms'
 import { KIND_ORDER } from '../charts'
 import { ACCOUNT_KIND, cls, curName, md, money, pct, REGION, signed, ymd } from '../fmt'
 import { MonthBars, Waterfall } from '../monthCharts'
-import { Info, Loading, Names, Tag } from '../ui'
+import { PageSkeleton, SkelLines } from '../skeleton'
+import { Info, Names, Tag } from '../ui'
 
 // 方案第 10 节「每月对账」的页面（12-05 改的）：先挑一段时间，看这段时间净资产从期初到期末怎么变的：
 // 最上面一排这段时间的数，一座桥（期初 → 每一类 → 期末），每期一根按类目叠的柱，期初期末手里有什么、欠多少，每行对得上的表；
@@ -31,7 +33,8 @@ const FIXED: Cat[] = [
   { key: 'opening', label: '新纳入账户', color: 'var(--text-3)', v: (p) => p.opening },
 ]
 const RECENT = 12 // 表里先列最近这么多行，更早的点开
-const RANGES: [string, string][] = [['this', '本月'], ['last', '上月'], ['ytd', '今年'], ['12m', '近 12 个月']]
+// 最上面挑看哪一段：常用的几个是分段按钮，以前的年份收进「往年」下拉（12-05 改的：以前一年一个按钮排在一起，记了几年就一长条）
+const RANGES: [string, string][] = [['this', '本月'], ['last', '上月'], ['ytd', '今年'], ['12m', '近 12 个月'], ['all', '全部']]
 const RANGE_NAME: Record<string, string> = { this: '本月', last: '上月', ytd: '今年', '12m': '近 12 个月', all: '记账以来' }
 const GRAIN_NAME: Record<Grain, string> = { month: '月度', quarter: '季度', year: '年度' }
 const NOW_NAME: Record<Grain, string> = { month: '本月', quarter: '本季', year: '今年' }
@@ -144,8 +147,6 @@ function catsOf(all: Row[], ms: Row[], ps: Row[]): Cat[] {
 }
 
 export default function Monthly({ s, reload, open }: PageProps) {
-  const [r, setR] = useState<Row | null>(null)
-  const [err, setErr] = useState<string | null>(null)
   const [range, setRange] = useState('12m')
   const [picked, setPicked] = useState<string | null>(null)
   const [by, setBy] = useState<By>('class')
@@ -154,12 +155,11 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const b = (x: number | null | undefined) => money(x, base, 0)
   const S = (x: number) => signed(tiny(x) ? 0 : x, base, 0)
 
-  useEffect(() => {
-    api('GET', `/api/monthly?base=${base}`).then((x) => { setR(x); setErr(null) }, (e) => setErr(e.message))
-  }, [s, base])
+  // 和总览取的是同一份（api.ts 的 useData）：总览取过了，点过来不用再等
+  const { data: r, err } = useData<Row>(`/api/monthly?base=${base}`, s)
 
   if (err) return <div className="error">{err}</div>
-  if (!r) return <Loading page />
+  if (!r) return <PageSkeleton tab="monthly" />
   const months: Row[] = r.months
   if (!months.length) return (
     <div>
@@ -168,6 +168,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
     </div>
   )
   const choose = (k: string) => { setRange(k); setPicked(null); setMore(false) }
+  const rangeName = RANGE_NAME[range] ?? `${range} 年`
   const thisYear = months[months.length - 1].month.slice(0, 4)
   const years = [...new Set(months.map((m) => m.month.slice(0, 4)))].filter((y) => y !== thisYear).reverse()
   const ms = rangeMonths(months, range)
@@ -176,7 +177,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const pickedB = bs.find((x) => x.key === picked) ?? null
   const fm: Row[] = pickedB ? pickedB.months : ms // 上面的数、桥、期初期末、下面的账看的这几个月
   const focus: Row = fm.length === 1 ? fm[0] : pickedB ? pickedB.p : sumMonths(ms)
-  const name = pickedB ? pickedB.label : RANGE_NAME[range] ?? `${range} 年`
+  const name = pickedB ? pickedB.label : rangeName
   const of = `${name}${/\d$/.test(name) ? ' ' : ''}的`
   const bookOf = (m: Row): Book => ({ day: m.to, net: m.net_end, assets: m.assets_end, debt: m.debt_end, by_region: m.by_region_end,
     by_account: m.by_account_end, by_class: m.by_class_end, by_loan: m.by_loan_end })
@@ -209,14 +210,22 @@ export default function Monthly({ s, reload, open }: PageProps) {
 
   return (
     <div>
-      <div className="page-tools">
-        {pickedB && <button className="btn" onClick={() => setPicked(null)}>返回{RANGE_NAME[range] ?? `${range} 年`}</button>}
-        <span className="seg" role="group" aria-label="时间范围">
-          {[...RANGES, ...years.map((y): [string, string] => [y, y]), ['all', '全部'] as [string, string]].map(([k, label]) => (
-            <button key={k} className={range === k ? 'on' : ''} aria-pressed={range === k} onClick={() => choose(k)}>{label}</button>
-          ))}
+      {/* 挑了一期，「返回」放在右边：左边的时间范围不跟着挪 */}
+      <header className="page-head">
+        <span className="tools">
+          <span className="seg" role="group" aria-label="时间范围">
+            {RANGES.map(([k, label]) => (
+              <button key={k} className={range === k ? 'on' : ''} aria-pressed={range === k} onClick={() => choose(k)}>{label}</button>
+            ))}
+          </span>
+          {years.length > 0 && (
+            <Select size="xs" className={'year-pick' + (years.includes(range) ? ' on' : '')} aria-label="往年" placeholder="往年" withCheckIcon={false}
+              allowDeselect={false} data={years.map((y) => ({ value: y, label: `${y} 年` }))} value={years.includes(range) ? range : null}
+              onChange={(y) => y && choose(y)} comboboxProps={{ width: 'target' }} />
+          )}
         </span>
-      </div>
+        {pickedB && <button className="btn small" onClick={() => setPicked(null)}>返回{/^\d/.test(rangeName) ? ' ' : ''}{rangeName}</button>}
+      </header>
 
       <div className="tiles">
         <div className="tile hero">
@@ -278,7 +287,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
               ))}
               {bs.length > 1 && (
                 <tr className="total">
-                  <td>{RANGE_NAME[range] ?? `${range} 年`}</td>
+                  <td>{rangeName}</td>
                   <td className="num">{b(bs[0].p.net_prev)}</td>
                   {cats.map((c) => { const v = bs.reduce((a, x) => a + c.v(x.p), 0); return <td key={c.key} className={'num ' + cls(tiny(v) ? 0 : v)}>{S(v)}</td> })}
                   <td className="num">{b(bs[bs.length - 1].p.net_end)}</td><td />
@@ -539,7 +548,7 @@ function MonthDetail({ m, base, reload }: { m: Row; base: string; reload: () => 
               {opened === `${a.account_id}-${a.currency}` && (
                 <tr>
                   <td colSpan={span}>
-                    {detail === null ? <Loading /> : detail.length === 0 ? <div className="muted">本月没有明细</div> : (
+                    {detail === null ? <SkelLines /> : detail.length === 0 ? <div className="muted">本月没有明细</div> : (
                       <table className="tight">
                         <thead><tr><th>日期</th><th>类型</th><th className="num">金额</th><th>来源</th></tr></thead>
                         <tbody>

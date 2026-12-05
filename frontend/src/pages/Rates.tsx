@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { PageProps } from '../App'
-import { api } from '../api'
+import { api, useData } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
-import { Info, Loading } from '../ui'
+import { SkelCard } from '../skeleton'
+import { Info } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
@@ -18,10 +19,8 @@ type Series = { currency: string; quote: string; points: Point[] }
 // 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里。
 // 「刷新」马上取一次汇率和持仓的价格，后台本来每小时取；这次没取全当场写出来，不然点了和没点看着一样
 export default function Rates({ s, reload }: PageProps) {
-  // 每天的汇率另取（12-05 从整页的数里拆出来的：只有这个页签用）；刷新完 s 变了跟着再取
-  const [series, setSeries] = useState<Series[] | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  useEffect(() => { api<Series[]>('GET', '/api/rates').then((x) => { setSeries(x); setErr(null) }, (e) => setErr(e.message)) }, [s])
+  // 每天的汇率另取（12-05 从整页的数里拆出来的：只有这个页签用）；记在 useData 里，换页签回来不用再等，刷新完 s 变了跟着再取
+  const { data: series, err } = useData<Series[]>('/api/rates', s)
   const [key, setKey] = useState('')
   const [span, setSpan] = useState<number | null>(183)
   const [days, setDays] = useState(false)
@@ -41,7 +40,33 @@ export default function Rates({ s, reload }: PageProps) {
   }
   const refreshBtn = <button className="btn small" onClick={fetchNow} disabled={fetching}>{fetching ? '加载中…' : '刷新'}</button>
   const failure = failed && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{failed}</div>
-  if (!series) return err ? <div className="error">{err}</div> : <Loading page />
+  const old = (d: string | null) => d !== null && (Date.parse(s.today) - Date.parse(d)) / 86400000 > STALE_DAYS
+  // 现在的汇率、外汇交易中心的全部都在整页的数里，不用等走势
+  const nowTiles = (
+    <div className="tiles">
+      {s.rates_now.map((p: any) => (
+        <div className="tile" key={p.currency}>
+          <div className="label">1 {curName(p.currency)}</div>
+          <div className="value">{rate(p.rate)} <small>{curName(p.quote)}</small></div>
+          {old(p.date) && <div className="note">截至 {md(p.date)}</div>}
+        </div>
+      ))}
+    </div>
+  )
+  const market = (s.rates_market ?? []).length > 0 && (
+    <div className="card">
+      <h2><span className="t">外汇交易中心全部汇率</span></h2>
+      <div className="rate-grid">
+        {s.rates_market.map((p: any) => (
+          <div key={p.currency + p.quote}>
+            <span>{p.unit > 1 && p.unit}{curName(p.currency)}/{curName(p.quote)}</span>
+            <span className="num">{rate(p.rate * p.unit)}{old(p.date) && <small className="muted"> 截至 {md(p.date)}</small>}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+  if (!series) return <>{nowTiles}{err ? <div className="error">{err}</div> : <SkelCard title={0} tools={260} chart={290} />}{market}</>
   const cur = series.find((p) => p.currency === key) ?? series[0]
   if (!cur) {
     return (
@@ -52,7 +77,6 @@ export default function Rates({ s, reload }: PageProps) {
     )
   }
   const name = curName(cur.currency)
-  const old = (d: string | null) => d !== null && (Date.parse(s.today) - Date.parse(d)) / 86400000 > STALE_DAYS
   // 图上一打开画的那一段（最近一天往前 span 天）：最高、最低、头尾涨跌，每天的数也列这一段
   const tail = cur.points[cur.points.length - 1]
   const from = span ? new Date(Date.parse(tail.date) - span * 86400000).toISOString().slice(0, 10) : ''
@@ -69,15 +93,7 @@ export default function Rates({ s, reload }: PageProps) {
   return (
     <>
       {failure}
-      <div className="tiles">
-        {s.rates_now.map((p: any) => (
-          <div className="tile" key={p.currency}>
-            <div className="label">1 {curName(p.currency)}</div>
-            <div className="value">{rate(p.rate)} <small>{curName(p.quote)}</small></div>
-            {old(p.date) && <div className="note">截至 {md(p.date)}</div>}
-          </div>
-        ))}
-      </div>
+      {nowTiles}
       <div className="card">
         <h2>
           <span className="tools">
@@ -111,19 +127,7 @@ export default function Rates({ s, reload }: PageProps) {
           </div>
         )}
       </div>
-      {(s.rates_market ?? []).length > 0 && (
-        <div className="card">
-          <h2><span className="t">外汇交易中心全部汇率</span></h2>
-          <div className="rate-grid">
-            {s.rates_market.map((p: any) => (
-              <div key={p.currency + p.quote}>
-                <span>{p.unit > 1 && p.unit}{curName(p.currency)}/{curName(p.quote)}</span>
-                <span className="num">{rate(p.rate * p.unit)}{old(p.date) && <small className="muted"> 截至 {md(p.date)}</small>}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {market}
     </>
   )
 }

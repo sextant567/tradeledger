@@ -13,6 +13,11 @@
 .mantine-Combobox-option[data-combobox-selected], .mantine-Combobox-option[data-combobox-active] { background: var(--accent-soft); color: var(--text); }
 .mantine-Combobox-option:hover:not([data-combobox-selected], [data-combobox-active]) { background: var(--surface-2); }
 .mantine-Chip-label { --chip-fz: 12px; }
+/* 每月页的「往年」下拉：挨着时间范围的分段按钮，底色、字色和分段按钮的槽一样；挑了哪一年和挑中的按钮一样是紫的 */
+.year-pick { width: 96px; }
+.year-pick .mantine-Input-input { --input-bd: transparent; background: var(--surface-2); color: var(--text-2); }
+.year-pick .mantine-Input-input::placeholder { color: var(--text-2); }
+.year-pick.on .mantine-Input-input { --input-bd: var(--accent-line); background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 /* styles.css 给所有表定的宽度和内边距不能进日期选择器的日历 */
 .mantine-Popover-dropdown table { width: auto; }
 .mantine-Popover-dropdown :is(th, td) { padding: 0; border: 0; }
