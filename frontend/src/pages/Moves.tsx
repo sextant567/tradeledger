@@ -59,7 +59,7 @@ export default function Moves({ s, reload, open }: PageProps) {
               {openFlows.map((f) => (
                 <tr key={`f${f.account_id}-${f.id}`}>
                   <td className="date">{f.date}</td>
-                  <td>{f.account} {f.description}<span className="muted">（券商记录，未记流水）</span></td>
+                  <td>{f.account} {f.description}<span className="muted">（未记流水）</span></td>
                   <td className="num">{money(f.amount, 'USD')}</td>
                   <td className="num"><button className="btn small" onClick={add}>新增流水</button></td>
                 </tr>

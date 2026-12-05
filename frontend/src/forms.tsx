@@ -165,8 +165,8 @@ export function prepayDialog(open: Open, reload: () => Promise<void>, loan: Row)
     <FormDialog title={`${loan.name}：提前还款`} submitLabel="保存" initial={{ paid_on: todayBJ(), recalc: 'shorten' }}
       fields={[
         { key: 'paid_on', label: '日期', type: 'date', required: true },
-        { key: 'amount', label: '金额', type: 'money', required: true, hint: '扣款金额；未填本金的全部计为本金' },
-        { key: 'principal', label: '其中本金', type: 'money', hint: '含利息的填其中本金，其余计为利息' },
+        { key: 'amount', label: '金额', type: 'money', required: true },
+        { key: 'principal', label: '其中本金', type: 'money' },
         { key: 'recalc', label: '提前还款后', type: 'select', required: true,
           options: [['shorten', '缩短期限：月供不变'], ['reduce', '减少月供：剩余期数不变']] },
         { key: 'note', label: '备注', type: 'note' },

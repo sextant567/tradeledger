@@ -139,7 +139,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
         {late.length > 0 && (
           <button className="btn" onClick={() => open(
             <ConfirmDialog title="批量确认至上月" okLabel="确认"
-              text={`将第 ${late[0].period}–${late[late.length - 1].period} 期（共 ${late.length} 期）按计划金额和应还日确认为已还？`}
+              text={`第 ${late[0].period}–${late[late.length - 1].period} 期按计划确认为已还？`}
               onOk={() => api('POST', `/api/loans/${l.id}/confirm-through`, { until: lastMonthEnd })} onDone={reload} onClose={() => open(null)} />,
           )}>批量确认至上月</button>
         )}
@@ -192,7 +192,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
                   {p.confirmed ? <>已还 {money(p.paid, l.currency)} <span className="muted">{md(p.paid_on)}</span></> :
                     p.due < s.today ? <Tag kind="red" solo>逾期</Tag> : <span className="muted">—</span>}
                   {p.short > 0 && <Tag kind="warn">部分还款，未还 {money(p.short, l.currency)}</Tag>}
-                  {p.extra > 0 && <Tag>超额还款 {money(p.extra, l.currency)}，计入提前还款</Tag>}
+                  {p.extra > 0 && <Tag>超额还款 {money(p.extra, l.currency)}</Tag>}
                 </td>
                 {/* 到期了没确认的「已还」是蓝的，一直在；还没到期的（点了问真正哪天还的）、确认过的「删」指到那一行才出来 */}
                 <td className={'num' + (!p.confirmed && p.due <= s.today ? '' : ' on-hover')}>
