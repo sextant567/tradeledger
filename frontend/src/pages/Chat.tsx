@@ -864,7 +864,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                   <div className="muted">
                     {r.next ? (
                       <><span className="nw">下一期 {day(r.next.due)}</span> <span className="nw">应还 {amt(r.next.payment, r.currency)}</span>
-                        {r.next.due < todayBJ() && <span className="nw">，逾期</span>}</>
+                        {r.next.due < todayBJ() && <span className="nw">，待确认</span>}</>
                     ) : '已结清'}
                     {' · '}<span className="nw">已还 {r.done}/{r.periods} 期</span>
                   </div>
@@ -880,7 +880,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
     case 'upcoming': {
       const items: Row[] = p.items ?? []
       const status = (r: Row) => (r.kind === 'dca_daily' ? `已扣款 ${r.done_days}/${r.days} 天`
-        : r.done ? (r.kind === 'loan' ? '已还' : '已扣款') : r.due < todayBJ() ? '逾期' : '')
+        : r.done ? (r.kind === 'loan' ? '已还' : '已扣款') : r.due < todayBJ() ? '待确认' : '')
       return [`${day(p.from)} 到 ${day(p.to)} 待还款、待扣款`, items.length === 0 ? empty('期间无待还款、待扣款') : (
         <table className="mini">
           <tbody>

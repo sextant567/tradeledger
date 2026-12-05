@@ -1117,8 +1117,8 @@ def _bj(now: datetime) -> datetime:
 
 def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，总览最上面的提醒（和打开总览算的一样）。
-    提醒里 info 级的不推（内地的现金不够付 3 个月、明年的放假安排还没发）：只是写出来、没什么要做的，天天一样，
-    推到手机上只是每天一张一样的卡片（11-28 定的）；总览上照样写。"""
+    提醒里 info 级的（待对账这类等你记一笔的）不推：没有损失，天天一样，推到手机上只是每天一张一样的卡片（11-28 定的，
+    12-05 晚上照 docs/ui.md 第 13 节分级）；带 loan_id 的（一笔贷款好几期待确认）照推，上面有「批量确认至上月」。"""
     dca.sync(c, today)  # 每个交易日扣的定投记到今天，和打开总览一样
     # 今天的账户、平时的花销（从每月的账倒算）、按过去的日子折的读入库时算好的（ledger.py），汇率只读最近的，
     # 和打开总览一样；提醒用不着走势
@@ -1134,7 +1134,7 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     until = (today.replace(day=1) - timedelta(days=1)).isoformat()
     alerts, through = [], set()
     for a in s["alerts"]:
-        if a["level"] == "info":
+        if a["level"] == "info" and not a.get("loan_id"):
             continue
         alerts.append({"level": a["level"], "text": a["text"]})
         if a.get("loan_id"):

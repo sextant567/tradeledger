@@ -98,14 +98,14 @@ export default function Loans({ s, reload, open }: PageProps) {
               </thead>
               <tbody>
                 {list.map((l: any) => {
-                  // 差在哪几期：没确认的、少还的分开写（多还的算提前还本，不用标）
+                  // 差在哪几期：没确认的、少还的分开写（多还的算提前还本，不用标）。没确认的写待确认、不上色：账本只知道没确认，不知道没还（docs/ui.md 第 13 节）
                   const late = l.behind.filter((b: any) => !b.confirmed).length
                   const short = l.behind.filter((b: any) => b.confirmed && b.short > 0).length
                   return (
                     <Fragment key={l.id}>
                       <tr className={'click' + (openId === l.id ? ' open' : '') + (l.settled ? ' dim' : '')} onClick={() => setOpenId(openId === l.id ? null : l.id)}>
                         <td><span className="chev" />{l.name}{l.settled && <Tag kind="done">已结清</Tag>}
-                          {!l.settled && late > 0 && <Tag kind="red">逾期 {late} 期</Tag>}
+                          {!l.settled && late > 0 && <Tag>待确认 {late} 期</Tag>}
                           {!l.settled && short > 0 && <Tag kind="warn">部分还款 {short} 期</Tag>}</td>
                         <td className="num">{money(l.remaining, l.currency)}</td>
                         {foreign && <td className="num">{l.currency === s.base ? '' : B(l.remaining_base)}</td>}
@@ -202,7 +202,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
                 <td className="num">{money(p.remaining, l.currency)}</td>
                 <td>
                   {p.confirmed ? <>已还 {money(p.paid, l.currency)} <span className="muted">{md(p.paid_on)}</span></> :
-                    p.due < s.today ? <Tag kind="red" solo>逾期</Tag> : <span className="muted">—</span>}
+                    p.due < s.today ? <Tag solo>待确认</Tag> : <span className="muted">—</span>}
                   {p.short > 0 && <Tag kind="warn">部分还款，未还 {money(p.short, l.currency)}</Tag>}
                   {p.extra > 0 && <Tag>超额还款 {money(p.extra, l.currency)}</Tag>}
                 </td>

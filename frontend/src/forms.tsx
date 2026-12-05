@@ -208,7 +208,7 @@ function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => 
     <tr key={d.date} className={sub ? 'sub' : undefined}>
       <td>{md(d.date)} {weekdayOf(d.date)}</td>
       <td>{d.status === 'done' ? `已扣款 ${money(d.amount, plan.currency)}`
-        : d.status === 'skipped' ? <Tag kind="warn" solo>未扣款</Tag>
+        : d.status === 'skipped' ? <Tag solo>未扣款</Tag>
         : <span className="muted">{d.date > today ? '未到期' : '未入账'}</span>}</td>
       <td className="num"><button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '标为已扣款' : '标为未扣款'}</button></td>
     </tr>

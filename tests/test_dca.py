@@ -238,19 +238,16 @@ def test_index_corrects_days_already_recorded(app):
     assert calc.symbols_in_use(db.load_all(c)) == {calc.SSE_INDEX: date(2026, 9, 28)}
 
 
-def test_holiday_alerts(app):
+def test_no_holiday_alerts(app):
+    """节假日安排没取到、明年的还没发不提醒：你做不了什么（docs/ui.md 第 13 节，12-05 晚上拿掉的）。"""
     client, c, today, cmb, nf = app
     daily_plan(client, cmb, nf)
     c.execute("DELETE FROM cn_holidays")
     c.commit()
-    s = j(client.get("/api/summary"))
-    assert any("2026 年节假日安排未获取" in a["text"] and a["kind"] == "upkeep" for a in s["alerts"])
+    assert not any("节假日安排" in a["text"] for a in j(client.get("/api/summary"))["alerts"])
     put_holidays(c, 2026, HOLIDAYS_2026)
     put_holidays(c, 2027, [])
     today["d"] = date(2026, 12, 2)
-    s = j(client.get("/api/summary"))
-    assert any("2027 年节假日安排未发布" in a["text"] for a in s["alerts"])
-    today["d"] = date(2026, 11, 2)
     assert not any("节假日安排" in a["text"] for a in j(client.get("/api/summary"))["alerts"])
 
 
