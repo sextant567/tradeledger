@@ -1422,9 +1422,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
             v, inv = st["values"].get(c, ZERO), st["invested"].get(c, ZERO)
             f = st["flows"].get(c)
             h = st["holdings"].get(c)
+            ib = None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, at)
             rows_.append({"currency": c, "value": v, "invested": inv, "gain": v - inv,
                           "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, at),
-                          "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, at),
+                          "in_base": ib,
+                          # 投入折本位币：外币的按平均成本（同 in_base），没换过的按现在的汇率；银行的没有投入。账户表最下面那行加起来用
+                          "invested_base": None if a["kind"] == "bank" else ib["invested"] if ib else conv(inv, c, at),
                           "cash": st["cash"].get(c),
                           # 持仓那一块：银行账户的投入、收益不写，只写持仓赚了多少（算得出成本的那几只）
                           "holdings": h and {"value": h["value"], "cost": h["cost"],
