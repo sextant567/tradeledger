@@ -56,7 +56,7 @@ export const axisText = (c: ChartColors) => ({ color: c.muted, fontSize: 12 });
 /** 提示框的样子：和全站的弹层一样 */
 export const tipBox = (c: ChartColors) => ({
   confine: true, padding: [10, 12], backgroundColor: c.v("--pop"), borderColor: c.v("--line"), borderWidth: 1, textStyle: { color: c.text, fontSize: 12 },
-  extraCssText: "border-radius: 8px; box-shadow: 0 6px 20px rgba(20, 16, 60, 0.12); min-width: 170px;",
+  extraCssText: `border-radius: 8px; box-shadow: ${c.v("--shadow-tip")}; min-width: 170px;`,
 });
 
 const esc = (text: unknown) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);

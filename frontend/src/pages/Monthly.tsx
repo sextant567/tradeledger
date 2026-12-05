@@ -15,22 +15,23 @@ import { Info, Names, Tag } from '../ui'
 
 type Grain = 'month' | 'quarter' | 'year'
 // 一类：工资、奖金这些收入按名目一类一类，后面几类是固定的；v 取一期里这一类多少（折本位币，正的让净资产多）
-type Cat = { key: string; label: string; color: string; v: (p: Row) => number }
+type Cat = { key: string; label: string; color: string; hatch?: string; v: (p: Row) => number }
 type Bucket = { key: string; label: string; axis: string; months: Row[]; p: Row }
 // 某天晚上手里有什么、欠多少（后端 position）：月底的取那个月，第一个月的月初取 start
 type Book = { day: string; net: number; assets: number; debt: number; by_region: Record<string, number>; by_account: Record<string, number>; by_class: Record<string, number>; by_loan: Record<string, number> }
 
-// 收入的颜色是绿的一家，支出、利息、费用是红的一家；投资盈亏、汇兑盈亏、其他流入、新纳入账户各用一种不带涨跌意思的颜色，增减看在 0 线上面还是下面
-const INCOME_COLOR = ['var(--up-1)', 'var(--up-2)', 'var(--up-3)']
+// 颜色说是哪一类钱（styles.css 的 --flow-*）：收入绿的一家（最多的最显眼），其他流入青，支出、贷款利息、费用红的一家，
+// 投资盈亏、汇兑盈亏蓝的一家（市场涨跌），新纳入账户浅灰带斜纹（只是开始记了，不是真的变动）；增减看在 0 线上面还是下面
+const INCOME_COLOR = ['var(--flow-in-1)', 'var(--flow-in-2)', 'var(--flow-in-3)']
 const INCOME_OWN = 2 // 收入的名目超过 3 个时，最多的两个单独一类，别的合成「其他收入」
 const FIXED: Cat[] = [
-  { key: 'other_in', label: '其他流入', color: 'var(--acct-3)', v: (p) => p.components.other_in },
-  { key: 'spend', label: '支出（轧差）', color: 'var(--down-2)', v: (p) => p.components.spend },
-  { key: 'interest', label: '贷款利息', color: 'var(--debt-1)', v: (p) => p.components.interest },
-  { key: 'costs', label: '费用', color: 'var(--down-3)', v: (p) => p.components.costs },
-  { key: 'invest', label: '投资盈亏', color: 'var(--asset-2)', v: (p) => p.components.invest },
-  { key: 'fx', label: '汇兑盈亏', color: 'var(--acct-2)', v: (p) => p.components.fx },
-  { key: 'opening', label: '新纳入账户', color: 'var(--text-3)', v: (p) => p.opening },
+  { key: 'other_in', label: '其他流入', color: 'var(--flow-other-in)', v: (p) => p.components.other_in },
+  { key: 'spend', label: '支出（轧差）', color: 'var(--flow-spend)', v: (p) => p.components.spend },
+  { key: 'interest', label: '贷款利息', color: 'var(--flow-interest)', v: (p) => p.components.interest },
+  { key: 'costs', label: '费用', color: 'var(--flow-cost)', v: (p) => p.components.costs },
+  { key: 'invest', label: '投资盈亏', color: 'var(--flow-invest)', v: (p) => p.components.invest },
+  { key: 'fx', label: '汇兑盈亏', color: 'var(--flow-fx)', v: (p) => p.components.fx },
+  { key: 'opening', label: '新纳入账户', color: 'var(--flow-new)', hatch: 'var(--flow-new-hatch)', v: (p) => p.opening },
 ]
 const RECENT = 12 // 表里先列最近这么多行，更早的点开
 // 最上面挑看哪一段：常用的几个是分段按钮，以前的年份收进「往年」下拉（12-05 改的：以前一年一个按钮排在一起，记了几年就一长条）
@@ -200,7 +201,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
     ...cats.map((c) => ({ label: c.label, value: tiny(c.v(focus)) ? 0 : c.v(focus) })),
     { label: '期末', value: end.net, total: true },
   ]
-  const series = cats.filter((c) => c.key !== 'gap').map((c) => ({ key: c.key, label: c.label, color: c.color }))
+  const series = cats.filter((c) => c.key !== 'gap').map((c) => ({ key: c.key, label: c.label, color: c.color, hatch: c.hatch }))
   const values = Object.fromEntries(cats.map((c) => [c.key, bs.map((x) => c.v(x.p))]))
   const pickedAt = pickedB ? bs.indexOf(pickedB) : null
   const toggle = (k: string) => setPicked((x) => (x === k ? null : k))

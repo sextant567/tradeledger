@@ -13,7 +13,7 @@ const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', m
 
 const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
-// 多快能用上：越好拿出来越显眼，和资产类别一样用靛紫一家
+// 多快能用上：越好拿出来越显眼，和资产类别一样用海军蓝一家
 const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--asset-1)', days: 'var(--asset-2)', sell: 'var(--asset-4)', locked: 'var(--asset-5)' }
 
 // 标资产在哪：没标的跟账户走，排在前面；空着的不存

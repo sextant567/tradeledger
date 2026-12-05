@@ -3,7 +3,7 @@ import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml,
 import { cls, money, rate, signed } from './fmt'
 import { Tag } from './ui'
 
-// 资产按什么分都用靛紫一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
+// 资产按什么分都用海军蓝一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
 // 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
 // --asset-3 是 10-29 加期货时插在券商和基金中间的一档，只有期货用，地区、币种还是原来那四个颜色
 export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 'var(--asset-2)', us: 'var(--asset-4)', sg: 'var(--asset-5)', other: 'var(--text-2)' }
@@ -11,7 +11,7 @@ export const KIND_COLOR: Record<string, string> = { bank: 'var(--asset-1)', brok
 export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--asset-1)', HKD: 'var(--asset-2)', USD: 'var(--asset-4)', SGD: 'var(--asset-5)' }
 export const KIND_ORDER = ['bank', 'broker', 'futures', 'fund', 'wealth', 'other']
 // 资产类别（第 22 节）：现金最显眼，往后越不好拿出来越淡；期权少见，用账户那一组的琥珀色分开；未知用灰
-export const CLASS_COLOR: Record<string, string> = { cash: 'var(--asset-1)', stock: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', option: 'var(--acct-2)', other: 'var(--text-3)' }
+export const CLASS_COLOR: Record<string, string> = { cash: 'var(--asset-1)', stock: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', option: 'var(--series-4)', other: 'var(--text-3)' }
 export const PLACE_COLOR: Record<string, string> = { ...REGION_COLOR, unknown: 'var(--text-3)' }
 // 贷款用红色一家，按贷款页的先后一笔一个深浅，第 6 笔起用灰
 export const debtColor = (i: number) => (i < 5 ? `var(--debt-${i + 1})` : 'var(--text-3)')
