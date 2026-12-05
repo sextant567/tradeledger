@@ -180,7 +180,7 @@ def collect(conn, data: dict, today: date, spec: dict) -> dict:
     if spec.get("cn"):
         since, end = date.fromisoformat(spec["cn"]["since"]), date.fromisoformat(spec["cn"]["end"])
         ix = calc.index(data)
-        market = calc.Market(data["rates"], data["prices"])
+        market = calc.market_of(data)
         stored = ledger.load_states(conn, today) or {}  # 入库时算好的（ledger.py）；在事务里的现算
         states = {a["id"]: stored.get(a["id"]) or calc.account_state(a, ix, market, today) for a in data["accounts"]
                   if a["method"] != "journal" and not _closed(a, today)}

@@ -18,6 +18,8 @@ def pg_cluster():
     pgtest.CLUSTER = pgtest.Cluster()
     # 没给库的代码连到这个不存在的库上，当场报错，不会连到真库
     os.environ["TRADELEDGER_DB"] = pgtest.CLUSTER.dsn("no_database_given")
+    # 读页面只读了最近的汇率，却按更早的日子查了（补算时该存的没存）：测试里直接报错，不悄悄用全部的汇率重算（ledger.recent_first）
+    os.environ["TRADELEDGER_STRICT_RATES"] = "1"
     yield pgtest.CLUSTER
     pgtest.CLUSTER.stop()
     pgtest.CLUSTER = None

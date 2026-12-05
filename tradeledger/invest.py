@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from . import assets, monthly
-from .calc import ONE, ZERO, Converter, D, Market, add_months, assets_as_of, index
+from .calc import ONE, ZERO, Converter, D, add_months, assets_as_of, index, market_of
 from .journal.journal import parse_option
 
 PERIODS = {"ytd": "今年", "12m": "近 12 个月", "all": "全部"}
@@ -26,7 +26,7 @@ def holdings(data: dict, today: date, base: str, account_id: int | None = None, 
     """持仓（对话里问的）：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
     account_id：只算这一个账户的。states：今天的账户算好了的（ledger.load_states）。"""
     ix = index(data)
-    market = Market(data["rates"], data["prices"])
+    market = market_of(data)
     conv = Converter(market, base)
     now = assets_as_of(ix, market, today, base, states=states)
     tags = assets.Tags(data)

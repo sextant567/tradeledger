@@ -931,7 +931,7 @@ class _Fill:
         if self._summary is None:
             states = self.states()
             past = ledger.trend_past(self.conn, self.today, self.base) if self._as_stored else None
-            s = calc.build_summary(self.data, self.today, db.now_bj(), base=self.base, states=states, past=past)
+            s = calc.build_summary(self.data, self.today, db.now_bj(), base=self.base, states=states, past=past, hist=self.past("fx"))
             # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条；平时的花销读补算时算好的，没有的拿整份每月算
             spend = ledger.load_spend(self.conn, self.today, self.base) if self._as_stored else None
             self._summary = monthly.add_to_summary(s, self.data, self.today, None if spend is not None else self.monthly(), states, spend)
@@ -943,6 +943,11 @@ class _Fill:
             self._monthly[self.base] = (ledger.load_monthly(self.conn, self.today, self.base) if self._as_stored
                                         else monthly.build_monthly(self.data, self.today, self.base))
         return self._monthly[self.base]
+
+    def past(self, part: str):
+        """按过去的日子折的一份（ledger.load_past：外币成本这些、和基准比投进去的每一笔），和页面上一样读补算时算好的；
+        改刚才那张的、没连库的是 None（现算）。"""
+        return ledger.load_past(self.conn, self.today, self.base, part) if self._as_stored else None
 
     def states(self) -> dict[int, dict] | None:
         """今天每个账户的 calc.account_state：读入库时算好的（ledger.load_states）；None 的现算。"""
@@ -1886,7 +1891,7 @@ def _ask_upcoming(x: _Fill, a: dict) -> dict:
             items.append({"kind": "dca", "name": p["name"], "due": d, "currency": p["currency"],
                           "amount": Decimal(mv["from_amount"]) if mv else Decimal(p["amount"]), "done": mv is not None})
     items.sort(key=lambda r: (r["due"], r["name"]))
-    conv = calc.Converter(calc.Market(x.data["rates"], x.data["prices"]), x.base)
+    conv = calc.Converter(calc.market_of(x.data), x.base)
     left = lambda r: r["left"] if r["kind"] == "dca_daily" else (Decimal(0) if r["done"] else r["amount"])
     return {"from": s, "to": e, "items": items,
             "total_base": sum((conv(r["amount"], r["currency"], x.today) for r in items), Decimal(0)),
@@ -2129,7 +2134,7 @@ def _ask_rates(x: _Fill, a: dict) -> dict:
     if wanted == ["CNY"]:
         x.bad("问的是人民币自己，问别的货币合多少人民币")
         return {}
-    market = calc.Market(x.data["rates"], x.data["prices"])
+    market = calc.market_of(x.data)
     rows = []
     for cur in wanted:
         info = market.rate_info(cur, calc.day(on))
