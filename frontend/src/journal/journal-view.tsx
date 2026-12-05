@@ -106,7 +106,7 @@ export function JournalView(props: JournalViewProps) {
   return (
     <div className="report journal">
       <header className="page-title j-top">
-        <div className="t"><h1>交易日志</h1><div className="j-head">{props.switcher}</div></div>
+        <div className="t"><h1>交易</h1><div className="j-head">{props.switcher}</div></div>
         <div className="j-controls">
           {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
           {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
@@ -121,7 +121,7 @@ export function JournalView(props: JournalViewProps) {
       {props.notices}
       {!ex.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">
-          <nav className="tabs journal-tabs" aria-label="交易日志页签">
+          <nav className="tabs journal-tabs" aria-label="交易页签">
             {tabs.map(([key, label]) => (
               <Link key={key} to={tabUrl(key)} aria-current={key === tab ? "page" : undefined}>{label}</Link>
             ))}

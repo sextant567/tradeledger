@@ -21,6 +21,23 @@ export const ICONS: Record<string, ReactNode> = {
   settings: <Icon><path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9" /><circle cx="15.5" cy="7.5" r="2.5" /><circle cx="8" cy="16.5" r="2.5" /></Icon>,
 }
 
+// 侧栏顶上的标：三根 K 线往上走，深蓝方块，和浏览器标签页上的图标（favicon.svg）一个样子；颜色、大小在 styles.css 的 .rail .logo
+export function Logo() {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden>
+      <rect className="bg" width="32" height="32" rx="8" />
+      <g className="fg">
+        <rect x="7" y="16" width="4" height="7" rx="1" />
+        <rect x="8.25" y="13.5" width="1.5" height="11.5" rx="0.75" />
+        <rect x="14" y="11" width="4" height="9" rx="1" />
+        <rect x="15.25" y="8.5" width="1.5" height="13.5" rx="0.75" />
+        <rect x="21" y="7" width="4" height="10" rx="1" />
+        <rect x="22.25" y="5" width="1.5" height="14" rx="0.75" />
+      </g>
+    </svg>
+  )
+}
+
 export const IconMore = () => <Icon size={16}><path d="M6 12h.01M12 12h.01M18 12h.01" strokeWidth="2.6" /></Icon>
 export const IconMenu = () => <Icon><path d="M4 7h16M4 12h16M4 17h16" /></Icon>
 export const IconClose = () => <Icon size={16}><path d="m6 6 12 12M18 6 6 18" /></Icon>

@@ -1,7 +1,7 @@
 import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState, useTransition } from 'react'
 import { Drawer } from '@mantine/core'
 import { api, Summary } from './api'
-import { ICONS, IconMenu } from './icons'
+import { ICONS, IconMenu, Logo } from './icons'
 import { PageSkeleton } from './skeleton'
 import { ErrorBoundary } from './ui'
 
@@ -29,14 +29,14 @@ const Journal = lazy(PAGES.journal)
 const preload = () => Object.values(PAGES).forEach((load) => void load().catch(() => {}))
 
 // 菜单照 docs/ui.md 第 9 节分段，段间一条线、不写组名：时点页（资产在前、负债在后）、期间页、工具，设置贴在最下面。
-// 页面地址不跟着改名（每月还是 /monthly、交易日志还是 /journal）。本位币在设置页上挑
+// 页面地址不跟着改名（报表还是 /monthly、交易还是 /journal）。本位币在设置页上挑。侧栏顶上只放标、不写字（12-05 晚上去掉了 TradeLedger 字标，侧栏好收窄）
 export const TABS: { path: string; label: string; line?: boolean; end?: boolean }[] = [
   { path: 'overview', label: '总览' },
   { path: 'accounts', label: '账户' },
   { path: 'loans', label: '贷款' },
   { path: 'monthly', label: '报表', line: true },
   { path: 'moves', label: '流水' },
-  { path: 'journal', label: '交易日志' },
+  { path: 'journal', label: '交易' },
   { path: 'rates', label: '汇率', line: true },
   { path: 'chat', label: '对话' },
   { path: 'settings', label: '设置', end: true },
@@ -120,9 +120,7 @@ export default function App() {
   // 1280 及以上是文字侧栏，768–1279 只留图标（指到出名称），767 及以下收进顶栏的抽屉里（styles.css 的 .rail、.topbar）
   const items = (
     <>
-      <a className="logo" href="/overview" aria-label="TradeLedger" onClick={(e) => go('overview', e)}>
-        <span className="full">TradeLedger</span><span className="short" aria-hidden>TL</span>
-      </a>
+      <a className="logo" href="/overview" title="TradeLedger" aria-label="TradeLedger" onClick={(e) => go('overview', e)}><Logo /></a>
       {TABS.map((t) => (
         <Fragment key={t.path}>
           {t.line && <hr />}

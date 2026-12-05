@@ -1,6 +1,6 @@
 // 交易日志（方案第 21 节）：/journal/<页签>，分析的子页签是 /journal/reports/<子页签>，单笔页是 /journal/trades/<编号>。
 // 筛选（range、start、end、asset、direction、symbol、status、outcome、hold_min、hold_max）、显示单位（unit）、看哪个账户（account）
-// 都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易日志」）打开上次看的那个；地址里是已经删掉的页签（days、daily 这些）打开概览。
+// 都记在地址里，刷新还在。地址里没写账户的（点侧栏的「交易」）打开上次看的那个；地址里是已经删掉的页签（days、daily 这些）打开概览。
 // 数据和统计都从 tradeledger/journal/api.py 取，按页签分开：页头一份，正在看的页签要哪几份再取哪几份，取过的留着。不筛选时后端给存好的；
 // 换了筛选，后端按它现算。重算在后台跑，这里隔两秒问一次跑完了没有。导入在设置页（pages/Settings.tsx）。
 
@@ -162,7 +162,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   if (!head.data) {
     return (
       <div className="report journal">
-        <header className="page-title j-top"><div className="t"><h1>交易日志</h1><div className="j-head">{switcher}</div></div>{toolbar}</header>
+        <header className="page-title j-top"><div className="t"><h1>交易</h1><div className="j-head">{switcher}</div></div>{toolbar}</header>
         {notices}
         {!head.error ? <><div className="skel-nav"><Bar h={38} /></div><JournalBodySkeleton /></>
           : account.built_at ? <Alert tone="bad">{head.error.message}</Alert>

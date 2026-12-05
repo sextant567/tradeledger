@@ -20,7 +20,7 @@
   --r-md: 6px;
   --r-lg: 8px;
   --cell-x: 12px;
-  --rail-w: 148px;
+  --rail-w: 104px;
   --page-w: 1440px;
   --page-x: 32px;
 
@@ -70,6 +70,7 @@
   --rail-hover: rgba(255, 255, 255, 0.08);
   --rail-on-bg: rgba(134, 168, 240, 0.22);
   --rail-on-text: #ffffff;
+  --rail-logo: #1f4fa8; /* 侧栏顶上的标的底，和 favicon 一个色；侧栏深色、浅色都一样，不跟 --accent 变浅 */
   /* 骨架（等数时）的灰条和扫过去的光；图那一大块浅一档 */
   --skel: var(--surface-3);
   --skel-hi: var(--surface-2);
@@ -202,19 +203,19 @@ a:hover { text-decoration: underline; }
 @keyframes skel-wave { to { background-position: 0 0; } }
 
 /* ---------- 外壳：左边深色的菜单（深色、浅色都是它），右边是内容（docs/ui.md 第 8.5、9 节） ----------
-   1280 及以上文字侧栏 184；768–1279 图标栏 64，指到图标出名称；767 及以下收进顶栏 48 的抽屉 */
+   1280 及以上文字侧栏 104（菜单名都是两个字，顶上只放标、不写 TradeLedger；上边距跟着 --gap，标和页标题对齐）；768–1279 图标栏 64，指到图标出名称；767 及以下收进顶栏 48 的抽屉 */
 .shell { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100dvh; }
 .rail {
   position: sticky; top: 0; z-index: 6; height: 100dvh; display: flex; flex-direction: column; gap: 2px;
-  padding: 16px 10px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
+  padding: var(--gap) 10px 16px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
 }
 .rail::-webkit-scrollbar { display: none; }
-.rail .logo {
-  flex: none; display: block; margin-bottom: 12px; padding: 4px 8px; color: var(--rail-on-text);
-  font-size: 16px; font-weight: 500; line-height: 24px; text-decoration: none;
-}
-.rail .logo .short { display: none; }
-.rail .logo:focus-visible { outline: none; border-radius: var(--r-md); box-shadow: 0 0 0 3px var(--focus); }
+/* 顶上的标 28px，和菜单图标一列（图标中心离左边 29） */
+.rail .logo { flex: none; align-self: flex-start; display: block; margin: 4px 0 12px 5px; line-height: 0; border-radius: var(--r-lg); }
+.rail .logo svg { width: 28px; height: 28px; }
+.rail .logo .bg { fill: var(--rail-logo); }
+.rail .logo .fg { fill: var(--rail-on-text); }
+.rail .logo:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 .rail hr { flex: none; margin: 8px 10px; border: 0; border-top: 1px solid var(--rail-line); }
 .rail .end { margin-top: auto; }
 .rail a.item {
@@ -233,10 +234,8 @@ a:hover { text-decoration: underline; }
 
 @media (min-width: 768px) and (max-width: 1279px) {
   :root { --rail-w: 64px; }
-  .rail { align-items: center; padding: 12px 8px; overflow: visible; }
-  .rail .logo { margin-bottom: 8px; padding: 4px 0; }
-  .rail .logo .full { display: none; }
-  .rail .logo .short { display: inline; }
+  .rail { align-items: center; padding: calc(var(--gap) - 6px) 8px 12px; overflow: visible; }
+  .rail .logo { align-self: center; margin: 9px 0 8px; }
   .rail hr { width: 28px; margin: 8px 0; }
   .rail a.item { justify-content: center; width: 44px; height: 40px; padding: 0; }
   .rail a.item > svg { width: 20px; height: 20px; }
@@ -738,7 +737,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 /* 矮窗口：菜单、设置都留在一屏里，不藏进侧栏的滚动 */
 @media (max-height: 640px) and (min-width: 768px) {
   .rail { padding-block: 8px; }
-  .rail .logo { margin-bottom: 4px; }
+  .rail .logo { margin-block: 0 4px; }
   .rail hr { margin-block: 4px; }
   .rail a.item { height: 32px; }
 }
