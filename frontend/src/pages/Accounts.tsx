@@ -7,7 +7,7 @@ import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, mon
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
-// 收在最下面一行里的：自己收起来的（不常用的、只是中转的）和关掉的
+// 收在最下面一行里的：折叠的（不常用的、只是中转的）和销户的
 const tucked = (a: any) => a.closed || !!a.tucked
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
@@ -24,14 +24,14 @@ const clean = (x: string) => x.replace(/,/g, '').trim()
 // ⓘ 只写一句看数时会疑惑的，怎么算的细节在方案第 5 节
 function Gains({ g, base }: { g: any; base: string }) {
   const t = g.total
-  const note = (r: any) => (r.closed ? '销户的' : r.tucked ? '收起来的' : undefined)
+  const tag = (r: any) => (r.closed ? '销户' : r.tucked ? '折叠' : undefined)
   const sub = (r: any) => r.years == null ? undefined : (
     <>{held(r.years)}{r.annual_pct != null && <> · 年化 <span className={cls(r.annual_pct)}>{pct(r.annual_pct)}</span></>}</>
   )
   return (
     <div className="card" id="gains">
-      <h2><span className="t">各账户赚亏<Info>从开户起算，收起来的、销户的也算</Info></span></h2>
-      <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain, sub: sub(r) }))}
+      <h2><span className="t">各账户赚亏<Info>从开户起算，折叠、销户的也算</Info></span></h2>
+      <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, tag: tag(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
         totalSub={Math.round(t.fx_gain) !== 0 ? <>其中汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></> : undefined}
         label="各账户从开户起的赚亏，往右是赚，往左是亏" />
@@ -47,10 +47,10 @@ function held(years: number): string {
 }
 
 // 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写；
-// 每种都是 0 的（没关掉）留一种，和别的账户一样写成 0：有地区本地货币的写它，没有写第一种
+// 每种都是 0 的留一种，和别的账户一样写成 0：有地区本地货币的写它，没有写第一种。销户的一样写（12-05：销户只是个状态，数是销户那天的）
 function shownRows(a: any): any[] {
   const rows = a.rows.filter((r: any) => r.value !== 0 || r.cash_negative || (a.kind !== 'bank' && r.invested !== 0))
-  if (rows.length || a.closed || !a.rows.length) return rows
+  if (rows.length || !a.rows.length) return rows
   return [a.rows.find((r: any) => r.currency === REGION_CURRENCY[a.region]) ?? a.rows[0]]
 }
 
@@ -133,7 +133,7 @@ export default function Accounts(props: PageProps) {
   }
   const nTucked = back.filter((a: any) => !a.closed).length
   const nClosed = back.length - nTucked
-  const backLabel = [nTucked && `收起来的 ${nTucked} 个`, nClosed && `关掉的 ${nClosed} 个`].filter(Boolean).join('，')
+  const backLabel = [nTucked && `折叠 ${nTucked} 个`, nClosed && `销户 ${nClosed} 个`].filter(Boolean).join('，')
   // 一个账户：每种货币一行，点开是 AccountDetail
   function accountRows(a: any) {
     const rows = shownRows(a)
@@ -146,7 +146,7 @@ export default function Accounts(props: PageProps) {
     }
     const head = (
       <>
-        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>关掉了</Tag>}</td>
+        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>销户</Tag>}</td>
         <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
         <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
       </>
@@ -260,7 +260,7 @@ export default function Accounts(props: PageProps) {
 }
 
 function emptyText(a: any): string {
-  if (a.closed) return `关掉了（${a.closed_on}）`
+  if (a.closed) return '没记过余额'
   if (a.method === 'polaris') return '还没有交易日志的数'
   return a.kind === 'broker' ? '还没填持仓和现金，点开填' : '还没填余额，点开填'
 }
@@ -362,10 +362,12 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
         )}
         <button className="btn" onClick={() => a.method === 'polaris' ? editSync(open, reload, a)
           : edit(open, reload, `改 ${a.name}`, 'accounts', accountFields, a)}>改账户</button>
-        {!a.closed && <button className="btn" onClick={tuck}>{a.tucked ? '放回来' : '收起来'}</button>}
+        {!a.closed && <button className="btn" onClick={tuck}>{a.tucked ? '取消折叠' : '折叠'}</button>}
       </div>
       {err && <div className="error">{err}</div>}
-      {(inst || a.note) && <div className="muted">{inst && `${inst.name} · ${inst.en}`}{inst && a.note && ' · '}{a.note}</div>}
+      {(inst || a.note || a.closed) && (
+        <div className="muted">{[inst && `${inst.name} · ${inst.en}`, a.note, a.closed && `${a.closed_on} 销户`].filter(Boolean).join(' · ')}</div>
+      )}
 
       {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}
       {a.method === 'polaris' && (fromJournal || unmatched || Number(a.pending) !== 0) && (

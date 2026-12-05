@@ -1388,6 +1388,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     accounts_out = []
     for a in data["accounts"]:
         st = now_assets["states"][a["id"]]
+        # 销户只是个状态（12-05）：表里照样一种货币一行，写销户那天的现值、投入、收益，点开照样有余额和流水；
+        # 那天以后不算进资产：账户的折本位币是 0（不加进合计和最下面一行），不提醒算成负数、缺价格
+        closed = st.get("closed", False)
+        at = day(a["closed_on"]) if closed else today
+        if closed:
+            st = account_state({**a, "closed_on": None}, ix, market, at)
         curs = sorted(set(st["values"]) | set(st["invested"]), key=lambda c: (c != "CNY", c))
         rows_ = []
         for c in curs:
@@ -1395,15 +1401,15 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
             f = st["flows"].get(c)
             h = st["holdings"].get(c)
             rows_.append({"currency": c, "value": v, "invested": inv, "gain": v - inv,
-                          "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, today),
-                          "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, today),
+                          "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, at),
+                          "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, at),
                           "cash": st["cash"].get(c),
                           # 持仓那一块：银行账户的投入、收益不写，只写持仓赚了多少（算得出成本的那几只）
                           "holdings": h and {"value": h["value"], "cost": h["cost"],
                                              "gain": h["cost_value"] - h["cost"] if h["cost"] else None,
                                              "gain_pct": (h["cost_value"] - h["cost"]) / h["cost"] * 100 if h["cost"] else None},
                           "flow": f["amount"] if f else ZERO, "flow_since": f["since"] if f else None,
-                          "cash_negative": st["cash"].get(c, ZERO) < 0})
+                          "cash_negative": not closed and st["cash"].get(c, ZERO) < 0})
         filled = st.get("filled_on")
         # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
         if a["method"] == "polaris":
@@ -1428,10 +1434,10 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         updated = max([d for d in [st["updated_on"], *(e["date"] for e in st["events"] if e["status"] == "counted")] if d],
                       default=None)
         accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled,
-                             "closed": st.get("closed", False), "positions": st["positions"], "pending": st["pending"],
+                             "closed": closed, "positions": st["positions"], "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
-                             "missing_prices": st["missing_prices"],
-                             "value_base": sum((r["value_base"] for r in rows_), ZERO),
+                             "missing_prices": [] if closed else st["missing_prices"],
+                             "value_base": ZERO if closed else sum((r["value_base"] for r in rows_), ZERO),
                              "balances": balances, "flow_events": events, "trades": trades})
 
     # 嘉信入金对账
