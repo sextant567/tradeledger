@@ -30,6 +30,16 @@ export const hasTab = (key: string, head: JournalHead) => TABS.some(([k]) => k =
 export const usesTrades = (tab: string) => tab === "overview" || tab === "trades";
 export { DEFAULT_FILTERS };
 
+/** 页头：标题、看哪个账户，右边是这个页签的筛选和隐私、重算。股票、期货、还没数据的账户都用这一个，切账户时顶栏不变样 */
+export function JournalTop({ switcher, children }: { switcher: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="page-title j-top">
+      <div className="t"><h1>交易日志</h1><div className="j-head">{switcher}</div></div>
+      <div className="j-controls">{children}</div>
+    </header>
+  );
+}
+
 export type JournalViewProps = {
   head: JournalHead;
   stats?: TradeStats;          // 业绩页签不取
@@ -105,19 +115,16 @@ export function JournalView(props: JournalViewProps) {
 
   return (
     <div className="report journal">
-      <header className="page-title j-top">
-        <div className="t"><h1>交易日志</h1><div className="j-head">{props.switcher}</div></div>
-        <div className="j-controls">
-          {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
-          {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
-          {tab === "overview" || tab === "reports" ? (
-            <div className="seg" role="group" aria-label="显示单位">
-              {UNITS.map(([key, text]) => <button key={key} type="button" aria-pressed={unit === key} onClick={() => props.onUnit(key)}>{text}</button>)}
-            </div>
-          ) : null}
-          {props.toolbar}
-        </div>
-      </header>
+      <JournalTop switcher={props.switcher}>
+        {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
+        {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
+        {tab === "overview" || tab === "reports" ? (
+          <div className="seg" role="group" aria-label="显示单位">
+            {UNITS.map(([key, text]) => <button key={key} type="button" aria-pressed={unit === key} onClick={() => props.onUnit(key)}>{text}</button>)}
+          </div>
+        ) : null}
+        {props.toolbar}
+      </JournalTop>
       {props.notices}
       {!ex.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">

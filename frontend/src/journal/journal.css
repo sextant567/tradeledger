@@ -39,7 +39,7 @@
   & section:last-child { margin-bottom: 0; }
   & details > summary { cursor: pointer; font-weight: 500; }
 
-  /* 页头（.page-head 在 styles.css）：看哪个账户、几笔成交、数据截至哪天，右边隐私、导入、重算 */
+  /* 页头（.page-title 在 styles.css，JournalTop 画）：看哪个账户、几笔成交、数据截至哪天，右边隐私、导入、重算 */
   & .j-head { --seg-h: var(--h-sm); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
   & .j-account { font-size: 15px; font-weight: 500; }
   & .meta { color: var(--muted); font-size: 12px; }
@@ -259,7 +259,8 @@
 
 /* 顶栏、报表模板（docs/tradezella-replace.md 第 4 节） */
 .report.journal {
-  & .j-top { margin-bottom: 14px; align-items: center; }
+  /* 窄屏全站的页头没有期间就藏起来（styles.css），这里账户切换、隐私、重算都在这一排，一直留着 */
+  & .j-top { display: flex; margin-bottom: 14px; align-items: center; }
   & .j-controls { --seg-h: var(--h-sm); display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
   & .j-controls .btn, & .j-drop { height: var(--h-sm); padding: 0 10px; font-size: 12px; }
   & .j-controls .j-tools { display: contents; }
