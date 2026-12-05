@@ -198,9 +198,12 @@ a:hover { text-decoration: underline; }
   padding: var(--gap) 10px 16px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
 }
 .rail::-webkit-scrollbar { display: none; }
-/* 顶上的标 28px，和菜单图标一列（图标中心离左边 29） */
-.rail .logo { flex: none; align-self: flex-start; display: block; margin: 4px 0 12px 5px; line-height: 0; border-radius: var(--r-lg); }
-.rail .logo svg { width: 28px; height: 28px; }
+/* 顶上一行：28px 的标加两行的 Trade / Ledger（12px，两行和标一样高），标的左边和菜单高亮条的左边齐，字和菜单名齐；行高和页标题一样，两边中线对齐 */
+.rail .logo {
+  flex: none; display: flex; align-items: center; gap: 10px; height: var(--h-md); margin-bottom: 12px; border-radius: var(--r-lg);
+  color: var(--rail-on-text); font-size: 12px; font-weight: 500; line-height: 14px; text-decoration: none;
+}
+.rail .logo svg { flex: none; width: 28px; height: 28px; }
 .rail .logo .bg { fill: var(--rail-logo); }
 .rail .logo .fg { fill: var(--rail-on-text); }
 .rail .logo:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
@@ -223,7 +226,8 @@ a:hover { text-decoration: underline; }
 @media (min-width: 768px) and (max-width: 1279px) {
   :root { --rail-w: 64px; }
   .rail { align-items: center; padding: calc(var(--gap) - 6px) 8px 12px; overflow: visible; }
-  .rail .logo { align-self: center; margin: 9px 0 8px; }
+  .rail .logo { align-self: center; margin: 6px 0 5px; }
+  .rail .logo > span { display: none; }
   .rail hr { width: 28px; margin: 8px 0; }
   .rail a.item { justify-content: center; width: 44px; height: 40px; padding: 0; }
   .rail a.item > svg { width: 20px; height: 20px; }

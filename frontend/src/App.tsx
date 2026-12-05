@@ -29,7 +29,7 @@ const Journal = lazy(PAGES.journal)
 const preload = () => Object.values(PAGES).forEach((load) => void load().catch(() => {}))
 
 // 菜单照 docs/ui.md 第 9 节分段，段间一条线、不写组名：时点页（资产在前、负债在后）、期间页、工具，设置贴在最下面。
-// 页面地址不跟着改名（报表还是 /monthly、交易还是 /journal）。本位币在设置页上挑。侧栏顶上只放标、不写字（12-05 晚上去掉了 TradeLedger 字标，侧栏好收窄）
+// 页面地址不跟着改名（报表还是 /monthly、交易还是 /journal）。本位币在设置页上挑。侧栏顶上是标加两行的「Trade / Ledger」（12-05 晚上去掉了一行的 TradeLedger 字标，侧栏好收窄；只放标太空，名字拆两行补回来）
 export const TABS: { path: string; label: string; line?: boolean; end?: boolean }[] = [
   { path: 'overview', label: '总览' },
   { path: 'accounts', label: '账户' },
@@ -120,7 +120,7 @@ export default function App() {
   // 1280 及以上是文字侧栏，768–1279 只留图标（指到出名称），767 及以下收进顶栏的抽屉里（styles.css 的 .rail、.topbar）
   const items = (
     <>
-      <a className="logo" href="/overview" title="TradeLedger" aria-label="TradeLedger" onClick={(e) => go('overview', e)}><Logo /></a>
+      <a className="logo" href="/overview" title="TradeLedger" aria-label="TradeLedger" onClick={(e) => go('overview', e)}><Logo /><span aria-hidden>Trade<br />Ledger</span></a>
       {TABS.map((t) => (
         <Fragment key={t.path}>
           {t.line && <hr />}
