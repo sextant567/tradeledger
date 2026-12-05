@@ -43,12 +43,13 @@ function sourcesOf(months: any[]) {
 }
 
 const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
-const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? '未知'
+const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
 
-// 标资产在哪：ETF、基金、理财取不到真实分布（股票是 Yahoo 给的发行人所在国，也能改）；没标的排在前面，空着的不存
+// 标资产在哪：没标的跟账户走，排在前面；空着的不存
 function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
   const key = (i: number) => `t${i}`
-  const fields: Field[] = items.map((r, i) => ({ key: key(i), label: r.label, type: 'select', options: PLACE_OPTIONS, hint: r.tag ? undefined : `现在算${placeName(r.place)}` }))
+  const fields: Field[] = items.map((r, i) => ({ key: key(i), label: r.label, type: 'select', options: PLACE_OPTIONS,
+    hint: r.tag ? undefined : `现在按账户算${r.places.map(placeName).join('、')}` }))
   open(
     <FormDialog title="标资产在哪" submitLabel="存"
       initial={Object.fromEntries(items.map((r, i) => [key(i), r.tag?.region ?? '']))}
@@ -158,7 +159,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             {by === 'class' && <Info>按钱是什么分：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金</Info>}
             {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
             {by === 'region' && <Info>按账户开在哪分：香港银行里的美股算香港</Info>}
-            {by === 'place' && <Info>看标的：股票看发行人所在国，期权看标的，现金跟账户走；ETF、基金、理财取不到真实分布，手动标，没标的写未知</Info>}
+            {by === 'place' && <Info>跟账户的地区走；股票、ETF、基金、理财能手动标（香港账户里的美股 ETF 标成美国），期权跟着标的</Info>}
           </span>
           <span className="tools">
             <span className="seg" role="group" aria-label="怎么分">

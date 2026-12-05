@@ -3,7 +3,7 @@ import json
 from datetime import date
 from types import SimpleNamespace
 
-from tradeledger import assets, db, monthly
+from tradeledger import assets, db, invest, monthly
 from tradeledger.journal import fake_market, trade_context
 
 from .conftest import add, price, rate
@@ -63,39 +63,43 @@ def test_classes_add_up_to_total_assets_and_follow_what_the_money_is(conn):
     assert sum(c.values()) == 900 + 5000 + 14000 + 70000
 
 
-def test_place_looks_at_the_asset_not_the_account(conn):
+def test_place_follows_the_account_unless_tagged(conn):
+    """资产在哪跟账户的地区走（12-05 改的，不看 Yahoo 的所在国）；手动标了的按标的，期权跟着标的。"""
     bank, fund, _ = setup(conn)
     data = db.load_all(conn)
-    p = by(assets.breakdown(data, TODAY)["by_place"])
-    assert p["us"] == 14000 + 35000 - 1400 + 14000 + 14000  # 汇丰的美股、NVDA、看跌（看标的）、SGOV、现金
-    assert p["hk"] == 900
-    # ETF、基金取不到真实分布，没标的写未知
-    assert p["unknown"] == 5000 + 8400
-    items = {r["key"]: r for r in assets.breakdown(data, TODAY)["tag_items"]}
-    assert items["SPY"]["place"] == "unknown" and items[f"a{fund}"]["place"] == "unknown"
-    assert items["AAPL"]["place"] == "us" and "SGOV" not in items  # 当现金用的不用标
+    b = assets.breakdown(data, TODAY)
+    p = by(b["by_place"])
+    assert p["us"] == 35000 - 1400 + 14000 + 14000 + 8400  # 嘉信的 NVDA、看跌、SGOV、现金、SPY
+    assert p["hk"] == 900 + 14000  # 汇丰的现金和美股：Yahoo 说 AAPL 在美国，也跟账户算香港
+    assert p["cn"] == 5000
+    items = {r["key"]: r for r in b["tag_items"]}
+    assert items["SPY"]["places"] == ["us"] and items[f"a{fund}"]["places"] == ["cn"] and items["AAPL"]["places"] == ["hk"]
+    assert "SGOV" not in items  # 当现金用的不用标
 
     add(conn, "asset_tags", key=f"a{fund}", region="us")
-    add(conn, "asset_tags", key="SPY", region="us")
-    p = by(assets.breakdown(db.load_all(conn), TODAY)["by_place"])
-    assert "unknown" not in p and p["us"] == 14000 + 35000 - 1400 + 14000 + 14000 + 5000 + 8400
+    add(conn, "asset_tags", key="SPY", region="hk")
+    add(conn, "asset_tags", key="AAPL", region="us")
+    add(conn, "asset_tags", key="NVDA", region="sg")
+    b = assets.breakdown(db.load_all(conn), TODAY)
+    p = by(b["by_place"])
+    assert "cn" not in p and p["us"] == 14000 + 14000 + 5000 + 14000 and p["hk"] == 900 + 8400
+    assert p["sg"] == 35000 - 1400  # 看跌跟着 NVDA 的标
+    tagged = [r["tag"] is not None for r in b["tag_items"]]
+    assert tagged == sorted(tagged)  # 没标的排在前面
 
 
-def test_a_stock_with_a_foreign_issuer_is_elsewhere_and_unasked_is_unknown(conn):
+def test_a_symbol_in_two_regions_follows_each_account(conn):
+    """汇丰里也买了 SPY：嘉信那份算美国、汇丰那份算香港；合并持仓写两个地区，标了就只有一个。"""
     bank, _, _ = setup(conn)
-    add(conn, "positions", account_id=bank, on_date="2026-09-30", symbol="0700.HK", quantity="10", avg_cost="100")
-    price(conn, "2026-09-30", "0700.HK", "HKD", "100")
-    add(conn, "positions", account_id=bank, on_date="2026-09-30", symbol="0005.HK", quantity="10", avg_cost="100")
-    price(conn, "2026-09-30", "0005.HK", "HKD", "100")
-    profile(conn, "0700.HK", "EQUITY", "China")
-    # 0005.HK 还没问过：未知
-    p = by(assets.breakdown(db.load_all(conn), TODAY)["by_place"])
-    assert p["cn"] == 900
-    assert p["unknown"] == 5000 + 8400 + 900
-    conn.execute("INSERT INTO symbol_profiles (symbol, type, country) VALUES ('0005.HK', 'EQUITY', 'United Kingdom')")
-    conn.commit()
-    p = by(assets.breakdown(db.load_all(conn), TODAY)["by_place"])
-    assert p["other"] == 900
+    add(conn, "positions", account_id=bank, on_date="2026-09-30", symbol="SPY", quantity="1", avg_cost="500")
+    price(conn, "2026-09-30", "SPY", "USD", "600")
+    data = db.load_all(conn)
+    assert by(assets.breakdown(data, TODAY)["by_place"])["hk"] == 900 + 14000 + 600 * 7
+    spy = next(r for r in invest.holdings(data, TODAY, "CNY")["rows"] if r["key"] == "SPY")
+    assert sorted(spy["places"]) == ["hk", "us"]
+    add(conn, "asset_tags", key="SPY", region="us")
+    spy = next(r for r in invest.holdings(db.load_all(conn), TODAY, "CNY")["rows"] if r["key"] == "SPY")
+    assert spy["places"] == ["us"]
 
 
 def test_a_synced_account_without_a_journal_snapshot_stays_in_one_piece(conn):
