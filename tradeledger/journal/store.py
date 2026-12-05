@@ -2,7 +2,7 @@
 
 成交、流水、快照按账户分开（account_id）。成交和流水的金额、数量照账本的规矩按字符串存（Decimal 的写法），读出来转成
 浮点数，交易日志的计算都是浮点数。日线是行情不是账，按浮点数存（REAL）。
-笔记和交易策略走 db.py 的增改删（trade_notes、setups，带版本、记修改记录），这里只读。
+12-05 以前的笔记、交易策略、日记、AI 复盘（trade_notes、setups、journal_days、trade_reviews 四张表）不再读写，表留在库里没删。
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from . import market, renames, trading_calendar
 from .account import CashFlow
 from .journal import Execution, parse_option
 from .market import SPLIT_COLUMN
-from .notes import parse_setup
 from .renames import Rename
 
 log = logging.getLogger(__name__)
@@ -157,59 +156,6 @@ def add_renames(conn: db.Connection, found: list[Rename], today: date) -> list[R
     return added
 
 
-# ---------- 笔记和交易策略（读） ----------
-
-def load_notes(conn: db.Connection, account_id: int) -> dict:
-    """{"trades": {编号: 写过的字段}, "scores": {编号: 评分和已复盘}, "setups": {名字: 规则}, "playbook": {名字: 整理好的字段}}，
-    build_journal 要的样子。只打了分、标了已复盘的那行不算写过笔记。"""
-    trades, scores = {}, {}
-    for r in conn.execute("SELECT * FROM trade_notes WHERE account_id = %s ORDER BY id", (account_id,)):
-        note = {k: r[k] for k in ("setup", "stop", "target", "emotion", "note") if r[k] not in (None, "")}
-        for k in ("stop", "target"):
-            if k in note:
-                note[k] = float(note[k])
-        mistakes = json.loads(r["mistakes"] or "[]")
-        if mistakes:
-            note["mistakes"] = mistakes
-        if note:
-            trades[r["trade_id"]] = note
-        if r["rating"] is not None or r["reviewed"]:
-            scores[r["trade_id"]] = {"rating": r["rating"], "reviewed": bool(r["reviewed"])}
-    setups, playbook = load_setups(conn)
-    return {"path": None, "setups": setups, "playbook": playbook, "trades": trades, "scores": scores, "errors": []}
-
-
-def load_setups(conn: db.Connection) -> tuple[dict, dict]:
-    """交易策略：({名字: 规则}, {名字: 整理好的字段})。"""
-    setups, playbook = {}, {}
-    for r in conn.execute("SELECT * FROM setups ORDER BY position, id"):
-        raw = {k: r[k] for k in ("rules", "hold_days", "stop", "risk_pct", "entry", "exit") if r[k] not in (None, "")}
-        if "risk_pct" in raw:
-            raw["risk_pct"] = float(raw["risk_pct"])
-        spec, _ = parse_setup(r["name"], raw)
-        setups[r["name"]] = spec["rules"]
-        playbook[r["name"]] = spec
-    return setups, playbook
-
-
-# ---------- AI 复盘 ----------
-
-def save_review(conn: db.Connection, account_id: int, doc: dict) -> None:
-    with conn.transaction():
-        conn.execute(
-            """INSERT INTO trade_reviews (account_id, period_end, period_start, model, body, updated_at) VALUES (%s, %s, %s, %s, %s, %s)
-               ON CONFLICT (account_id, period_end) DO UPDATE SET period_start = excluded.period_start, model = excluded.model,
-                   body = excluded.body, updated_at = excluded.updated_at""",
-            (account_id, doc["period"]["to"], doc["period"]["from"], doc.get("model"), _dumps(doc), _now()))
-
-
-def reviews(conn: db.Connection, account_id: int, limit: int | None = None) -> list[dict]:
-    """复盘的整份（含输入），新的在前。"""
-    rows = conn.execute("SELECT body FROM trade_reviews WHERE account_id = %s ORDER BY period_end DESC LIMIT %s",
-                        (account_id, -1 if limit is None else limit))
-    return [json.loads(r["body"]) for r in rows]
-
-
 # ---------- 算好的交易日志 ----------
 
 SPLIT_PARTS = ("stats", "account_view", "ledger")  # 只有某几个页签（ledger 是账本的每月）用的部分，各存一行，不用跟着整份一起读
@@ -242,13 +188,6 @@ def load_part(conn: db.Connection, account_id: int, part: str, built: str | None
     """拆出去存的一部分：和 journal 同一次写的才用（built 是 journal 的 built_at），否则是 None。"""
     r = conn.execute("SELECT built_at, body FROM journal_cache WHERE account_id = %s AND part = %s", (account_id, part)).fetchone()
     return json.loads(r["body"]) if r and built and r["built_at"] == built else None
-
-
-def update_journal_body(conn: db.Connection, account_id: int, data: dict) -> None:
-    """只改 journal 那一行（AI 复盘存完放进去），built_at 不变，拆出去的几份还算同一次写的。"""
-    with conn.transaction():
-        conn.execute("UPDATE journal_cache SET body = %s WHERE account_id = %s AND part = 'journal'",
-                     (_dumps(data), account_id))
 
 
 def clear_journal(conn: db.Connection, account_id: int) -> None:

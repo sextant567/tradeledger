@@ -709,12 +709,12 @@ COLUMNS: dict[str, list[str]] = {
     "dca_skips": ["plan_id", "due", "note"],
     "moves": ["on_date", "from_account", "from_currency", "from_amount", "to_account", "to_currency",
               "to_amount", "arrived_on", "fees", "is_opening", "dca_plan_id", "dca_due", "income_name", "note"],
-    "trade_notes": ["account_id", "trade_id", "setup", "stop", "target", "mistakes", "emotion", "note", "rating", "reviewed"],
-    "setups": ["name", "rules", "hold_days", "stop", "risk_pct", "entry", "exit", "position"],
-    "journal_days": ["day", "body", "updated_at"],
     "asset_tags": ["key", "region"],
     "transfer_links": ["move_id", "account_id", "flow_id", "other_account_id", "other_flow_id"],
 }
+
+# 12-05 起不再读写的表（交易笔记、交易策略、日记）：表和数据留在库里，修改记录里不再列出、也不能放回去
+RETIRED_TABLES = ("trade_notes", "setups", "journal_days")
 
 # 删一行时一起删的下级（都记修改记录，放回去时能一起回来）
 CHILDREN: dict[str, list[tuple[str, str]]] = {
@@ -1037,7 +1037,7 @@ def delete_in_tx(conn: psycopg.Connection, table: str, id: int, version: int | N
 
 
 def list_changes(conn: psycopg.Connection, limit: int = 200) -> list[dict]:
-    out = rows(conn, "SELECT * FROM changes ORDER BY id DESC LIMIT %s", (limit,))
+    out = rows(conn, "SELECT * FROM changes WHERE tbl <> ALL(%s) ORDER BY id DESC LIMIT %s", (list(RETIRED_TABLES), limit))
     for c in out:
         c["before"] = json.loads(c["before"]) if c["before"] else None
         c["after"] = json.loads(c["after"]) if c["after"] else None

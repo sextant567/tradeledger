@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api as call } from '../api'
-import type { AccountView, Diary, JournalHead, JournalTrades, Review, TradeStats, TrendData } from './types'
+import type { AccountView, JournalHead, JournalTrades, TradeStats } from './types'
 
 export type JournalAccount = { id: number; name: string; broker: string; can_import: boolean; files: number; built_at: string | null }
 export type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; negative?: string } } } | null }
@@ -16,10 +16,6 @@ export const api = {
   journalStats: (account: number, query: Record<string, string>) => call<TradeStats>('GET', withAccount('/api/journal/stats', account, query)),
   journalTrades: (account: number) => call<JournalTrades>('GET', withAccount('/api/journal/trades', account)),
   journalAccount: (account: number) => call<AccountView | null>('GET', withAccount('/api/journal/account', account)),
-  journalReviews: (account: number) => call<Review[]>('GET', withAccount('/api/journal/reviews', account)),
-  journalTrend: (account: number, query: Record<string, string>) => call<TrendData>('GET', withAccount('/api/journal/trend', account, query)),
-  diaryDays: () => call<{ day: string; updated_at: string }[]>('GET', '/api/journal/diary'),
-  diary: (day: string) => call<Diary>('GET', `/api/journal/diary/${day}`),
 }
 
 // ---------- 取过的留着 ----------
@@ -32,13 +28,6 @@ const changed = () => listeners.forEach((l) => l())
 /** 重算完了：取过的都不算了 */
 export function clearCache() {
   cache.clear()
-  changed()
-}
-
-/** 评分、已复盘（不用重算）：存完交易明细和统计再取一次，K 线不用 */
-export async function saveScore(account: number, id: string, patch: { rating?: number | null; reviewed?: boolean }) {
-  await call('PATCH', `/api/journal/notes/${encodeURIComponent(id)}`, { account, ...patch })
-  for (const key of cache.keys()) if (!key.startsWith('["journal-chart"')) cache.delete(key)
   changed()
 }
 
@@ -86,14 +75,7 @@ export function useQuery<T>({ queryKey, queryFn, enabled = true, placeholderData
   }
 }
 
-/** 存一天的日记（不用重算）：写了日记的日子、走势里写了日记的天数再取一次 */
-export async function saveDiary(day: string, body: unknown) {
-  await call('PUT', `/api/journal/diary/${day}`, { body })
-  for (const key of cache.keys()) if (key.startsWith('["journal-diary') || key.startsWith('["journal-trend"')) cache.delete(key)
-  changed()
-}
-
-// ---------- 后台跑的（导入以后的重算、AI 复盘） ----------
+// ---------- 后台跑的（导入以后的重算） ----------
 
 /** 问后台跑完了没有：跑着的时候隔两秒问一次；跑完了调 onFinished。poke 是刚排了任务，马上问 */
 export function useJob(account: number | null, onFinished: () => void): [Job | null, () => void] {
@@ -120,7 +102,7 @@ export function useJob(account: number | null, onFinished: () => void): [Job | n
 export function jobNotice(job: Job | null): { tone: 'bad' | 'warn'; text: string } | null {
   const last = job?.last
   if (!last) return null
-  if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}失败：${last.error}` }
+  if (!last.ok) return { tone: 'bad', text: `重算失败：${last.error}` }
   const sync = last.result?.sync
   if (sync?.synced === false) {
     return { tone: 'warn', text: `${sync.negative} 净值为负：需从开户起导出` }

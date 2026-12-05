@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
-from . import calc, monthly
+from . import calc
 from . import tags as account_tags
 
 FREQ = {"monthly": "每月", "weekly": "每周", "biweekly": "每两周", "daily": "每个交易日"}
@@ -35,7 +35,7 @@ LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_o
 RECORD_NAMES = {"move": "流水", "balance": "余额", "trade": "买卖"}
 COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出（轧差）", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
               "costs": "费用"}
-SAVE_LABEL = {"review": "开始复盘", "month_accept": "确认"}  # 「保存」按钮写什么
+SAVE_LABEL = {"month_accept": "确认"}  # 「保存」按钮写什么
 MARKS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 MAX_TABLES = 5  # 飞书一张卡片最多 5 张表，再多的写成一行行字
 _FULL = str.maketrans({"*": "＊", "_": "＿", "`": "'", "~": "～", "#": "＃", ">": "＞", "<": "＜", "[": "［", "]": "］",
@@ -192,13 +192,13 @@ def _rate(x: Decimal) -> str:
 
 class View:
     """一张草稿怎么写：title 是什么，main 是要点（一行的写大一号，几行的列出来），detail 放在下面灰的一行，
-    warn 是存以前要留意的。这几样是纯文本，放进 markdown 以前再换记号。quote 是照原话写的（日记），一行一段；
-    extra 是跟在后面的几行 markdown（AI 复盘的结论、对上的几条），已经换过记号。"""
+    warn 是存以前要留意的。这几样是纯文本，放进 markdown 以前再换记号。extra 是跟在后面的几行 markdown（对上的几条），
+    已经换过记号。"""
 
     def __init__(self, title: str, main: list[str] | None = None, detail: list | None = None, warn: str | None = None,
-                 quote: list[str] | None = None, extra: list[str] | None = None):
+                 extra: list[str] | None = None):
         self.title, self.main, self.detail, self.warn = title, main or [], [x for x in detail or [] if x], warn
-        self.quote, self.extra = quote or [], extra or []
+        self.extra = extra or []
 
     def line(self) -> str:
         """一句话说完（撤销的那张、存了不要了的回复里用）。"""
@@ -369,27 +369,6 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
                     [where, r["symbol"] if r.get("symbol") and r.get("symbol") != r.get("name") else None,
                      f"{n.when(r.get('start_on'))}开始" if n.when(r.get("start_on")) else None,
                      "按美股交易日" if r.get("skip_us_holidays") else None, note(r.get("note"))])
-    if kind == "diary":
-        title = "日记" + (f" · {n.when(p.get('day'))}" if n.when(p.get("day")) else "")
-        return View(title, [], ["追加到当日日记" if i.get("exists") else None],
-                    quote=[x for x in str(p.get("text") or "").splitlines() if x.strip()])
-    if kind == "trade_note":
-        add = p.get("add") or {}
-        main = [f"笔记：{add['note']}" if add.get("note") else None, f"策略：{add['setup']}" if add.get("setup") else None,
-                f"错误：{'、'.join(add['mistakes'])}" if add.get("mistakes") else None,
-                f"情绪：{add['emotion']}" if add.get("emotion") else None,
-                f"止损 {qty(add['stop'])}" if add.get("stop") else None, f"目标价 {qty(add['target'])}" if add.get("target") else None]
-        when = [f"{n.day(i['entry_date'])} 开仓" if i.get("entry_date") else None,
-                f"{n.day(i['exit_date'])} 平仓" if i.get("exit_date") else "未平仓" if i.get("label") else None]
-        return View(f"交易笔记 · {i.get('label') or i.get('symbol') or ''}", [m for m in main if m], [*when, i.get("account_name")])
-    if kind == "review":
-        result = d.get("result")
-        title = "AI 复盘" + (f" · {i['name']}" if i.get("name") else "")
-        span = n.span(p.get("start"), p.get("end")) if p.get("start") else ""
-        if result:
-            return View(title, [f"{span} 已平仓 {result.get('count') or i.get('count')} 笔"], extra=review_result(result, head=False))
-        return View(title, [f"{span} 已平仓 {i.get('count', '—')} 笔"] if p else [],
-                    ["点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型"] if p else [])
     if kind in ("record_edit", "record_delete"):
         r = i.get("row") or {}
         label = RECORD_NAMES.get(r.get("what") or ((i.get("candidates") or [{}])[0]).get("what"), "记录")
@@ -466,21 +445,6 @@ def _month_name(month: str, n: Names) -> str:
     if len(month) < 7:
         return month
     return f"{int(month[5:7])} 月" if month[:4] == str(n.today.year) else f"{month[:4]} 年 {int(month[5:7])} 月"
-
-
-def review_result(r: dict, head: bool = True) -> list[str]:
-    """AI 复盘的结论（数是代码算的，模型只解读）：一句话、问题、下一段可以试的；完整的在交易日志的「复盘」。几行 markdown，记号换过了。
-    「复盘完成」是完成的状态，灰的、不带勾（docs/ui.md 第 6.1 节：完成不上色）。"""
-    out = ["<font color='grey'>复盘完成</font>"] if head else []
-    if r.get("headline"):
-        out.append(f"**{plain(r['headline'])}**")
-    if r.get("summary"):
-        out.append(plain(r["summary"]))
-    for title, items in (("问题", r.get("problems")), ("做得好的", r.get("went_well")), ("下期规则", r.get("rules"))):
-        if items:
-            out += [f"{title}：", *(f"- {plain(x)}" for x in items)]
-    out.append("完整内容见网页「交易日志」的「复盘」")
-    return out
 
 
 def _dca_when(i: dict) -> str:
@@ -706,17 +670,15 @@ def draft(d: dict, n: Names, find=lambda _id: None, mark: str = "", can: bool = 
     能存的底下「存①」「不要①」。"""
     v = view(d, n, find)
     status = d.get("status")
-    tag = "" if d.get("result") else STATUS_KIND.get(d.get("kind"), STATUS["saved"]) if status == "saved" else STATUS.get(status, "")
+    tag = STATUS_KIND.get(d.get("kind"), STATUS["saved"]) if status == "saved" else STATUS.get(status, "")
     out = [md(f"**{mark}{plain(v.title)}**" + (f"　<font color='grey'>{tag}</font>" if tag else ""))]
     if len(v.main) == 1:
         out.append(md(f"**{plain(v.main[0])}**", size="heading"))
     elif v.main:
         out.append(md("\n".join(f"- {plain(m)}" for m in v.main)))
-    if v.quote:  # 照原话写的（日记）
-        out.append(md("\n".join(plain(x) for x in v.quote), grey=True))
     if v.detail:
         out.append(md(plain(" · ".join(v.detail)), size="notation", grey=True))
-    if v.extra:  # AI 复盘的结论、对上的几条
+    if v.extra:  # 对上的几条
         out.append(md("\n".join(v.extra)))
     if d.get("problems"):
         out.append(md("⚠️ 无法保存：" + "；".join(plain(x) for x in d["problems"])))

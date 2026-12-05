@@ -1,13 +1,7 @@
-from datetime import date
+import pytest
 
 from tradeledger.journal import trade_tags
-from tradeledger.journal.journal import Execution, build_journal, match_trades, risk_multiples, trade_ids
-from types import SimpleNamespace
-
-from tradeledger.journal.policy import DrawdownRule, Policy
-from tradeledger.journal.trade_tags import day_context, equity_lookup, measure, position_value, tag
-
-POLICY = Policy()
+from tradeledger.journal.trade_tags import equity_lookup, instrument, position_value, size, tag
 
 
 def entry(**kw) -> dict:
@@ -15,131 +9,38 @@ def entry(**kw) -> dict:
     return {"id": "ACME-2026-09-01", "symbol": "ACME", "underlying": "ACME", "asset": "stock", "direction": "long",
             "strategy": "做多", "scaling": "一次建仓", "entry_date": "2026-09-01",
             "fills": [["2026-09-01", "buy", 10, 100.0], ["2026-09-03", "sell", 10, 101.0]], "cost": 1000.0, "multiplier": 1.0,
-            "first_price": 100.0, "first_quantity": 10, "streak": 0, "previous_day_pnl": None, "reentry_days": None,
-            "same_symbol_day": {"total": 1, "nth": 1}, "day_entries": 4, "account_equity": 50000.0, "kind": "个股",
-            "relation": "当时没有 AI 结论", **kw}
-
-
-def closed(**kw) -> dict:
-    """已平仓：持有 2 天，小赚。"""
-    return entry(**{"exit_date": "2026-09-03", "days": 2, "pnl": 10.0, "return_pct": 1.0, "efficiency_pct": 50, **kw})
-
-
-def tagged(t: dict, series=None, system_start=None, policy=POLICY, setups=None) -> dict:
-    measure([t], series, policy)
-    return {**t, **tag(t, policy, setups=setups or {}, series=series, system_start=system_start)}
+            "account_equity": 50000.0, "kind": "个股", **kw}
 
 
 def test_position_value_is_the_peak_by_fill_order_and_sold_options_count_the_assignment():
     t = entry(fills=[["2026-09-01", "buy", 10, 100.0], ["2026-09-01", "sell", 5, 101.0], ["2026-09-02", "buy", 10, 102.0],
                      ["2026-09-03", "sell", 15, 103.0]])
     assert position_value(t) == 500 + 1020  # 先买 10 卖 5，再加 10：最多 15 股，成本 1520
-    assert position_value(t, entry_day_only=True) == 1000
     put = entry(symbol="ACME261120P00090000", asset="option", direction="short", strategy="卖出看跌", multiplier=100.0,
                 fills=[["2026-09-01", "sell", 2, 3.0]])
-    assert position_value(put) == 90 * 100 * 2
-    call = entry(symbol="ACME261120C00110000", asset="option", strategy="买入看涨", multiplier=100.0,
+    assert position_value(put) == 90 * 100 * 2  # 卖出看跌按担保额
+    call = entry(symbol="ACME261120C00090000", asset="option", strategy="买入看涨", multiplier=100.0,
                  fills=[["2026-09-01", "buy", 2, 3.0]])
-    assert position_value(call) == 600  # 买期权按权利金
+    assert position_value(call) == 600  # 买入期权按权利金
 
 
-def test_measures_size_risk_ratio_heat_and_margin():
-    series = [["2026-08-31", 50000.0, -2000.0, 50000.0, 0.0, 0.0, 0.9], ["2026-09-01", 50000.0, -500.0, 50000.0, 0.0, 0.0, 0.88]]
-    earlier = [entry(id=f"A-{i}", entry_date=f"2026-08-{i + 10:02d}", fills=[[f"2026-08-{i + 10:02d}", "buy", 10, 100.0]],
-                     exit_date="2026-08-31") for i in range(5)]  # 之前 5 笔，每笔占净值 2%
-    t = entry(fills=[["2026-09-01", "buy", 60, 100.0], ["2026-09-02", "buy", 40, 100.0]], stop={"price": 95.0, "source": "笔记"})
-    measure([*earlier, t], series, POLICY)
-    m = t["measures"]
-    assert m["share_pct"] == 20.0 and m["day_share_pct"] == 12.0
-    assert t["size_ratio"] == 6.0  # 开仓当天 12% ÷ 之前同类的中位数 2%（不算之后的加仓）
-    assert m["risk_pct"] == 1.0 and m["risk_basis"] == "止损"  # 20% 的仓位 × 首日开仓价到止损 5%
-    assert m["drawdown_pct"] == 0.0 and m["cash"] == -500.0 and m["switches"] == 0
-    assert m["heat_pct"] == 1.0  # 之前的几笔 8-31 就平了，开仓那天没有别的持仓
-    no_stop = entry(fills=[["2026-09-01", "buy", 100, 100.0]])
-    measure([no_stop], series, POLICY)
-    assert no_stop["measures"]["risk_pct"] is None and no_stop["measures"]["heat_pct"] is None  # 没写止损不知道风险
-    call = entry(asset="option", strategy="买入看涨", symbol="ACME261120C00110000", multiplier=100.0, fills=[["2026-09-01", "buy", 2, 3.0]])
-    measure([call], series, POLICY)
-    assert call["measures"]["risk_basis"] == "权利金"
-    put = entry(asset="option", direction="short", strategy="卖出看跌", symbol="ACME261120P00090000", multiplier=100.0,
-                fills=[["2026-09-01", "sell", 2, 3.0]])
-    measure([put], series, POLICY)
-    assert put["measures"]["risk_pct"] is None
+def test_instrument_and_size_buckets():
+    assert instrument(entry()) == "个股"
+    assert instrument(entry(kind="ETF")) == "ETF"
+    assert instrument(entry(direction="short", strategy="做空")) == "做空"
+    assert instrument(entry(strategy="卖出看跌")) == "卖期权"
+    assert instrument(entry(strategy="买入看涨")) == "买期权"
+    assert [size(x) for x in (None, 10, 10.1, 25, 50, 100, 150)] == [
+        "无法计算", "轻仓 ≤10%", "标准 10–25%", "标准 10–25%", "偏重 25–50%", "重仓 50–100%", "超过净值 >100%"]
 
 
-def test_facets_cover_every_trade_and_good_values_are_values():
-    t = tagged(closed())
-    f = t["facets"]
-    assert set(f) == {key for key, _, _ in trade_tags.FACETS}
-    assert (f["scaling"], f["size"], f["risk"], f["discipline"]) == ("一次建仓", "轻仓 ≤10%", "无法计算", "合规")
-    assert (f["instrument"], f["recent"]) == ("个股", "正常")
-    assert (f["setup"], f["prep"], f["source"]) == ("未写策略", "检查记录还没有", "当时还没有名单")
-    assert f["outcome"] == "持平 ±0.1%" and t["violations"] == []
-    pre = tagged(closed(), system_start="2026-10-20")
-    assert (pre["facets"]["setup"], pre["facets"]["prep"], pre["facets"]["source"]) == ("上线前", "上线前", "上线前")
-    held = tagged(entry(open=True, realized=0.0, unrealized=5.0))
-    assert held["facets"]["horizon"] == "持仓中" and held["facets"]["outcome"] == "持仓中"
-    assert tag(closed(symbol="SGOV", cash_like=True), POLICY) == {"facets": {}, "violations": [], "leveraged": False}
-
-
-def test_violations_use_only_what_was_known_at_the_fill_and_the_policy_lines():
-    assert tagged(entry(scaling="摊低又加仓"))["violations"] == ["摊低成本"]
-    assert tagged(entry(same_symbol_day={"total": 3, "nth": 3}))["violations"] == ["过度交易"]
-    assert tagged(entry(same_symbol_day={"total": 3, "nth": 2}))["violations"] == []  # 当天第 3 笔起
-    # 做 T 只数同一天里的买卖切换：跨天的加减仓不算
-    same_day = [["2026-09-01", "buy", 10, 1.0], ["2026-09-01", "sell", 5, 1.0], ["2026-09-01", "buy", 5, 1.0]]
-    across = [["2026-09-01", "buy", 10, 1.0], ["2026-09-02", "sell", 5, 1.0], ["2026-09-03", "buy", 5, 1.0]]
-    assert tagged(entry(fills=same_day))["violations"] == ["日内反复做 T"]
-    assert tagged(entry(fills=across))["violations"] == []
-    big = tagged(entry(fills=[["2026-09-01", "buy", 200, 100.0]]))  # 4 万，净值的 40%
-    assert big["violations"] == ["超过单只上限"]  # 没写止损不知道风险，不算单笔风险超标
-    stopped = tagged(entry(fills=[["2026-09-01", "buy", 200, 100.0]], stop={"price": 94.0, "source": "笔记"}))
-    assert stopped["violations"] == ["单笔风险超标", "超过单只上限"]  # 40% × 6% = 2.4% > 2%
-    assert tagged(entry(fills=[["2026-09-01", "buy", 200, 100.0]], stop={"price": 94.0, "source": "笔记"}, symbol="VOO", underlying="VOO"),
-                  policy=Policy(core=("VOO",)))["violations"] == ["单笔风险超标"]  # 核心仓不算单只
-    series = [["2026-08-31", 50000.0, 1000.0, 50000.0, 0.0, 0.0, 1.0], ["2026-09-01", 50000.0, -10.0, 50000.0, 0.0, 0.0, 1.0]]
-    assert tagged(entry(), series=series)["violations"] == ["用了保证金"]  # 开仓当天收盘现金是负的
-    soxl = tagged(entry(symbol="SOXL", underlying="SOXL", fills=[["2026-09-01", "buy", 20, 100.0]]))
-    assert soxl["violations"] == ["杠杆 ETF 超限"] and soxl["facets"]["instrument"] == "杠杆 ETF"  # 4% × 3 倍 = 12% > 10%
-
-
-def test_size_ratio_flags_compare_the_entry_day_against_the_same_kind():
-    earlier = [entry(id=f"A-{i}", entry_date=f"2026-08-{i + 10:02d}", fills=[[f"2026-08-{i + 10:02d}", "buy", 10, 100.0]],
-                     exit_date="2026-08-20") for i in range(5)]
-    t = entry(fills=[["2026-09-01", "buy", 20, 100.0]], previous_day_pnl=-300.0)
-    measure([*earlier, t], None, POLICY)
-    t.update(tag(t, POLICY))
-    assert t["size_ratio"] == 2.0 and t["violations"] == ["亏损后加大仓位"]
-
-
-def test_drawdown_rules_are_checked_after_the_system_start_only():
-    # 回撤 16%：停止新开仓那一档
-    series = [["2026-10-01", 50000.0, 1000.0, 50000.0, 0.0, 0.0, 1.0], ["2026-10-20", 42000.0, 1000.0, 50000.0, 0.0, 0.0, 0.84]]
-    t = entry(entry_date="2026-10-21", fills=[["2026-10-21", "buy", 10, 100.0]], stop={"price": 95.0, "source": "笔记"})
-    found = tagged(t, series=series, system_start="2026-10-20")
-    assert found["facets"]["drawdown"] == "停止新开仓（≥15%）" and found["violations"] == ["回撤期没收手"]
-    assert tagged(t, series=series, system_start="2026-10-22")["violations"] == []  # 上线前的不查
-    # 只有一条「回撤 10% 新开仓减半」：仓位上限减半成 12.5%、单笔风险线减半成 1%
-    halve = Policy(drawdown=(DrawdownRule(10.0, "减半", kind="halve_new"),))
-    small = entry(entry_date="2026-10-21", fills=[["2026-10-21", "buy", 50, 100.0]], stop={"price": 99.0, "source": "笔记"})
-    assert tagged(small, series=series, system_start="2026-10-20", policy=halve)["violations"] == []  # 10%，风险 0.1%
-    large = entry(entry_date="2026-10-21", fills=[["2026-10-21", "buy", 100, 100.0]], stop={"price": 99.0, "source": "笔记"})
-    assert tagged(large, series=series, system_start="2026-10-20", policy=halve)["violations"] == ["回撤期没收手"]  # 20%
-    no_stop = entry(entry_date="2026-10-21", fills=[["2026-10-21", "buy", 10, 100.0]])
-    assert tagged(no_stop, series=series, system_start="2026-10-20", policy=halve)["violations"] == ["没写失效价"]
-    timed = entry(entry_date="2026-10-21", fills=[["2026-10-21", "buy", 10, 100.0]], note={"setup": "财报后漂移"})
-    assert tagged(timed, series=series, system_start="2026-10-20", policy=halve,
-                  setups={"财报后漂移": {"stop": "none"}})["violations"] == []  # 打法写明不设止损的不查
-
-
-def test_risk_multiples_use_the_first_day_position_and_the_written_stop():
-    view = {"asset": "stock", "direction": "long", "first_price": 100.0, "first_quantity": 10, "multiplier": 1.0,
-            "pnl": 200.0, "stop": {"price": 95.0, "source": "笔记"}}
-    assert risk_multiples(view) == {"r": 4.0}  # 首日 10 股 × 5 = 风险 50，后来加的仓不摊薄
-    assert "stop_problem" in risk_multiples({**view, "stop": {"price": 101.0, "source": "笔记"}})
-    assert risk_multiples({**view, "stop": None}) == {}
-    option = {"asset": "option", "direction": "long", "first_price": 2.0, "first_quantity": 3, "multiplier": 100.0, "pnl": -300.0}
-    assert risk_multiples(option) == {"r": -0.5}  # 买期权的风险是首日付的权利金
+def test_tag_gives_the_two_groups_and_the_share_of_equity():
+    t = tag(entry(fills=[["2026-09-01", "buy", 100, 150.0]]))  # $15,000 ÷ $50,000
+    assert t["measures"]["share_pct"] == pytest.approx(30)
+    assert t["facets"] == {"instrument": "个股", "size": "偏重 25–50%"}
+    assert set(t["facets"]) == {key for key, _, _ in trade_tags.FACETS}
+    assert tag(entry(account_equity=None))["facets"]["size"] == "无法计算"
+    assert tag(entry(symbol="SGOV", cash_like=True)) == {"measures": {}, "facets": {}}  # 当现金用的短债 ETF 不分组
 
 
 def test_account_equity_is_the_previous_close_plus_todays_deposit_rounded_to_thousands():
@@ -151,39 +52,3 @@ def test_account_equity_is_the_previous_close_plus_todays_deposit_rounded_to_tho
     assert at("2024-03-19") == 6000.0
     assert at("2024-09-03") == 40000.0       # 前一天收盘 38,210 加上当天入金 2,000，取整到千位
     assert equity_lookup(None)("2024-09-03") is None
-
-
-def ex(day: str, symbol: str, side: str, quantity: float, price: float, sequence: int = 0, multiplier: float = 1.0):
-    return Execution(date.fromisoformat(day), symbol, side, quantity, price, multiplier=multiplier, sequence=sequence)
-
-
-def test_day_context_counts_entries_per_day_and_per_underlying():
-    trades = match_trades([
-        ex("2026-09-01", "MU", "buy", 10, 100.0, 0), ex("2026-09-01", "MU", "sell", 10, 101.0, 1),
-        ex("2026-09-01", "MU", "buy", 10, 100.0, 2), ex("2026-09-01", "MU", "sell", 10, 99.0, 3),
-        ex("2026-09-01", "MU261218C00100000", "buy", 1, 5.0, 4, 100.0),
-        ex("2026-09-01", "AMD", "buy", 10, 100.0, 5),
-    ])
-    context = dict(zip(trade_ids(trades), day_context(trades, trade_ids(trades), None)))
-    assert context["MU-2026-09-01"] == {"day_entries": 4, "same_symbol_day": {"total": 3, "nth": 1}, "account_equity": None}
-    assert context["MU-2026-09-01-2"]["same_symbol_day"] == {"total": 3, "nth": 2}  # 股票和它的期权算一起
-    assert context["AMD-2026-09-01"]["same_symbol_day"] == {"total": 1, "nth": 1}
-
-
-def test_build_journal_attaches_plans_and_stops_before_tagging():
-    # 账户净值 2 万：开仓 $12,000 占 60%，交易计划的失效价 115 → 风险 100 × 5 = 500，占 2.5%
-    executions = [ex("2026-09-01", "NVDA", "buy", 100, 120.0), ex("2026-09-03", "NVDA", "sell", 100, 117.0)]
-    account = {"series": [["2026-08-31", 20200.0, 20200.0, 20000.0, 0.0, 0.0, 1.0]]}
-    context = {"trades": {"NVDA-2026-09-01": {"kind": "个股", "mae_pct": -3.0, "mfe_pct": 1.0}}}
-    plan = SimpleNamespace(id="NVDA", symbol="NVDA", since=date(2026, 8, 25), stop=115.0, setup="趋势回调", side="long", until=None,
-                           target=None, risk_pct=None)  # 第一版没有交易计划，配法留着
-    data = build_journal(executions, [], {}, date(2026, 10, 20), account=account, context=context, plans=[plan])
-    [trade] = data["trades"]
-    assert trade["account_equity"] == 20000.0 and trade["plan"]["id"] == "NVDA" and trade["stop"]["source"] == "交易计划"
-    assert trade["r"] == -0.6  # 亏 300 ÷ 首日风险 500
-    assert trade["measures"]["risk_pct"] == 2.5 and trade["facets"]["setup"] == "趋势回调"
-    assert trade["violations"] == ["单笔风险超标", "超过单只上限"] and trade["facets"]["prep"] == "按交易计划"
-    assert trade["nav_pct"] == -1.5 and trade["facets"]["outcome"] == "大幅亏损 −3%~−1%"
-    assert data["tag_edges"]["size"][-1] == [None, "超过净值 >100%"]
-
-
