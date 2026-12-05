@@ -34,6 +34,8 @@ CHECKLIST = {
         {"ref": "icbc", "institution": "icbc", "last4": "0002"},
         {"ref": "amp", "institution": "amp"},
         {"ref": "boc", "institution": "boc"},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句
+        # 照对账单从开户补了流水、第一次填的余额不勾期初：从第一笔流水起算，7 月起每月、报表就有这一格，10-25 填的比流水少 $35.50
+        {"ref": "chase", "institution": "chase"},
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "opened_on": "2021-06-01", "closed_on": "2026-08-31"},
         # 收起来的：只是中转用的、开了还没用的，和关掉的一起收在账户表最下面一行
@@ -89,6 +91,8 @@ CHECKLIST = {
         {"account": "amp", "currency": "USD", "on_date": "2026-10-28", "amount": "6200", "is_opening": True},
         {"account": "boc", "currency": "CNY", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
         {"account": "boc", "currency": "USD", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
+        {"account": "chase", "currency": "USD", "on_date": "2026-10-25", "amount": "3784.50"},
+        {"account": "chase", "currency": "USD", "on_date": "2026-11-25", "amount": "3784.50"},
         {"account": "bochk", "currency": "HKD", "on_date": "2026-06-30", "amount": "300", "is_opening": True},
         # 关掉的香港券商：当初投了 HK$52,000，记的时候剩 HK$40,000，转走 HK$39,800 以后销户
         {"account": "gone", "currency": "HKD", "on_date": "2026-06-30", "amount": "40000", "is_opening": True, "opening_invested": "52000"},
@@ -115,6 +119,14 @@ CHECKLIST = {
          "freq": "weekly", "day": 3, "start_on": "2026-09-02", "paused_on": "2026-09-15"},
     ],
     "moves": [
+        {"on_date": "2026-07-03", "from_account": None, "from_currency": "USD", "from_amount": "3000",
+         "to_account": "chase", "to_currency": "USD", "to_amount": "3000", "note": "开户存的"},
+        {"on_date": "2026-08-12", "from_account": "chase", "from_currency": "USD", "from_amount": "420",
+         "to_account": None, "to_currency": "USD", "to_amount": "420", "note": "刷卡"},
+        {"on_date": "2026-09-15", "from_account": None, "from_currency": "USD", "from_amount": "1500",
+         "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
+        {"on_date": "2026-10-02", "from_account": "chase", "from_currency": "USD", "from_amount": "260",
+         "to_account": None, "to_currency": "USD", "to_amount": "260"},
         {"on_date": "2026-08-20", "from_account": "gone", "from_currency": "HKD", "from_amount": "39800",
          "to_account": "hsbc", "to_currency": "HKD", "to_amount": "39800", "note": "以前的券商转回汇丰"},
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",

@@ -293,6 +293,41 @@ def test_transfer_before_the_other_account_starts_is_opening(conn):
     adds_up(oct_)
 
 
+def test_first_fill_not_opening_means_flows_from_the_start(conn):
+    """照对账单从开户记起的（12-05 加的）：美国银行 07-05 开户进 $1,000，08-10 刷卡 $300，招行 08-20 汇去 ¥7,000（$1,000，08-21 到），
+    10-25 第一次填 $1,650 没勾期初。流水就是全的：从 07-04 起算，7、8 月就有这一格，转过去的不算新记的；10-25 填的比流水
+    算的少 $50，是 10 月没记的花销。勾了期初的照旧从 10-25 起，那天的 $1,650 是新记的。"""
+    cmb = bank(conn)
+    boa = bank(conn, "美国银行", "us")
+    rate(conn, "2026-06-30", "USD", "7.0")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="50000", is_opening=True)
+    add(conn, "moves", on_date="2026-07-05", from_account=None, from_currency="USD", from_amount="1000",
+        to_account=boa["id"], to_currency="USD", to_amount="1000")
+    add(conn, "moves", on_date="2026-08-10", from_account=boa["id"], from_currency="USD", from_amount="300",
+        to_account=None, to_currency="USD", to_amount="300")
+    add(conn, "moves", on_date="2026-08-20", from_account=cmb["id"], from_currency="CNY", from_amount="7000",
+        to_account=boa["id"], to_currency="USD", to_amount="1000", arrived_on="2026-08-21")
+    fill = add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-10-25", amount="1650", is_opening=False)
+    data = db.load_all(conn)
+    ix = calc.index(data)
+    assert calc.start_day(ix["accounts"][boa["id"]], ix) == date(2026, 7, 4)
+    assert calc.fill_checks(boa["id"], ix)[fill["id"]]["diff"] == -50
+    r = report(conn)
+    assert r["full_from"] == r["months"][0]["month"] == "2026-07"
+    jul, aug, oct_ = month(r, "2026-07"), month(r, "2026-08"), month(r, "2026-10")
+    assert row(jul, "美国银行", "USD")["end"] == 1000 and jul["opening"] == 0 and jul["components"]["other_in"] == 7000
+    assert row(aug, "招行")["opening"] == 0 and row(aug, "美国银行", "USD")["internal"] == 1000 and aug["opening"] == 0
+    assert row(oct_, "美国银行", "USD")["residual"] == -50 and oct_["components"]["spend"] == -350 and oct_["opening"] == 0
+    for m in r["months"]:
+        adds_up(m)
+
+    db.update(conn, "balances", fill["id"], {"is_opening": True}, fill["version"])
+    r = report(conn)
+    assert "美国银行" not in [x["name"] for x in month(r, "2026-08")["accounts"]]
+    assert month(r, "2026-08")["opening"] == -7000  # 汇到了还没开始记的账户：不算花掉
+    assert month(r, "2026-10")["opening"] == 11550 and month(r, "2026-10")["new_accounts"] == ["美国银行"]
+
+
 def test_schwab_moves_follow_polaris_deposits(conn):
     """嘉信的进出以累计入金为准：流水里没记的转出算新记的，不当成投资亏了；记了的照常算转进。"""
     schwab = db.polaris_account(conn)
