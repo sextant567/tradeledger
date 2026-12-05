@@ -70,10 +70,22 @@ export const tipBox = (c: ChartColors) => ({
 const esc = (text: unknown) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
 /** 提示框里的内容：标题一行，下面一项一行（名字靠左、数靠右），bold 的是合计。名字是账户、贷款的名称，要转义 */
-export function tipHtml(title: string, rows: { name: string; value: string; color?: string; bold?: boolean }[]): string {
+// heads：两列数的时候（比如「这个月」「累计」）每行写 value 和 value2，头上一行写列名，各列右对齐
+export function tipHtml(title: string, rows: { name: string; value: string; value2?: string; color?: string; bold?: boolean }[], heads?: [string, string]): string {
+  const sq = (r: (typeof rows)[number]) => r.color ? `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:${r.color}"></span>` : "";
+  const head = title ? `<div style="margin-bottom:4px;font-weight:600">${esc(title)}</div>` : "";
+  if (heads) {
+    const cell = (text: string, style = "") => `<span style="text-align:right;${style}">${esc(text)}</span>`;
+    const top = `<span></span>${cell(heads[0], "opacity:.7")}${cell(heads[1], "opacity:.7")}`;
+    const line = (r: (typeof rows)[number]) => {
+      const b = r.bold ? "margin-top:4px;font-weight:600" : "";
+      return `<span style="${b}">${sq(r)}${esc(r.name)}</span>${cell(r.value, b)}${cell(r.value2 ?? "", b)}`;
+    };
+    return `${head}<div style="display:grid;grid-template-columns:auto auto auto;column-gap:16px;font-variant-numeric:tabular-nums">${top}${rows.map(line).join("")}</div>`;
+  }
   const line = (r: (typeof rows)[number]) => `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums;${r.bold ? "margin-top:4px;font-weight:600" : ""}">`
-    + `<span>${r.color ? `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:${r.color}"></span>` : ""}${esc(r.name)}</span><span>${esc(r.value)}</span></div>`;
-  return `${title ? `<div style="margin-bottom:4px;font-weight:600">${esc(title)}</div>` : ""}${rows.map(line).join("")}`;
+    + `<span>${sq(r)}${esc(r.name)}</span><span>${esc(r.value)}</span></div>`;
+  return `${head}${rows.map(line).join("")}`;
 }
 
 type Handlers = {

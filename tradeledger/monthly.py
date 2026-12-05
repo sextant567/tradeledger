@@ -29,6 +29,7 @@ from .journal.journal import parse_option
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_WAIT_UNTIL_DAY = 10  # 过完的月份，月底余额没填的等到下个月 10 号再存档（archive）
 CHECK_UNTIL_DAY = 7  # 每月 1–7 号飞书上每天推上个月底按流水算的余额，对一下（第 26 节，11-28 定的）
+FULL_SHARE = Decimal("0.05")  # 一个月新记的超过月底资产的 5% 算大笔新记的：那以前还有没记的账户（full_from）
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
 # 投资涨跌拆开（第 22 节）：导入账户的几项（价格涨跌是减出来的）、手记账户的股票、没记的，加起来正好是投资涨跌。
 # price_* 是价格涨跌里的落袋和浮盈的变化，stock_* 是手记股票里的，是「其中」，不再加一次
@@ -133,8 +134,21 @@ def build_monthly(data: dict, today: date, base: str = "CNY") -> dict:
         while m <= today:
             months.append(book.month(m))
             m = add_months(m, 1)
-    return {"today": today, "base": base, "months": months, "years": build_years(months), "missing_rates": sorted(book.conv.missing),
+    return {"today": today, "base": base, "months": months, "years": build_years(months), "full_from": full_from(months),
+            "missing_rates": sorted(book.conv.missing),
             "accounts": [{k: a[k] for k in ("id", "name", "region", "kind", "method")} for a in book.accounts.values()]}
+
+
+def full_from(months: list[dict]) -> str | None:
+    """从哪个月起记全了：最后一次大笔新记的那个月（新记的有多有少，正负都算，超过那个月底资产的 FULL_SHARE），
+    没有的是第一个月。那以前还有没记的账户，借的钱进了还没开始记的银行、从没记的地方转进券商，都算新记的，
+    月底的净资产不全，一会儿多一会儿少。总览的「净资产从哪来」从这个月起累加（12-05 改的：导入的券商从开户起有数、
+    贷款从放款起有数，银行却是后来才开始记的，以前的月份画出来净资产跟着借钱、转钱上下跳，看不懂）。"""
+    out = months[0]["month"] if months else None
+    for m in months:
+        if abs(m["opening"]) >= ONE and abs(m["opening"]) > FULL_SHARE * max(m["assets_end"], ZERO):
+            out = m["month"]
+    return out
 
 
 def account_detail(data: dict, today: date, month: str, aid: int, currency: str, base: str = "CNY", chat_saved: set | None = None) -> dict:
