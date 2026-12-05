@@ -223,6 +223,18 @@ def main(target: str = DEMO, journal: bool = True) -> None:
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
                 conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
+        # 10-28 起外汇交易中心报的（编的）：常用的几种每天一个，接着上面的美元往下走，港币跟着美元；欧元这些 10-28 以前没有
+        # （和真库一样），汇率页签的走势从这天画起，本位币切成它们时更早的日子按这天的折
+        majors = {"EUR": 7.78, "GBP": 9.02, "JPY": 0.0463, "SGD": 5.21, "AUD": 4.43, "CAD": 4.86}
+        cf = date(2026, 10, 28)
+        for k in range((date.today() - cf).days + 1):
+            usd = 6.70 - 0.05 * k / 40 + 0.012 * math.sin(k / 4)
+            day = {"USD": round(usd, 4), "HKD": round(usd / 7.79, 5)}
+            for i, (cur, level) in enumerate(majors.items()):
+                day[cur] = round(level * (1 - 0.006 * k / 40 + 0.004 * math.sin(k / 5 + i)), 6 if cur == "JPY" else 4)
+            for cur, v in day.items():
+                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'cfets')",
+                             ((cf + timedelta(days=k)).isoformat(), cur, str(v)))
         # 手记账户的股票：港股每周一个编的收盘价；汇丰港币里还买了美股（和嘉信有同一只），落袋、合并持仓才看得到
         start = date(2026, 8, 31)
         for k in range(0, (date.today() - start).days + 1, 7):

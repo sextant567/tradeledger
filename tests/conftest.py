@@ -62,13 +62,18 @@ def rate(conn, on_date, currency, value, source="yahoo", quote="CNY"):
                  (on_date, currency, quote, str(value), source))
 
 
+# 常用的几种（calc.MAJORS）里美元、港币以外的：外汇交易中心都报，编的报价也都给，不然取完写「没报」
+MAJOR_RATES = {("EUR", "CNY"): "7.419", ("GBP", "CNY"): "8.86", ("JPY", "CNY"): "0.0430125", ("SGD", "CNY"): "5.13",
+               ("AUD", "CNY"): "4.37", ("CAD", "CNY"): "4.75"}
+
+
 def fake_rates(usd="6.66", hkd="0.849", at=datetime(2026, 10, 24, 15, 0), more=None):
-    """编的外汇交易中心报价（parse_rates 给出来的样子），more 是别的货币的；calls 是取了几次。"""
+    """编的外汇交易中心报价（parse_rates 给出来的样子），常用的几种都有，more 是别的货币的（同一对的盖掉）；calls 是取了几次。"""
 
     def fetch():
         fetch.calls += 1
         return {"at": at, "rates": {("USD", "CNY"): Decimal(usd), ("HKD", "CNY"): Decimal(hkd),
-                                    **{k: Decimal(v) for k, v in (more or {}).items()}}}
+                                    **{k: Decimal(v) for k, v in {**MAJOR_RATES, **(more or {})}.items()}}}
 
     fetch.calls = 0
     return fetch
