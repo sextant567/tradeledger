@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg import errors
+from psycopg.rows import tuple_row
 
 BJ = ZoneInfo("Asia/Shanghai")
 ROOT = Path(__file__).resolve().parent.parent
@@ -440,6 +441,231 @@ UPDATE accounts SET tags = '["archived"]' WHERE tucked = 1;
 UPDATE accounts SET tags = '["frequent"]' WHERE method = 'journal' AND tucked = 0;
 ALTER TABLE accounts DROP COLUMN tucked;
 """),
+    # 算好的账（12-05，方案第 29 节）：每个账户每月的账（原币）、今天的账户（calc.account_state）、贷款确认过的还款拆成本金和利息，
+    # 入库时算好存着（ledger.py），页面读表、按汇率折本位币。都是从别的表算出来的，删了能重算。改了账，触发器记下这个事务改到的最早一天，
+    # 从那个月起重算
+    (9, """
+CREATE TABLE ledger_dirty (
+  xid xid8 PRIMARY KEY,
+  from_day date NOT NULL
+);
+
+CREATE TABLE ledger_state (
+  id integer PRIMARY KEY CHECK (id = 1),
+  computed_on date NOT NULL,
+  facts jsonb NOT NULL
+);
+
+CREATE TABLE ledger_months (
+  month date PRIMARY KEY,
+  to_day date NOT NULL,
+  partial boolean NOT NULL,
+  in_monthly boolean NOT NULL,
+  assets jsonb NOT NULL,
+  transit jsonb NOT NULL,
+  transit_moves jsonb NOT NULL,
+  new_accounts jsonb NOT NULL,
+  missing_fills jsonb
+);
+
+CREATE TABLE account_months (
+  month date NOT NULL,
+  seq integer NOT NULL,
+  account_id bigint NOT NULL,
+  currency text NOT NULL,
+  from_day date NOT NULL,
+  is_new boolean NOT NULL,
+  start_value numeric NOT NULL,
+  end_value numeric NOT NULL,
+  cash_start numeric NOT NULL,
+  cash_end numeric NOT NULL,
+  income numeric NOT NULL,
+  other_in numeric NOT NULL,
+  internal numeric NOT NULL,
+  spent numeric NOT NULL,
+  loans numeric NOT NULL,
+  opening numeric NOT NULL,
+  trade numeric NOT NULL,
+  residual numeric NOT NULL,
+  residual_spend numeric NOT NULL,
+  residual_invest numeric NOT NULL,
+  residual_held numeric NOT NULL,
+  stock_realized numeric NOT NULL,
+  pending numeric NOT NULL,
+  imported jsonb,
+  income_items jsonb NOT NULL,
+  filled_on date,
+  fill_row jsonb,
+  has_holdings boolean NOT NULL,
+  cash_word text NOT NULL,
+  PRIMARY KEY (month, account_id, currency),
+  UNIQUE (month, seq)
+);
+
+CREATE TABLE account_month_gains (
+  month date NOT NULL,
+  seq integer NOT NULL,
+  account_id bigint NOT NULL,
+  currency text NOT NULL,
+  symbol text,
+  grp text,
+  class text,
+  value numeric NOT NULL,
+  PRIMARY KEY (month, seq)
+);
+
+CREATE TABLE account_month_items (
+  month date NOT NULL,
+  seq integer NOT NULL,
+  account_id bigint NOT NULL,
+  currency text NOT NULL,
+  symbol text,
+  class text,
+  value numeric NOT NULL,
+  PRIMARY KEY (month, seq)
+);
+
+-- 今天每个账户的现值、投入、现金、持仓、流水……（calc.account_state 整份，原币；ledger._enc 存成带类型的 JSON）
+CREATE TABLE account_states (
+  account_id bigint PRIMARY KEY,
+  state jsonb NOT NULL
+);
+
+CREATE TABLE loan_splits (
+  seq integer PRIMARY KEY,
+  loan_id bigint NOT NULL,
+  paid_on date NOT NULL,
+  amount numeric NOT NULL,
+  principal numeric NOT NULL,
+  interest numeric NOT NULL
+);
+
+-- 汇率、价格的触发器要找这一串更早的一天
+CREATE INDEX rates_pair ON rates (currency, quote, on_date);
+CREATE INDEX prices_symbol ON prices (symbol, on_date);
+
+-- 记下这个事务改到的最早一天；null 是从头算
+CREATE FUNCTION ledger_touch(d date) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO ledger_dirty (xid, from_day) VALUES (pg_current_xact_id(), coalesce(d, '-infinity'))
+  ON CONFLICT (xid) DO UPDATE SET from_day = least(ledger_dirty.from_day, excluded.from_day)
+$$;
+
+-- 存成文字的日期（'2026-12-05'，有的带时间）；认不出的是 null（从头算），不让改账的那一句出错
+CREATE FUNCTION ledger_day(v text) RETURNS date LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RETURN CASE WHEN v ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN left(v, 10)::date END;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+-- 改了一行：这一行改以前、改以后几列日期（TG_ARGV[0]，逗号分开）里最早的，再往前挪 TG_ARGV[1] 天；一列都没有的从头算
+CREATE FUNCTION ledger_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  d date;
+  c text;
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD IS NOT DISTINCT FROM NEW THEN
+    RETURN NULL;
+  END IF;
+  FOREACH c IN ARRAY string_to_array(TG_ARGV[0], ',') LOOP
+    IF TG_OP <> 'INSERT' THEN d := least(d, ledger_day(to_jsonb(OLD) ->> c)); END IF;
+    IF TG_OP <> 'DELETE' THEN d := least(d, ledger_day(to_jsonb(NEW) ->> c)); END IF;
+  END LOOP;
+  PERFORM ledger_touch(d - coalesce(TG_ARGV[1]::integer, 0));
+  RETURN NULL;
+END $$;
+
+-- 汇率、价格：那天以后的跟着变；改的是这一串最早的一天时，更早的日子也用它（calc._nearest 往后找），从头算
+CREATE FUNCTION ledger_mark_market() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  d date;
+  r record;
+  earlier boolean;
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD IS NOT DISTINCT FROM NEW THEN
+    RETURN NULL;
+  END IF;
+  FOR r IN SELECT x.* FROM (SELECT to_jsonb(OLD) AS j WHERE TG_OP <> 'INSERT' UNION ALL SELECT to_jsonb(NEW) WHERE TG_OP <> 'DELETE') x LOOP
+    IF TG_TABLE_NAME = 'rates' THEN
+      earlier := EXISTS (SELECT 1 FROM rates WHERE currency = r.j ->> 'currency' AND quote = r.j ->> 'quote' AND on_date < r.j ->> 'on_date');
+    ELSE
+      earlier := EXISTS (SELECT 1 FROM prices WHERE symbol = r.j ->> 'symbol' AND on_date < r.j ->> 'on_date');
+    END IF;
+    d := least(d, CASE WHEN earlier THEN coalesce(ledger_day(r.j ->> 'on_date'), '-infinity') ELSE '-infinity' END);
+  END LOOP;
+  PERFORM ledger_touch(d);
+  RETURN NULL;
+END $$;
+
+-- 交易日志每天的明细（part 是 ledger 的）：改以前、改以后的 days 比一比，从最早不一样的那天算；别的部分（还拿着的）不管
+CREATE FUNCTION ledger_mark_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  d text;
+BEGIN
+  IF NOT (coalesce(OLD.part = 'ledger', false) OR coalesce(NEW.part = 'ledger', false)) THEN
+    RETURN NULL;
+  END IF;
+  BEGIN
+    SELECT min(x ->> 'date') INTO d FROM (
+      (SELECT jsonb_array_elements(OLD.body::jsonb -> 'days') EXCEPT ALL SELECT jsonb_array_elements(NEW.body::jsonb -> 'days'))
+      UNION ALL
+      (SELECT jsonb_array_elements(NEW.body::jsonb -> 'days') EXCEPT ALL SELECT jsonb_array_elements(OLD.body::jsonb -> 'days'))
+    ) t(x);
+    IF d IS NOT NULL THEN
+      PERFORM ledger_touch(coalesce(ledger_day(d), '-infinity'));
+    END IF;
+  EXCEPTION WHEN others THEN
+    PERFORM ledger_touch(NULL);
+  END;
+  RETURN NULL;
+END $$;
+
+-- 账户：名称、备注、后四位、机构、用途只是写在页面上的（读的时候取），改了不用重算；别的（地区、类型、销户、标签、
+-- 开户日期：期初投入算哪天投的，各账户赚亏的年化用……）从头算
+CREATE FUNCTION ledger_mark_accounts() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  free text[] := ARRAY['name', 'note', 'last4', 'institution', 'purpose', 'version'];
+BEGIN
+  IF TG_OP = 'DELETE' OR (to_jsonb(OLD) - free) IS DISTINCT FROM (to_jsonb(NEW) - free) THEN
+    PERFORM ledger_touch(NULL);
+  END IF;
+  RETURN NULL;
+END $$;
+
+-- 设置：只有开始对汇款那天（journal_check_from）会改数
+CREATE FUNCTION ledger_mark_settings() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF 'journal_check_from' IN (OLD.key, NEW.key) THEN
+    PERFORM ledger_touch(NULL);
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON moves FOR EACH ROW EXECUTE FUNCTION ledger_mark('on_date,arrived_on');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON balances FOR EACH ROW EXECUTE FUNCTION ledger_mark('on_date');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON positions FOR EACH ROW EXECUTE FUNCTION ledger_mark('on_date');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON trades FOR EACH ROW EXECUTE FUNCTION ledger_mark('on_date');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON loan_payments FOR EACH ROW EXECUTE FUNCTION ledger_mark('paid_on');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON loans FOR EACH ROW EXECUTE FUNCTION ledger_mark('');
+-- 嘉信的净值、累计入金（db.load_all 的 journal_reads）也从这里读
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON account_snapshots FOR EACH ROW EXECUTE FUNCTION ledger_mark('day');
+-- 券商的资金流水和转账对上的那天前后差 7 天以内（calc.SYNCED_MATCH_DAYS）
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON cash_flows FOR EACH ROW EXECUTE FUNCTION ledger_mark('flow_date', '7');
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON rates FOR EACH ROW EXECUTE FUNCTION ledger_mark_market();
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON prices FOR EACH ROW EXECUTE FUNCTION ledger_mark_market();
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON journal_cache FOR EACH ROW EXECUTE FUNCTION ledger_mark_journal();
+CREATE TRIGGER ledger AFTER UPDATE OR DELETE ON accounts FOR EACH ROW EXECUTE FUNCTION ledger_mark_accounts();
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON settings FOR EACH ROW EXECUTE FUNCTION ledger_mark_settings();
+"""),
+    # 平时每月的花销（总览上现金够付几个月用，monthly.usual_spend）三种本位币各一个，补算的时候算好（ledger.py）：
+    # 读总览不用把每个月都折一遍。空着的下次补算算上
+    (10, "ALTER TABLE ledger_state ADD COLUMN spend jsonb"),
+    # 「每月」第一个月的月初手里有什么（期初期末那张表，第 10 节）：月初的钱按是什么分，原币，和 account_month_items 一样一条一条的；
+    # 只有第一个月有，别的月份空着。存着的账没有这一块，删掉 ledger_state 让下次补算从头算
+    (11, """
+ALTER TABLE ledger_months ADD COLUMN items_start jsonb;
+DELETE FROM ledger_state;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -565,7 +791,18 @@ def migrate(conn: psycopg.Connection) -> None:
 # ---------- 读 ----------
 
 def rows(conn: psycopg.Connection, sql: str, args: tuple | list = ()) -> list[dict]:
-    return [dict(r) for r in conn.execute(sql, args)]
+    """查出来的每一行一个 dict。按位置一次取完再 zip 成 dict：比 dict(Row) 一个字段一个字段取快一半（r76s 上整份的数 0.087 → 0.064 秒），
+    也比 psycopg 的 dict_row、一行一行取快。同名的列取第一个，和 Row 一样。"""
+    cur = conn.cursor(row_factory=tuple_row)
+    cur.execute(sql, args)
+    keys = [d.name for d in cur.description or ()]
+    got = cur.fetchall()
+    if len(set(keys)) == len(keys):
+        return [dict(zip(keys, t)) for t in got]
+    first: dict[str, int] = {}
+    for i, k in enumerate(keys):
+        first.setdefault(k, i)
+    return [{k: t[i] for k, i in first.items()} for t in got]
 
 
 def get(conn: psycopg.Connection, table: str, id: int, lock: bool = False) -> dict | None:

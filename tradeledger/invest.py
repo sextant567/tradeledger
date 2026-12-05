@@ -23,13 +23,13 @@ def in_range(acct: dict, it: dict) -> bool:
     return acct["kind"] != "bank" or "symbol" in it
 
 
-def holdings(data: dict, today: date, base: str, account_id: int | None = None) -> dict:
+def holdings(data: dict, today: date, base: str, account_id: int | None = None, states: dict[int, dict] | None = None) -> dict:
     """合并持仓：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
-    account_id：只算这一个账户的（对话里问某个账户的持仓）。"""
+    account_id：只算这一个账户的（对话里问某个账户的持仓）。states：今天的账户算好了的（ledger.load_states）。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
-    now = assets_as_of(ix, market, today, base)
+    now = assets_as_of(ix, market, today, base, states=states)
     tags = assets.Tags(data)
     opened: dict[int, dict[str, list]] = {aid: {r[0]: r for r in (body.get("open") or [])} for aid, body in (data.get("journal_ledger") or {}).items()}
     rows: dict[str, dict] = {}
@@ -173,7 +173,7 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
             "by_account": sorted(by_account.values(), key=lambda a: -abs(a["value"])), "series": series}
 
 
-def fx_split(data: dict, today: date, base: str) -> dict:
+def fx_split(data: dict, today: date, base: str, states: dict[int, dict] | None = None) -> dict:
     """本位币拆解：原币的收益折本位币，加纯汇率，减路费。第 8 节的平均成本已经含费用和点差，不能再减一次：
     另算一份不含它们的（fx_pools 的 pure），纯汇率 − 路费 = 第 5 节的汇率赚的。银行不算（钱进进出出的地方，第 5 节）。"""
     ix = index(data)
@@ -185,7 +185,7 @@ def fx_split(data: dict, today: date, base: str) -> dict:
     for aid, acct in ix["accounts"].items():
         if acct["kind"] == "bank":
             continue
-        st = account_state(acct, ix, market, today)
+        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
         for cur, value in st["values"].items():
             invested = st["invested"].get(cur, ZERO)
             r = conv.rate(cur, today)
@@ -216,7 +216,8 @@ def _purpose(acct: dict, data: dict) -> str:
     return "dca" if any(p["account_id"] == acct["id"] for p in data["dca_plans"]) else "active"
 
 
-def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]], bench_name: str | None) -> list[dict]:
+def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]], bench_name: str | None,
+           states: dict[int, dict] | None = None) -> list[dict]:
     """定投、主动分开，和「同样的出入金都买基准」比。银行只算股票那块：买的付的算投入。第一次记的数当第一笔投入。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
@@ -240,7 +241,7 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
         start = start_day(acct, ix)
         if start is None:
             continue
-        st = account_state(acct, ix, market, today)
+        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
         key = _purpose(acct, data)
         g = out.setdefault(key, {"key": key, "label": {"dca": "定投", "active": "主动"}[key], "accounts": [], "invested": ZERO, "value": ZERO, "units": ZERO})
         g["accounts"].append(acct["name"])
@@ -283,11 +284,12 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
     return rows
 
 
-def build(data: dict, today: date, base: str = "CNY") -> dict:
-    report = monthly.build_monthly(data, today, base)
+def build(data: dict, today: date, base: str = "CNY", report: dict | None = None, states: dict[int, dict] | None = None) -> dict:
+    """report 是按 base 的整份每月、states 是今天的账户（页面上读入库时算好的，ledger.load_monthly、load_states）；没给的现算。"""
+    report = report or monthly.build_monthly(data, today, base)
     bench_name, bench = _benchmark(data)
     months = report["months"]
-    return {"base": base, "today": today, "holdings": holdings(data, today, base),
-            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "fx": fx_split(data, today, base),
-            "groups": groups(data, today, base, bench, bench_name), "bench": bench_name,
+    return {"base": base, "today": today, "holdings": holdings(data, today, base, states=states),
+            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "fx": fx_split(data, today, base, states),
+            "groups": groups(data, today, base, bench, bench_name, states), "bench": bench_name,
             "places": assets.PLACES, "classes": assets.CLASSES, "missing_rates": report["missing_rates"]}

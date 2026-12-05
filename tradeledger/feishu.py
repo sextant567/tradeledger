@@ -32,7 +32,7 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 
-from . import calc, chat, db, dca, feishu_card, monthly, weekly
+from . import calc, chat, db, dca, feishu_card, ledger, monthly, weekly
 from .journal import pipeline
 
 log = logging.getLogger(__name__)
@@ -1161,7 +1161,10 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     推到手机上只是每天一张一样的卡片（11-28 定的）；总览上照样写。"""
     dca.sync(c, today)  # 每个交易日扣的定投记到今天，和打开总览一样
     data = db.load_all(c)
-    s = monthly.add_to_summary(calc.build_summary(data, today, db.now_bj(), base=base), data, today)
+    # 今天的账户、平时的花销（从每月的账倒算）读入库时算好的（ledger.py），和打开总览一样；提醒用不着走势
+    states = ledger.load_states(c, today)
+    s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states)
+    s = monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base))
     # 一笔贷款好几期没确认的（刚开始用）：提醒里一行加一个「到上个月都按计划还了」，到上个月的几期不再一期一行
     until = (today.replace(day=1) - timedelta(days=1)).isoformat()
     alerts, through = [], set()

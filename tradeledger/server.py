@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask, BackgroundTasks
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly
+from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, ledger, market, monthly
 from . import tags as account_tags
 from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
 
@@ -415,9 +416,17 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
+    def ledger_tick():
+        """补算算好的账（ledger.py）：改东西的请求一回完话、后台每 5 分钟（换了一天、取了新的汇率价格）。读的时候也会补。"""
+        c = conn()
+        try:
+            ledger.refresh(c)
+        finally:
+            c.close()
+
     def loop():
         while not stop.is_set():
-            for job in (do_refresh, refresh_models, jobs.tick):
+            for job in (do_refresh, ledger_tick, refresh_models, jobs.tick):
                 try:
                     job()
                 except Exception:  # 库一时打不开、没联网之类的，下一轮再试，线程不停
@@ -455,7 +464,17 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 return JSONResponse({"detail": "不认这个来源"}, status_code=403)
             if not (request.headers.get("content-type") or "").startswith("application/json"):
                 return JSONResponse({"detail": "要用 JSON"}, status_code=415)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 400:
+            # 改了账：回完话接着把算好的账补上（入库时算，ledger.py），下次读不用等
+            then = BackgroundTask(ledger_tick)
+            if response.background is None:
+                response.background = then
+            else:
+                both = BackgroundTasks()
+                both.tasks += [response.background, then]
+                response.background = both
+        return response
 
     @app.exception_handler(db.NotFound)
     async def _nf(_, e):
@@ -477,31 +496,61 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
         return base
 
-    # 整页的数；base 是汇总、折算用的本位币
+    def page_data(c, base: str | None) -> tuple[str, date, dict]:
+        """算页面的数要的：本位币、今天、库里的数（每个交易日扣的定投先记到今天，记了、删了的再读一遍）。"""
+        base, today = base_of(c, base), calc.today_bj()
+        data = db.load_all(c)
+        if dca.sync(c, today, data):
+            data = db.load_all(c)
+        return base, today, data
+
+    def page_json(x) -> JSONResponse:
+        # 先换成 JSON 认得的（calc.plain）直接给：不经过 FastAPI 的 jsonable_encoder，几百 KB 的数在 r76s 上它要 0.15 秒
+        return JSONResponse(calc.plain(x))
+
+    # 各页签共用的数：总览的卡片、提醒、账户、贷款、流水……。走势、资产拆分、汇率历史另取（12-05 拆的，总览不用等它们）；
+    # base 是汇总、折算用的本位币
     @app.get("/api/summary")
     def summary(base: str | None = None):
         c = conn()
         try:
-            base = base_of(c, base)
-            today = calc.today_bj()
-            dca.sync(c, today)  # 每个交易日扣的定投记到今天
-            data = db.load_all(c)
-            s = calc.build_summary(data, today, db.now_bj(), base=base)
-            return calc.plain(monthly.add_to_summary(s, data, today))
+            base, today, data = page_data(c, base)
+            # 今天的账户、平时的花销（从每月的账倒算）读补算时算好的（ledger.py）；读的时候先补算，上面记了定投的也算进去
+            states = ledger.load_states(c, today)
+            s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states)
+            return page_json(monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base)))
         finally:
             c.close()
 
-    # 「每月」页签：每月的账和净资产涨跌从哪来
+    # 总览的净资产走势和以后每个月
+    @app.get("/api/trend")
+    def trend(base: str | None = None):
+        c = conn()
+        try:
+            base, today, data = page_data(c, base)
+            # 过去的月底、今天的账户读入库时算好的（ledger.py），以后每个月现算
+            return page_json(calc.summary_trend(data, today, base, ledger.trend_past(c, today, base), ledger.load_states(c, today)))
+        finally:
+            c.close()
+
+    # 汇率页签的图：美元、港币对人民币每天的
+    @app.get("/api/rates")
+    def rates():
+        c = conn()
+        try:
+            return page_json(calc.rate_history(db.load_all(c)))
+        finally:
+            c.close()
+
+    # 「每月」页签：每月的账和净资产涨跌从哪来。读入库时算好的（ledger.py），按本位币折
     @app.get("/api/monthly")
     def monthly_report(base: str | None = None):
         c = conn()
         try:
-            base = base_of(c, base)
-            today = calc.today_bj()
-            dca.sync(c, today)
-            data = db.load_all(c)
-            archive.sync(c, data, today)
-            return calc.plain(archive.attach(c, monthly.strip_for_page(monthly.build_monthly(data, today, base))))
+            base, today = base_of(c, base), calc.today_bj()
+            r = ledger.load_monthly(c, today, base)
+            archive.sync(c, today, r if base == "CNY" else None)  # 过去的月份该存的存上（看哪个月该存按人民币算的）
+            return page_json(archive.attach(c, monthly.strip_for_page(r)))
         finally:
             c.close()
 
@@ -510,9 +559,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def invest_report(base: str | None = None):
         c = conn()
         try:
-            base = base_of(c, base)
-            dca.sync(c, calc.today_bj())
-            return calc.plain(invest.build(db.load_all(c), calc.today_bj(), base))
+            base, today = base_of(c, base), calc.today_bj()
+            months = ledger.load_monthly(c, today, base)  # 先读算好的每月、今天的账户（换了一天会先记上定投），再读整份的数
+            states = ledger.load_states(c, today)
+            return page_json(invest.build(db.load_all(c), today, base, months, states))
         finally:
             c.close()
 
@@ -521,7 +571,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def accept_archive(month: str):
         c = conn()
         try:
-            archive.accept(c, db.load_all(c), calc.today_bj(), month)
+            archive.accept(c, calc.today_bj(), month)
             return {"ok": True}
         except db.NotFound as e:
             raise HTTPException(404, str(e))
@@ -1245,7 +1295,7 @@ def _write(c, kind: str, p: dict, replacing: bool) -> None:
                 check_holding(c, table, row, r["id"])
             db.update_in_tx(c, table, r["id"], row, r["version"])
     elif kind == "month_accept":
-        archive.accept(c, db.load_all(c), calc.today_bj(), p["month"])
+        archive.accept(c, calc.today_bj(), p["month"])
     elif kind == "account_edit":
         a = _current(c, "accounts", p["account_id"], p.get("version"), replacing, "这个账户")
         db.update_in_tx(c, "accounts", a["id"], to_row("accounts", {**_cols(a, "accounts"), **p["changes"]}), a["version"])

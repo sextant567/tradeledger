@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
-from . import calc, db, institutions, monthly
+from . import calc, db, institutions, ledger, monthly
 from . import tags as account_tags
 
 # 接口都照 OpenAI 的写法：{接口地址}/chat/completions 说话，{接口地址}/models 有哪些模型，不管接的是哪家（智谱、千问云……
@@ -918,24 +918,44 @@ class _Fill:
         self.problems: list[str] = []
         self._summary = None
         self._full_from: dict[str, str | None] = {}
+        self._monthly: dict[str, dict] = {}
+        self._states: dict[int, dict] | None = None
+        self._as_stored = conn is not None  # self.data 是库里现在的账：读入库时算好的（ledger.py）；改刚才那张的按存以前的账本现算
 
     def bad(self, text: str) -> None:
         if text not in self.problems:
             self.problems.append(text)
 
     def summary(self) -> dict:
-        """总览页上的那些数（问数、销户时看还剩多少用），一张草稿只算一次。"""
+        """总览页上的那些数（问数、销户时看还剩多少用），一张草稿只算一次。今天的账户、走势过去的月底、平时的花销读入库时算好的，
+        和总览页一样。"""
         if self._summary is None:
-            # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条
-            self._summary = monthly.add_to_summary(calc.build_summary(self.data, self.today, db.now_bj(), base=self.base),
-                                                   self.data, self.today)
+            states = self.states()
+            past = ledger.trend_past(self.conn, self.today, self.base) if self._as_stored else None
+            s = calc.build_summary(self.data, self.today, db.now_bj(), base=self.base, states=states, past=past)
+            # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条；平时的花销读补算时算好的，没有的拿整份每月算
+            spend = ledger.load_spend(self.conn, self.today, self.base) if self._as_stored else None
+            self._summary = monthly.add_to_summary(s, self.data, self.today, None if spend is not None else self.monthly(), states, spend)
         return self._summary
+
+    def monthly(self) -> dict:
+        """「每月」的整份（按 self.base 折），一种本位币读一次：读入库时算好的（ledger.load_monthly），改刚才那张的、没连库的现算。"""
+        if self.base not in self._monthly:
+            self._monthly[self.base] = (ledger.load_monthly(self.conn, self.today, self.base) if self._as_stored
+                                        else monthly.build_monthly(self.data, self.today, self.base))
+        return self._monthly[self.base]
+
+    def states(self) -> dict[int, dict] | None:
+        """今天每个账户的 calc.account_state：读入库时算好的（ledger.load_states）；None 的现算。"""
+        if self._states is None and self._as_stored:
+            self._states = ledger.load_states(self.conn, self.today)
+        return self._states
 
     def full_from(self) -> str | None:
         """记全的那个月（monthly.full_from）：比开始记的第一个月晚的时候，那以前还有没开始记的账户，净资产不全；
         一直是全的回 None。走势从这个月起用，和总览页一样。一种本位币算一次。"""
         if self.base not in self._full_from:
-            report = monthly.build_monthly(self.data, self.today, self.base)
+            report = self.monthly()
             ff, months = report["full_from"], report["months"]
             self._full_from[self.base] = ff if months and ff != months[0]["month"] else None
         return self._full_from[self.base]
@@ -952,6 +972,7 @@ class _Fill:
             if counts(t):
                 self.data = _without(self.data, t)
                 self.accounts = {a["id"]: a for a in self.data["accounts"]}
+                self._as_stored = False  # 算好的是连那张一起算的
 
     def account(self, v, what: str, required: bool = True) -> int | None:
         if v in (None, "", 0):
@@ -1754,7 +1775,7 @@ def _accept_month(x: _Fill, a: dict):
     if not x.conn.execute("SELECT 1 FROM monthly_archive WHERE month = %s", (key,)).fetchone():
         x.bad(f"{key} 还没存档：过完的月份月底余额都填了、或者过了下个月 10 号才存，用不着确认")
         return "month_accept", {}, {}
-    report = archive.attach(x.conn, monthly.build_monthly(x.data, x.today, x.base))
+    report = archive.attach(x.conn, x.monthly())
     row = next((r for r in report["months"] if r["month"] == key), None)
     if row is None:
         x.bad(f"没有 {key} 的账")
@@ -1945,7 +1966,7 @@ def _ask_month(x: _Fill, a: dict) -> dict:
     key = _month_arg(x, a.get("month") or calc.month_key(x.today))
     if key is None:
         return {}
-    report = monthly.build_monthly(x.data, x.today, x.base)
+    report = x.monthly()
     months = report["months"]
     row = next((r for r in months if r["month"] == key), None)
     if row is None:
@@ -1975,7 +1996,7 @@ def _ask_months(x: _Fill, a: dict) -> dict:
     if lo > hi:
         x.bad(f"从 {lo} 比到 {hi} 还晚")
         return {}
-    report = monthly.build_monthly(x.data, x.today, x.base)
+    report = x.monthly()
     months = report["months"]
     rows = [r for r in months if lo <= r["month"] <= hi]
     if not rows:
@@ -2058,7 +2079,7 @@ def _ask_invest(x: _Fill, a: dict) -> dict:
     if period not in (None, "") and period not in invest.PERIODS:
         x.bad(f"看不懂问的是哪一段：{period}")
         return {}
-    report = invest.build(x.data, x.today, x.base)
+    report = invest.build(x.data, x.today, x.base, x.monthly(), x.states())
     rows = []
     for key in [period] if period else list(invest.PERIODS):
         p = report["periods"][key]
@@ -2177,7 +2198,7 @@ def _look_holdings(x: _Fill, a: dict) -> dict:
     aid = x.account(a.get("account"), "账户", required=False)
     if x.problems:
         return {}
-    h = invest.holdings(x.data, x.today, x.base, account_id=aid)
+    h = invest.holdings(x.data, x.today, x.base, account_id=aid, states=x.states())
     keys = ("key", "name", "class", "currency", "quantity", "value", "value_base", "cost", "gain", "share", "accounts", "options")
     return {"rows": [{k: r.get(k) for k in keys} for r in h["rows"]], "balances": h["balances"],
             "total_base": h["total"], "top1_share": h["top1"], "top5_share": h["top5"]}
