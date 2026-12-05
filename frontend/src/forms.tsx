@@ -21,7 +21,6 @@ export function accountOptions(s: Summary, withOutside = false): [string | numbe
 // 记法不用挑了（10-28）：任何账户都能填余额、记股票，银行里买的股票也一样记
 export const accountFields: Field[] = [
   { key: 'institution', label: '机构', type: 'institution', full: true,
-    hint: '选择后自动填入名称、地区、类型（可修改）；清单中没有的直接填写名称',
     // 名称空着、或者还是上一个机构的叫法时换成新的；自己改过的名称不动
     fill: (i, v) => ({
       ...(!v.name || v.name === institution(v.institution)?.short ? { name: i.short } : {}),
@@ -29,12 +28,11 @@ export const accountFields: Field[] = [
     }) },
   { key: 'name', label: '名称', required: true, placeholder: '招行、汇丰港币、富途……' },
   { key: 'region', label: '地区', type: 'select', options: opts(REGION), required: true },
-  { key: 'kind', label: '类型', type: 'select', options: opts(ACCOUNT_KIND), required: true,
-    hint: '按机构定：在香港的银行买股票的仍选银行' },
-  { key: 'last4', label: '账号后四位', hint: '选填，用于区分同一机构的多个账户；不存完整账号' },
-  { key: 'tags', label: '标签', type: 'tags', hint: '常用、归档只能选一个；扣还款、扣定投按贷款和定投的扣款账户自动标记' },
-  { key: 'opened_on', label: '开户日期', type: 'date', hint: '选填：记账前已开户的填写，年化收益率从这天起算' },
-  { key: 'closed_on', label: '销户日期', type: 'date', hint: '此后不计入资产；账户表显示销户日的数' },
+  { key: 'kind', label: '类型', type: 'select', options: opts(ACCOUNT_KIND), required: true },
+  { key: 'last4', label: '账号后四位' },
+  { key: 'tags', label: '标签', type: 'tags' },
+  { key: 'opened_on', label: '开户日期', type: 'date' },
+  { key: 'closed_on', label: '销户日期', type: 'date' },
   { key: 'note', label: '备注', type: 'note' },
 ]
 
@@ -45,17 +43,14 @@ export function loanFields(s: Summary): Field[] {
     { key: 'annual_rate_pct', label: '年利率（%）', type: 'money', required: true, placeholder: '3.6' },
     { key: 'months', label: '期数（月）', type: 'int', required: true },
     { key: 'method', label: '还款方式', type: 'select', options: opts(LOAN_METHOD), required: true },
-    { key: 'disbursed_on', label: '放款日', type: 'date', hint: '选填；距第一期还款日不足或超过一个月的，第一期利息按实际天数计' },
-    { key: 'first_due', label: '第一期还款日', type: 'date', required: true, hint: '之后每月同日；当月没有这一天的按月末' },
-    { key: 'matures_on', label: '到期日', type: 'date', hint: '选填；最后一期不在每月还款日的，填合同到期日，最后一期利息按实际天数计' },
+    { key: 'disbursed_on', label: '放款日', type: 'date' },
+    { key: 'first_due', label: '第一期还款日', type: 'date', required: true },
+    { key: 'matures_on', label: '到期日', type: 'date' },
     { key: 'interest_basis', label: '计息方式', type: 'cards', required: true, options: opts(INTEREST_BASIS),
-      notes: { monthly: '剩余本金 × 年利率 ÷ 12', daily: '剩余本金 × 年利率 ÷ 360 × 天数' },
-      hint: '对照银行的还款计划：31 天的月份利息比 30 天的多，即按天计息' },
-    { key: 'contract_payment', label: '合同月供', type: 'money', hint: '选填；与计算结果差几分钱时以合同为准',
-      show: (v) => v.method === 'annuity' },
-    { key: 'account_id', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s),
-      hint: '放款当日入账、还款从此账户扣；不填的，放款视为进入未记录的账户' },
-    { key: 'settled_on', label: '结清日', type: 'date', hint: '银行已结清的填写' },
+      notes: { monthly: '剩余本金 × 年利率 ÷ 12', daily: '剩余本金 × 年利率 ÷ 360 × 天数' } },
+    { key: 'contract_payment', label: '合同月供', type: 'money', show: (v) => v.method === 'annuity' },
+    { key: 'account_id', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s) },
+    { key: 'settled_on', label: '结清日', type: 'date' },
     { key: 'note', label: '备注', type: 'note' },
   ]
 }
@@ -72,14 +67,13 @@ export function moveFields(s: Summary): Field[] {
     { key: 'from_amount', label: '付出', type: 'money', required: true,
       unit: { key: 'from_currency', label: '付出币种', type: 'currency', required: true } },
     { key: 'to_amount', label: '到账', type: 'money', required: true,
-      hint: '填实际到账金额，中途扣费按差额计算；收款行入账后另扣的，填全额，扣费记入另付费用',
       unit: { key: 'to_currency', label: '到账币种', type: 'currency', required: true } },
-    { key: 'on_date', label: '日期', type: 'date', required: true, hint: '汇出或换汇日' },
+    { key: 'on_date', label: '日期', type: 'date', required: true },
     { key: 'arrived_on', label: '到账日期', type: 'date', hint: '不填为在途', show: remit },
-    { key: 'fees', label: '另付费用', type: 'fees', hint: '收款行费用从转入方扣，其余从转出方扣' },
+    { key: 'fees', label: '另付费用', type: 'fees' },
     { key: 'income_name', label: '收入类别', suggest: incomeNames(s), placeholder: '工资、奖金……',
-      hint: '填了计入收入，按类别分列；不填计入其他流入', show: (v) => !v.from_account && !v.is_opening },
-    { key: 'is_opening', label: '期初（记账前换的外币：填大致付出的人民币和现有外币）', type: 'check', full: true },
+      show: (v) => !v.from_account && !v.is_opening },
+    { key: 'is_opening', label: '期初（记账前换的外币）', type: 'check', full: true },
     { key: 'note', label: '备注', type: 'note' },
   ]
 }
@@ -90,34 +84,30 @@ export function balanceFields(what: string): Field[] {
     { key: 'on_date', label: '日期', type: 'date', required: true },
     { key: 'amount', label: what, type: 'money', required: true,
       unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
-    { key: 'is_opening', label: '期初（首次记账）', type: 'check',
-      hint: '此前流水未记全时勾选；从开户起按对账单记全的不勾，余额仅用于核对' },
-    { key: 'opening_invested', label: '期初投入', type: 'money', show: (v) => v.is_opening,
-      hint: '不填按当日余额计，此前盈亏不计' },
+    { key: 'is_opening', label: '期初（首次记账）', type: 'check' },
+    { key: 'opening_invested', label: '期初投入', type: 'money', show: (v) => v.is_opening, placeholder: '不填按余额' },
   ]
 }
 
 // 改的时候每个交易日扣的和按月、按周扣的不能互相改（接口也拦）：频率只给同一类的
 export function dcaFields(s: Summary, row?: Row | null): Field[] {
   const daily = row?.freq === 'daily'
-  const later = daily ? '修改从下一个交易日起生效，已入账的不变' : undefined
+  const later = daily ? '下个交易日起生效' : undefined
   return [
     { key: 'name', label: '标的', required: true },
     { key: 'symbol', label: '代码' },
     { key: 'account_id', label: '定投账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
-    { key: 'from_account', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s, true), hint: later },
+    { key: 'from_account', label: '扣款账户', type: 'select', numeric: true, options: accountOptions(s, true) },
     { key: 'amount', label: '每期金额', type: 'money', required: true, unit: { key: 'currency', label: '币种', type: 'currency', required: true },
-      hint: later && `${later}；单日金额不同的，在流水中编辑那一条` },
-    { key: 'freq', label: '频率', type: 'select', options: opts(FREQ).filter(([k]) => !row || (k === 'daily') === daily), required: true,
-      hint: row ? '每个交易日扣款与按月、按周扣款不能互换；需要换的，结束本计划后新增一个'
-        : '每个交易日：A 股交易日扣款，自动入账，无需点「确认扣款」' },
-    { key: 'day', label: '扣款日', type: 'int', required: true, hint: '每月：几号（1–31）；每周、每两周：星期几（1 为周一）',
+      hint: later },
+    { key: 'freq', label: '频率', type: 'select', options: opts(FREQ).filter(([k]) => !row || (k === 'daily') === daily), required: true },
+    { key: 'day', label: '扣款日', type: 'int', required: true, hint: '每月填几号，每周填星期几（1 为周一）',
       show: (v) => v.freq !== 'daily' },
-    { key: 'skip_us_holidays', label: '美股休市日不扣款（投资美股的基金在美股休市日通常暂停申购）', type: 'check', full: true,
+    { key: 'skip_us_holidays', label: '美股休市日不扣款', type: 'check', full: true,
       show: (v) => v.freq === 'daily' },
     { key: 'start_on', label: '开始日期', type: 'date', required: true },
     { key: 'end_on', label: '结束日期', type: 'date' },
-    { key: 'paused_on', label: '暂停日期', type: 'date', hint: '恢复时清除' },
+    { key: 'paused_on', label: '暂停日期', type: 'date' },
     { key: 'note', label: '备注', type: 'note' },
   ]
 }
@@ -138,8 +128,7 @@ export function edit(open: Open, reload: () => Promise<void>, title: string, tab
 export function editSync(open: Open, reload: () => Promise<void>, a: Row) {
   open(
     <FormDialog title="编辑账户" initial={a} fixed={{ method: 'journal' }}
-      fields={accountFields.filter((f) => f.key !== 'method')
-        .map((f) => (f.key === 'institution' ? { ...f, hint: '换了账户就选新的机构，名称、地区、类型自动填入' } : f))}
+      fields={accountFields.filter((f) => f.key !== 'method')}
       onSubmit={(d) => save('accounts', a, d)} onDone={reload} onClose={() => open(null)} />,
   )
 }
@@ -160,11 +149,9 @@ export function payDialog(open: Open, reload: () => Promise<void>, loan: Row, p:
       initial={{ paid_on: early ? today : p.due, amount: p.payment }}
       fields={[
         { key: 'paid_on', label: '实际还款日', type: 'date', required: true,
-          hint: early ? `未到应还日 ${md(p.due)}，填实际还款日；到期才扣款的，扣款后再记` : undefined },
-        { key: 'amount', label: '实际金额', type: 'money', required: true,
-          hint: `计划 ${money(p.payment, loan.currency)}。部分还款先抵利息；超额部分计为提前还本` },
-        { key: 'principal', label: '其中本金', type: 'money',
-          hint: '银行列明本期本金的填写：本金按填写的计，其余为利息；利息差几元（提前还款、贴息）不算部分还款或超额还款' },
+          hint: early ? `应还日 ${md(p.due)}` : undefined },
+        { key: 'amount', label: '实际金额', type: 'money', required: true, hint: `计划 ${money(p.payment, loan.currency)}` },
+        { key: 'principal', label: '其中本金', type: 'money' },
         { key: 'recalc', label: '超额还款后', type: 'select', options: [['shorten', '缩短期限（默认）'], ['reduce', '减少月供']] },
         { key: 'note', label: '备注', type: 'note' },
       ]}
@@ -245,8 +232,7 @@ function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => 
   return (
     <Dialog title={`${plan.name}：未扣款日`} onClose={close}>
       <div className="hint">
-        {`每个交易日自动入账 ${money(Number(plan.amount), plan.currency)}。余额不足、基金暂停申购或限购未扣成的，点「标为未扣款」，删除当日流水且不再入账；点错的再点「标为已扣款」。`}
-        {'可对照基金 App 定投记录的期数核对。'}
+        {`每个交易日自动入账 ${money(Number(plan.amount), plan.currency)}，没扣成的点「标为未扣款」`}
       </div>
       {months.map((mo) => {
         const ds = shown.filter((d) => d.date.startsWith(mo)).reverse()

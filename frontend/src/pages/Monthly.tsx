@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
-import { api, Row, save } from '../api'
+import { api, Row } from '../api'
 import { incomeDialog } from '../forms'
 import { KIND_ORDER } from '../charts'
-import { ACCOUNT_KIND, cls, curName, md, money, pct, REGION, signed, todayBJ, ymd } from '../fmt'
+import { ACCOUNT_KIND, cls, curName, md, money, pct, REGION, signed, ymd } from '../fmt'
 import { MonthBars, Waterfall } from '../monthCharts'
-import { FormDialog, Info, Loading, Names, Tag } from '../ui'
+import { Info, Loading, Names, Tag } from '../ui'
 
 // 方案第 10 节「每月对账」的页面（12-05 改的）：先挑一段时间，看这段时间净资产从期初到期末怎么变的：
 // 最上面一排这段时间的数，一座桥（期初 → 每一类 → 期末），每期一根按类目叠的柱，期初期末手里有什么、欠多少，每行对得上的表；
@@ -163,7 +163,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const months: Row[] = r.months
   if (!months.length) return (
     <div>
-      <div className="card muted">还没有余额或流水；更新余额、新增流水后按月计算</div>
+      <div className="card muted">暂无余额或流水</div>
       <Income s={s} open={open} reload={reload} />
     </div>
   )
@@ -294,7 +294,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
 
       <InvestDetail m={focus} title={name} base={base} />
 
-      {fm.length === 1 ? <MonthDetail key={fm[0].month} m={fm[0]} s={s} base={base} open={open} reload={reload} />
+      {fm.length === 1 ? <MonthDetail key={fm[0].month} m={fm[0]} base={base} reload={reload} />
         : <PeriodDetail p={focus} title={name} />}
 
       <Income s={s} open={open} reload={reload} />
@@ -492,7 +492,7 @@ function PeriodDetail({ p, title }: { p: Row; title: string }) {
   )
 }
 
-function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; base: string; open: PageProps['open']; reload: () => Promise<void> }) {
+function MonthDetail({ m, base, reload }: { m: Row; base: string; reload: () => Promise<void> }) {
   const rows: Row[] = m.accounts
   const multi = multiOf(rows)
   const [opened, setOpened] = useState<string | null>(null)
@@ -509,14 +509,8 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
   const span = cols.length + 6
   return (
     <div className="card">
-      {/* 标题两头对齐：「（到今天）」和标题包在一起，不然会被挤到中间 */}
-      <h2>
-        <span className="t">{m.month} 各账户对账{m.partial && <span className="muted">（截至今日）</span>}</span>
-        <span className="tools">
-          <button className="btn small" onClick={() => incomeDialog(open, reload, s, null, m.partial ? todayBJ() : m.to)}>记录 {m.month.slice(5)} 月收入</button>
-          {!m.partial && <button className="btn small primary" onClick={() => fillDialog(open, reload, m)}>更新 {m.month.slice(5)} 月末余额</button>}
-        </span>
-      </h2>
+      {/* 不放「记录收入」「更新月末余额」：账户页点开就有（12-05 定的） */}
+      <h2><span className="t">{m.month} 各账户对账{m.partial && <span className="muted">（截至今日）</span>}</span></h2>
       {m.archive && <ArchiveNote m={m} base={base} reload={reload} />}
       {m.income_items.length > 0 && (
         <div className="card-note">收入：{m.income_items.map((i: Row) => `${i.name} ${money(i.amount, i.currency)}`).join('，')}</div>
@@ -593,30 +587,6 @@ function ArchiveNote({ m, base, reload }: { m: Row; base: string; reload: () => 
   )
 }
 
-// 一次填完一个月底各账户的余额：日期写月底，空着的不填
-function fillDialog(open: PageProps['open'], reload: () => Promise<void>, m: Row) {
-  const rows: Row[] = m.accounts.filter((a: Row) => a.method !== 'journal')
-  const key = (a: Row) => `a${a.account_id}_${a.currency}`
-  open(
-    <FormDialog title={`更新 ${m.to} 余额`} submitLabel="保存"
-      initial={Object.fromEntries(rows.map((a) => [key(a), a.fill_row?.amount ?? '']))}
-      fields={rows.map((a) => ({
-        // 有股票的只填现金（余额），不含股票：股票按股数和收盘价算
-        key: key(a), label: `${a.name}（${curName(a.currency)}${a.has_holdings ? a.cash_word : ''}）`, type: 'money' as const,
-        hint: `账面余额 ${money(a.cash_end, a.currency)}${a.filled_on ? `，${md(a.filled_on)} 已更新` : ''}`,
-      }))}
-      extra={<div className="hint">填 {m.to} 日终余额：App 交易明细里的余额或月结单上的数；留空的按账面余额</div>}
-      onSubmit={async (d) => {
-        for (const a of rows) {
-          const v = d[key(a)]
-          if (v === null || (a.fill_row && Number(a.fill_row.amount) === Number(v))) continue
-          await save('balances', a.fill_row, { account_id: a.account_id, currency: a.currency, on_date: m.to, amount: v })
-        }
-      }}
-      onDone={reload} onClose={() => open(null)} />,
-  )
-}
-
 const RECENT_INCOME = 12
 
 // 记的收入：外面进来的流水，最近的在上面
@@ -628,7 +598,7 @@ function Income({ s, open, reload }: { s: PageProps['s']; open: PageProps['open'
     <div className="card">
       <h2><span className="t">收入</span><span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记录收入</button></span></h2>
       {rows.length === 0 ? (
-        <div className="muted">工资、奖金等每到账一笔记录一次税后金额；每月对账按记录的收入算</div>
+        <div className="muted">暂无收入</div>
       ) : (
         <>
           <div className="scroll">

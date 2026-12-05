@@ -47,7 +47,7 @@ export default function Rates({ s, reload }: PageProps) {
     return (
       <>
         {failure}
-        <div className="card tools"><span className="muted">暂无汇率。服务运行时每小时从中国外汇交易中心获取一次</span>{refreshBtn}</div>
+        <div className="card tools"><span className="muted">暂无汇率</span>{refreshBtn}</div>
       </>
     )
   }

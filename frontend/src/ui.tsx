@@ -1,8 +1,8 @@
 import { Component, Fragment, ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Autocomplete, Checkbox, Combobox, InputBase, Modal, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
+import { Autocomplete, Checkbox, Chip, Combobox, Group, InputBase, Modal, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
 import { DateInput as MantineDateInput } from '@mantine/dates'
 import { api } from './api'
-import { ACCOUNT_KIND, ACCOUNT_TAGS, CURRENCIES, curName, REGION, TAG_STATUS } from './fmt'
+import { ACCOUNT_KIND, ACCOUNT_TAGS, CURRENCIES, curName, REGION, TAG_GROUPS, TAG_STATUS } from './fmt'
 import { IconClose, IconInfo, WaitMark } from './icons'
 
 // 里面画不出来时只在这一块写报错，外面的导航还能点，不白屏；resetKeys 里有一项变了（换了页签、数据到了）再试一次
@@ -230,21 +230,24 @@ function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: a
         </div>
       )
     case 'tags': {
-      const on = (k: string) => (v as string[]).includes(k)
-      const flip = (k: string) => set(on(k) ? v.filter((x: string) => x !== k)
-        : [...v.filter((x: string) => !(TAG_STATUS.includes(k) && TAG_STATUS.includes(x))), k])
+      // 按维度一排一排的小勾选块，只写名字；常用、归档勾了一个另一个去掉
+      const pick = (next: string[]) => {
+        const added = next.find((k) => !v.includes(k))
+        set(added && TAG_STATUS.includes(added) ? next.filter((k) => k === added || !TAG_STATUS.includes(k)) : next)
+      }
       return (
         <div className="field full" role="group" aria-label={f.label}>
           <span>{f.label}</span>
-          <div className="cards">
-            {ACCOUNT_TAGS.map(([k, name, note]) => (
-              <label key={k} className={on(k) ? 'on' : ''}>
-                <input type="checkbox" checked={on(k)} onChange={() => flip(k)} />
-                <b>{name}</b>
-                <small>{note}</small>
-              </label>
-            ))}
-          </div>
+          <Chip.Group multiple value={v} onChange={pick}>
+            <div className="tag-pick">
+              {TAG_GROUPS.map(([g, name]) => (
+                <Fragment key={g}>
+                  <span>{name}</span>
+                  <Group gap={6}>{ACCOUNT_TAGS.filter((t) => t[2] === g).map(([k, n]) => <Chip key={k} size="xs" value={k}>{n}</Chip>)}</Group>
+                </Fragment>
+              ))}
+            </div>
+          </Chip.Group>
           {f.hint && <span className="hint">{f.hint}</span>}
         </div>
       )
@@ -298,7 +301,7 @@ function Fees({ v, set }: { v: any[]; set: (v: any[]) => void }) {
       ))}
       <div>
         <button type="button" className="btn small" onClick={() => set([...v, { kind: '汇出行', currency: 'CNY', amount: '' }])}>新增费用</button>
-        <span className="hint"> 只填另付的费用；从金额中直接扣除的不填，同币种时按付出与到账的差额计算</span>
+        <span className="hint"> 从金额里直接扣的不填</span>
       </div>
     </div>
   )

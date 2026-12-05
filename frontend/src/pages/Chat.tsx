@@ -503,8 +503,8 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
             ...note(r.note),
           ],
           warn: d.status !== 'pending' ? undefined : assumed.length
-            ? `第 ${assumed.join('、')} 期待确认，暂按已按计划还款计算；保存后到「贷款」确认${assumed.length > 1 ? '这几期' : '这一期'}`
-            : interest <= 0 ? '未提供扣款金额，暂按剩余本金记录；银行连同利息扣款的，点「编辑」填写实际扣款金额' : undefined,
+            ? `第 ${assumed.join('、')} 期待确认，保存后到「贷款」确认`
+            : interest <= 0 ? '暂按剩余本金记，含利息的点「编辑」改' : undefined,
           go: ['loans', '贷款'],
         }
       }
@@ -615,7 +615,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ['销户日期', day(p.closed_on)],
           ...(left.length ? line('剩余资产', <Names items={left.map((r) => amt(r.value, r.currency))} />) : []),
         ] : [],
-        warn: left.length && d.status === 'pending' ? '销户后不再计入资产：请先转出并新增流水，再销户' : undefined,
+        warn: left.length && d.status === 'pending' ? '还有余额：先转出再销户' : undefined,
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
     }
@@ -827,7 +827,7 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
           </button>
           {EDITABLE.has(d.kind) && <button className="btn" disabled={busy} onClick={edit}>编辑</button>}
           <button className="btn link" disabled={busy} onClick={() => run(drop)}>放弃</button>
-          {d.problems.length > 0 && <span className="hint">修正后才能保存，也可以直接在对话里说明哪里不对</span>}
+          {d.problems.length > 0 && <span className="hint">修正后才能保存</span>}
         </div>
       )}
       {d.status === 'saved' && !gone && v.go && (
@@ -1151,8 +1151,8 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'paid_on', label: '实际还款日', type: 'date', required: true },
         { key: 'amount', label: '实际还款金额', type: 'money', required: true,
-          hint: d.info.planned ? `计划 ${amt(d.info.planned, d.info.currency ?? 'CNY')}。少于计划的先抵利息，多于计划的计为提前还本` : undefined },
-        { key: 'principal', label: '其中本金', type: 'money', hint: '银行列明本期本金时填写' },
+          hint: d.info.planned ? `计划 ${amt(d.info.planned, d.info.currency ?? 'CNY')}` : undefined },
+        { key: 'principal', label: '其中本金', type: 'money' },
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p
@@ -1188,7 +1188,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
         { key: 'symbol', label: '代码', required: true, placeholder: '00700.HK' },
         { key: 'quantity', label: '股数', type: 'money', required: true },
         { key: 'amount', label: '金额', type: 'money', required: true,
-          hint: '买入填总付款（含佣金、印花税等），卖出填扣除费用后的所得，以成交记录为准',
+          hint: '买入含费用，卖出扣除费用',
           unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
         { key: 'note', label: '备注', type: 'note' },
       ]
@@ -1202,8 +1202,8 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'arrived_on', label: '到账日期', type: 'date', required: true },
         { key: 'to_amount', label: `实际到账（${curName(i.to_currency)}）`, type: 'money', required: true,
-          hint: `原记录 ${amt(i.to_amount, i.to_currency)}；中转行扣费直接从到账金额中减去` },
-        { key: 'fee', label: '收款行扣费', type: 'money', hint: '到账后收款行另行扣除的费用，没有则留空',
+          hint: `原记录 ${amt(i.to_amount, i.to_currency)}` },
+        { key: 'fee', label: '收款行扣费', type: 'money',
           unit: { key: 'fee_currency', label: '币种', type: 'currency', required: true } },
       ]
       initial = { arrived_on: p.arrived_on, to_amount: p.to_amount ?? i.to_amount, fee: fee.amount, fee_currency: fee.currency ?? i.to_currency }
