@@ -4,47 +4,12 @@ import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, inBase, money, pct, signed } from '../fmt'
-import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
 import { Bar } from '../skeleton'
 import { Field, FormDialog, Info, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
-
-// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、收入、花销、投资、汇率、利息和路费累加，几块加起来正好是净资产。
-// 从记全的那个月（full_from，最后一次大笔新记的）起累加：那以前还有没记的账户，净资产不全，不画（12-05 改的）。
-// 收入（工资这些，含其他进来的）和花销分开画（12-05 改的：以前合成「攒的」一块，花得比挣得多就只看到往下的，看不出工资记了没有）；
-// 和「每月」的涨跌图一样，花销（含银行余额倒算的）是正的时候也是绿的
-const flow = (n: number) => ({ color: `var(--up-${n})`, down: `var(--down-${n})` })
-const SOURCES: BarSeries[] = [
-  { key: 'started', label: '期初', color: 'var(--text-3)' },
-  { key: 'income', label: '收入与其他流入', ...flow(3) },
-  { key: 'spend', label: '支出（轧差）', ...flow(3) },
-  { key: 'invest', label: '投资盈亏', ...flow(1) },
-  { key: 'fx', label: '汇兑盈亏', ...flow(2) },
-  { key: 'cost', label: '利息与费用', color: 'var(--debt-1)' },
-]
-const SOURCES_LEGEND: LegendRow[] = [
-  { label: '增加', items: [{ color: 'var(--text-3)', label: '期初' }, { color: 'var(--up-3)', label: '收入与其他流入' }, { color: 'var(--up-1)', label: '投资盈亏' }, { color: 'var(--up-2)', label: '汇兑盈亏' }] },
-  { label: '减少', items: [{ color: 'var(--down-3)', label: '支出（轧差）' }, { color: 'var(--down-1)', label: '投资盈亏' }, { color: 'var(--down-2)', label: '汇兑盈亏' }, { color: 'var(--debt-1)', label: '利息与费用' }] },
-]
-
-function sourcesOf(months: any[]) {
-  const values: Record<string, number[]> = { started: [], income: [], spend: [], invest: [], fx: [], cost: [] }
-  const sum = { started: months[0]?.net_prev ?? 0, income: 0, spend: 0, invest: 0, fx: 0, cost: 0 }
-  for (const m of months) {
-    const c = m.components
-    sum.started += m.opening
-    sum.income += c.income + c.other_in
-    sum.spend += c.spend
-    sum.invest += c.invest
-    sum.fx += c.fx
-    sum.cost += c.interest + c.costs
-    for (const k of Object.keys(values) as (keyof typeof sum)[]) values[k].push(sum[k])
-  }
-  return values
-}
 
 const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
@@ -89,15 +54,15 @@ function targetDialog(open: any, reload: () => Promise<void>, alloc: any, now: R
   )
 }
 
-// 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产（走势、从哪来）挨着资产构成（类别、地区，
+// 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产走势（近 12 个月）挨着资产构成（类别、地区，
 // 目标配置），按币种挨着钱多快能用上（每月要付多少、现金够付几个月）；这个月占满一排。
-// 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）；这个月应还、汇兑盈亏 12-05 从最上面一排挪进下面的卡片
+// 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）；这个月应还、汇兑盈亏 12-05 从最上面一排挪进下面的卡片。
+// 总览只看现在和最近一年（12-05 定的）：走势固定画近 12 个月，记了几年也不压扁；按日期挑一段、归因、更早的走势都在「每月」，
+// 以后每个月的月供在「贷款」
 export default function Overview({ s, reload, open, go }: PageProps) {
   const t = s.top
   const B = inBase(s)
   const name = curName(s.base)
-  const [showFuture, setShowFuture] = useState(false)
-  const [view, setView] = useState<'trend' | 'sources'>('trend')
   const [by, setBy] = useState<'class' | 'place'>('class')
   const [err, setErr] = useState<string | null>(null)
   const act = (f: () => Promise<void>) => f().catch((e) => setErr(e.message))
@@ -112,8 +77,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   // 今年投资收益率：所有投资账户合起来、按月连乘（不含汇率，方案第 22 节）；undefined 是还没取到，null 是没有投资账户或者取不到
   const invest = useData(`/api/invest?base=${s.base}`, s)
   const inv = invest.data ? (invest.data.empty ? null : invest.data) : invest.err ? null : undefined
-  // 走势和以后每个月另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
-  const trendData = useData<{ trend: any[]; future: any[] }>(`/api/trend?base=${s.base}`, s)
+  // 走势另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
+  const trendData = useData<{ trend: any[] }>(`/api/trend?base=${s.base}`, s)
   const tr = trendData.data ?? null
   const ytdInv = inv?.periods.ytd
   const benchEnd: number | null = ytdInv?.series.length ? ytdInv.series[ytdInv.series.length - 1].bench : null
@@ -125,10 +90,10 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const ytd = full.filter((m: any) => m.month >= `${year}-01`)
   const ytdLabel = ytd.length && ytd[0].month > `${year}-01` ? `${Number(ytd[0].month.slice(5))} 月以来` : '今年'
   const ytdChange = ytd.reduce((a: number, m: any) => a + m.change, 0)
-  // 走势过去的点也从记全的那个月起画，和「净资产从哪来」一样（12-05 改的）；每月的账没取到的照样全画
-  const trend = (tr?.trend ?? []).filter((p: any) => (showFuture || p.kind !== 'future') && (p.kind !== 'past' || !notFull || p.month >= fullFrom!))
-  const canSources = months.length > 1
-  const shown = canSources ? view : 'trend'
+  // 走势：近 12 个月，从去年这个月底画到今天，和「每月」的近 12 个月同一段；记全的那个月更晚的从那个月起（12-05 改的：那以前有没开始记的账户）
+  const from = `${Number(year) - 1}${String(s.today).slice(4, 7)}`
+  const cut = notFull && fullFrom! > from ? fullFrom! : from
+  const trend = (tr?.trend ?? []).filter((p: any) => p.kind === 'now' || (p.kind === 'past' && p.month >= cut))
   // 资产构成：按资产类别、按地区（资产在哪：跟账户走，标过的按标的），合计都是资产合计（含在途）
   const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--line-strong)' }] : []
   const alloc = s.allocation
@@ -230,31 +195,14 @@ export default function Overview({ s, reload, open, go }: PageProps) {
 
       {/* 一排一排对齐：净资产挨着资产构成，按币种挨着钱多快能用上，同一排等高；这个月占满一排，右边不空一大块 */}
       <div className="split">
-      {/* 走势默认只画到现在；点「未来各月」才把以后那段虚线和下面的表一起展开（10-26 定的）。从哪来是累计的柱子（第 22 节） */}
       <div className="card main">
         <h2>
-          <span className="t">净资产
-            {shown === 'trend' && (showFuture || notFull) && <Info>{[showFuture && '虚线按计划推算，资产不变', notFull && `${fullFrom} 以前账户未记全`].filter(Boolean).join('；')}</Info>}
-            {shown === 'sources' && <Info>{notFull ? `${full[0].month} 以前账户未记全；` : ''}柱子为累计值</Info>}
-          </span>
-          <span className="tools">
-            {shown === 'trend' && <button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '未来各月'}</button>}
-            {canSources && (
-              <span className="seg" role="group" aria-label="看什么">
-                {([['trend', '走势'], ['sources', '归因']] as const).map(([k, label]) => (
-                  <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{label}</button>
-                ))}
-              </span>
-            )}
+          <span className="t">净资产走势<span className="muted">（近 12 个月）</span>
+            {cut !== from && <Info>{fullFrom} 以前账户未记全</Info>}
           </span>
         </h2>
         {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去。没取到时的灰块和图例加图一样高 */}
-        {shown === 'trend' && (fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Bar h={308} />)}
-        {shown === 'sources' && (
-          <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
-            net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
-            label="净资产归因" />
-        )}
+        {fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Bar h={308} />}
       </div>
       <div className="card side">
         <h2>
@@ -283,24 +231,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           {by === 'place' && s.assets.tag_items.length > 0 && <button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标注资产地区</button>}
         </div>
       </div>
-      {shown === 'trend' && showFuture && (
-        <div className="card wide">
-          <h2>未来各月</h2>
-          <div className="scroll">
-            <table>
-              <thead><tr><th>月份</th><th className="num">月供</th><th className="num">定投</th><th className="num">合计</th><th className="num">月末负债</th></tr></thead>
-              <tbody>
-                {(tr?.future ?? []).map((r: any) => (
-                  <tr key={r.month}>
-                    <td className="date">{r.month}</td><td className="num">{B(r.loan_payments)}</td><td className="num">{B(r.dca)}</td>
-                    <td className="num">{B(r.loan_payments + r.dca)}</td><td className="num">{B(r.debt_end)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
       {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看 */}
       <div className="card main">
         <h2>
