@@ -1015,10 +1015,13 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     # 投入拆成两边：一共投进去（期初投入、转进来的、借进来的）和拿回来（转出去的、扣的还款），投入 = 投进去 − 拿回来
     put_in: dict[str, Decimal] = defaultdict(lambda: ZERO)
     taken_out: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    cashflows: list[tuple[date, str, Decimal]] = []  # 每一笔投进去（正）、拿回来（负）是哪天的：各账户赚亏的年化用
 
-    def add(cur: str, amount: Decimal) -> None:
+    def add(cur: str, amount: Decimal, on: date) -> None:
         invested[cur] += amount
         (put_in if amount > 0 else taken_out)[cur] += abs(amount)
+        if amount:
+            cashflows.append((on, cur, amount))
 
     cash: dict[str, Decimal] = defaultdict(lambda: ZERO)
     holdings: dict[str, dict] = {}
@@ -1031,7 +1034,7 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     positions_out: list[dict] = []
     aid = acct["id"]
     if acct.get("closed_on") and day(acct["closed_on"]) <= as_of:
-        return {"values": {}, "invested": {}, "put_in": {}, "taken_out": {}, "cash": {}, "holdings": {}, "realized": {}, "flows": {},
+        return {"values": {}, "invested": {}, "put_in": {}, "taken_out": {}, "cashflows": [], "cash": {}, "holdings": {}, "realized": {}, "flows": {},
                 "events": [], "updated_on": None, "filled_on": None, "missing_prices": [], "positions": [], "pending": ZERO, "closed": True}
     if acct["method"] == "polaris":
         r = polaris_as_of(ix["polaris_reads"], as_of)
@@ -1042,9 +1045,9 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
             prev = ZERO
             for d, deposits in sorted({x["day"]: D(x["deposits"]) for x in sorted(ix["polaris_reads"], key=lambda x: (x["day"], x["id"]))
                                        if day(x["day"]) <= as_of}.items()):
-                add("USD", deposits - prev)
+                add("USD", deposits - prev, day(d))
                 prev = deposits
-            add("USD", pending)
+            add("USD", pending, as_of)
             updated = day(r["day"])
     else:
         bal = latest_by(ix["balances_by_account"].get(aid, []), "currency", as_of)
@@ -1085,12 +1088,15 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
                 missing_prices.append(sym)
             positions_out.append(row)
         # 期初投入不填就当等于那天的现值（以前赚的不算）：有持仓的是现金加上那天持仓的市值
+        # 填了开户日期的，期初投入算开户那天投进去的（开始记账以前就有的账户，年化从开户起算）
         openings = [b for b in ix["balances_by_account"].get(aid, []) if b["is_opening"] and day(b["on_date"]) <= as_of]
         for b in openings:
+            on = day(b["on_date"])
+            since = min(on, day(acct["opened_on"])) if acct.get("opened_on") else on
             if b["opening_invested"] not in (None, ""):
-                add(b["currency"], D(b["opening_invested"]))
+                add(b["currency"], D(b["opening_invested"]), since)
             else:
-                add(b["currency"], D(b["amount"]) + holdings_value(aid, ix, market, day(b["on_date"])).get(b["currency"], ZERO))
+                add(b["currency"], D(b["amount"]) + holdings_value(aid, ix, market, on).get(b["currency"], ZERO), since)
         # 期初那天和以前的流水已经在那种货币的期初投入里，不再加；没记期初的货币流水全算
         opened: dict[str, date] = {}
         for b in openings:
@@ -1104,23 +1110,24 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
             if m.get("is_opening") or on > as_of:
                 continue
             if m.get("from_account") == aid and not before_opening(m["from_currency"], on):
-                add(m["from_currency"], -D(m["from_amount"]))
+                add(m["from_currency"], -D(m["from_amount"]), on)
             if m.get("to_account") == aid and not before_opening(m["to_currency"], on):
                 kind = move_kind(m, ix["accounts"])
                 if not in_transit(m, kind, as_of):
-                    add(m["to_currency"], D(m["to_amount"]))
+                    add(m["to_currency"], D(m["to_amount"]), on)
         # 借进这个账户的钱和转进来的一样，投入跟着多；从这个账户扣的还款和转出去的一样，投入跟着少
         for loan in ix["loans"]:
             if loan.get("account_id") != aid:
                 continue
             start = loan_start(loan)
             if start <= as_of and not before_opening(loan["currency"], start):
-                add(loan["currency"], D(loan["principal"]))
+                add(loan["currency"], D(loan["principal"]), start)
             for p in ix["payments_by_loan"].get(loan["id"], []):
                 paid = day(p["paid_on"])
                 if paid <= as_of and not before_opening(loan["currency"], paid):
-                    add(loan["currency"], -D(p["amount"]))
+                    add(loan["currency"], -D(p["amount"]), paid)
     return {"values": dict(values), "invested": dict(invested), "put_in": dict(put_in), "taken_out": dict(taken_out),
+            "cashflows": cashflows,
             "cash": dict(cash), "holdings": holdings,
             "realized": realized, "flows": flows, "events": events, "updated_on": updated, "filled_on": filled,
             "missing_prices": missing_prices, "positions": positions_out, "pending": pending, "closed": False}
@@ -1491,21 +1498,53 @@ def gain_in_base(value: Decimal, invested: Decimal, c: str, fx_avg: dict, conv: 
             "fx_gain": invested * (r - avg)}
 
 
+def xirr(flows: list[tuple[date, Decimal]]) -> Decimal | None:
+    """按每笔钱的日期算的年化收益率（%）：投进去是负的、拿回来和最后的现值是正的，找一个年利率让它们折到同一天加起来是 0。
+    只有投进去、没拿回来一分的是 −100%；只有拿回来的、找不到的给 None。"""
+    flows = [(d, float(v)) for d, v in flows if v]
+    if not any(v < 0 for _, v in flows) or not flows:
+        return None
+    if not any(v > 0 for _, v in flows):
+        return Decimal(-100)
+    t0 = min(d for d, _ in flows)
+    ts = [((d - t0).days / 365.25, v) for d, v in flows]
+
+    def npv(r: float) -> float:
+        return sum(v / (1 + r) ** t for t, v in ts)
+
+    lo, hi = -0.999999, 1.0
+    while npv(hi) > 0 and hi < 1e6:  # 赚得多的往上找
+        hi *= 2
+    if npv(lo) * npv(hi) > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if npv(lo) * npv(mid) <= 0:
+            hi = mid
+        else:
+            lo = mid
+    return Decimal(str(round((lo + hi) / 2 * 100, 4)))
+
+
 def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg: dict, today: date, states: dict) -> dict:
     """账户页「各账户赚亏」（12-05 加的）：每个投资账户从开户起赚亏多少。投进去 = 期初投入 + 转进来的（转出去的不减），
-    拿回来 = 转出去的，赚亏 = 现在值 + 拿回来 − 投进去（和账户页的现值 − 投入一样），收益率按投进去的算，钱转走了也不会变成 −100%。
+    拿回来 = 转出去的，赚亏 = 现在值 + 拿回来 − 投进去（和账户页的现值 − 投入一样）。
     收起来的、销户的也算（销户的算到销户那天）：以前的盈亏在这里看，不进净资产。银行只算里面的股票（买的和第一次记的持仓
     成本算投进去，卖的算拿回来，算不出成本的不算）。外币按换汇的平均成本折（第 5 节），赚的拆成投资和汇率；没换过汇的、
-    银行里的股票按现在的汇率，不拆。账户之间转的钱两边都算投进去、拿回来，合计的投进去会多一点，赚亏不受影响。"""
+    银行里的股票按现在的汇率，不拆。账户之间转的钱两边都算投进去、拿回来，赚亏不受影响。
+    开了多久从开户日期（没填的从第一笔钱）算到今天或销户那天；年化按每笔钱的日期算（xirr），折算的汇率和赚亏一样，
+    每笔加起来就是赚亏；不到一年的不年化。"""
     rows = []
     for a in data["accounts"]:
         closed = bool(a.get("closed_on")) and day(a["closed_on"]) <= today
         when = day(a["closed_on"]) if closed else today
         parts: dict[str, dict] = {}  # 币种 → 投进去、拿回来、现在值（原币）
+        dated: list[tuple[date, str, Decimal]] = []  # 哪天、币种、投进去（正）拿回来（负）
         if a["kind"] == "bank":
+            trades = [t for t in ix["trades_by_account"].get(a["id"], []) if day(t["on_date"]) <= when]
             sold: dict[str, Decimal] = defaultdict(lambda: ZERO)
-            for t in ix["trades_by_account"].get(a["id"], []):
-                if t["side"] == "sell" and day(t["on_date"]) <= when:
+            for t in trades:
+                if t["side"] == "sell":
                     sold[t["symbol"]] += D(t["amount"])
             for sym, h in holdings_book(a["id"], ix, market, when).items():
                 price = market.price_info(sym, when) if h["quantity"] else None
@@ -1513,38 +1552,57 @@ def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg
                 if not h["cost_known"] or cur is None or (h["quantity"] and price is None):
                     continue
                 p = parts.setdefault(cur, {"put_in": ZERO, "taken_out": ZERO, "value": ZERO})
-                p["put_in"] += h["cost"] + sold[sym] - h["realized"]  # 留着的成本 + 卖掉的那部分成本
+                put_in = h["cost"] + sold[sym] - h["realized"]  # 留着的成本 + 卖掉的那部分成本
+                p["put_in"] += put_in
                 p["taken_out"] += sold[sym]
                 p["value"] += h["quantity"] * price["close"] if price else ZERO
+                # 买的、卖的按成交那天；改持仓记进来的成本（买的以外的）按第一次记这只的那天
+                mine = [t for t in trades if t["symbol"] == sym]
+                bought = sum((D(t["amount"]) for t in mine if t["side"] == "buy"), ZERO)
+                dated += [(day(t["on_date"]), cur, D(t["amount"]) * (1 if t["side"] == "buy" else -1)) for t in mine]
+                snaps = [day(x["on_date"]) for x in ix["positions_by_account"].get(a["id"], [])
+                         if x["symbol"] == sym and day(x["on_date"]) <= when]
+                if put_in != bought:
+                    dated.append((min(snaps or [day(t["on_date"]) for t in mine] or [when]), cur, put_in - bought))
         else:
             st = account_state({**a, "closed_on": None}, ix, market, when) if closed else states[a["id"]]
             for cur in set(st["put_in"]) | set(st["taken_out"]) | set(st["values"]):
                 parts[cur] = {"put_in": st["put_in"].get(cur, ZERO), "taken_out": st["taken_out"].get(cur, ZERO),
                               "value": st["values"].get(cur, ZERO)}
+            dated = st["cashflows"]
         row = {"account_id": a["id"], "name": a["name"], "kind": a["kind"], "tucked": bool(a.get("tucked")), "closed": closed,
-               "put_in": ZERO, "taken_out": ZERO, "value": ZERO, "gain": ZERO, "investment_gain": ZERO, "fx_gain": ZERO}
+               "put_in": ZERO, "taken_out": ZERO, "value": ZERO, "gain": ZERO, "investment_gain": ZERO, "fx_gain": ZERO,
+               "since": None, "years": None, "annual_pct": None}
+        k_of: dict[str, Decimal] = {}  # 投进去、拿回来按哪个汇率折
+        end_value = ZERO
         for cur, p in parts.items():
             r = conv.rate(cur, today)
             if r is None:
                 continue
             invested = p["put_in"] - p["taken_out"]
             avg = fx_avg.get(cur) if a["kind"] != "bank" and cur != conv.base and invested else None
-            k = avg if avg is not None else r
+            k = k_of[cur] = avg if avg is not None else r
             row["put_in"] += p["put_in"] * k
             row["taken_out"] += p["taken_out"] * k
             row["value"] += p["value"] * r
+            end_value += p["value"] * r
             row["investment_gain"] += (p["value"] - invested) * r
             row["fx_gain"] += invested * (r - k)
         row["gain"] = row["investment_gain"] + row["fx_gain"]
-        if row["put_in"] or row["taken_out"] or row["value"]:
-            row["gain_pct"] = row["gain"] / row["put_in"] * 100 if row["put_in"] > 0 else None
-            rows.append(row)
+        if not (row["put_in"] or row["taken_out"] or row["value"]):
+            continue
+        row["gain_pct"] = row["gain"] / row["put_in"] * 100 if row["put_in"] > 0 else None
+        flows = [(d, -v * k_of[c]) for d, c, v in dated if c in k_of]
+        # 银行只算里面的股票，开户日期是银行卡的，不用
+        starts = [d for d, _ in flows] + ([day(a["opened_on"])] if a.get("opened_on") and a["kind"] != "bank" else [])
+        if starts:
+            since = min(starts)
+            row["since"], row["years"] = since, Decimal((when - since).days) / Decimal("365.25")
+            if row["years"] >= 1:
+                row["annual_pct"] = xirr(flows + [(when, end_value)])
+        rows.append(row)
     rows.sort(key=lambda x: x["gain"])
     total = {k: sum((x[k] for x in rows), ZERO) for k in ("put_in", "taken_out", "value", "gain", "investment_gain", "fx_gain")}
-    total["gain_pct"] = total["gain"] / total["put_in"] * 100 if total["put_in"] > 0 else None
-    half = Decimal("0.005")  # 不到半分的算没赚没亏
-    won, lost = [x for x in rows if x["gain"] >= half], [x for x in rows if x["gain"] <= -half]
-    total.update(won=len(won), won_sum=sum((x["gain"] for x in won), ZERO), lost=len(lost), lost_sum=sum((x["gain"] for x in lost), ZERO))
     return {"rows": rows, "total": total}
 
 

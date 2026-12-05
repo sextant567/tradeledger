@@ -1,9 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
-import { AccountBars } from '../assetCharts'
 import { GainBars } from '../investCharts'
-import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
@@ -21,34 +19,31 @@ const hashId = () => {
 const clean = (x: string) => x.replace(/,/g, '').trim()
 
 // 各账户赚亏（12-05 加的）：每个投资账户从开户起赚亏多少，收起来的、销户的也算，以前的盈亏在这里看，不进净资产。
-// 上面一排合计，下面按赚亏排的条；每个账户的数不另列表（下面的图和账户表已经各列一遍账户，12-05 去掉了「明细」）。
+// 放在账户表、定投计划下面，只有一张按赚亏排的条（12-05 去掉了上面一排合计和「值多少、赚了多少」的图：投进去两边都算转账，
+// 现在值和投资页重复，赚的几个亏的几个数个数没意义）。每个账户数下面写开了多久、年化，合计下面写其中汇率多少
 // ⓘ 只写一句看数时会疑惑的，怎么算的细节在方案第 5 节
 function Gains({ g, base }: { g: any; base: string }) {
   const t = g.total
-  const m = (v: number) => money(v, base, 0)
   const note = (r: any) => (r.closed ? '销户的' : r.tucked ? '收起来的' : undefined)
-  return (
-    <>
-      <div className="tiles">
-        <div className="tile"><div className="label">一共投进去<Info>期初投入 + 转进来的</Info></div>
-          <div className="value">{m(t.put_in)}</div><div className="note">拿回来 {m(t.taken_out)}</div></div>
-        <div className="tile"><div className="label">现在值<Info>银行的现金不算</Info></div><div className="value">{m(t.value)}</div></div>
-        <div className="tile"><div className="label">赚亏<Info>现在值 + 拿回来 − 投进去</Info></div>
-          <div className={'value ' + cls(t.gain)}>{signed(t.gain, base, 0)}</div><div className="note">收益率 {pct(t.gain_pct)}</div></div>
-        <div className="tile"><div className="label">投资赚的</div>
-          <div className={'value ' + cls(t.investment_gain)}>{signed(t.investment_gain, base, 0)}</div>
-          <div className="note">汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></div></div>
-        <div className="tile"><div className="label">赚的 {t.won} 个</div>
-          <div className={'value ' + cls(t.won_sum)}>{signed(t.won_sum, base, 0)}</div>
-          <div className="note">亏的 {t.lost} 个 <span className={cls(t.lost_sum)}>{signed(t.lost_sum, base, 0)}</span></div></div>
-      </div>
-      <div className="card">
-        <h2><span className="t">各账户赚亏<Info>从开户起算，收起来的、销户的也算</Info></span></h2>
-        <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain }))} total={t.gain} totalLabel="合计" currency={base}
-          label="各账户从开户起的赚亏，往右是赚，往左是亏" />
-      </div>
-    </>
+  const sub = (r: any) => r.years == null ? undefined : (
+    <>{held(r.years)}{r.annual_pct != null && <> · 年化 <span className={cls(r.annual_pct)}>{pct(r.annual_pct)}</span></>}</>
   )
+  return (
+    <div className="card">
+      <h2><span className="t">各账户赚亏<Info>从开户起算，收起来的、销户的也算</Info></span></h2>
+      <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain, sub: sub(r) }))}
+        total={t.gain} totalLabel="合计" currency={base}
+        totalSub={Math.round(t.fx_gain) !== 0 ? <>其中汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></> : undefined}
+        label="各账户从开户起的赚亏，往右是赚，往左是亏" />
+    </div>
+  )
+}
+
+// 开了多久：不到一个月、几个月、几点几年（一年以上才写年化）
+function held(years: number): string {
+  const months = Math.round(years * 12)
+  if (years >= 1) return `${years.toFixed(1)} 年`
+  return months < 1 ? '不到一个月' : `${months} 个月`
 }
 
 // 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写；
@@ -137,7 +132,6 @@ export default function Accounts(props: PageProps) {
   const nTucked = back.filter((a: any) => !a.closed).length
   const nClosed = back.length - nTucked
   const backLabel = [nTucked && `收起来的 ${nTucked} 个`, nClosed && `关掉的 ${nClosed} 个`].filter(Boolean).join('，')
-  const kinds = KIND_ORDER.filter((k) => s.accounts.some((a: any) => !tucked(a) && a.kind === k && a.value_base > 0))
   // 一个账户：每种货币一行，点开是 AccountDetail
   function accountRows(a: any) {
     const rows = shownRows(a)
@@ -198,18 +192,6 @@ export default function Accounts(props: PageProps) {
 
   return (
     <div className="stack">
-      {s.gains.rows.length > 0 && <Gains g={s.gains} base={s.base} />}
-      {s.accounts.length > 0 && (
-        <div className="card">
-          <h2><span className="t">各账户值多少、赚了多少<Info>银行不算收益，收起来的账户不画</Info></span></h2>
-          <div className="legend">
-            {kinds.map((k) => <span className="key" key={k}><span className="sq" style={{ background: KIND_COLOR[k], marginRight: 0 }} />{ACCOUNT_KIND[k]}</span>)}
-            <span className="key"><span className="sq" style={{ background: 'var(--up-2)', marginRight: 0 }} />赚的</span>
-            <span className="key"><span className="sq lost" style={{ marginRight: 0 }} />亏掉的</span>
-          </div>
-          <AccountBars accounts={s.accounts} base={s.base} />
-        </div>
-      )}
       <div className="card">
         <h2>账户
           <span className="tools"><button className="btn primary" onClick={addAccount}>加一个账户</button></span>
@@ -269,6 +251,8 @@ export default function Accounts(props: PageProps) {
           </table></div>
         )}
       </div>
+
+      {s.gains.rows.length > 0 && <Gains g={s.gains} base={s.base} />}
     </div>
   )
 }

@@ -4,10 +4,11 @@ import { CLASS_COLOR, useWidth } from './charts'
 import { baseOption, blend, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { cls, money, pct, signed } from './fmt'
 
-export type GainRow = { key: string; label: string; note?: string; value: number }
+// sub：数下面再写一行小字（账户页写开了多久、年化）
+export type GainRow = { key: string; label: string; note?: string; value: number; sub?: React.ReactNode }
 
 // 一只一行，都从同一根 0 线出发；数写在最右边，红绿和表里的数一样
-export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: string; currency: string; label: string }) {
+export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: string; totalSub?: React.ReactNode; currency: string; label: string }) {
   const { rows, total, totalLabel, currency } = props
   const up = Math.max(0, ...rows.map((r) => r.value))
   const down = Math.max(0, ...rows.map((r) => -r.value))
@@ -23,13 +24,13 @@ export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: st
             <span className="track" style={{ '--zero': `${zero}%` } as React.CSSProperties}>
               <span className={r.value >= 0 ? 'up' : 'down'} style={{ left: `${r.value >= 0 ? zero : zero - w}%`, width: `${w}%` }} />
             </span>
-            <span className={'val ' + cls(r.value)}>{signed(r.value, currency, 0)}</span>
+            <span className={'val ' + cls(r.value)}>{signed(r.value, currency, 0)}{r.sub && <div className="hint">{r.sub}</div>}</span>
           </div>
         )
       })}
       <div className="hbar total">
         <span className="name">{totalLabel}</span>
-        <span className={'val ' + cls(total)}>{signed(total, currency, 0)}</span>
+        <span className={'val ' + cls(total)}>{signed(total, currency, 0)}{props.totalSub && <div className="hint">{props.totalSub}</div>}</span>
       </div>
     </div>
   )

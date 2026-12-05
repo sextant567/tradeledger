@@ -314,9 +314,50 @@ def test_lifetime_gains_count_closed_and_archived_accounts(conn):
     # 0005.HK：买 HK$6,000，卖一半拿回 HK$3,500，剩 50 股按 70 值 HK$3,500，赚 HK$1,000
     r = rows[hsbc]
     assert (r["put_in"], r["taken_out"], r["value"], r["gain"]) == (Decimal("5094"), Decimal("2971.5"), Decimal("2971.5"), Decimal("849"))
-    t = g["total"]
-    assert t["gain"] == -16980 - 15000 + 849 and (t["won"], t["lost"]) == (1, 2)
-    assert (t["won_sum"], t["lost_sum"]) == (849, -31980)
+    assert g["total"]["gain"] == -16980 - 15000 + 849
+    # 都不到一年：写开了多久，不年化
+    assert (rows[old]["since"], rows[old]["annual_pct"]) == (date(2026, 10, 2), None)
+    assert rows[old]["years"] == Decimal(13) / Decimal("365.25")  # 10-02 转进去，10-15 销户
+
+
+def test_lifetime_gains_annualized_from_opened_on(conn):
+    """填了开户日期的，期初投入算开户那天投进去的，开了多久、年化从那天算；年化按每笔钱的日子（xirr），
+    每笔加起来就是赚亏。不填的从第一笔钱算。"""
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    fund = add(conn, "accounts", name="老基金", region="cn", kind="fund", method="balance", opened_on="2022-10-24")["id"]
+    # 开户时投了 ¥10,000，开始记账那天填现值 ¥12,100（期初投入 ¥10,000）；正好两年，年化 10%
+    add(conn, "balances", account_id=fund, currency="CNY", on_date="2024-10-24", amount="12100", is_opening=True,
+        opening_invested="10000")
+    late = add(conn, "accounts", name="没填开户日期的", region="cn", kind="fund", method="balance")["id"]
+    add(conn, "balances", account_id=late, currency="CNY", on_date="2024-10-24", amount="12100", is_opening=True,
+        opening_invested="10000")
+    # 2025-10-24 又转进 ¥5,000，到现在没涨没跌：赚亏照旧 ¥2,100，年化摊薄
+    add(conn, "moves", on_date="2025-10-24", from_account=cmb, from_currency="CNY", from_amount="5000",
+        to_account=fund, to_currency="CNY", to_amount="5000")
+    add(conn, "balances", account_id=fund, currency="CNY", on_date="2026-10-24", amount="17100")
+    rows = {r["account_id"]: r for r in summary(conn, today=date(2024, 10, 24))["gains"]["rows"]}
+    r = rows[fund]
+    assert (r["since"], r["gain"]) == (date(2022, 10, 24), 2100)
+    assert round(r["years"], 2) == 2 and abs(r["annual_pct"] - 10) < Decimal("0.1")
+    assert (rows[late]["since"], rows[late]["annual_pct"]) == (date(2024, 10, 24), None)  # 从填的那天算，不到一年
+    r = {x["account_id"]: x for x in summary(conn)["gains"]["rows"]}[fund]
+    assert r["gain"] == 2100 and round(r["years"], 2) == 4
+    # 2022 投 ¥10,000、2025 投 ¥5,000，2026 值 ¥17,100
+    want = calc.xirr([(date(2022, 10, 24), Decimal(-10000)), (date(2025, 10, 24), Decimal(-5000)), (date(2026, 10, 24), Decimal(17100))])
+    assert r["annual_pct"] == want and 4 < want < 5
+
+
+def test_opened_on_before_closed_on(conn):
+    with pytest.raises(Exception, match="开户日期要在关掉的日期以前"):
+        add(conn, "accounts", name="反了", region="cn", kind="fund", method="balance", opened_on="2026-10-02", closed_on="2026-10-01")
+
+
+def test_xirr():
+    d = date
+    assert abs(calc.xirr([(d(2020, 1, 1), Decimal(-100)), (d(2020, 12, 31), Decimal(110))]) - 10) < Decimal("0.01")  # 一年赚 10%
+    assert calc.xirr([(d(2020, 1, 1), Decimal(-100)), (d(2023, 1, 1), Decimal(0))]) == -100  # 全亏光
+    assert calc.xirr([(d(2020, 1, 1), Decimal(100))]) is None  # 只有拿回来的
+    assert calc.xirr([]) is None
 
 
 def test_put_in_and_taken_out_add_up_to_invested(conn):
