@@ -74,7 +74,8 @@ def usual_spend(report: dict) -> tuple[Decimal | None, int]:
     return (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2), n
 
 
-def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None, states: dict[int, dict] | None = None) -> dict:
+def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None, states: dict[int, dict] | None = None,
+                   spend: tuple[Decimal | None, int] | None = None) -> dict:
     """calc.build_summary 以外、要别的几份数的。总览、飞书每天推的提醒、对话里看总览都用这一份，三处一样：
     - 资产构成、多快能用上（assets.breakdown），和目标配置比差多少（assets.allocation，没定目标的是 None）
     - 每月要付的：月供加花销（每月的账倒算的，usual_spend），内地的现金（打了应急金标签的只算那几个，calc 里算好，
@@ -82,12 +83,13 @@ def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None,
       12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算
     - 券商出入金没对上的（transfers）
     上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（12-05 起常用账户的余额每周在飞书上推着对一下，weekly）。
-    report 是按 s["base"] 的整份每月、states 是今天的账户（页面上读入库时算好的，ledger.load_monthly、load_states）；没给的现算。"""
+    report 是按 s["base"] 的整份每月、states 是今天的账户、spend 是平时的花销（usual_spend 那两个数）：页面上读入库时算好的
+    （ledger.load_monthly、load_states、load_spend）；给了 spend 的不用 report，都没给的现算。"""
     base = s["base"]
     s["assets"] = breakdown(data, today, base, states)
     s["allocation"] = allocation(s["assets"], targets_of(data["settings"]))
     out = s["monthly_out"]
-    out["spend"], out["spend_months"] = usual_spend(report or build_monthly(data, today, base))
+    out["spend"], out["spend_months"] = spend if spend is not None else usual_spend(report or build_monthly(data, today, base))
     out["total"] = out["loans"] + (out["spend"] or ZERO)
     cash = s["cash"]["amount"]
     s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None

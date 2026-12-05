@@ -514,10 +514,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         c = conn()
         try:
             base, today, data = page_data(c, base)
-            # 今天的账户、平时的花销（从每月的账倒算）读入库时算好的（ledger.py）；读的时候先补算，上面记了定投的也算进去
+            # 今天的账户、平时的花销（从每月的账倒算）读补算时算好的（ledger.py）；读的时候先补算，上面记了定投的也算进去
             states = ledger.load_states(c, today)
             s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states)
-            return page_json(monthly.add_to_summary(s, data, today, ledger.load_monthly(c, today, base), states))
+            return page_json(monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base)))
         finally:
             c.close()
 
