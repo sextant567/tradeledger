@@ -1,8 +1,8 @@
 """哪家券商的导出能导入（按账户的机构 accounts.institution）。
 
-每家一条：怎么解析（parse）、怎么去掉账号（clean）、净值从记录倒推（records_equity）还是要另算。AMP 的导出格式还没人看过，
-解析留到拿到样本以后；期货每日结算加保证金，净值不能按 account.py 从开户起倒推，到时候从结算单取权益，日历也要换
-（夜盘跨午夜，交易日划分和 XNYS 不同）。
+每家一条：怎么解析（parse）、怎么去掉账号（clean）、净值从记录倒推（records_equity）还是要另算。AMP 以后传 CQG Desktop
+导出的成交，格式还没人看过，解析留到拿到有成交的样本以后；期货每日结算加保证金，净值不按 account.py 从开户起倒推，
+权益一直在账本里照月结单填（方案第 5 节「期货」），日历也要换（夜盘跨午夜，交易日划分和 XNYS 不同）。
 """
 from __future__ import annotations
 
