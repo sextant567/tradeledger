@@ -1233,7 +1233,7 @@ def file_done(name: str, account: str, got: dict | None = None, error: str | Non
     lines += [f"⚠️ {plain(w)}" for w in (got.get("warnings") or [])[:3]]
     elements = [md("\n".join(lines))]
     if rebuilding:
-        elements.append(md("正在重算交易日志，完成后在网页「交易日志」查看；导错的到网页「设置」的「导入交易记录」删除这份",
+        elements.append(md("正在重算交易日志，完成后在网页「交易」查看；导错的到网页「设置」的「导入交易记录」删除这份",
                            size="notation", grey=True))
     return card(elements, f"已导入{account}", "grey")
 

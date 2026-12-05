@@ -142,7 +142,7 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
       {notices}
       {!head.executions.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">
-          <nav className="tabs journal-tabs" aria-label="交易日志页签">
+          <nav className="tabs journal-tabs" aria-label="交易页签">
             {TABS.map(([key, label]) => <Link key={key} to={tabUrl(key)} aria-current={key === tab ? "page" : undefined}>{label}</Link>)}
           </nav>
           <span className="muted small j-count">{stats.isPlaceholderData && filterable && tab !== "trades" ? "计算中…" : count}</span>
