@@ -64,9 +64,10 @@ export function ModelPick({ models, current, problem, reload, pick, done, down, 
   }, [combobox.dropdownOpened, many]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (q) combobox.selectFirstOption() }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 宽度照 .model-menu，不用全站下拉的「至少和框一样宽」（theme.tsx 的 middlewares），所以 middlewares 写回 Mantine 默认的
   return (
     <div className={'model' + (down ? ' down' : '')}>
-      <Combobox store={combobox} withinPortal position={down ? 'bottom-start' : 'top-end'} offset={8} width="auto" classNames={{ dropdown: 'model-menu' }}
+      <Combobox store={combobox} withinPortal position={down ? 'bottom-start' : 'top-end'} offset={8} width="auto" middlewares={{ flip: true, shift: true }} classNames={{ dropdown: 'model-menu' }}
         onOptionSubmit={(m) => {
           combobox.closeDropdown()
           const next = m === NONE ? null : m

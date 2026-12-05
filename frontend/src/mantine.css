@@ -9,6 +9,8 @@
 .mantine-Input-wrapper .mantine-Input-input:not(.mantine-PillsInput-input, .mantine-MultiSelect-input, textarea) { height: var(--h-md); min-height: var(--h-md); }
 .mantine-Input-wrapper[data-size="xs"] .mantine-Input-input:not(.mantine-PillsInput-input, .mantine-MultiSelect-input, textarea) { --input-fz: 12px; height: var(--h-sm); min-height: var(--h-sm); font-size: 12px; }
 .mantine-PillsInput-input, .mantine-MultiSelect-input { min-height: var(--h-sm); }
+/* 框里的字（选上的值、占位的字）放不下时末尾写省略号，不硬截 */
+.mantine-Input-input { text-overflow: ellipsis; }
 .mantine-Select-option, .mantine-MultiSelect-option, .mantine-Autocomplete-option, .mantine-Combobox-option { font-size: 12px; }
 .mantine-Combobox-option[data-combobox-selected], .mantine-Combobox-option[data-combobox-active] { background: var(--accent-soft); color: var(--text); }
 .mantine-Combobox-option:hover:not([data-combobox-selected], [data-combobox-active]) { background: var(--surface-2); }
