@@ -39,7 +39,7 @@ const TOP_ACCOUNTS = 5
 
 const comp = (m: Row, k: string) => (k === 'cost' ? m.components.interest + m.components.costs : m.components[k])
 
-// 方案第 10 节「每月对账」：每月底手里有多少、净资产涨跌从哪来、按月的表和每个账户的账、记的收入
+// 方案第 10 节「每月对账」：每月底手里有多少、净资产涨跌从哪来、按月的表和每个账户的账（按年的是那一年的）、记的收入
 export default function Monthly({ s, reload, open }: PageProps) {
   const [r, setR] = useState<Row | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -188,6 +188,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
       {head && <InvestDetail m={head} title={year ? `${year.year} 年` : head.month} base={base} />}
 
       {shown && !year && <MonthDetail key={shown.month} m={shown} s={s} base={base} open={open} reload={reload} />}
+      {year && <YearDetail y={year} />}
 
       <Income s={s} open={open} reload={reload} />
     </div>
@@ -263,12 +264,71 @@ function InvestDetail({ m, title, base }: { m: Row; title: string; base: string 
   )
 }
 
+// 每个账户的账的几样进出，一个月的、一年的一样；这段时间全是 0 的几列不画，表窄一点
+const FLOW_COLS: { label: string; v: (a: Row) => number }[] = [
+  { label: '收入', v: (a) => a.income },
+  { label: '其他进来的', v: (a) => a.other_in },
+  { label: '转进转出', v: (a) => a.internal + a.opening },
+  { label: '贷款进出', v: (a) => a.loans },
+  { label: '记了的花出去', v: (a) => a.spent },
+]
+const flowCols = (rows: Row[]) => FLOW_COLS.filter((c) => rows.some((a) => c.v(a) !== 0))
+const z = (x: number, cur: string) => (x ? money(x, cur) : '')
+const multiOf = (rows: Row[]) => (a: Row) => rows.filter((x) => x.account_id === a.account_id).length > 1
+
+// 没记的分两块：银行现金那块是花销、利息这些，持仓和别的账户是投资涨跌（10-28）；两块都有的分两行写
+function Residual({ a }: { a: Row }) {
+  return (
+    <td className="num">
+      {[[a.residual_spend, ' 花销等', '花销、利息这些没记的'], [a.residual_invest, ' 投资', '投资涨跌']]
+        .filter(([x]) => x).map(([x, label, title]) => (
+          <div key={label} className={cls(x)} title={title}>{z(x, a.currency)}<span className="muted">{label}</span></div>
+        ))}
+    </td>
+  )
+}
+
+// 一年每个账户的账（12-05 从删掉的「报表」页挪过来）：和一个月的一个样子，年初是那年第一个月的月初（那年才开始记的是开始那天的数），
+// 进出、没记的是每个月加起来的；明细按月取，这里不能点开。一整年都是 0 的账户不画
+function YearDetail({ y }: { y: Row }) {
+  const rows: Row[] = y.accounts.filter((a: Row) => [a.start, a.end, a.residual_spend, a.residual_invest, ...FLOW_COLS.map((c) => c.v(a))].some((x) => x))
+  const cols = flowCols(rows)
+  const multi = multiOf(rows)
+  if (!rows.length) return null
+  return (
+    <div className="card">
+      <h2>
+        <span className="t"><span>{y.year} 年每个账户的账{y.partial && <span className="muted">（到今天）</span>}</span>
+          <Info>没记的 = 年底 − 应剩：银行的是花销，投资账户的是涨跌</Info>
+        </span>
+      </h2>
+      <div className="scroll">
+        <table className="tight">
+          <thead>
+            <tr><th>账户</th><th className="num">年初</th>{cols.map((c) => <th key={c.label} className="num">{c.label}</th>)}
+              <th className="num">应剩</th><th className="num">年底</th><th className="num">没记的</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((a) => (
+              <tr key={`${a.account_id}-${a.currency}`}>
+                <td>{a.name}{multi(a) && <span className="muted">（{curName(a.currency)}）</span>}{a.new && <Tag>{md(a.from_day)} 开始记</Tag>}</td>
+                <td className="num">{money(a.start, a.currency)}</td>
+                {cols.map((c) => <td key={c.label} className="num">{z(c.v(a), a.currency)}</td>)}
+                <td className="num">{money(a.expected, a.currency)}</td>
+                <td className="num">{money(a.end, a.currency)}</td>
+                <Residual a={a} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; base: string; open: PageProps['open']; reload: () => Promise<void> }) {
-  const z = (x: number, cur: string) => (x ? money(x, cur) : '')
-  // 这个月全是 0 的几列不画，表窄一点
   const rows: Row[] = m.accounts
-  const has = (f: (a: Row) => number) => rows.some((a) => f(a) !== 0)
-  const multi = (a: Row) => rows.filter((x) => x.account_id === a.account_id).length > 1
+  const multi = multiOf(rows)
   const [opened, setOpened] = useState<string | null>(null)
   const [detail, setDetail] = useState<Row[] | null>(null)
   function toggle(a: Row) {
@@ -279,13 +339,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
     api('GET', `/api/monthly/detail?month=${m.month}&account=${a.account_id}&currency=${a.currency}&base=${base}`)
       .then((r: any) => setDetail(r.rows), () => setDetail([]))
   }
-  const cols = [
-    { label: '收入', v: (a: Row) => a.income },
-    { label: '其他进来的', v: (a: Row) => a.other_in },
-    { label: '转进转出', v: (a: Row) => a.internal + a.opening },
-    { label: '贷款进出', v: (a: Row) => a.loans },
-    { label: '记了的花出去', v: (a: Row) => a.spent },
-  ].filter((c) => has(c.v))
+  const cols = flowCols(rows)
   const span = cols.length + 6
   return (
     <div className="card">
@@ -319,13 +373,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
                 {cols.map((c) => <td key={c.label} className="num">{z(c.v(a), a.currency)}</td>)}
                 <td className="num">{money(a.expected, a.currency)}</td>
                 <td className="num">{money(a.end, a.currency)}</td>
-                {/* 没记的分两块：银行现金那块是花销、利息这些，持仓和别的账户是投资涨跌（10-28）；两块都有的分两行写 */}
-                <td className="num">
-                  {[[a.residual_spend, ' 花销等', '花销、利息这些没记的'], [a.residual_invest, ' 投资', '投资涨跌']]
-                    .filter(([x]) => x).map(([x, label, title]) => (
-                      <div key={label} className={cls(x)} title={title}>{z(x, a.currency)}<span className="muted">{label}</span></div>
-                    ))}
-                </td>
+                <Residual a={a} />
                 <td>{a.method === 'polaris' ? <span className="muted">按交易日志算{Number(a.pending) !== 0 && `，含券商记录还没到的 ${money(Number(a.pending), a.currency)}`}</span>
                   : a.filled_on ? <span className="muted">{md(a.filled_on)} 填的</span>
                     : <span className="muted">按流水算</span>}</td>

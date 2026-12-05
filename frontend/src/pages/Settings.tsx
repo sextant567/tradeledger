@@ -449,7 +449,7 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
 }
 
 // 浅色是默认的，深色只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
-// 本位币（第 9 节，12-05 从侧栏挪过来）：总览、报表、每月、投资的汇总和折算按它，飞书问数要换算、推的提醒也按它；存在库里，
+// 本位币（第 9 节，12-05 从侧栏挪过来）：总览、每月、投资的汇总和折算按它，飞书问数要换算、推的提醒也按它；存在库里，
 // 换了马上重读整页的数
 function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
   const [saving, setSaving] = useState<string | null>(null)

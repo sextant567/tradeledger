@@ -173,7 +173,7 @@ def test_base_is_picked_on_settings_page_and_every_page_follows(tmp_path):
     client = make_client(tmp_path, counting_fetch())
     assert client.get("/api/settings").json()["base"] == "CNY"
     assert client.put("/api/settings/base", json={"base": "USD"}).json()["base"] == "USD"
-    for url in ("/api/summary", "/api/monthly", "/api/report", "/api/invest"):
+    for url in ("/api/summary", "/api/monthly", "/api/invest"):
         assert client.get(url).json()["base"] == "USD", url
     assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"  # 给了的照给的
     assert client.put("/api/settings/base", json={"base": "EUR"}).status_code == 422

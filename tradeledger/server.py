@@ -22,12 +22,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly, report
+from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly
 from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "reports", "monthly", "loans", "accounts", "moves", "rates", "invest", "journal", "chat", "settings"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "invest", "journal", "chat", "settings"]
 # 汇率、价格一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -484,18 +484,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             data = db.load_all(c)
             archive.sync(c, data, today)
             return calc.plain(archive.attach(c, monthly.strip_for_page(monthly.build_monthly(data, today, base))))
-        finally:
-            c.close()
-
-    # 「报表」页签（第 27 节）：每月底、每年底各账户有多少，每月、每年的收支，每年每个账户的账
-    @app.get("/api/report")
-    def report_page(base: str | None = None):
-        c = conn()
-        try:
-            base = base_of(c, base)
-            today = calc.today_bj()
-            dca.sync(c, today)
-            return calc.plain(report.build(db.load_all(c), today, base))
         finally:
             c.close()
 

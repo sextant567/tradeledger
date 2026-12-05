@@ -11,7 +11,6 @@ function Icon({ size = 20, children }: { size?: number; children: ReactNode }) {
 
 export const ICONS: Record<string, ReactNode> = {
   overview: <Icon><rect x="3.5" y="3.5" width="7.5" height="9.5" rx="1.5" /><rect x="13" y="3.5" width="7.5" height="5.5" rx="1.5" /><rect x="13" y="11" width="7.5" height="9.5" rx="1.5" /><rect x="3.5" y="15" width="7.5" height="5.5" rx="1.5" /></Icon>,
-  reports: <Icon><rect x="3.5" y="4" width="17" height="16.5" rx="2" /><path d="M3.5 9h17M3.5 14.5h17M9.5 9v11.5" /></Icon>,
   monthly: <Icon><rect x="3.5" y="5" width="17" height="15.5" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4M8 16.5v-2.5M12 16.5v-4M16 16.5v-1.5" /></Icon>,
   loans: <Icon><path d="M3.5 9.5 12 4l8.5 5.5" /><path d="M5.5 9.5h13M7 13v4M12 13v4M17 13v4M4 20.5h16" /></Icon>,
   accounts: <Icon><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H17v4" /><rect x="3.5" y="8" width="17" height="12.5" rx="2" /><path d="M20.5 12.5H16a1.75 1.75 0 0 0 0 3.5h4.5" /></Icon>,
