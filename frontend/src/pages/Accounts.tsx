@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { AccountBars } from '../assetCharts'
+import { GainBars } from '../investCharts'
 import { KIND_COLOR, KIND_ORDER } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
@@ -18,6 +19,59 @@ const hashId = () => {
 }
 
 const clean = (x: string) => x.replace(/,/g, '').trim()
+
+// 各账户赚亏（12-05 加的）：每个投资账户从开户起赚亏多少，收起来的、销户的也算，以前的盈亏在这里看，不进净资产。
+// 上面一排合计，下面按赚亏排的条；每个账户投进去、拿回来、现在值的表点「明细」才出来（下面的图和账户表已经各列一遍账户）
+function Gains({ g, base }: { g: any; base: string }) {
+  const t = g.total
+  const [detail, setDetail] = useState(false)
+  const m = (v: number) => money(v, base, 0)
+  const note = (r: any) => (r.closed ? '销户的' : r.tucked ? '收起来的' : undefined)
+  const fxNote = (r: any) => Math.round(r.fx_gain) !== 0 && Math.round(r.investment_gain) !== 0
+  return (
+    <>
+      <div className="tiles">
+        <div className="tile"><div className="label">一共投进去<Info>期初投入加上转进来的，转出去的不减；外币按换汇的平均成本折。账户之间转的钱两边都算</Info></div>
+          <div className="value">{m(t.put_in)}</div><div className="note">拿回来 {m(t.taken_out)}</div></div>
+        <div className="tile"><div className="label">现在值<Info>投资账户的现值，加上银行里的股票；银行的现金不算</Info></div><div className="value">{m(t.value)}</div></div>
+        <div className="tile"><div className="label">赚亏<Info>现在值 + 拿回来 − 投进去</Info></div>
+          <div className={'value ' + cls(t.gain)}>{signed(t.gain, base, 0)}</div><div className="note">收益率 {pct(t.gain_pct)}</div></div>
+        <div className="tile"><div className="label">投资赚的<Info>外币账户赚的拆成两块：投资赚的按现在的汇率折，汇率赚的是投入按现在的汇率和换汇时的平均成本差多少</Info></div>
+          <div className={'value ' + cls(t.investment_gain)}>{signed(t.investment_gain, base, 0)}</div>
+          <div className="note">汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></div></div>
+        <div className="tile"><div className="label">赚的 {t.won} 个</div>
+          <div className={'value ' + cls(t.won_sum)}>{signed(t.won_sum, base, 0)}</div>
+          <div className="note">亏的 {t.lost} 个 <span className={cls(t.lost_sum)}>{signed(t.lost_sum, base, 0)}</span></div></div>
+      </div>
+      <div className="card">
+        <h2><span className="t">各账户赚亏<Info>{`从开户起算，折${curName(base)}：赚亏 = 现在值 + 拿回来 − 投进去，和账户表里的收益一样；收益率按投进去的算，钱转走了也不会变成 −100%。收起来的、销户的也算（销户的算到销户那天），不进净资产。开始记账以前的盈亏：还在的账户第一次填余额时，期初投入填当初投进去多少；已经没了的，记一个现值 0、期初投入是当初投进去多少的账户，再收起来。银行只算里面的股票。投资页从开始记账起算，和这里不一样`}</Info></span>
+          <span className="tools"><button className="btn small" aria-expanded={detail} onClick={() => setDetail((x) => !x)}>{detail ? '收起明细' : '明细'}</button></span></h2>
+        {/* 图在上、表在下：并排时表放不下，要横着拖 */}
+        <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain }))} total={t.gain} totalLabel="合计" currency={base}
+          label="各账户从开户起的赚亏，往右是赚，往左是亏" />
+        {detail && <div className="scroll" style={{ marginTop: 'var(--gap)' }}>
+            <table>
+              <thead><tr><th>账户</th><th className="num">投进去</th><th className="num">拿回来</th><th className="num">现在值</th><th className="num">赚亏</th><th className="num">收益率</th></tr></thead>
+              <tbody>
+                {g.rows.map((r: any) => (
+                  <tr key={r.account_id}>
+                    <td>{r.name}{note(r) && <span className="muted">（{note(r)}）</span>}</td>
+                    <td className="num">{m(r.put_in)}</td><td className="num">{m(r.taken_out)}</td><td className="num">{m(r.value)}</td>
+                    <td className={'num ' + cls(r.gain)}>{signed(r.gain, base, 0)}{fxNote(r) && <div className="hint"><span className="nw">其中汇率 {signed(r.fx_gain, base, 0)}</span></div>}</td>
+                    <td className={'num ' + cls(r.gain)}>{pct(r.gain_pct)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="total"><td>合计</td><td className="num">{m(t.put_in)}</td><td className="num">{m(t.taken_out)}</td><td className="num">{m(t.value)}</td>
+                  <td className={'num ' + cls(t.gain)}>{signed(t.gain, base, 0)}</td><td className={'num ' + cls(t.gain)}>{pct(t.gain_pct)}</td></tr>
+              </tfoot>
+            </table>
+        </div>}
+      </div>
+    </>
+  )
+}
 
 // 表里写哪几种货币：银行账户是 0 的不写（换汇、汇出去以后剩下的 0），别的账户投入还在的照写；
 // 每种都是 0 的（没关掉）留一种，和别的账户一样写成 0：有地区本地货币的写它，没有写第一种
@@ -166,6 +220,7 @@ export default function Accounts(props: PageProps) {
 
   return (
     <div className="stack">
+      {s.gains.rows.length > 0 && <Gains g={s.gains} base={s.base} />}
       {s.accounts.length > 0 && (
         <div className="card">
           <h2><span className="t">各账户值多少、赚了多少<Info>折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率。收起来的账户不画</Info></span></h2>
