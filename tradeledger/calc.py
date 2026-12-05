@@ -1850,8 +1850,7 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         late = [p for p in s["periods"] if not p["confirmed"] and p["due"] < today]
         if len(late) > 2:  # 刚开始用时一次确认，不一期一行
             out.append({"level": "red", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
-                        "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期共 {len(late)} 期"
-                                f"逾期待确认，如已按计划还款，在「贷款」页点「批量确认至上月」"})
+                        "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期逾期"})
         for p in s["periods"]:
             if not p["confirmed"] and today <= p["due"] <= soon and p["period"] not in listed:
                 out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
@@ -1871,11 +1870,9 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
             out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
     if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
         if not cal.cn_known(today.year):
-            out.append({"level": "warn", "text": f"{today.year} 年节假日安排未获取（需联网），每个交易日扣款的定投"
-                                                 f"暂按周一至周五计，获取后自动更正"})
+            out.append({"level": "warn", "text": f"{today.year} 年节假日安排未获取，定投暂按周一至周五扣款"})
         elif today.month == 12 and not cal.cn_known(today.year + 1):
-            out.append({"level": "info", "text": f"{today.year + 1} 年节假日安排国务院尚未发布，发布后自动获取；"
-                                                 f"在此之前，每个交易日扣款的定投 {today.year + 1} 年暂按周一至周五计"})
+            out.append({"level": "info", "text": f"{today.year + 1} 年节假日安排未发布，定投暂按周一至周五扣款"})
     for m in moves_out:
         if m["transit_overdue"]:
             out.append({"level": "warn", "tab": "moves",
@@ -1887,10 +1884,10 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
             if r["cash_negative"]:
                 what = a["cash_word"]
                 out.append({"level": "warn", "account_id": a["id"],
-                            "text": f"{a['name']}的{currency_name(r['currency'])}账面{what}为负，请更新{what}"})
+                            "text": f"{a['name']}{currency_name(r['currency'])}账面{what}为负"})
         if a["missing_prices"]:
             out.append({"level": "warn", "account_id": a["id"],
-                        "text": f"{a['name']}以下代码未取到价格：{'、'.join(a['missing_prices'])}"})
+                        "text": f"{a['name']}未取到价格：{'、'.join(a['missing_prices'])}"})
     return out
 
 

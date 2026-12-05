@@ -21,7 +21,7 @@ from decimal import Decimal
 from . import tags as account_tags, transfers
 from .assets import BALANCE_CLASS, Tags, account_items, allocation, breakdown, targets_of
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
-                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, market_of, money, month_end, month_key, move_kind,
+                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, market_of, month_end, month_key, move_kind,
                    read_as_of, remaining_as_of, start_day)
 
 from .journal.journal import parse_option
@@ -94,7 +94,7 @@ def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None,
     cash = s["cash"]["amount"]
     s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
     if out["total"] > 0 and cash < out["total"] * 3:
-        s["alerts"].append({"level": "info", "text": f"现金覆盖月数不足 3 个月：{s['cash']['word']} {money(cash, base)}，每月刚性支出 {money(out['total'], base)}"})
+        s["alerts"].append({"level": "info", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
     return transfers.add_to_summary(s, data)
 
 

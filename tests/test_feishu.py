@@ -739,7 +739,7 @@ def test_reminder_buttons_record_as_planned(setup):
     # 车贷 7–10 月的几期合成提醒里一条，11-15 那期照旧一行
     assert [x for x in lines if "车贷 第" in x] == [
         "11-15 车贷 第 5 期应还 ¥2,594.83（逾期）",
-        "🔴 车贷 第 1–5 期共 5 期逾期待确认，如已按计划还款，在「贷款」页点「批量确认至上月」"]
+        "🔴 车贷 第 1–5 期逾期"]
     got = remind_buttons(card)
     assert [label for label, _ in got] == ["确认还款", "确认扣款", "确认还款", "批量确认至上月"]
     assert got[1][1] == {"act": "remind", "day": "2026-11-27", "do": {"k": "dca", "id": plan["id"], "due": "2026-11-26"}}
@@ -800,7 +800,7 @@ def test_info_alerts_alone_push_nothing(setup):
     with c.app.state.feishu.open_conn() as conn:
         data = db.load_all(conn)
         s = monthly.add_to_summary(calc.build_summary(data, date(2026, 11, 27)), data, date(2026, 11, 27))
-        assert any("现金覆盖月数不足 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
+        assert any("不足 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
         due, alerts = feishu.collect(conn, date(2026, 11, 27), "CNY")
     assert due == [] and alerts == []
     pusher = c.app.state.feishu.pusher

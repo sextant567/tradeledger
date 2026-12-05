@@ -112,7 +112,7 @@ def add_to_summary(s: dict, data: dict) -> dict:
     s["transfers"] = r
     moves, flows = len(r["open_moves"]), len(r["open_flows"])
     if moves or flows:
-        parts = [f"{moves} 笔流水未匹配券商出入金" if moves else "", f"券商有 {flows} 笔出入金未记流水" if flows else ""]
+        parts = [f"{moves} 笔流水未匹配券商出入金" if moves else "", f"{flows} 笔券商出入金未记流水" if flows else ""]
         s["alerts"] = [*s["alerts"], {"level": "warn", "tab": "moves", "text": "，".join(x for x in parts if x)}]
     return s
 
