@@ -29,7 +29,7 @@ function Gains({ g, base }: { g: any; base: string }) {
     <>{held(r.years)}{r.annual_pct != null && <> · 年化 <span className={cls(r.annual_pct)}>{pct(r.annual_pct)}</span></>}</>
   )
   return (
-    <div className="card">
+    <div className="card" id="gains">
       <h2><span className="t">各账户赚亏<Info>从开户起算，收起来的、销户的也算</Info></span></h2>
       <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
@@ -89,6 +89,8 @@ export default function Accounts(props: PageProps) {
       addAccount()
     }
     if (openId) document.getElementById(`a${openId}`)?.scrollIntoView({ block: 'start' })
+    // 地址上的 #gains：总览的总盈亏点过来，滚到最下面的各账户赚亏
+    if (window.location.hash === '#gains') document.getElementById('gains')?.scrollIntoView({ block: 'start' })
     const onHash = () => setOpenId(hashId())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
