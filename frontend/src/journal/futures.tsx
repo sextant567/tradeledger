@@ -170,26 +170,27 @@ function Overview({ stats }: { stats: FuturesStats }) {
     <div>
       <section>
         <div className="tiles">
-          <Tile label="净盈亏" value={<Pnl value={s.net} digits={0} />} note={`毛盈亏 ${money(s.gross, 0)} · 交易费 ${money(s.fees, 0)}`} />
+          {/* 五张，前四张和股票的概览同名同序（12-05）：平均每笔（= 净盈亏 ÷ 笔数）去掉了，笔数写在净盈亏下面；
+              毛盈亏 = 净盈亏 + 交易费不另写；每手交易费几个品种混着平均没有意义，按品种的在「品种」页签 */}
+          <Tile label="净盈亏" value={<Pnl value={s.net} digits={0} />} note={`${s.count} 笔 · 交易费 ${money(s.fees, 0)}`} />
           <Tile label="胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.count - s.wins - s.losses} loss={s.losses} unit="笔" />} />
           <Tile label="利润因子" value={factor(s.profit_factor ?? undefined)}
             extra={<Ring gain={s.gross_profit} loss={s.gross_loss} label={`总盈利 ${money(s.gross_profit)}，总亏损 ${money(s.gross_loss)}`} />} />
           <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
           <Tile label="最大回撤" value={<Pnl value={s.max_drawdown} digits={0} />} note={`最长连亏 ${s.loss_streak} 笔 · 最长连胜 ${s.win_streak} 笔`} />
-          <Tile label="平均每笔" value={<Pnl value={s.avg} />} note={`${s.count} 笔 · ${num(s.lots, 0)} 手 · 每手交易费 ${money(s.fee_per_lot, 2)}`} />
         </div>
       </section>
       <section>
         <Card title="累计净盈亏">{stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">数据不足，无法绘图</p>}</Card>
       </section>
       <section className="dash-account">
-        <Groups title="品种" rows={stats.products.map((p) => ({ ...p, label: `${p.root} · ${p.name}` }))} />
+        {/* 按品种的在「品种」页签（同一个筛选，还多了合约规格和每手的数），这里不重复（12-05）。两行少的并排，星期一张占满一排 */}
         <Groups title="方向" rows={stats.directions} />
+        <Groups title="日内和隔夜" rows={stats.holds} />
         <Groups title="当天第几笔" rows={stats.orders} />
         <Groups title="持仓手数" rows={stats.sizes} />
         <Groups title="星期" rows={stats.weekdays} />
-        <Groups title="日内和隔夜" rows={stats.holds} />
       </section>
     </div>
   );
