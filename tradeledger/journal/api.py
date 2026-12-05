@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query
 from pydantic import BaseModel, Field
 
 from .. import chat, db
-from . import journal_stats, pipeline, review, store, trend
+from . import futures, journal_stats, pipeline, review, store, trend
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +115,9 @@ def head(journal: Journal) -> dict:
     """页头和各页签都要的几项：数据日期、成交笔数、提醒、笔记的设置……（去掉 SEPARATE）。stats_saved 说不筛选时的统计是
     存好的还是现算的，has_account 说有没有账户数据（没有时默认打开概览），events 是月历上标的 CPI、FOMC。"""
     data = journal.data
+    if data.get("kind") == futures.KIND:  # 期货账户：页面看到 kind 换成期货的页签，数据另取（/api/journal/futures）
+        return {k: data.get(k) for k in ("kind", "currency", "as_of", "built_at", "executions", "warnings")} | {
+            "stats_saved": False, "has_account": False, "events": []}
     return {k: v for k, v in data.items() if k not in SEPARATE} | {
         "stats_saved": journal.saved("stats") is not None,
         "has_account": bool((data.get("account") or {}).get("series")),
@@ -126,6 +129,8 @@ def stats_for(journal: Journal, chosen: journal_stats.Filters, tab: str | None, 
               scope: str = "all") -> dict:
     """不筛选（对比和透视表也是默认的维度，每日盈亏看全部仓位）时给存好的，否则现算；都只带 tab 这个页签的那一项（不是
     PARTS 里的页签，比如概览、每日复盘、交易记录，只要各页签共用的部分）。"""
+    if journal.data.get("kind") == futures.KIND:
+        raise HTTPException(422, "期货账户的统计在 /api/journal/futures/stats")
     parts = tuple(p for p in (tab or "").split(",") if p in journal_stats.PARTS)  # 一个页面可以要几份，逗号分开
     default = (chosen == journal_stats.Filters() and ("compare" not in parts or picked == journal_stats.Choice())
                and ("daily" not in parts or scope == "all"))
@@ -412,6 +417,23 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
     def journal_trades(journal: Journal = Depends(latest)):
         """交易明细：已平仓的和持仓中的。哪些算进来由统计的 trade_ids、open_ids 定。"""
         return {"trades": journal.data.get("trades") or [], "open_trades": journal.data.get("open_trades") or []}
+
+    @app.get("/api/journal/futures", response_model=dict[str, Any])
+    def journal_futures(journal: Journal = Depends(latest)):
+        """期货账户的一整份：合约、交易明细、成交明细、每天、每月（含和月结单的核对）、资金流水（futures.build）。"""
+        if journal.data.get("kind") != futures.KIND:
+            raise HTTPException(422, "这个账户不是期货账户")
+        return journal.data
+
+    @app.get("/api/journal/futures/stats", response_model=dict[str, Any])
+    def journal_futures_stats(start: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
+                              end: str = Query("", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
+                              root: str = Query("", max_length=10), direction: Literal["", "long", "short"] = "",
+                              journal: Journal = Depends(latest)):
+        """期货的统计：按平仓日的时间段、品种、方向筛过现算（futures.stats），几百笔，不存。"""
+        if journal.data.get("kind") != futures.KIND:
+            raise HTTPException(422, "这个账户不是期货账户")
+        return futures.stats(journal.data, start, end, root.strip().upper(), direction)
 
     @app.get("/api/journal/reviews", response_model=list[dict[str, Any]])
     def journal_reviews(journal: Journal = Depends(latest)):

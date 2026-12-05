@@ -309,19 +309,44 @@ def test_upload_is_refused_for_other_formats_and_amp(client, conn, schwab):
     assert r.status_code == 422 and "暂不支持导入" in r.json()["detail"]
 
 
-def test_an_account_without_equity_says_so_in_the_head(client, conn, monkeypatch):
-    """净值不从记录倒推的账户（期货）：交易照算，页头说没有账户数据，页面按它不显示账户、每日盈亏两个页签。"""
-    fake_market.install(monkeypatch.setattr)
+def test_a_futures_account_gets_its_own_tabs(client, conn, schwab):
+    """AMP 的月结单（编的）一次存进去（scripts/import_amp.py 那样）：页头说是期货（kind），数据从 /api/journal/futures 取，
+    统计按品种、方向、时间段现算；股票那套统计不给期货账户，期货的也不给嘉信。网页上照旧不能传，删一份照剩下的重算。"""
+    from tradeledger.journal import amp as amp_pdf, fake_amp
     amp = ledger_db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures",
                                               "method": "balance"})["id"]
-    fills = [Execution(trade_date=date(2026, 6, 1), symbol="/MESU26", side=side, quantity=2, price=price, fees=1.2, multiplier=5.0, sequence=n)
-             for n, (side, price) in enumerate([("buy", 6000.0), ("sell", 6008.0)])]
-    store.save_executions(conn, amp, fills, pipeline.execution_ids(fills), "编的")
+    for name, raw in fake_amp.statements(end=date(2026, 8, 31), quiet=()):
+        store.add_file(conn, amp, name, name, amp_pdf.read_pdf(raw))
+    pipeline.import_inbox(conn, amp)
     pipeline.update_journal(conn, amp)
     q = {"account": amp}
     head = client.get("/api/journal", params=q).json()
-    assert not head["has_account"] and head["executions"]["count"] == 2
-    assert client.get("/api/journal/stats", params=q).json()["summary"]["count"] == 1
+    assert head["kind"] == "futures" and not head["has_account"] and head["as_of"] == "2026-08-31"
+    assert head["warnings"] == [] and head["executions"]["first"] == "2026-06-01"
+    data = client.get("/api/journal/futures", params=q).json()
+    assert [m["month"] for m in data["months"]] == ["2026-06", "2026-07", "2026-08"]
+    assert all(m["check"] == {"realized": 0, "fees": 0, "flows": 0, "open_equity": 0} for m in data["months"])
+    assert head["executions"]["count"] == len(data["fills"])
+    stats = client.get("/api/journal/futures/stats", params={**q, "root": "mes", "direction": "long"}).json()
+    assert stats["filters"]["root"] == "MES" and {p["root"] for p in stats["products"]} == {"MES"}
+    assert stats["summary"]["count"] == sum(1 for t in data["trades"] if t["root"] == "MES" and t["direction"] == "long")
+    assert client.get("/api/journal/stats", params=q).status_code == 422
+    assert client.get("/api/journal/futures/stats", params={**q, "start": "6月"}).status_code == 422
+    # 成交、出入金和嘉信的一样进库：出入金拿去和华美的汇款配对
+    loaded = ledger_db.load_all(conn)
+    assert str(loaded["journal_record_days"][amp]) >= "2026-08-01"  # 最后一笔记录那天
+    assert [(f["action"], float(f["amount"])) for f in loaded["cash_flows"] if f["account_id"] == amp and f["action"] != "Market Data Fee"] == [
+        ("Deposit", 6000.0), ("Withdrawal", -2500.0), ("Deposit", 1500.0)]
+    r = client.post("/api/journal/files", json={"account": amp, "name": "a.csv", "text": "a,b\n"})
+    assert r.status_code == 422 and "暂不支持导入" in r.json()["detail"]
+    [row] = [a for a in client.get("/api/journal/accounts").json() if a["id"] == amp]
+    assert not row["can_import"] and row["files"] == 3
+    july = next(f for f in store.files(conn, amp) if f["name"].startswith("2026-07"))
+    assert client.delete(f"/api/journal/files/{july['id']}", params=q, headers=JSON).json()["files"] == 2
+    data = client.get("/api/journal/futures", params=q).json()
+    assert [m["month"] for m in data["months"]] == ["2026-06", "2026-07", "2026-08"]
+    assert data["months"][1]["check"] == {"missing": True}  # 删了 7 月那份：前后接不上，是真缺了
+    assert client.get("/api/journal", params=q).json()["warnings"] == ["缺 2026-07 的月结单：前后两个月的现金接不上，当月的成交和出入金不全"]
 
 
 def test_deleting_the_last_file_clears_the_journal(client, conn, schwab, uploaded):

@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from .. import db
-from . import account, brokers, journal_stats, renames, review, store, trade_context, trading_calendar
+from . import account, brokers, futures, journal_stats, renames, review, store, trade_context, trading_calendar
 from .journal import SPLIT, Execution, build_journal, execution_ids, held_symbols, match_trades, parse_option, trade_ids
 from .market import NEW_YORK, expected_session, fetch_prices, split_events
 from .policy import Policy
@@ -47,7 +47,7 @@ def journal_accounts(conn) -> list[dict]:
         if a["closed_on"] and not files:
             continue
         built = conn.execute("SELECT built_at FROM journal_cache WHERE account_id = %s AND part = 'journal'", (a["id"],)).fetchone()
-        out.append({"id": a["id"], "name": a["name"], "broker": broker.name, "can_import": broker.parse is not None,
+        out.append({"id": a["id"], "name": a["name"], "broker": broker.name, "can_import": broker.parse is not None and broker.upload,
                     "files": files, "built_at": built[0] if built else None})
     return out
 
@@ -58,7 +58,7 @@ def add_file(conn, account_id: int, name: str, text: str) -> dict:
     """存一份上传的导出（去掉账号那几行以后存：账本不存完整账号）再导入。不是这家的格式不存。"""
     acct = account_of(conn, account_id)
     broker = brokers.of(acct)
-    if broker is None or broker.parse is None:
+    if broker is None or broker.parse is None or not broker.upload:
         raise db.Refused(f"{acct['name']}的导出暂不支持导入")
     name = Path(name).name[:120] or "导出"
     try:
@@ -365,7 +365,12 @@ def write_journal(conn, account_id: int, data: dict) -> str:
 
 
 def update_journal(conn, account_id: int) -> dict:
-    """重算交易日志：按库里已有的成交重写交易日志的数据，不导入、不跑 AI。嘉信那条的逐日快照就是账本读的净值和累计入金。"""
+    """重算交易日志：按库里已有的成交重写交易日志的数据，不导入、不跑 AI。嘉信那条的逐日快照就是账本读的净值和累计入金。
+    期货账户按存着的月结单算（futures.build），不联网。"""
+    broker = brokers.of(account_of(conn, account_id))
+    if broker and broker.kind == futures.KIND:
+        data = futures.build(inbox_files(conn, account_id))
+        return {"built_at": store.save_journal(conn, account_id, data), "as_of": data.get("as_of"), "sync": None}
     data = load_journal(conn, account_id)
     built = write_journal(conn, account_id, data)
     sync = check_import(conn, account_id, data.get("account") or {})
@@ -392,12 +397,15 @@ def check_import(conn, account_id: int, equity: dict) -> dict | None:
 
 
 def due_accounts(conn, now: datetime | None = None) -> list[int]:
-    """后台每个美股交易日收盘后重算一次的账户：导入过、这份算好的数据还没到最近一个已收盘的交易日。"""
+    """后台每个美股交易日收盘后重算一次的账户：导入过、这份算好的数据还没到最近一个已收盘的交易日。期货账户只在导入、
+    删文件、点重算时算（不看行情）。"""
 
     closed = trading_calendar.last_closed_session(now).isoformat()
     out = []
     for r in db.rows(conn, "SELECT DISTINCT account_id FROM journal_files ORDER BY account_id"):
         data = store.load_journal(conn, r["account_id"])
+        if data is not None and data.get("kind") == futures.KIND:
+            continue
         if data is None or (data.get("as_of") or "") < closed:
             out.append(r["account_id"])
     return out
@@ -413,6 +421,8 @@ def trade_review(conn, account_id: int, ask, model: str | None, start: date | No
     data = store.load_journal(conn, account_id)
     if data is None:
         raise db.Refused("该账户暂无交易日志数据，请先导入交易记录")
+    if data.get("kind") == futures.KIND:
+        raise db.Refused("期货账户暂不支持 AI 复盘")
     end = end or date.fromisoformat(data["as_of"])
     start = start or end - timedelta(days=days - 1)
     if start > end:

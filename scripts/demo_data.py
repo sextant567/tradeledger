@@ -9,6 +9,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import math
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tradeledger import calc, db, importer
-from tradeledger.journal import fake_market, pipeline, store
+from tradeledger.journal import amp, fake_amp, fake_market, pipeline, store
 
 CHECKLIST = {
     "accounts": [
@@ -141,6 +142,11 @@ CHECKLIST = {
          "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
         {"on_date": "2026-10-02", "from_account": "chase", "from_currency": "USD", "from_amount": "260",
          "to_account": None, "to_currency": "USD", "to_amount": "260"},
+        # 汇到 AMP 的：和编的月结单里 10-22 那笔入金配对（汇款配对，期货账户的出入金也对）
+        {"on_date": "2026-10-21", "from_account": None, "from_currency": "USD", "from_amount": "1500",
+         "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
+        {"on_date": "2026-10-22", "from_account": "chase", "from_currency": "USD", "from_amount": "1500",
+         "to_account": "amp", "to_currency": "USD", "to_amount": "1500"},
         {"on_date": "2026-08-20", "from_account": "gone", "from_currency": "HKD", "from_amount": "39800",
          "to_account": "hsbc", "to_currency": "HKD", "to_amount": "39800", "note": "以前的券商转回汇丰"},
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",
@@ -272,6 +278,13 @@ def main(target: str = DEMO, journal: bool = True) -> None:
                 "emotion": moods[i % 9 // 3], "note": "回调到位才进的，第二天放量确认。\n卖早了一点，下次等收盘。" if i % 6 == 0 else None,
                 "rating": 3.5 if i % 6 == 0 else None, "reviewed": 1 if i % 6 == 0 else 0})
     print(pipeline.update_journal(conn, schwab))
+    # AMP 以前的成交：编的月结单（PDF）一次存进去，和 scripts/import_amp.py 一样；9 月没有月结单（当月没动过）
+    amp_id = conn.execute("SELECT id FROM accounts WHERE institution = 'amp'").fetchone()[0]
+    for name, raw in fake_amp.statements():
+        text = amp.read_pdf(raw)
+        store.add_file(conn, amp_id, name, hashlib.sha256(text.encode()).hexdigest(), text)
+    pipeline.import_inbox(conn, amp_id)
+    pipeline.update_journal(conn, amp_id)
     # 编的日记：一天有交易的，一天没交易的（周末写的计划），月历和走势里才看得到
     closed = sorted({t["exit_date"] for t in store.load_journal(conn, schwab)["trades"]})
     bold = {"type": "text", "marks": [{"type": "bold"}], "text": "今天没追高"}

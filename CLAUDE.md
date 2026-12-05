@@ -41,7 +41,8 @@
 - 检查页面别用真库：`uv run python scripts/demo_data.py`（删掉重建 5432 上的 `tradeledger_demo`，归 `tradeledger_demo` 角色，它连不了真库；交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，r76s 的 8100 是常驻服务的真库），用完 `uv run python scripts/demo_data.py --drop`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
-  AMP 在账本里一直照月结单填权益（历史的补齐），交易日志以后收 CQG Desktop 导出的逐笔成交（12-05 定的），导出还没人看过，解析没做
+  AMP 在账本里一直照月结单填权益（历史的补齐），交易日志以后收 CQG Desktop 导出的逐笔成交（12-05 定的），导出还没人看过，解析没做；
+  以前的成交 12-05 从月结单 PDF 一次补（`scripts/import_amp.py`，先 `--dry-run`；PDF 只用这一次，网页、飞书不收），交易页是期货的那一套
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m tradeledger.importer inbox/清单.json --dry-run`（连真库，要设 `TRADELEDGER_DB`），用户确认后再去掉 `--dry-run`
 - 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的一个接口地址和 key（兼容 OpenAI
   的都行，不分是哪家的）、默认模型、思考强度（低、高发 OpenAI 的 `reasoning_effort`），存在库里 settings 的

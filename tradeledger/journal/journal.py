@@ -89,6 +89,8 @@ class Fill:
     quantity: float
     price: float
     action: str = ""  # 券商记录的动作（Buy、Assigned……），认行权、被指派接来的股票用
+    sequence: int = 0  # 成交的先后（期货是月结单的单号）
+    fees: float = 0.0  # 摊到这一部分的手续费
 
 
 @dataclass
@@ -465,7 +467,7 @@ def _add_fill(trade: Trade, e: Execution, side: str, quantity: float, fee_per_sh
     if fee:
         trade.fees += fee
         trade._realize(e.trade_date, -fee)
-    trade.fills.append(Fill(e.trade_date, side, quantity, e.price, e.action))
+    trade.fills.append(Fill(e.trade_date, side, quantity, e.price, e.action, e.sequence, fee))
 
 
 # ---------- 统计 ----------
