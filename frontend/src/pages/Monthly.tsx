@@ -110,7 +110,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <div className="note">{head.income_items.length ? <Names items={head.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
           <div className="tile"><div className="label">{when}花销</div><div className="value">{b(-head.components.spend)}</div>
             <div className="note">{head.partial ? '月底填了余额才算得全' : '从银行余额倒算，含没记的利息'}</div></div>
-          <div className="tile"><div className="label">{when}投资涨跌<Info>含还拿着的浮盈，不含汇率</Info></div>
+          <div className="tile"><div className="label">{when}投资涨跌</div>
             <div className={'value ' + cls(head.components.invest)}>{signed(head.components.invest, base, 0)}</div>
             <div className="note">汇率 {signed(head.components.fx, base, 0)}</div></div>
         </div>
@@ -120,7 +120,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
         <div className="grid2 even">
           <div className="card">
             <h2>
-              <span className="t">每月底手里有多少<Info>只算资产，不扣贷款</Info></span>
+              <span className="t">每月底手里有多少</span>
               <span className="tools">
                 <span className="seg" role="group" aria-label="怎么分">
                   {BY.map(([k, label]) => <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>)}
@@ -133,9 +133,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
 
           <div className="card">
             <h2>
-              <span className="t">每月净资产涨跌从哪来
-                <Info>花销是银行余额倒算的；借、还的本金不算</Info>
-              </span>
+              <span className="t">每月净资产涨跌从哪来</span>
             </h2>
             <MonthBars months={labels} series={COMP} values={compValues} legendRows={COMP_LEGEND} net={months.map((m) => m.change)}
               netLabel="净资产变化" currency={base} partialLast={partialLast} label="每月净资产变化拆成收入、其他进来的、投资涨跌、汇率、花销、利息和手续费" picked={picked} onPick={pick} />
@@ -219,7 +217,7 @@ function InvestDetail({ m, title, base }: { m: Row; title: string; base: string 
     <div className="grid2 even">
       <div className="card">
         <h2><span className="t"><span>{label} 投资涨跌</span>
-          <Info>没拆开的是手记账户的买卖，没记的是基金、理财余额的变化</Info>
+          <Info>没记的是基金、理财余额的变化</Info>
         </span></h2>
         <table>
           <tbody>
@@ -298,9 +296,7 @@ function YearDetail({ y }: { y: Row }) {
   return (
     <div className="card">
       <h2>
-        <span className="t"><span>{y.year} 年每个账户的账{y.partial && <span className="muted">（到今天）</span>}</span>
-          <Info>没记的 = 年底 − 应剩：银行的是花销，投资账户的是涨跌</Info>
-        </span>
+        <span className="t">{y.year} 年每个账户的账{y.partial && <span className="muted">（到今天）</span>}</span>
       </h2>
       <div className="scroll">
         <table className="tight">
@@ -345,9 +341,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
     <div className="card">
       {/* 标题两头对齐：「（到今天）」和标题包在一起，不然会被挤到中间 */}
       <h2>
-        <span className="t"><span>{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}</span>
-          <Info>没记的 = 月底 − 应剩：银行的是花销，投资账户的是涨跌</Info>
-        </span>
+        <span className="t">{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}</span>
         <span className="tools">
           <button className="btn small" onClick={() => incomeDialog(open, reload, s, null, m.partial ? todayBJ() : m.to)}>记 {m.month.slice(5)} 月的收入</button>
           {!m.partial && <button className="btn small primary" onClick={() => fillDialog(open, reload, m)}>填 {m.month.slice(5)} 月底的余额</button>}
@@ -462,7 +456,7 @@ function Income({ s, open, reload }: { s: PageProps['s']; open: PageProps['open'
   const names = Object.fromEntries(s.accounts.map((a: Row) => [a.id, a.name]))
   return (
     <div className="card">
-      <h2><span className="t">收入<Info>只记税后到手的；名目空着的不算收入</Info></span><span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记一笔收入</button></span></h2>
+      <h2><span className="t">收入</span><span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记一笔收入</button></span></h2>
       {rows.length === 0 ? (
         <div className="muted">工资、奖金这些到手的钱，到一次记一次税后的数，每月多少不一样没关系；每月对账按记的算收入</div>
       ) : (

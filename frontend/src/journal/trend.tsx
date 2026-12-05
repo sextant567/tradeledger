@@ -3,7 +3,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { MultiSelect } from "@mantine/core";
-import { Info, Loading } from "../ui";
+import { Loading } from "../ui";
 import { api, keepPreviousData, useQuery } from "./client";
 import { useJournal } from "./context";
 import { DEFAULT_FILTERS } from "./filters";
@@ -131,7 +131,7 @@ export function TrendTab({ filters }: { filters: Filters }) {
   return (
     <section>
       <h2 className="trend-title">
-        <span>指标走势<Info>交易的数按平仓日归到那一段；夏普、索提诺不满 20 个交易日不算</Info></span>
+        <span>指标走势</span>
       </h2>
       <div className="trend-grid">
         {chosen.map((c, i) => <TrendCard key={i} chosen={c} onChange={(next) => update(i, next)} filters={filters} />)}
