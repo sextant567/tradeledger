@@ -674,6 +674,12 @@ BEGIN
   RETURN NULL;
 END $$;
 """),
+    # 「每月」第一个月的月初手里有什么（期初期末那张表，第 10 节）：月初的钱按是什么分，原币，和 account_month_items 一样一条一条的；
+    # 只有第一个月有，别的月份空着。存着的账没有这一块，删掉 ledger_state 让下次补算从头算
+    (12, """
+ALTER TABLE ledger_months ADD COLUMN items_start jsonb;
+DELETE FROM ledger_state;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串

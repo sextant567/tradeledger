@@ -209,6 +209,37 @@ def test_full_from_is_the_last_month_with_a_big_opening(conn):
     assert monthly.full_from([]) is None
 
 
+def test_start_and_month_ends_for_the_balance_sheet(conn):
+    """「每月」期初期末那张表（第 10 节）：第一个月月初手里有什么（start）和第一个月的上月底一样；每个月底按每笔贷款分的负债
+    加起来是负债；上个月底就是这个月的月初，挑哪一段看，期初、期末都接得上。"""
+    cmb = bank(conn)
+    hsbc = bank(conn, "汇丰", "hk")
+    rate(conn, "2026-06-30", "HKD", "0.9")
+    rate(conn, "2026-09-30", "HKD", "0.92")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="50000", is_opening=True)
+    add(conn, "balances", account_id=hsbc["id"], currency="HKD", on_date="2026-06-30", amount="10000", is_opening=True)
+    car = add(conn, "loans", name="车贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
+              first_due="2026-06-15", method="annuity", account_id=None)
+    deco = add(conn, "loans", name="装修贷", currency="CNY", principal="60000", annual_rate_pct="3.6", months=24,
+               disbursed_on="2026-08-10", first_due="2026-09-10", method="linear", account_id=cmb["id"])
+    r = report(conn)
+    s, first = r["start"], r["months"][0]
+    # 两个账户都是 06-30 开始记的，7 月的月初就有它们（不是新记的）
+    assert first["month"] == "2026-07" and s["day"] == date(2026, 6, 30) and first["new_accounts"] == []
+    assert s["net"] == first["net_prev"] == s["assets"] - s["debt"]
+    assert s["by_account"] == {cmb["id"]: 50000, hsbc["id"]: 9000} and s["by_region"] == {"cn": 50000, "hk": 9000}
+    assert list(s["by_loan"]) == [car["id"]] and s["debt"] == s["by_loan"][car["id"]] > 0
+    for m in r["months"]:
+        assert sum(m["by_loan_end"].values()) == m["debt_end"]
+        assert m["assets_end"] - m["debt_end"] == m["net_end"]
+        adds_up(m)
+    assert set(month(r, "2026-08")["by_loan_end"]) == {car["id"], deco["id"]}
+    for a, b in zip(r["months"], r["months"][1:]):
+        assert a["net_end"] == b["net_prev"]
+    assert r["loans"] == [{"id": car["id"], "name": "车贷"}, {"id": deco["id"], "name": "装修贷"}]
+    assert monthly.build_monthly({**db.load_all(conn), "accounts": []}, date(2026, 11, 3))["start"] is None
+
+
 def test_trend_counts_only_started_accounts(conn):
     """总览走势过去的月底只算那时已经开始记的账户：中信 10-18 才开始记，以前借的钱放进去、从它付的装修款不加在一个没有底数的余额上
     （以前 9 月底资产算成 ¥10,000 + 80,000 − 120,000 = −¥30,000）；每个月底的资产、负债、净资产和「每月」的一样。"""

@@ -144,10 +144,12 @@ def _spends(conn: db.Connection, today: date) -> dict[str, list]:
 
 def _store(conn: db.Connection, f: dict) -> None:
     m = f["month"]
-    conn.execute("""INSERT INTO ledger_months (month, to_day, partial, in_monthly, assets, transit, transit_moves, new_accounts, missing_fills)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+    conn.execute("""INSERT INTO ledger_months (month, to_day, partial, in_monthly, assets, transit, transit_moves, new_accounts, missing_fills,
+                                               items_start)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                  (m, f["to"], f["partial"], f["in_monthly"], _j(f["assets"]), _j(f["transit"]), _j(f["transit_moves"]),
-                  _j(f["new_accounts"]), None if f["missing_fills"] is None else _j(f["missing_fills"])))
+                  _j(f["new_accounts"]), None if f["missing_fills"] is None else _j(f["missing_fills"]),
+                  None if f["items_start"] is None else _j(f["items_start"])))
     cur = conn.cursor()
     cur.executemany(f"INSERT INTO account_months (month, seq, {', '.join(c for c, _ in COLUMNS)}) "
                     f"VALUES (%s, %s, {', '.join('%s' for _ in COLUMNS)})",
@@ -285,7 +287,8 @@ def _facts(conn: db.Connection) -> list[dict]:
              "rows": rows[m["month"]], "items_end": items[m["month"]], "new_accounts": m["new_accounts"],
              "transit": [(c, D(a), D(b)) for c, a, b in m["transit"]],
              "transit_moves": [(c, D(a), counted) for c, a, counted in m["transit_moves"]],
-             "missing_fills": m["missing_fills"], "assets": [(c, D(v)) for c, v in m["assets"]]}
+             "missing_fills": m["missing_fills"], "assets": [(c, D(v)) for c, v in m["assets"]],
+             "items_start": None if m["items_start"] is None else [(a, c, s, k, D(v)) for a, c, s, k, v in m["items_start"]]}
             for m in db.rows(conn, "SELECT * FROM ledger_months WHERE in_monthly ORDER BY month")]
 
 

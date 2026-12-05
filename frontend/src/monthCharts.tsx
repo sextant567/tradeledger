@@ -2,7 +2,7 @@
 import { useCallback, useState } from 'react'
 import { niceTicks, useWidth } from './charts'
 import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
-import { compact, money, num } from './fmt'
+import { cls, compact, money, num, signed } from './fmt'
 
 // down：这一块是负数（往下）时用的颜色，不填和往上一样
 export type BarSeries = { key: string; label: string; color: string; down?: string }
@@ -32,6 +32,9 @@ export function MonthBars(props: {
   // 点一个月：挑中的那个月底下铺一层底色
   picked?: number | null
   onPick?: (i: number) => void
+  // 不是一个月一根时（按季、按年）：横轴上写什么、提示框的标题，不给的是月份
+  axisOf?: (i: number) => string
+  titleOf?: (i: number) => string
 }) {
   const { months, series, values, net, currency } = props
   const [ref, width] = useWidth()
@@ -39,7 +42,8 @@ export function MonthBars(props: {
   // 和旁边的卡片等高时图比自己的高度高，头上的数写不写得下要按真实的高度算
   const [drawn, setDrawn] = useState(0)
   const H = Math.max(own, drawn)
-  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.cumulative, props.picked, props.partialLast, width, H, currency])
+  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.cumulative, props.picked, props.partialLast, width, H, currency,
+    months.map((_, i) => [props.axisOf?.(i), props.titleOf?.(i)])])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
     const m = { l: 56, r: 12, t: 12, b: 28 }
@@ -83,7 +87,8 @@ export function MonthBars(props: {
         const w = [...text].reduce((a, ch) => a + (ch > ' ' ? 11 : 6.5), 0)
         const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
         const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
-        const near = [i - 1, i + 1].filter((j) => j >= 0 && j <= last).map(column)
+        // 数比一根柱子宽：它盖得到的每个月都要看（月份多的时候一个数盖好几个月）
+        const near = months.map((_, j) => j).filter((j) => j !== i && Math.abs(cx(j) - cx(i)) < w / 2 + bw / 2 + 6).map(column)
         // 数和数之间至少隔 6px，挨着写读不清
         const spaced: Box = [box[0] - 6, box[1] + 6, box[2], box[3]]
         if (box[0] < m.l - 4 || box[1] > width - 2 || near.some((b) => hits(box, b)) || taken.some((b) => hits(spaced, b))) continue
@@ -99,7 +104,7 @@ export function MonthBars(props: {
         ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex
-          const title = `${months[i]}${props.partialLast && i === last ? '（截至今日）' : ''}`
+          const title = `${props.titleOf ? props.titleOf(i) : months[i]}${props.partialLast && i === last ? '（截至今日）' : ''}`
           if (props.cumulative) {
             const step = (now: number, before: number | undefined) => money(now - (i > 0 ? before ?? 0 : 0), currency, 0)
             return tipHtml(title, [
@@ -117,7 +122,7 @@ export function MonthBars(props: {
       },
       xAxis: { type: 'category', data: months, axisLine: { show: false }, axisTick: { show: false },
         // 月份写在图的最下面，往下的那摞头上的数不压它
-        axisLabel: { ...axisText(c), margin: 10 + padBottom, interval: (i: number) => axisLabeled(i), formatter: (mo: string, i: number) => (props.partialLast && i === last ? '本月' : mo.slice(2)) } },
+        axisLabel: { ...axisText(c), margin: 10 + padBottom, interval: (i: number) => axisLabeled(i), formatter: (mo: string, i: number) => (props.axisOf ? props.axisOf(i) : props.partialLast && i === last ? '本月' : mo.slice(2)) } },
       yAxis: { type: 'value', min: y0, max: y1, interval: ticks[1] - ticks[0],
         axisLabel: { ...axisText(c), formatter: (val: number) => compact(val) }, splitLine: { lineStyle: { color: c.grid } } },
       series: [
@@ -173,6 +178,73 @@ export function MonthBars(props: {
         </div>
       )}
       <EChart build={build} height={own} label={props.label} onSize={setDrawn} onPick={props.onPick ? (i) => props.onPick!(Math.round(i)) : undefined} />
+    </div>
+  )
+}
+
+// 瀑布：「每月」页净资产从期初一类一类加减到期末。合计的柱子从 0 起，别的柱子接着上一步
+export function Waterfall(props: { steps: { label: string; value: number; total?: boolean }[]; currency: string; label: string }) {
+  const { currency } = props
+  const steps = props.steps.filter((s) => s.total || s.value !== 0)
+  const [ref, width] = useWidth()
+  const m = { l: 56, r: 10, t: 22, b: 40 }
+  let run = 0
+  const bars = steps.map((s) => {
+    const from = s.total ? 0 : run
+    const to = s.total ? s.value : run + s.value
+    run = to
+    return { ...s, from, to }
+  })
+  const slot = (width - m.l - m.r) / Math.max(1, bars.length)
+  // 窄的时候放不下每一根的字：图上只写合计那几根，每一步列在图下面（手机上也没有提示框）。
+  // 横轴的名字 12px 一个字，挨着的两个名字各占一半，加起来比一格宽就压在一起了
+  const nameW = (label: string) => [...label].length * 12
+  const narrow = slot < 52 || bars.some((x, i) => i > 0 && (nameW(x.label) + nameW(bars[i - 1].label)) / 2 + 6 > slot)
+  const signature = JSON.stringify([bars, currency, width])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const build = useCallback((c: ChartColors) => {
+    const ticks = niceTicks(Math.min(0, ...bars.flatMap((b) => [b.from, b.to])), Math.max(1, ...bars.flatMap((b) => [b.from, b.to])), 4)
+    const bw = Math.max(8, Math.min(36, slot * 0.55))
+    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--asset-2)' : b.value >= 0 ? 'var(--up-2)' : 'var(--down-2)')
+    return {
+      ...baseOption(c),
+      grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
+      tooltip: { ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
+        formatter: (ps: { dataIndex: number }[]) => tipHtml('', [{ name: bars[ps[0].dataIndex].label, value: money(bars[ps[0].dataIndex].value, currency, 0) }]) },
+      xAxis: { type: 'category', data: bars.map((b) => b.label), axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { ...axisText(c), interval: 0, margin: 22, formatter: (name: string, i: number) => (!narrow || bars[i].total ? name : '') } },
+      yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
+        axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
+      series: [{
+        type: 'custom', clip: false, data: bars.map((b, i) => [i, b.from, b.to]), encode: { x: 0, y: [1, 2] },
+        markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 0 }], lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } },
+        renderItem: (params: { dataIndex: number }, api: RenderApi) => {
+          const i = params.dataIndex
+          const b = bars[i]
+          const [px, a] = api.coord([i, b.from])
+          const [, z] = api.coord([i, b.to])
+          const top = Math.min(a, z)
+          const children: object[] = [{ type: 'rect', shape: { x: px - bw / 2, y: top, width: bw, height: Math.max(1, Math.abs(a - z)), r: 3 }, style: { fill: fill(b) } }]
+          if (i < bars.length - 1) children.push({ type: 'line', shape: { x1: px + bw / 2, x2: px + slot - bw / 2, y1: z, y2: z }, style: { stroke: c.v('--line-strong'), lineWidth: 1 } })
+          if (!narrow || b.total) children.push({ type: 'text', x: px, y: top - 6, style: { text: compact(b.value), textAlign: 'center', textVerticalAlign: 'bottom', fontSize: 11, fill: c.text2, fontFamily: c.font } })
+          return { type: 'group', children }
+        },
+      }],
+    }
+  }, [signature])
+  if (!steps.length) return <div ref={ref} className="muted">还没有数</div>
+  return (
+    <div className="chart" ref={ref}>
+      <EChart build={build} height={240} label={props.label} />
+      {narrow && (
+        <table>
+          <tbody>
+            {bars.map((b) => (
+              <tr key={b.label} className={b.total ? 'total' : undefined}><td>{b.label}</td><td className={b.total ? 'num' : 'num ' + cls(b.value)}>{b.total ? money(b.value, currency, 0) : signed(b.value, currency, 0)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   )
 }

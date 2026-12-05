@@ -239,6 +239,12 @@ def test_starts_from_nothing_and_from_a_wiped_table(conn):
     conn.execute("UPDATE ledger_state SET spend = NULL")  # 刚升到第 10 版：平时的花销没算过，下次补算算上
     assert ledger.refresh(conn, TODAY)
     same(conn)
+    # 刚升到第 12 版：存着的月份没有第一个月的月初，升级删了 ledger_state，下次补算从头算
+    conn.execute("UPDATE ledger_months SET items_start = NULL")
+    conn.execute("DELETE FROM ledger_state")
+    start = same(conn)["CNY"]["monthly"]["start"]
+    assert start["day"] == date(2026, 6, 30) and start["by_class"]["stock"] > 0 and start["by_class"]["cash"] > 0
+    assert ledger.load_monthly(conn, TODAY)["start"] == start
     conn.execute("DELETE FROM ledger_state")  # 表是算出来的：删了从头算
     conn.execute("DELETE FROM account_months")
     same(conn)
