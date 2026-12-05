@@ -6,7 +6,7 @@ import { KIND_ORDER, TrendChart } from '../charts'
 import { ACCOUNT_KIND, cls, curName, md, money, pct, REGION, signed, ymd } from '../fmt'
 import { MonthBars, Waterfall } from '../monthCharts'
 import { Period, periodName, periodRange, usePeriod } from '../period'
-import { PageSkeleton, SkelLines } from '../skeleton'
+import { Wait } from '../busy'
 import { Info, Names, PageHead, Tag } from '../ui'
 
 // 方案第 10 节「每月对账」的页面（12-05 改的）：先挑一段时间，看这段时间净资产从期初到期末怎么变的：
@@ -144,7 +144,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const { data: r, err } = useData<Row>(`/api/monthly?base=${base}`, s)
 
   if (err) return <div className="error">{err}</div>
-  if (!r) return <PageSkeleton tab="monthly" />
+  if (!r) return <Wait />
   const months: Row[] = r.months
   if (!months.length) return (
     <div>
@@ -536,7 +536,7 @@ function MonthDetail({ m, base, reload }: { m: Row; base: string; reload: () => 
               {opened === `${a.account_id}-${a.currency}` && (
                 <tr>
                   <td colSpan={span}>
-                    {detail === null ? <SkelLines /> : detail.length === 0 ? <div className="muted">本月没有明细</div> : (
+                    {detail === null ? <Wait h={72} /> : detail.length === 0 ? <div className="muted">本月没有明细</div> : (
                       <table className="tight">
                         <thead><tr><th>日期</th><th>类型</th><th className="num">金额</th><th>来源</th></tr></thead>
                         <tbody>

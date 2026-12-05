@@ -169,7 +169,7 @@ TradeLedger 是个人的资产负债表和现金流报表：单用户，每周�
 | `--bg` | 页面底 | `#f4f6f9` | `#0d1117` |
 | `--surface` | 卡片 | `#ffffff` | `#161b22` |
 | `--surface-2` | 行悬停、卡片内的块 | `#f1f3f6` | `#1c222b` |
-| `--surface-3` | 中性标签底、骨架 | `#e7eaef` | `#242b35` |
+| `--surface-3` | 中性标签底 | `#e7eaef` | `#242b35` |
 | `--accent` | 主色 | `#1f4fa8` | `#86a8f0` |
 | `--accent-hover` | 主按钮悬停 | `#1a438f` | `#a3bdf4` |
 | `--accent-ink` | 主按钮上的字 | `#ffffff` | `#0d1117` |

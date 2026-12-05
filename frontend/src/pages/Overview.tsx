@@ -4,7 +4,7 @@ import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, edit, moveFields, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, FREQ, inBase, money, pct, rate, signed, todayBJ } from '../fmt'
-import { Bar } from '../skeleton'
+import { Wait } from '../busy'
 import { asOf, ConfirmDialog, Field, FormDialog, Info, PageHead, RowMenu, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
@@ -247,8 +247,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             {cut !== from && <Info>{fullFrom} 以前账户未记全</Info>}
           </span>
         </h2>
-        {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去。没取到时的灰块和图例加图一样高 */}
-        {fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Bar h={308} />}
+        {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去。没取到时空出图例加图那么高 */}
+        {fullFrom !== undefined && tr ? <TrendChart points={trend} currency={s.base} /> : <Wait h={308} />}
       </div>
       <div className="card side">
         <h2>
