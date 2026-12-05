@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from tradeledger import calc, db, monthly
 from tradeledger.server import create_app
 
-from .conftest import add, d, rate
+from .conftest import add, d, journal_read, rate
 from tests.pgtest import testdb
 
 
@@ -328,16 +328,13 @@ def test_first_fill_not_opening_means_flows_from_the_start(conn):
     assert month(r, "2026-10")["opening"] == 11550 and month(r, "2026-10")["new_accounts"] == ["美国银行"]
 
 
-def test_schwab_moves_follow_polaris_deposits(conn):
+def test_schwab_moves_follow_journal_deposits(conn):
     """嘉信的进出以累计入金为准：流水里没记的转出算新记的，不当成投资亏了；记了的照常算转进。"""
-    schwab = db.polaris_account(conn)
+    schwab = db.journal_account(conn)
     boa = bank(conn, "美国银行", "us")
-    for day_, equity, deposits, source in (("2026-09-01", "10000", "10000", "history"),
-                                           ("2026-09-30", "7400", "7000", "history"),  # 9 月转出 $3,000，流水里没有
-                                           ("2026-10-31", "9700", "9000", "polaris")):
-        conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, %s)",
-                     ("2026-10-31T09:00:00+08:00", day_, equity, deposits, source))
-    conn.commit()
+    journal_read(conn, "2026-09-01", "10000", "10000")
+    journal_read(conn, "2026-09-30", "7400", "7000")  # 9 月转出 $3,000，流水里没有
+    journal_read(conn, "2026-10-31", "9700", "9000")
     add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-09-30", amount="5000", is_opening=True)
     add(conn, "moves", on_date="2026-10-10", from_account=boa["id"], from_currency="USD", from_amount="2000",
         to_account=schwab["id"], to_currency="USD", to_amount="2000")

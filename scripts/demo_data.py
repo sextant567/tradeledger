@@ -225,7 +225,7 @@ def main(target: str = DEMO, journal: bool = True) -> None:
         return
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本
     fake_market.install()
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
     export = json.loads(fake_market.schwab_export())
     # 还拿着的期权：单笔页要看这种样子

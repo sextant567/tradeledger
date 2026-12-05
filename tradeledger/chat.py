@@ -534,9 +534,9 @@ def _account_line(a: dict, data: dict, today: date) -> str:
     kind = calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]] + ("，收起来的" if a.get("tucked") else "")
     bits = [f"{a['id']}：{a['name']}" + (f"（尾号 {a['last4']}）" if a["last4"] else ""),
             inst["name"] if inst else "—",
-            kind + ("，" + SYNC_NOTE if a["method"] == "polaris" else ""),
+            kind + ("，" + SYNC_NOTE if a["method"] == "journal" else ""),
             "、".join(sorted(curs, key=_currency_rank)) or "—"]
-    if a["method"] != "polaris":
+    if a["method"] != "journal":
         bits.append("、".join(s for s, q in _holdings(a["id"], data, today).items() if q > 0) or "没有")
     return "｜".join(bits)
 
@@ -838,7 +838,7 @@ TOOLS = [
         "销户的也算，比投资收益的「全部」早，那个从开始记账起）。", {"base": _BASE}, []),
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
-        "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 polaris）updated_on 是日志算到哪天。"
+        "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 journal）updated_on 是日志算到哪天。"
         "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。收起来的账户点了名才给。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
@@ -1140,7 +1140,7 @@ def _balances(x: _Fill, a: dict):
         before = len(x.problems)
         aid, cur = x.account(it.get("account"), "账户"), x.currency(it.get("currency"), "币种")
         acc = x.accounts.get(aid)
-        if acc and acc["method"] == "polaris":
+        if acc and acc["method"] == "journal":
             x.bad(f"{acc['name']}的净值从交易日志算，不用填余额")
         if (aid, cur) in seen:
             x.bad(f"{acc['name'] if acc else aid}的{calc.CURRENCY_NAMES.get(cur, cur)}填了两次")
@@ -1275,7 +1275,7 @@ def _holding_account(x: _Fill, v) -> int | None:
     """记持仓、买卖的账户：任何账户都行，净值从交易日志算的那条除外。"""
     aid = x.account(v, "账户")
     acc = x.accounts.get(aid)
-    if acc and acc["method"] == "polaris":
+    if acc and acc["method"] == "journal":
         x.bad(f"{acc['name']}的净值从交易日志算，不记持仓、买卖")
     return aid
 
@@ -1428,7 +1428,7 @@ def _close(x: _Fill, a: dict):
     acc = x.accounts.get(aid)
     if acc is None:
         return "close_account", {}, {}
-    if acc["method"] == "polaris":
+    if acc["method"] == "journal":
         x.bad(f"{acc['name']}的净值从交易日志算，不用关")
     on = x.day(a.get("on_date"), "哪天关的", x.today)
     # 关掉以后这个账户的钱不再算进资产：还有钱的在卡片上写出来（只给用户看）

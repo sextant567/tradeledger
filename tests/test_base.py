@@ -12,14 +12,8 @@ from fastapi.testclient import TestClient
 from tradeledger import calc, db, feishu, server
 from tradeledger.server import create_app
 
-from .conftest import add, fake_rates, rate, summary
+from .conftest import add, fake_rates, journal_read, rate, summary
 from tests.pgtest import testdb
-
-
-def polaris_read(conn, day, equity, deposits):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, 'polaris')",
-                 (day + "T09:00:00+08:00", day, str(equity), str(deposits)))
-    conn.commit()
 
 
 @pytest.fixture
@@ -30,12 +24,12 @@ def book(conn):
     rate(conn, "2026-10-01", "HKD", "0.849")
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")["id"]
     hsbc = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")["id"]
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     add(conn, "balances", account_id=cmb, currency="CNY", on_date="2026-10-01", amount="66600", is_opening=True)
     add(conn, "balances", account_id=hsbc, currency="HKD", on_date="2026-10-01", amount="10000", is_opening=True)
     add(conn, "moves", on_date="2026-10-01", from_account=None, from_currency="CNY", from_amount="272000",
         to_account=schwab, to_currency="USD", to_amount="40000", is_opening=True)
-    polaris_read(conn, "2026-10-23", "50000", "40000")
+    journal_read(conn, "2026-10-23", "50000", "40000")
     add(conn, "loans", name="消费贷", currency="CNY", principal="100000", annual_rate_pct="3.6", months=12,
         first_due="2026-11-15", method="annuity")
     return conn, schwab

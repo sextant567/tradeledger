@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from tradeledger import assets, db, invest, monthly
 from tradeledger.journal import fake_market, trade_context
 
-from .conftest import add, price, rate
+from .conftest import add, journal_read, price, rate
 
 TODAY = date(2026, 11, 3)
 
@@ -16,9 +16,7 @@ def profile(conn, symbol, type_="EQUITY", country="United States"):
     conn.commit()
 
 
-def sync(conn, account, day_, equity, cash, positions, source="journal"):
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-11-01T00:00:00', %s, %s, %s, %s)",
-                 (day_, equity, equity, source))
+def sync(conn, account, day_, equity, cash, positions):
     conn.execute("INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at) "
                  "VALUES (%s, %s, %s, %s, %s, %s, '2026-11-01')", (account, day_, float(equity), cash, float(equity), json.dumps(positions)))
     conn.commit()
@@ -35,7 +33,7 @@ def setup(conn):
     add(conn, "positions", account_id=bank, on_date="2026-09-30", symbol="AAPL", quantity="10", avg_cost="100")
     price(conn, "2026-09-30", "AAPL", "USD", "200")
     profile(conn, "AAPL")
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     sync(conn, schwab, "2026-10-30", "10000", 2000.0, [
         {"symbol": "NVDA", "quantity": 10, "price": 500, "value": 5000.0, "source": "close"},
         {"symbol": "SGOV", "quantity": 20, "price": 100, "value": 2000.0, "source": "close"},  # 当现金用的短债 ETF
@@ -102,13 +100,6 @@ def test_a_symbol_in_two_regions_follows_each_account(conn):
     assert spy["places"] == ["us"]
 
 
-def test_a_synced_account_without_a_journal_snapshot_stays_in_one_piece(conn):
-    _, _, schwab = setup(conn)
-    conn.execute("UPDATE polaris_reads SET source = 'manual'")
-    conn.commit()
-    c = by(assets.breakdown(db.load_all(conn), TODAY)["by_class"])
-    assert c["other"] == 70000 and "option" not in c
-
 
 def test_monthly_end_by_class_adds_up_to_assets_end(conn):
     setup(conn)
@@ -164,7 +155,7 @@ def test_month_detail_says_where_each_number_came_from(conn):
 
 def test_month_detail_of_an_imported_account_comes_from_the_broker(conn):
     _, _, schwab = setup(conn)
-    conn.execute("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES ('2026-11-01', '2026-09-30', '9000', '10000', 'journal')")
+    journal_read(conn, "2026-09-30", "9000", "10000")
     conn.execute("INSERT INTO journal_cache (account_id, part, built_at, body) VALUES (%s, 'ledger', 'x', %s)", (schwab, json.dumps({"days": [
         {"date": "2026-10-20", "moves": [["NVDA", 990.0]], "income": [["dividend", "NVDA", 11.0], ["tax", "NVDA", -1.0]], "fees": 0.0, "realized": 0.0}]})))
     conn.commit()

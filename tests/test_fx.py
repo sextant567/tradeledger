@@ -16,7 +16,7 @@ def setup(conn):
     rate(conn, "2026-10-01", "HKD", "0.849")
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
     hsbc = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")
-    schwab = db.polaris_account(conn)
+    schwab = db.journal_account(conn)
     return conn, cmb["id"], hsbc["id"], schwab["id"]
 
 

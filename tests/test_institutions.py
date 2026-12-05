@@ -43,7 +43,7 @@ def test_catalog_is_well_formed():
     # 期货公司、期货商（10-29 加的）：内地、香港、美国、新加坡都有，类型是期货、不是券商
     for region in ("cn", "hk", "us", "sg"):
         assert any(i["region"] == region and i["kind"] == "futures" for i in institutions.INSTITUTIONS), region
-    assert not [i["id"] for i in institutions.INSTITUTIONS if i["method"] == "polaris"]
+    assert not [i["id"] for i in institutions.INSTITUTIONS if i["method"] == "journal"]
     assert institutions.get("schwab")["method"] == "holdings"
     assert institutions.get("futu")["method"] == "holdings" and institutions.get("cmb")["method"] == "balance"
     # 基金公司自己的 App 也在（南方基金这些）
@@ -99,5 +99,5 @@ def test_importer_fills_from_institution(conn):
     counts = importer.run(conn, {"accounts": [{"ref": "f", "institution": "futu", "source": "富途结单.pdf 第 1 页"}],
                                  "balances": [{"account": "f", "currency": "HKD", "on_date": "2026-10-01", "amount": "100"}]})
     assert counts["accounts"] == 1
-    a = db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'")[0]
+    a = db.rows(conn, "SELECT * FROM accounts WHERE method != 'journal'")[0]
     assert (a["name"], a["region"], a["kind"], a["method"], a["institution"]) == ("富途", "hk", "broker", "balance", "futu")

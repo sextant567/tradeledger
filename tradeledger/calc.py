@@ -769,11 +769,13 @@ def latest_by(rows: list[dict], key: str, as_of: date, date_field: str = "on_dat
     return out
 
 
-def polaris_as_of(reads: list[dict], as_of: date) -> dict | None:
+def read_as_of(reads: list[dict], as_of: date) -> dict | None:
+    """嘉信那条 as_of 那天或以前最近一个交易日的净值和累计入金（db.load_all 的 journal_reads，按日期排好的）。"""
     best = None
     for r in reads:
-        if day(r["day"]) <= as_of and (best is None or (r["day"], r["id"]) >= (best["day"], best["id"])):
-            best = r
+        if day(r["day"]) > as_of:
+            break
+        best = r
     return best
 
 
@@ -786,14 +788,14 @@ def synced_legs(data: dict, accounts: dict) -> dict[int, list[dict]]:
 
     从开始对汇款那天算（journal_check_from，那以前的算新记的，第 7 节）；还没导入过的只看最后一天净值以后的。金额一样、差几天以内的，
     挑最近的一条，一条券商记录只对一笔。"""
-    reads = data.get("polaris_reads") or []
+    reads = data.get("journal_reads") or []
     if not reads:
         return {}
     start = (data.get("settings") or {}).get("journal_check_from")
     floor = day(start) if start else max(day(r["day"]) for r in reads) + timedelta(days=1)
     out: dict[int, list[dict]] = {}
     for aid, acct in accounts.items():
-        if acct["method"] != "polaris":
+        if acct["method"] != "journal":
             continue
         legs = []
         for m in data["moves"]:
@@ -1036,17 +1038,18 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
     if acct.get("closed_on") and day(acct["closed_on"]) <= as_of:
         return {"values": {}, "invested": {}, "put_in": {}, "taken_out": {}, "cashflows": [], "cash": {}, "holdings": {}, "realized": {}, "flows": {},
                 "events": [], "updated_on": None, "filled_on": None, "missing_prices": [], "positions": [], "pending": ZERO, "closed": True}
-    if acct["method"] == "polaris":
-        r = polaris_as_of(ix["polaris_reads"], as_of)
+    if acct["method"] == "journal":
+        r = read_as_of(ix["journal_reads"], as_of)
         if r:
             pending = sum((leg["amount"] for leg in synced_pending(aid, ix, r, as_of)), ZERO)
             values["USD"] = D(r["equity"]) + pending
-            # 累计入金逐日的增减：一天取最后一次读到的，涨了是转进来，跌了是转出去
+            # 累计入金逐日的增减：涨了是转进来，跌了是转出去
             prev = ZERO
-            for d, deposits in sorted({x["day"]: D(x["deposits"]) for x in sorted(ix["polaris_reads"], key=lambda x: (x["day"], x["id"]))
-                                       if day(x["day"]) <= as_of}.items()):
-                add("USD", deposits - prev, day(d))
-                prev = deposits
+            for x in ix["journal_reads"]:
+                if day(x["day"]) > as_of:
+                    break
+                add("USD", D(x["deposits"]) - prev, day(x["day"]))
+                prev = D(x["deposits"])
             add("USD", pending, as_of)
             updated = day(r["day"])
     else:
@@ -1170,8 +1173,8 @@ def account_first_date(aid: int, ix: dict) -> date | None:
     ds += [day(p["on_date"]) for p in ix["positions_by_account"].get(aid, [])]
     ds += [day(t["on_date"]) for t in ix["trades_by_account"].get(aid, [])]
     ds += [day(m["on_date"]) for m in ix["moves"] if aid in (m.get("from_account"), m.get("to_account"))]
-    if ix["accounts"][aid]["method"] == "polaris":
-        ds += [day(r["day"]) for r in ix["polaris_reads"]]
+    if ix["accounts"][aid]["method"] == "journal":
+        ds += [day(r["day"]) for r in ix["journal_reads"]]
     return min(ds) if ds else None
 
 
@@ -1180,9 +1183,8 @@ def start_day(acct: dict, ix: dict) -> date | None:
     第一天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。「每月」和走势过去的月底都只算这天以后的。
     第一次填的没勾期初、那以前又有流水的（照对账单从开户记起的，12-05 加的）：流水就是全的，也从第一笔流水的前一天起，
     填的数只是对一下（fill_checks 本来就拿它和以前的流水比）；那天改了持仓的还是从那天起（以前的买了多少股票算不清）。"""
-    if acct["method"] == "polaris":
-        ds = [day(r["day"]) for r in ix["polaris_reads"]]
-        return min(ds) if ds else None
+    if acct["method"] == "journal":
+        return day(ix["journal_reads"][0]["day"]) if ix["journal_reads"] else None
     aid = acct["id"]
     floor = first_record_day(aid, ix)
     first = account_first_date(aid, ix)
@@ -1202,7 +1204,7 @@ def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
     first: dict[str, date] = {}
     for p in [*data["positions"], *data["trades"]]:
         a = accounts.get(p["account_id"])
-        if not a or a["method"] == "polaris" or (a.get("closed_on") and day(a["closed_on"]) <= today):
+        if not a or a["method"] == "journal" or (a.get("closed_on") and day(a["closed_on"]) <= today):
             continue
         d = day(p["on_date"])
         first[p["symbol"]] = min(first.get(p["symbol"], d), d)
@@ -1384,7 +1386,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，期货户的权益是保证金（10-29），也不算
     cash = ZERO
     for a in data["accounts"]:
-        if a["region"] == "cn" and a["method"] != "polaris" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
+        if a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
 
@@ -1417,10 +1419,10 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                           "cash_negative": not closed and st["cash"].get(c, ZERO) < 0})
         filled = st.get("filled_on")
         # 点开账户时的流水：每一笔这个账户进出多少，算没算进现值；嘉信的现值看交易日志，不跟流水。买卖单独列
-        if a["method"] == "polaris":
-            read = polaris_as_of(ix["polaris_reads"], today)
+        if a["method"] == "journal":
+            read = read_as_of(ix["journal_reads"], today)
             waiting = {leg["move_id"] for leg in synced_pending(a["id"], ix, read, today)} if read else set()
-            events = [{**e, "status": "transit" if e["date"] is None else "pending" if e["move_id"] in waiting else "polaris", "since": None}
+            events = [{**e, "status": "transit" if e["date"] is None else "pending" if e["move_id"] in waiting else "journal", "since": None}
                       for e in account_flow_events(a["id"], ix)]
         else:
             events = st["events"]
@@ -1445,8 +1447,8 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                              "value_base": ZERO if closed else sum((r["value_base"] for r in rows_), ZERO),
                              "balances": balances, "flow_events": events, "trades": trades})
 
-    # 嘉信入金对账
-    polaris_latest = polaris_as_of(data["polaris_reads"], date.max) if data["polaris_reads"] else None
+    # 嘉信最近一个交易日的净值和累计入金（账户页点开嘉信写着）
+    journal_last = data["journal_reads"][-1] if data["journal_reads"] else None
 
     # 走势和以后每个月
     trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base)
@@ -1471,7 +1473,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "rates_now": rates_now, "rates_market": rates_market,
         "market_refreshed_at": data["settings"].get("market_refreshed_at"),
         "market_error": data["settings"].get("market_error"),
-        "polaris": polaris_latest,
+        "journal_last": journal_last,
         "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
                 "debt_rate": debt_rate, "debt_interest_year": debt_interest_year,
                 "month_due": month_due, "month_paid": month_paid,
@@ -1639,7 +1641,7 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
     conv = Converter(market, base)
     # 从第一次记资产的那个月画起（从现在开始记，不补历史）；贷款早就借了也不往前画，不然那几个月资产是 0
     starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
-    starts += [day(p["on_date"]) for p in [*ix["positions"], *ix["trades"]]] + [day(r["day"]) for r in ix["polaris_reads"]]
+    starts += [day(p["on_date"]) for p in [*ix["positions"], *ix["trades"]]] + [day(r["day"]) for r in ix["journal_reads"]]
     trend = []
     if starts:
         d = min(starts).replace(day=1)

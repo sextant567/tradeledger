@@ -73,7 +73,7 @@ def run(conn: db.Connection, checklist: dict, dry_run: bool = False) -> dict:
     """按顺序写进库，返回每一类写了几条。dry_run 时写完整个回滚，只用来检查。"""
     counts = {k: 0 for k in ORDER}
     refs: dict[str, dict[str, int]] = {k: {} for k in REFS.values()}
-    refs["accounts"]["schwab"] = db.polaris_account(conn)["id"]
+    refs["accounts"]["schwab"] = db.journal_account(conn)["id"]
     through: list[tuple[int, str]] = []  # 贷款的 confirmed_through，等提前还款都写进去以后再按计划确认
     with conn.transaction():
         for kind in ORDER:

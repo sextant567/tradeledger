@@ -31,7 +31,7 @@ def main() -> int:
         print("\n".join(tz_compare.columns(text)))
         return 0
     conn = db.connect(args.db, readonly=True)
-    account = args.account or conn.execute("SELECT id FROM accounts WHERE method = 'polaris'").fetchone()[0]
+    account = args.account or conn.execute("SELECT id FROM accounts WHERE method = 'journal'").fetchone()[0]
     data = store.load_journal(conn, account)
     if data is None:
         print(f"账户 {account} 还没有交易日志的数据，先导入、重算", file=sys.stderr)

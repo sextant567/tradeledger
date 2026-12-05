@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from .calc import ZERO, Converter, D, Market, assets_as_of, has_holdings, index, polaris_as_of
+from .calc import ZERO, Converter, D, Market, assets_as_of, has_holdings, index, read_as_of
 from .db import Refused
 from .journal.etfs import CASH_LIKE, all_etfs
 from .journal.journal import parse_option
@@ -24,7 +24,7 @@ CLASSES = {"cash": "现金", "stock": "股票", "fund": "基金", "wealth": "理
 PLACES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡", "other": "其他"}
 BALANCE_CLASS = {"bank": "cash", "broker": "cash", "futures": "futures", "fund": "fund", "wealth": "wealth", "other": "other"}
 LIQUIDITY = {"now": "随时能用", "days": "几天能到", "sell": "要卖才有", "locked": "锁住的"}
-TARGET_CLASSES = ("cash", "stock", "fund", "wealth", "option", "futures")  # 能定目标的几类；「其他」是分不开的，不定
+TARGET_CLASSES = ("cash", "stock", "fund", "wealth", "option", "futures")  # 能定目标的几类；「其他」（类型是其他的账户）说不清是什么，不定
 TARGET_BAND = 5  # 默认差 5 个百分点以上算离得远
 _etfs: set[str] = set()
 
@@ -76,7 +76,7 @@ def account_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> li
     """一个账户某天的钱分开，加起来等于 st["values"]；st 是那天的 account_state。"""
     if st.get("closed"):
         return []
-    if acct["method"] == "polaris":
+    if acct["method"] == "journal":
         return _synced_items(acct, st, ix, tags, as_of)
     out = []
     for cur, v in st["cash"].items():
@@ -98,17 +98,12 @@ def _position_item(symbol: str, currency: str, value: Decimal, acct: dict, tags:
 
 
 def _synced_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> list[dict]:
-    read = polaris_as_of(ix["polaris_reads"], as_of)
+    read = read_as_of(ix["journal_reads"], as_of)
     if not read:
         return []
     equity = D(read["equity"])
     pending = st["pending"]  # 券商记录还没到的转账（calc.synced_pending）算现金
-    snap = tags.snapshots.get((acct["id"], read["day"])) if read.get("source") in ("journal", "history") else None
-    if snap is None:  # 这天的净值不是交易日志算的，分不开
-        out = [_item(f"a{acct['id']}", acct["name"], "other", acct["region"], "USD", equity, acct, False)]
-        if pending:
-            out.append(_item(f"a{acct['id']}", acct["name"], "cash", acct["region"], "USD", pending, acct, False))
-        return out
+    snap = tags.snapshots[(acct["id"], read["day"])]  # 净值就是这天的快照里的，持仓也在里面
     out = [{**_position_item(p["symbol"], "USD", D(p["value"] or 0), acct, tags), "symbol": p["symbol"], "quantity": D(p["quantity"]), "cost": None}
            for p in json.loads(snap["positions"])]
     cash = equity + pending - sum((x["value"] for x in out), ZERO)  # 现金：净值减持仓，加起来一定等于现值
@@ -118,14 +113,14 @@ def _synced_items(acct: dict, st: dict, ix: dict, tags: Tags, as_of: date) -> li
 
 def liquidity_of(it: dict, acct: dict, ix: dict) -> str:
     """多快能用上：内地的现金（内地的银行、券商的余额，别的账户有持仓的现金那一块，和 calc.build_summary 的 cash 一样）随时能用；
-    别的现金（境外的、嘉信的、短债 ETF）几天能到；理财和保险、期货权益（保证金）锁住的；分不开的嘉信净值算要卖的。"""
-    if (it.get("balance") and acct["region"] == "cn" and acct["method"] != "polaris"
+    别的现金（境外的、嘉信的、短债 ETF）几天能到；理财和保险、期货权益（保证金）、类型是其他的账户锁住的。"""
+    if (it.get("balance") and acct["region"] == "cn" and acct["method"] != "journal"
             and (acct["kind"] in ("bank", "broker") or has_holdings(acct["id"], ix))):
         return "now"
     cls = it["class"]
     if cls == "cash":
         return "days"
-    if cls in ("wealth", "futures") or (cls == "other" and acct["kind"] != "broker"):
+    if cls in ("wealth", "futures", "other"):
         return "locked"
     return "sell"
 
@@ -204,7 +199,7 @@ def clean_targets(body: dict) -> dict | None:
 
 def allocation(b: dict, targets: dict | None) -> dict | None:
     """现在的配置和目标比：每类占资产合计（含在途）的百分之几，和资产构成的横条一样，负的（卖出的期权）不算占比；
-    drift 是现在减目标，差 band 个百分点以上的 far。没定目标的回 None；「其他」分不开，不比。"""
+    drift 是现在减目标，差 band 个百分点以上的 far。没定目标的回 None；「其他」说不清是什么，不比。"""
     if not targets:
         return None
     vals = {r["key"]: r["value"] for r in b["by_class"]}

@@ -1,4 +1,4 @@
-"""嘉信导出（polaris/schwab.py）：同一天的先后顺序，和没处理的动作要报出来。"""
+"""嘉信导出（journal/schwab.py）：同一天的先后顺序，和没处理的动作要报出来。"""
 from tradeledger.journal.schwab import parse_csv
 
 HEADER = '"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n'

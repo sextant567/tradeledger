@@ -1,7 +1,7 @@
 """交易日志的导入和重算（方案第 21 节）：上传的文件 → 成交和资金流水 → 配对、账户逐日净值、进出场和环境 → 存好。
 
 导入只把记录存进库，不联网；重算（update_journal）才取行情。一个账户一份，按账户分开算，不混。
-嘉信那条（accounts.method 是 polaris，名字是历史留下的）的净值和累计入金从这里写进 polaris_reads，账本别处照旧读那张表（第 2 节）。
+嘉信那条（accounts.method 是 journal）存的逐日快照（account_snapshots）就是账本读的净值和累计入金（第 5 节）。
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 BENCHMARK = "SPY"  # 账户、投资页的那条对比线
 US_3M = "^IRX"  # 13 周国债贴现率：无风险利率
-CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（sync_reads）
+CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（check_import）
 
 
 def account_of(conn, account_id: int) -> dict:
@@ -365,49 +365,30 @@ def write_journal(conn, account_id: int, data: dict) -> str:
 
 
 def update_journal(conn, account_id: int) -> dict:
-    """重算交易日志：按库里已有的成交重写交易日志的数据，不导入、不跑 AI。嘉信那条顺带更新账本里的净值和累计入金。"""
+    """重算交易日志：按库里已有的成交重写交易日志的数据，不导入、不跑 AI。嘉信那条的逐日快照就是账本读的净值和累计入金。"""
     data = load_journal(conn, account_id)
     built = write_journal(conn, account_id, data)
-    sync = sync_reads(conn, account_id, data.get("account") or {})
+    sync = check_import(conn, account_id, data.get("account") or {})
     return {"built_at": built, "as_of": data.get("as_of"), "sync": sync}
 
 
-def sync_reads(conn, account_id: int, equity: dict) -> dict | None:
-    """净值从交易日志算的那条（嘉信）：交易日志算出的逐日净值和累计入金写进 polaris_reads，账本别处照旧读那张表。同一种数只留一个来源：
-    写的时候把以前从 Polaris 读到的删掉（手填的留着）。
+def check_import(conn, account_id: int, equity: dict) -> dict | None:
+    """净值从交易日志算的那条（嘉信）：账本直接读这里存的逐日快照（account_snapshots，12-05 起；以前抄一份进 polaris_reads）。
 
-    记录要从开户起连续才算得对。以前读到的数比这次的第一天还早，说明这次没从开户导起，不换（只写明原因）。账本里还没有
-    以前的数（新库）就没有日子可比，净值算成过负数的也算没从开户导起（开头的入金不在里面，现金少算了），同样不写：账本继续用原来的数。
+    记录要从开户起连续才算得对：净值算成过负数的，多半没从开户导起（开头的入金不在里面，现金少算了），页面上提醒要从开户起导出。
 
-    汇款对入金（transfers.py）还是从开始用账本那天算：那以前券商之间来回转的钱没记成流水，对不上是正常的。那一天记在
-    settings 的 journal_check_from（以前读 Polaris 的第一天，没读过的是这次的最后一天），之前的来源写 history，不拿来对。"""
+    汇款对入金（transfers.py）从开始用账本那天算：那以前券商之间来回转的钱没记成流水，对不上是正常的。那一天记在
+    settings 的 journal_check_from，第一次导入（净值没算成负数的）时定成这次的最后一天，以后不动。"""
     acct = account_of(conn, account_id)
     series = equity.get("series") or []
-    if acct["method"] != "polaris" or not series:
+    if acct["method"] != "journal" or not series:
         return None
-    first = series[0][0]
-    earliest = conn.execute("SELECT min(day) FROM polaris_reads WHERE source IN ('polaris', 'history')").fetchone()[0]
-    if earliest and earliest < first:
-        return {"synced": False, "first": first, "earliest": earliest}
-    negative = None if earliest else next((row[0] for row in series if row[1] < 0), None)
+    negative = next((row[0] for row in series if row[1] < 0), None)
     if negative:
-        return {"synced": False, "first": first, "negative": negative}
-    stamp = db.now_bj().isoformat(timespec="seconds")
-    check_from = db.setting(conn, CHECK_FROM)
-    if not check_from:
-        check_from = conn.execute("SELECT min(day) FROM polaris_reads WHERE source = 'polaris'").fetchone()[0] or series[-1][0]
-        db.set_setting(conn, CHECK_FROM, check_from)
-    with conn.transaction():
-        conn.execute("DELETE FROM polaris_reads WHERE source IN ('polaris', 'history', 'journal')")
-        conn.cursor().executemany("INSERT INTO polaris_reads (fetched_at, day, equity, deposits, source) VALUES (%s, %s, %s, %s, %s)",
-                         [(stamp, row[0], repr(float(row[1])), repr(float(row[3])), "history" if row[0] < check_from else "journal")
-                          for row in series])
+        return {"synced": False, "first": series[0][0], "negative": negative}
+    if not db.setting(conn, CHECK_FROM):
+        db.set_setting(conn, CHECK_FROM, series[-1][0])
     return {"synced": True, "days": len(series), "last": series[-1][0]}
-
-
-def latest_read(conn) -> dict | None:
-    r = conn.execute("SELECT * FROM polaris_reads ORDER BY day DESC, id DESC LIMIT 1").fetchone()
-    return dict(r) if r else None
 
 
 def due_accounts(conn, now: datetime | None = None) -> list[int]:
