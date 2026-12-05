@@ -93,8 +93,9 @@ def build(files: list[tuple[str, ParseResult]]) -> dict:
     months = _months(statements, days, closed, flows, fee_rows, executions)
     as_of = max([r.coverage[1] for _, r in statements.values() if r.coverage] + [e.trade_date for e in executions],
                 default=None)
-    if opened:
-        warnings.append(f"{len(opened)} 笔交易到 {as_of} 还没平仓，不进统计")
+    # 提醒分两种（docs/ui.md 第 13 节）：warnings 是数确定错了、缺了的（黄条）；notes 是说明（小字），还没平仓、月末有持仓这些
+    notes = [f"{len(opened)} 笔交易到 {as_of} 还没平仓，不进统计"] if opened else []
+    month_warnings, month_notes = _month_warnings(months)
     roots = sorted({root_of(e.symbol) for e in executions})
     return {
         "kind": KIND,
@@ -102,7 +103,8 @@ def build(files: list[tuple[str, ParseResult]]) -> dict:
         "as_of": as_of.isoformat() if as_of else None,
         "executions": {"count": len(executions), "first": executions[0].trade_date.isoformat() if executions else None,
                        "last": executions[-1].trade_date.isoformat() if executions else None},
-        "warnings": list(dict.fromkeys(warnings + _month_warnings(months))),
+        "warnings": list(dict.fromkeys(warnings + month_warnings)),
+        "notes": notes + month_notes,
         "contracts": [_spec_row(r, multipliers.get(r)) for r in roots],
         "fee_names": FEE_NAMES,
         "trades": closed,
@@ -257,8 +259,8 @@ def _months(statements: dict[str, tuple[str, ParseResult]], days: list[dict], tr
     return out
 
 
-def _month_warnings(months: list[dict]) -> list[str]:
-    out = []
+def _month_warnings(months: list[dict]) -> tuple[list[str], list[str]]:
+    out, notes = [], []
     for r in months:
         c = r["check"] or {}
         if c.get("missing"):
@@ -269,8 +271,8 @@ def _month_warnings(months: list[dict]) -> list[str]:
         if diffs:
             out.append(f"{r['month']} 和月结单对不上：" + "，".join(diffs))
         if c.get("open_equity"):
-            out.append(f"{r['month']} 月末有持仓（浮动盈亏 {c['open_equity']:,.2f}），按月末权益看")
-    return out
+            notes.append(f"{r['month']} 月末有持仓（浮动盈亏 {c['open_equity']:,.2f}），按月末权益看")
+    return out, notes
 
 
 # ---------- 页面上按筛选现算的统计 ----------

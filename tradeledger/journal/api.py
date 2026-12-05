@@ -113,7 +113,7 @@ def head(journal: Journal) -> dict:
     存好的还是现算的，has_account 说有没有账户数据（没有时没有业绩页签）。12-05 以前存的数据里还有笔记、复盘这些，不给。"""
     data = journal.data
     if data.get("kind") == futures.KIND:  # 期货账户：页面看到 kind 换成期货的页签，数据另取（/api/journal/futures）
-        return {k: data.get(k) for k in ("kind", "currency", "as_of", "built_at", "executions", "warnings")} | {
+        return {k: data.get(k) for k in ("kind", "currency", "as_of", "built_at", "executions", "warnings", "notes")} | {
             "stats_saved": False, "has_account": False, "events": []}
     return {k: v for k, v in data.items() if k not in SEPARATE and k not in RETIRED} | {
         "stats_saved": journal.saved("stats") is not None,

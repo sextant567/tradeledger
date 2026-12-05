@@ -436,7 +436,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
               <dt>待导入转账</dt><dd><span className="num">{money(Number(a.pending), 'USD')}</span></dd>
             </>}
             {unmatched && <>
-              <dt>入金匹配</dt><dd><Tag kind="warn" solo>待对账</Tag></dd>
+              <dt>入金匹配</dt><dd><Tag solo>待对账</Tag></dd>
             </>}
           </dl>
         </section>

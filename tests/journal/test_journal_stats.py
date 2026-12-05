@@ -122,7 +122,8 @@ def test_account_view_ranges_drawdowns_and_risk():
     assert whole["risk"]["annual"] is None and not {"sortino", "calmar"} & set(whole["risk"])  # 不满一年不年化
     assert whole["risk"]["sharpe_low"] < whole["risk"]["sharpe"] < whole["risk"]["sharpe_high"]
     assert view["holdings"][-1]["name"] == "现金" and view["last"]["day"] == "2026-09-30"
-    assert len(view["notices"]["warnings"]) == 2  # 有缺口、导出不是最新
+    # 有缺口的是警示；导出不是最新是隔几天就有的，写成小字（docs/ui.md 第 13 节）
+    assert len(view["notices"]["warnings"]) == 1 and any("导出的交易历史截至" in n for n in view["notices"]["notes"])
     assert view["series"]["day"][0] == "2026-09-01" and view["series"]["exposure"][0] == pytest.approx(90)
     assert js.account_view({}) is None
     short = js.account_view(account_view_input(10))["ranges"]["all"]

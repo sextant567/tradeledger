@@ -489,15 +489,16 @@ def _period_table(series: list[dict], unit: str, benches: list[dict]) -> list[di
 
 
 def _notices(account: dict) -> dict:
-    """会影响账户数字的提醒（记录有缺口、导出不是最新）放最上面，估算了哪些持仓之类的写成一行小字。"""
+    """会影响账户数字的提醒（记录有缺口）放最上面；导出不是最新、估算了哪些持仓之类的写成一行小字
+    （docs/ui.md 第 13 节：导出截至哪天是隔几天就有的，不当警示）。"""
     coverage, estimated = account.get("coverage") or {}, account.get("estimated") or {}
     warnings = list(account.get("warnings") or [])
     for start, end in coverage.get("gaps") or []:
         warnings.append(f"{start} – {end} 未被任何一份 JSON 导出覆盖。期间如有成交或出入金，现金和持仓会算错：请从嘉信导出这段时间的"
                         "交易历史，在「设置」页签导入。")
-    if coverage.get("to") and coverage["to"] < (account.get("as_of") or ""):
-        warnings.append(f"导出的交易历史截至 {coverage['to']}，之后的成交和出入金未计入，近几日净值按当时持仓估算。")
     notes = []
+    if coverage.get("to") and coverage["to"] < (account.get("as_of") or ""):
+        notes.append(f"导出的交易历史截至 {coverage['to']}，之后的成交和出入金未计入，近几日净值按当时持仓估算。")
     if estimated.get("days"):
         symbols = estimated.get("symbols") or []
         notes.append(f"{estimated['days']} 个交易日有持仓无收盘价，按最近一次成交价估算："

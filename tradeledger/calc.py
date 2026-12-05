@@ -1610,7 +1610,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     journal_last = data["journal_reads"][-1] if data["journal_reads"] else None
 
     # 提醒
-    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out, cal)
+    alerts, short_funds = build_alerts(today, loans, month_loans, data, moves_out, accounts_out, now_assets["states"], cal)
 
     # 汇率页签：最上面是常用的几种对人民币现在的（日元按 100 日元），图是这几种每天的（不跟着本位币变）；再下面是
     # 外汇交易中心报的全部现在的，照它的先后和写法，从它那取到过的才写
@@ -1635,6 +1635,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
         "alerts": alerts,
+        "short_funds": short_funds,  # 3 天内扣款账户不够扣的（funding_short），总览「本月」表标那几期
         # 每个交易日扣的一个计划一行（due 是空的），排在前面
         "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]),
                        "dca": sorted(month_dca, key=lambda r: r["due"] or date.min)},
@@ -1850,48 +1851,33 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
     return trend, future
 
 
-def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out,
-                 cal: TradingDays | None = None) -> list[dict]:
-    """总览最上面的提醒。「这个月」那张表里已经有的（这个月要还、要扣的，以前过了日期没确认的）不再写一遍，
-    在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
-    每个交易日扣的定投自动记，不提醒哪天要扣；放假安排没取到的写一句（今年的没取到；12 月起明年的还没发）。
-    缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
-    内地的现金不够付 3 个月的要每个月的花销，在 monthly.add_to_summary 里加（12-05）。
+def build_alerts(today, loans, month_loans, data, moves_out, accounts_out, states: dict,
+                 cal: TradingDays | None = None) -> tuple[list[dict], list[dict]]:
+    """总览最上面的提醒，分级照 docs/ui.md 第 13 节（12-05 晚上定的）：只有会出事的才上色。
+    red：今天要扣、扣款账户按流水算不够；warn：3 天内要扣、扣款账户不够，部分还款没补，在途超时，余额为负，持仓没取到过价格；
+    info：等你点一下、记一笔的（一笔贷款好几期没确认，transfers 加的待对账），总览上收成一行「记账待处理」，飞书每天不推
+    （带 loan_id 的那条有「批量确认至上月」，照推）。
+    不写的：到期还本的预告（贷款页写着）、余额够的到期和待扣款（「本月」表里写着）、放假安排没取到、现金覆盖月数（是指标）。
+    「本月」那张表里已经有的部分还款不再写一遍。缺汇率不写（10-25 定的）。
     tab、account_id：页面上点了去哪个页签、打开哪个账户；loan_id：好几期没确认的那笔贷款。
-    kind：要掏钱的（overdue 逾期、due 三天内到期、short 部分还款、principal 到期还本、dca 待扣款、transit 在途超时）总览上一条一行；
-    upkeep 是记账维护的（放假安排、账面为负、没取到价格、券商出入金没对上）：总览上收成一行「记账待处理」（12-05 晚上分开的）；
-    monthly 加的现金不够付 3 个月是 liquidity。写法照 docs/ui.md 第 8.4 节"""
+    另外返回扣款不足的几行（funding_short），总览「本月」表按它标那几期。"""
     out = []
-    soon = today + timedelta(days=3)
     for x in loans:
         loan, s = x["loan"], x["s"]
         listed = {r["period"] for r in month_loans if r["loan_id"] == loan["id"]}
         late = [p for p in s["periods"] if not p["confirmed"] and p["due"] < today]
-        if len(late) > 2:  # 刚开始用时一次确认，不一期一行
-            out.append({"level": "red", "kind": "overdue", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
-                        "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期逾期"})
-        for p in s["periods"]:
-            if not p["confirmed"] and today <= p["due"] <= soon and p["period"] not in listed:
-                out.append({"level": "warn", "kind": "due", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
-                                                     f"{money(p['payment'], loan['currency'])}"})
+        if len(late) > 2:  # 刚开始用时一次确认，不一期一行；账本只知道没确认，不知道没还，不说逾期
+            out.append({"level": "info", "kind": "unconfirmed", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
+                        "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期待确认"})
         for p in s["periods"]:
             if p["confirmed"] and p["short"] > 0 and p["due"] <= today and p["period"] not in listed:
                 out.append({"level": "warn", "kind": "short", "tab": "loans",
                             "text": f"{loan['name']} 第 {p['period']} 期部分还款，未还 {money(p['short'], loan['currency'])}"})
-        if loan["method"] == "interest_only" and not s["settled"] and s["periods"]:
-            last = s["periods"][-1]
-            if not last["confirmed"] and last["due"] <= add_months(today, 6):
-                out.append({"level": "warn", "kind": "principal", "text": f"{last['due']:%Y-%m} {loan['name']}到期还本 "
-                                                     f"{money(last['principal'], loan['currency'])}"})
-    dca_rows = {(r["plan_id"], r["due"]) for r in month_dca}
-    for r in _dca_rows(data, today):
-        if r["due"] >= today and (r["plan_id"], r["due"]) not in dca_rows:
-            out.append({"level": "warn", "kind": "dca", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
-    if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
-        if not cal.cn_known(today.year):
-            out.append({"level": "warn", "kind": "upkeep", "text": f"{today.year} 年节假日安排未获取，定投暂按周一至周五扣款"})
-        elif today.month == 12 and not cal.cn_known(today.year + 1):
-            out.append({"level": "info", "kind": "upkeep", "text": f"{today.year + 1} 年节假日安排未发布，定投暂按周一至周五扣款"})
+    # 扣款不足：今天到 3 天后要扣的，按扣款账户、货币加起来比按流水算的现金多；今天就要扣的红
+    short = funding_short(data, states, today, today + timedelta(days=3), cal)
+    for r in short:
+        out.append({"level": "red" if r["first"] <= today else "warn", "kind": "funds", "account_id": r["account_id"],
+                    "text": f"扣款不足 · {r['name']}{currency_name(r['currency'])} 差 {money(r['gap'], r['currency'])}"})
     # 在途超过 TRANSIT_ALERT_BUSINESS_DAYS 个工作日的，写法照 docs/ui.md 第 8.4 节：「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」
     names = {a["id"]: a["name"] for a in data["accounts"]}
     for m in moves_out:
@@ -1899,28 +1885,68 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
             out.append({"level": "warn", "kind": "transit", "tab": "moves",
                         "text": f"在途超时 · {names.get(m['from_account'], '外部')} → {names.get(m['to_account'], '外部')} "
                                 f"{money(D(m['from_amount']), m['from_currency'])}"})
-    # 账户的提醒带上 account_id，页面上点了直接打开那个账户
+    # 账户的提醒带上 account_id，页面上点了直接打开那个账户。余额为负一定是漏记、记错；一次价格都没取到的持仓按 0 算进市值
     for a in accounts_out:
         for r in a["rows"]:
             if r["cash_negative"]:
                 what = a["cash_word"]
-                out.append({"level": "warn", "kind": "upkeep", "account_id": a["id"],
-                            "text": f"{a['name']}{currency_name(r['currency'])}账面{what}为负"})
+                out.append({"level": "warn", "kind": "negative", "account_id": a["id"],
+                            "text": f"{a['name']}{currency_name(r['currency'])}{what}为负"})
         if a["missing_prices"]:
-            out.append({"level": "warn", "kind": "upkeep", "account_id": a["id"],
+            out.append({"level": "warn", "kind": "price", "account_id": a["id"],
                         "text": f"{a['name']}未取到价格：{'、'.join(a['missing_prices'])}"})
-    return out
+    rank = {"red": 0, "warn": 1, "info": 2}
+    return sorted(out, key=lambda a: rank[a["level"]]), short
 
 
-def _dca_rows(data, today):
-    confirmed = {(m["dca_plan_id"], m["dca_due"]) for m in data["moves"] if m.get("dca_plan_id")}
-    for plan in data["dca_plans"]:
-        if plan["freq"] == "daily":  # 自动记
+def funding_short(data: dict, states: dict, today: date, end: date, cal: TradingDays | None = None) -> list[dict]:
+    """从今天到 end 那天要扣的：没确认的还款、还没扣的定投（每个交易日扣的按那几天的交易日数），
+    按扣款账户、货币加起来，比现在按流水算的现金多的一行（总览的扣款不足、飞书每周核对的「扣款余额不足」）。
+    due 是这一行里的哪几期、哪天扣：l{贷款}-{期}、d{定投}-{日期}，每个交易日扣的是 d{定投}（写最早那天）；first 是最早要扣的那天。"""
+    need: dict[tuple[int, str], dict] = {}
+
+    def add(aid, cur, label, amount, when, key):
+        if aid not in states:
+            return
+        x = need.setdefault((aid, cur), {"total": ZERO, "items": []})
+        x["total"] += amount
+        x["items"].append((when, label, amount, key))
+
+    for loan in data["loans"]:
+        if not loan["account_id"] or loan.get("settled_on"):
             continue
-        for d in dca_dues(plan, day(plan["start_on"]), today + timedelta(days=3)):
-            if (plan["id"], d.isoformat()) not in confirmed:
-                yield {"plan_id": plan["id"], "name": plan["name"], "due": d, "amount": plan["amount"],
-                       "currency": plan["currency"]}
+        pays = [p for p in data["loan_payments"] if p["loan_id"] == loan["id"]]
+        for p in loan_schedule(loan, pays, today)["periods"]:
+            if not p["confirmed"] and today <= p["due"] <= end:
+                add(loan["account_id"], loan["currency"], f"{loan['name']} {p['due']:%m-%d}", p["payment"], p["due"],
+                    f"l{loan['id']}-{p['period']}")
+    cal = cal or trading_days(data)
+    done = {(m["dca_plan_id"], m["dca_due"]) for m in data["moves"] if m.get("dca_plan_id")}
+    skipped = {(x["plan_id"], x["due"]) for x in data["dca_skips"]}
+    for plan in data["dca_plans"]:
+        if not plan["from_account"] or not dca_active(plan, today):
+            continue
+        dues = [d for d in dca_dues(plan, today, end, cal)
+                if (plan["id"], d.isoformat()) not in done and (plan["id"], d.isoformat()) not in skipped]
+        if not dues:
+            continue
+        amount = D(plan["amount"])
+        if plan["freq"] == "daily":
+            add(plan["from_account"], plan["currency"], f"定投{plan['name']} {len(dues)} 期", amount * len(dues), dues[0],
+                f"d{plan['id']}")  # 扣款按期数
+        else:
+            for d in dues:
+                add(plan["from_account"], plan["currency"], f"定投{plan['name']} {d:%m-%d}", amount, d, f"d{plan['id']}-{d.isoformat()}")
+    names = {a["id"]: a["name"] for a in data["accounts"]}
+    out = []
+    for (aid, cur), x in need.items():
+        have = cents(states[aid]["cash"].get(cur, ZERO))
+        if x["total"] > have:
+            items = sorted(x["items"], key=lambda i: i[0])
+            out.append({"account_id": aid, "name": names[aid], "currency": cur, "total": cents(x["total"]),
+                        "have": have, "gap": cents(x["total"] - have), "first": items[0][0],
+                        "items": [(label, cents(amount)) for _, label, amount, _ in items], "due": {k: when for when, *_, k in items}})
+    return sorted(out, key=lambda r: (r["account_id"], CURRENCY_RANK.get(r["currency"], 9)))
 
 
 SYMBOLS = {"CNY": "¥", "USD": "$", "HKD": "HK$", "EUR": "€", "GBP": "£", "JPY": "JP¥", "SGD": "S$", "AUD": "A$", "CAD": "C$",

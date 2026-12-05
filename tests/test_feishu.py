@@ -238,14 +238,14 @@ def test_several_drafts_typed_commands_and_problems(setup):
     model.replies.append(say("存到哪个账户？"))
     says(bot, "存 2000")
     assert text_of(last(sent)) == "存到哪个账户？" and model.sent[-1][-1]["content"] == "存 2000"
-    # 没填好的草稿没有「存」按钮，标题栏是橙的，打「存」也存不了
+    # 没填好的草稿没有「存」按钮，标题栏是蓝的（等你补，不是警示），打「存」也存不了
     bad = call("record_move", "c3", on_date="2026-11-26", from_account=999, from_currency="CNY", from_amount=1,
                to_account=ids["cmb"], to_currency="CNY", to_amount=1)
     model.replies += [tools(bad), tools(bad), tools(bad)]
     says(bot, "从不存在的账户转一块钱")
     card = last(sent)
     assert "⚠️ 无法保存" in text_of(card) and buttons(card) == []
-    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿未填完整", "orange")
+    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿未填完整", "blue")
     bad_id = max(d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"])
     says(bot, f"存 {bad_id}")
     assert "未填完整" in text_of(last(sent))
@@ -702,11 +702,11 @@ def test_reminders_are_pushed_once_a_morning(setup):
     # 一天一次
     pusher.tried = 0
     assert pusher.tick() is False and len(pushed) == 1
-    # 第二天没确认：写过了还没确认，标题栏是红的
+    # 第二天没确认：照推，不写逾期（账本只知道没确认）；只剩等你点的，标题栏蓝
     pusher.now = lambda: datetime(2026, 11, 28, 10, 0)
     pusher.tried = 0
     assert pusher.tick() is True
-    assert "11-27 · 装修贷 第 1 期 · ¥4,080.62 · 逾期" in texts(pushed[-1][1]) and pushed[-1][1]["header"]["template"] == "red"
+    assert "11-27 · 装修贷 第 1 期 · ¥4,080.62" in texts(pushed[-1][1]) and pushed[-1][1]["header"]["template"] == "blue"
     # 关了不推；推不出去的设置页上写原因
     ok(c.put("/api/settings/feishu", json={"push": False}))
     pusher.now, pusher.tried = (lambda: datetime(2026, 11, 29, 9, 30)), 0
@@ -748,13 +748,13 @@ def test_reminder_buttons_record_as_planned(setup):
     lines = texts(card)
     # 车贷 7–10 月的几期合成提醒里一条，11-15 那期照旧一行
     assert [x for x in lines if "车贷 第" in x] == [
-        "11-15 · 车贷 第 5 期 · ¥2,594.83 · 逾期",
-        "🔴 车贷 第 1–5 期逾期"]
+        "11-15 · 车贷 第 5 期 · ¥2,594.83",
+        "车贷 第 1–5 期待确认"]
     got = remind_buttons(card)
     assert [label for label, _ in got] == ["确认还款", "确认扣款", "确认还款", "批量确认至上月"]
     assert got[1][1] == {"act": "remind", "day": "2026-11-27", "do": {"k": "dca", "id": plan["id"], "due": "2026-11-26"}}
     assert got[3][1]["do"] == {"k": "through", "id": car["id"], "until": "2026-10-31"}
-    assert card["header"]["template"] == "red"
+    assert card["header"]["template"] == "blue"  # 招行够扣：都是等你点的
 
     def press(value):
         return bot.click({"open_id": ME, "value": value, "message_id": "om_remind"})
@@ -802,8 +802,8 @@ def test_nothing_to_remind_pushes_nothing(setup):
 
 
 def test_info_alerts_alone_push_nothing(setup):
-    """🔵 只是写出来的提醒（现金不够付 3 个月）不推：没什么要做的，天天一样（11-28 定的）；总览上照样写。
-    没有能点的按钮，底下不写「点一下」。"""
+    """现金不够付 3 个月是指标，不提醒、不推（docs/ui.md 第 13 节）；info 的（待对账）不推，天天一样（11-28 定的）。
+    没有能点的按钮，底下不写「点一下」。标题栏：有警示的橙，只剩等你点的蓝。"""
     c, model, bot, sent, ids = setup
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-01", "amount": "1000"}))
     ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
@@ -811,7 +811,7 @@ def test_info_alerts_alone_push_nothing(setup):
     with c.app.state.feishu.open_conn() as conn:
         data = db.load_all(conn)
         s = monthly.add_to_summary(calc.build_summary(data, date(2026, 11, 27)), data, date(2026, 11, 27))
-        assert any("不足 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
+        assert not any("个月" in a["text"] for a in s["alerts"])
         due, alerts = feishu.collect(conn, date(2026, 11, 27), "CNY")
     assert due == [] and alerts == []
     pusher = c.app.state.feishu.pusher
@@ -824,6 +824,11 @@ def test_info_alerts_alone_push_nothing(setup):
     # 有要你做的提醒、没有能点的：推，底下不写「点一下」
     card = feishu_card.reminders(date(2026, 11, 27), [], [{"level": "warn", "text": "定投 沪深300 11-30 要扣 ¥500.00"}])
     assert "点按钮确认" not in text_of(card) and card["header"]["template"] == "orange"
+    card = feishu_card.reminders(date(2026, 11, 27), [], [{"level": "info", "text": "车贷 第 1–5 期待确认",
+                                                           "act": {"k": "through", "id": 1, "until": "2026-10-31"}}])
+    assert "🔴" not in text_of(card) and card["header"]["template"] == "blue"
+    card = feishu_card.reminders(date(2026, 11, 27), [], [{"level": "red", "text": "扣款不足 · 招行人民币 差 ¥500.00"}])
+    assert "🔴 扣款不足 · 招行人民币 差 ¥500.00" in texts(card) and card["header"]["template"] == "red"
     card = feishu_card.reminders(date(2026, 11, 27), [{"due": "2026-11-27", "text": "装修贷 第 1 期要还 ¥4,084.48",
                                                        "act": {"k": "loan", "id": 1, "p": 1}}], [])
     assert "已按计划还款、扣款的点按钮确认" in text_of(card)
@@ -993,7 +998,7 @@ def test_weekly_card_blocks_and_all_match(setup):
     assert got == {(ids["cmb"], "CNY"): d("5000"), (ids["hsbc"], "HKD"): d("790")}
     r = bot.click({"open_id": ME, "value": json.loads(json.dumps(value2)), "message_id": "om_week"})
     done = r["card"]["data"]
-    assert week_buttons(done) == [] and done["header"]["template"] == "orange"  # 只剩中转账户余额未清（Wise）：要处理
+    assert week_buttons(done) == [] and done["header"]["template"] == "blue"  # 只剩中转账户余额未清（Wise）：多半漏记，等你处理
     # 要扣的不够：招行只剩 ¥3,000
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-12-05", "amount": "3000"}))
     with c.app.state.feishu.open_conn() as conn:
@@ -1514,7 +1519,7 @@ def test_chart_pieces():
 
 def test_answer_tables_follow_terms():
     """问数的几张表照 docs/ui.md、docs/terms.md 写：在途的状态一列（超过 5 个工作日的写超时，不写在日期后面）；
-    到期的状态是逾期、今天到期、未到期，每个交易日扣的定投按期数；结清了的贷款下期应还写「—」；
+    到期的状态是待确认（过了日期没确认的，不写逾期）、今天到期、未到期，每个交易日扣的定投按期数；结清了的贷款下期应还写「—」；
     净资产变动按涨跌上色，收入不上红绿；空的写「暂无数据」。"""
     n = feishu_card.Names([{"id": 1, "name": "招行", "region": "cn"}, {"id": 2, "name": "汇丰", "region": "hk"}], date(2026, 11, 27))
 
@@ -1541,7 +1546,7 @@ def test_answer_tables_follow_terms():
          "currency": "USD", "amount": 210}], "totals": {"CNY": 8194.19, "USD": 210}, "lefts": {"CNY": 4094.83, "USD": 20}}
     lines = texts(one(upcoming))
     assert lines[0] == "本月到期" and lines[1] == "到期日 | 项目 | 金额 | 状态"
-    assert lines[2:7] == ["11-15 | 车贷还款 | ¥2,594.83 | 逾期", "11-20 | 房贷还款 | ¥4,099.36 | 已还",
+    assert lines[2:7] == ["11-15 | 车贷还款 | ¥2,594.83 | 待确认", "11-20 | 房贷还款 | ¥4,099.36 | 已还",
                           "11-27 | 沪深300定投 | ¥1,000.00 | 今天到期", "11-28 | 标普500定投 | ¥500.00 | 未到期",
                           "11-02 – 11-30 | 纳指定投（每个交易日） | $210.00 | 已扣款 19/21 期"]
     assert lines[7] == "合计 ¥8,194.19 · $210.00 · 未还款、未扣款 **¥4,094.83 · $20.00**"

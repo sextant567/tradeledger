@@ -681,7 +681,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .model-item .from { flex: none; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .model-item .tick { flex: none; color: var(--accent); }
 .model-none { padding: 8px 10px; color: var(--text-3); font-size: 13px; }
-.model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--warn); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
+.model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
 /* 指着的时候和别的主按钮一样亮一点，不再画一圈（外圈正亮着，圈里套圈） */
 .send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; transition: box-shadow 0.12s, filter 0.12s; }
 .send:hover:not(:disabled) { filter: brightness(1.1); }
