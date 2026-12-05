@@ -208,6 +208,8 @@
   & .dash-mid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--gap); }
   & .dash-account { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
   & :is(.dash-mid, .dash-account) > * { min-width: 0; }
+  /* 两栏放单数张：最后一张占满一排，不留半排空着（期货概览的分组表） */
+  & .dash-account > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   @media (max-width: 900px) { & :is(.dash-mid, .dash-account) { grid-template-columns: minmax(0, 1fr); } }
   /* 同一排的卡片等高：图把剩下的高度占满，底边对齐 */
   & :is(.grid-2, .dash-mid, .dash-account) > .card { display: flex; flex-direction: column; }
