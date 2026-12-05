@@ -20,7 +20,7 @@
   --r-md: 6px;
   --r-lg: 8px;
   --cell-x: 12px;
-  --rail-w: 184px;
+  --rail-w: 148px;
   --page-w: 1440px;
   --page-x: 32px;
 
@@ -206,11 +206,11 @@ a:hover { text-decoration: underline; }
 .shell { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100dvh; }
 .rail {
   position: sticky; top: 0; z-index: 6; height: 100dvh; display: flex; flex-direction: column; gap: 2px;
-  padding: 16px 12px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
+  padding: 16px 10px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
 }
 .rail::-webkit-scrollbar { display: none; }
 .rail .logo {
-  flex: none; display: block; margin-bottom: 12px; padding: 4px 10px; color: var(--rail-on-text);
+  flex: none; display: block; margin-bottom: 12px; padding: 4px 8px; color: var(--rail-on-text);
   font-size: 16px; font-weight: 500; line-height: 24px; text-decoration: none;
 }
 .rail .logo .short { display: none; }

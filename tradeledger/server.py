@@ -548,7 +548,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 所有投资账户合起来（第 22 节）：总览的「今年投资收益率」
+    # 所有投资账户合起来（第 22 节）：总览 12-05 晚上去掉了「今年投资收益率」，网页上不再取；测试、scripts/dump_api.py 还对它
     @app.get("/api/invest")
     def invest_report(base: str | None = None):
         c = conn()
