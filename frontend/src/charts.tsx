@@ -235,7 +235,7 @@ export function RateChart({ points, label, unit, span, mark }: { points: RatePoi
         <EChart build={build} height={200} label={`${label}合多少${unit}`} />
       </div>
       <div className="hint" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 28 }}>
-        <span>{ymd(t0)} 到 {ymd(t1)}{pannable ? '，按住图左右拖看别的时候' : ''}</span>
+        <span>{ymd(t0)} 到 {ymd(t1)}</span>
         {t1 < last && <button className="btn small" onClick={() => setEnd(null)}>回到最近</button>}
       </div>
     </div>

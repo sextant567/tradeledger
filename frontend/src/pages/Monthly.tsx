@@ -191,8 +191,8 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const into = comp.income + comp.other_in
   const saved = into + comp.spend + comp.interest + comp.costs
   const full = fm.filter((m) => !m.partial)
-  const spendNote = (fm.length === 1 && focus.partial) || tiny(comp.spend) ? '更新月末余额后才完整'
-    : full.length > 1 ? `每月平均 ${b(-full.reduce((a, m) => a + m.components.spend, 0) / full.length)}` : '含未记录的利息'
+  const spendNote = (fm.length === 1 && focus.partial) || tiny(comp.spend) ? '待更新月末余额'
+    : full.length > 1 ? `每月平均 ${b(-full.reduce((a, m) => a + m.components.spend, 0) / full.length)}` : ''
 
   const steps = [
     { label: '期初', value: start.net, total: true },
@@ -232,7 +232,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
           <div className="note">{spendNote}</div></div>
         <div className="tile"><div className="label">{of}储蓄率</div>
           <div className={'value ' + (into > 0 ? cls(saved) : '')}>{into > 0 ? pct((saved / into) * 100) : '—'}</div>
-          <div className="note">{into > 0 ? <>结余 {S(saved)}</> : '未记录收入，无法计算'}</div></div>
+          <div className="note">{into > 0 ? <>结余 {S(saved)}</> : '未记录收入'}</div></div>
         <div className="tile"><div className="label">{of}投资盈亏</div>
           <div className={'value ' + cls(comp.invest)}>{S(comp.invest)}</div>
           <div className="note">汇兑盈亏 {S(comp.fx)}</div></div>
@@ -447,7 +447,7 @@ const multiOf = (rows: Row[]) => (a: Row) => rows.filter((x) => x.account_id ===
 function Residual({ a }: { a: Row }) {
   return (
     <td className="num">
-      {[[a.residual_spend, ' 支出', '支出（轧差）：未记录的支出、利息等'], [a.residual_invest, ' 投资盈亏', '投资盈亏']]
+      {[[a.residual_spend, ' 支出', '支出（轧差）'], [a.residual_invest, ' 投资盈亏', '投资盈亏']]
         .filter(([x]) => !nil(x as number)).map(([x, label, title]) => (
           <div key={label} className={cls(x)} title={title}>{z(x, a.currency)}<span className="muted">{label}</span></div>
         ))}
@@ -515,7 +515,7 @@ function MonthDetail({ m, base, reload }: { m: Row; base: string; reload: () => 
       {m.income_items.length > 0 && (
         <div className="card-note">收入：{m.income_items.map((i: Row) => `${i.name} ${money(i.amount, i.currency)}`).join('，')}</div>
       )}
-      {m.new_accounts.length > 0 && <div className="card-note">新纳入账户：<Names items={m.new_accounts} />（期初不算增长）</div>}
+      {m.new_accounts.length > 0 && <div className="card-note">新纳入账户：<Names items={m.new_accounts} /></div>}
       <div className="scroll">
         <table className="tight">
           <thead>
@@ -576,7 +576,7 @@ function ArchiveNote({ m, base, reload }: { m: Row; base: string; reload: () => 
   const why: string[] = []
   if (a.records_total) why.push(`记录有改动：${(a.records as Row[]).map((r) => `${r.op}${r.table} ${md(r.date)}`).join('、')}${a.records_total > a.records.length ? ` 等 ${a.records_total} 条` : ''}`)
   if (a.imported) why.push('重新导入过')
-  if (a.market) why.push('记录和导入未变，行情有更新')
+  if (a.market) why.push('行情有更新')
   const accept = () => api('POST', `/api/monthly/${m.month}/archive`, {}).then(reload, (e) => setErr(e.message))
   return (
     <div className="card-note">

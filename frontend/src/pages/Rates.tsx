@@ -32,7 +32,7 @@ export default function Rates({ s, reload }: PageProps) {
     setFailed(null)
     try {
       const r = await api<{ market: { errors: string[] } }>('POST', '/api/refresh?force=true')
-      if (r.market.errors.length) setFailed(`本次未取全，沿用上次数据：${r.market.errors.join('；')}`)
+      if (r.market.errors.length) setFailed(`未取全：${r.market.errors.join('；')}`)
     } catch (e: any) {
       setFailed(e.message)
     }
@@ -74,7 +74,7 @@ export default function Rates({ s, reload }: PageProps) {
           <div className="tile" key={p.currency}>
             <div className="label">1 {curName(p.currency)}</div>
             <div className="value">{rate(p.rate)} <small>{curName(p.quote)}</small></div>
-            {old(p.date) && <div className="note">截至 {md(p.date)}，之后未取到</div>}
+            {old(p.date) && <div className="note">截至 {md(p.date)}</div>}
           </div>
         ))}
       </div>
