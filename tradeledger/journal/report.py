@@ -139,8 +139,6 @@ def dimension(trades: list[dict], value: Callable[[dict], object], order: list[s
         "rows": rows,
         "cards": {
             "pnl": _extreme(filled, "pnl"), "nav": _extreme(filled, "nav"),
-            "active": max(filled, key=lambda r: r["count"])["name"] if filled else None,
-            "win": max(filled, key=lambda r: (r["win_rate"] or 0, r["count"]))["name"] if filled else None,
         },
         "cross": {"symbols": cross, "cells": cells},
     }

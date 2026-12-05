@@ -353,6 +353,8 @@ a:hover { text-decoration: underline; }
 @media (max-width: 1240px) { .tiles:has(> :nth-child(6):last-child) { --cols: 3; } }
 @media (max-width: 560px) { .tiles:has(> :nth-child(6):last-child) { --cols: 2; } }
 @media (max-width: 900px) { .tiles:has(> :nth-child(5):last-child) { --cols: 3; } }
+/* 四个并列的（贷款、交易日志）窄了排成两行两个，不排成 3 + 1 留一个撑满一排；有主角的那排主角自己占一排，不走这条 */
+@media (max-width: 900px) { .tiles:not(:has(> .hero)):has(> :nth-child(4):last-child) { --cols: 2; } }
 .tile {
   flex: 1 1 max(var(--tile-min, 160px), calc((100% - (var(--cols) - 1) * 14px) / var(--cols))); min-width: min-content; padding: 14px 16px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card);

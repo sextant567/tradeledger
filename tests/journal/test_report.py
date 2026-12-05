@@ -38,8 +38,8 @@ def test_every_dimension_has_rows_cards_and_a_cross_matrix():
     assert (monday["avg_win"], monday["avg_loss"], monday["profit_factor"]) == (100.0, -45.0, pytest.approx(100 / 90))
     assert monday["nav"] == pytest.approx(0.1) and "r" not in monday
     cards = weekday["cards"]
-    assert cards["pnl"] == {"best": "周二", "worst": "周一"} and cards["active"] == "周一" and "r" not in cards
-    assert cards["win"] == "周二"  # 一笔 100%，胜率最高就是它；一样的按先后
+    # 只有最佳、最差（12-05 去掉了最活跃、胜率最高：一个是表按笔数排的第一行，一个没有最少笔数，一笔赚的就是 100%）
+    assert cards == {"pnl": {"best": "周二", "worst": "周一"}, "nav": cards["nav"]}
     cross = weekday["cross"]
     assert cross["symbols"] == ["AAA", "BBB"]  # 按笔数
     assert cross["cells"][0][0]["count"] == 2 and cross["cells"][0][1]["count"] == 1 and cross["cells"][0][1]["pnl"] == -50.0
@@ -65,7 +65,7 @@ def test_the_symbol_dimension_has_no_matrix():
 
 def test_nothing_to_report():
     part = report.report_part([])
-    assert part["dims"]["weekday"]["rows"] == [] and part["dims"]["weekday"]["cards"]["active"] is None
+    assert part["dims"]["weekday"]["rows"] == [] and part["dims"]["weekday"]["cards"]["pnl"] == {"best": None, "worst": None}
     assert [tab["key"] for tab in part["tabs"]] == ["symbol", "time", "risk"]
     assert [d["key"] for d in part["tabs"][0]["dims"]] == ["symbol", "instrument", "price", "dte"]  # 期权的到期天数并进标的
 

@@ -78,12 +78,14 @@ export default function Loans({ s, reload, open }: PageProps) {
         <button className="btn primary" onClick={() => edit(open, reload, '新增贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>新增贷款</button>
       </PageHead>
       <div className="tiles">
-        <div className="tile hero"><div className="label">负债合计</div><div className="value">{B(t.debt)}</div>
+        {/* 四张并列，不放大（12-05）；年利息换成剩余利息：年利息是负债合计 × 平均年利率，乘得出来 */}
+        <div className="tile"><div className="label">负债合计</div><div className="value">{B(t.debt)}</div>
           {t.debt > 0 && t.assets > 0 && <div className="note">资产负债率 {pct((t.debt / t.assets) * 100)}</div>}</div>
         <div className="tile"><div className="label">本月应还</div><div className="value">{B(t.month_due)}</div>
           {t.month_due > 0 && <div className="note">已还 {B(t.month_paid)}</div>}</div>
         <div className="tile"><div className="label">平均年利率</div><div className="value">{pct(t.debt_rate, 2)}</div></div>
-        <div className="tile"><div className="label">年利息</div><div className="value">{t.debt > 0 ? B(t.debt_interest_year) : '—'}</div></div>
+        <div className="tile"><div className="label">剩余利息</div><div className="value">{t.debt > 0 ? B(t.debt_interest_left) : '—'}</div>
+          {t.debt_payoff && <div className="note">最晚结清 {t.debt_payoff.slice(0, 7)}</div>}</div>
       </div>
       <div className="card">
         <h2><span className="t">贷款</span></h2>

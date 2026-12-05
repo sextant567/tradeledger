@@ -8,7 +8,7 @@ import { Delta } from "./ui";
 import { el } from "./lib/dom";
 import { isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
-import { amount, Card, money, Pnl, pnlNode, signedMoney, Tile, Warnings, weekday } from "./bits";
+import { amount, Card, money, Pnl, pnlNode, signedMoney, Tile, Warnings } from "./bits";
 import { lineChart, multiLine, TimeChart } from "./time-chart";
 import type { AccountRange, AccountView, Benchmark, PeriodRow } from "./types";
 
@@ -70,7 +70,7 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
         <span className="muted small">{`${period.from} – ${period.to}，${period.trading_days} 个交易日`}</span>
       </div>
       <section>
-        <div className="tiles kpi">
+        <div className="tiles">
           <Tile label="账户净值" value={money(last.equity, 0)} note={`现金 ${money(last.cash, 0)} · 持仓 ${money(last.invested, 0)}`} />
           <Tile label={period.all ? "累计盈亏" : "区间盈亏"} value={<Pnl value={period.pnl} digits={0} />}
             note={period.all ? `净入金 ${money(last.deposits, 0)}` : `期间出入金 ${signedMoney(period.flow, 0)}`} />
@@ -78,12 +78,9 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
           {chosen ? <>
             <Tile label={`同样出入金买 ${bench}`} value={<Delta value={versus?.shadow_mwr} />}
               note={isNum(versus?.gap) ? `期末市值 ${money(versus.shadow_end, 0)}，账户${versus.gap >= 0 ? "跑赢" : "跑输"} ${money(Math.abs(versus.gap), 0)}` : undefined} />
-            <Tile label={`${bench} 同期`} value={<Delta value={versus?.ret} />}
-              note={isNum(versus?.excess) ? `按时间加权账户${versus.excess >= 0 ? "跑赢" : "跑输"} ${num(Math.abs(versus.excess), 1)}%` : "含分红"} />
           </> : null}
           <Tile label="最大回撤" value={<Delta value={period.drawdown} />}
             note={period.drawdown_from ? `${period.drawdown_from} 高点 → ${period.drawdown_to}` : "区间内无回撤"} />
-          <Tile label="最近一个交易日" value={<Pnl value={last.pnl} digits={0} />} note={`${last.day} ${weekday(last.day)} · ${signed(last.change, 2)}`} />
         </div>
       </section>
       <Curves view={view} period={period} chosen={chosen} />
@@ -147,13 +144,11 @@ function Risk({ period }: { period: AccountRange }) {
   if (!r) return <p className="muted small">交易日不足 20 天</p>;
   return (
     <div>
-      <div className="tiles quad">
+      <div className="tiles">
         <Tile label="年化收益率" value={isNum(r.annual) ? signed(r.annual, 1) : "—"}
           note={isNum(r.annual) ? `${r.days} 个交易日` : `${r.days} 个交易日，未年化`} />
         <Tile label="年化波动率" value={rate(r.volatility)} />
         <Tile label="夏普比率" value={num(r.sharpe)} note={isNum(r.sharpe_low) ? `95% 区间 ${num(r.sharpe_low)} ~ ${num(r.sharpe_high)}` : undefined} />
-        <Tile label="索提诺比率" value={num(r.sortino)} />
-        <Tile label="卡玛比率" value={num(r.calmar)} note={isNum(r.calmar) ? undefined : "不满一年不计算"} />
         <Tile label="最差单日" value={signed(r.worst_day, 2)} note={`5% 分位 ${signed(r.worst_5pct, 2)}`} />
       </div>
     </div>
@@ -278,12 +273,25 @@ function Flows({ period }: { period: AccountRange }) {
   return (
     <section>
       <h2>资金流水</h2>
-      <div className="tiles">
-        {totals.map((t) => (
-          <Tile key={t.kind} label={t.name} value={["deposit", "withdrawal"].includes(t.kind) ? money(t.total) : <Pnl value={t.total} />}
-            note={t.kind === "fees" ? `${t.count} 个交易日` : `${t.count} 笔`} />
-        ))}
-      </div>
+      {/* 各类合计是明细，用小表不用指标卡（12-05 改的：一类一张卡，几张跟着类别数变） */}
+      {totals.length ? (
+        <div className="card">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>类别</th><th className="r">次数</th><th className="r">金额</th></tr></thead>
+              <tbody>
+                {totals.map((t) => (
+                  <tr key={t.kind}>
+                    <td>{t.name}</td>
+                    <td className="r num">{t.kind === "fees" ? `${t.count} 个交易日` : `${t.count} 笔`}</td>
+                    <td className="r">{["deposit", "withdrawal"].includes(t.kind) ? money(t.total) : <Pnl value={t.total} />}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
       {items.length ? (
         <details className="card" style={{ marginTop: 12 }}>
           <summary>{`逐笔明细（${items.length} 条，不含手续费）`}</summary>
