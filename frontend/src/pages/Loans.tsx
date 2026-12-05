@@ -5,7 +5,7 @@ import { StackBars } from '../assetCharts'
 import { debtColor } from '../charts'
 import { del, edit, loanFields, payDialog, prepayDialog, quickPay } from '../forms'
 import { curName, inBase, INTEREST_BASIS, LOAN_METHOD, md, money } from '../fmt'
-import { ConfirmDialog, Info, Tag } from '../ui'
+import { ConfirmDialog, Tag } from '../ui'
 
 const nextMonth = (k: string) => {
   const [y, m] = k.split('-').map(Number)
@@ -43,9 +43,7 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
   return (
     <div className="card">
       <h2>
-        <span className="t">{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}
-          {show === 'pay' && <Info>特别高的那根截断了，头上写着一共多少</Info>}
-        </span>
+        <span className="t">{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}</span>
         <span className="tools">
           <span className="seg" role="group" aria-label="看什么">
             <button className={show === 'pay' ? 'on' : ''} aria-pressed={show === 'pay'} onClick={() => setShow('pay')}>要还多少</button>
@@ -154,8 +152,6 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
           l.account_id && `从${acc[l.account_id]}扣`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
           `利息合计 ${money(l.interest_total, l.currency)}`]
           .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
-        {' '}
-        {l.interest_basis === 'daily' && <Info>利息 = 剩余本金 × 年利率 ÷ 360 × 天数</Info>}
         {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
           <div>要是每期都按时还，现在该剩 {money(l.planned_remaining, l.currency)}；差在第 {l.behind.map((b: any) => b.period).join('、')} 期</div>
         )}

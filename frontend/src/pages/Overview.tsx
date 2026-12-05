@@ -178,7 +178,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
 
       <div className="tiles">
         <div className="tile hero">
-          <div className="label">净资产<Info>资产 − 负债，全部折{name}；涨跌不算新记的账户</Info></div>
+          <div className="label">净资产</div>
           <div className="value">{B(t.net_worth)}</div>
           <div className="note">
             {month && <span className="nw">比上月底 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>}
@@ -188,7 +188,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
         {inv !== null && (
           <div className="tile">
-            <div className="label">今年投资收益率<Info>不含汇率，和「投资」页签同一个数</Info></div>
+            <div className="label">今年投资收益率</div>
             <div className={'value ' + cls(ytdInv?.return_pct ?? 0)}>
               {ytdInv?.return_pct == null ? '—' : `${ytdInv.return_pct >= 0 ? '+' : ''}${Number(ytdInv.return_pct).toFixed(1)}%`}
             </div>
@@ -204,7 +204,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             不写其中汇率：和按币种的汇率赚亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
         {s.gains.rows.length > 0 && (
           <div className="tile">
-            <div className="label">总盈亏<Info>各账户从开户起的赚亏加起来，销户的也算</Info></div>
+            <div className="label">总盈亏</div>
             <div className={'value ' + cls(s.gains.total.gain)}>{signed(s.gains.total.gain, s.base, 0)}</div>
             <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>看各账户 →</button></div>
           </div>
@@ -215,7 +215,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
         {/* 负债占资产的百分之几（负债率）越低越稳；借钱的成本和投资收益率放在一排比 */}
         <div className="tile">
-          <div className="label">负债合计{t.debt_rate !== null && <Info>平均年利率按剩余本金加权，一年利息按现在的剩余本金估</Info>}</div>
+          <div className="label">负债合计</div>
           <div className="value">{B(t.debt)}</div>
           {t.debt > 0 && (
             <div className="note">
@@ -235,7 +235,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <h2>
           <span className="t">净资产
             {shown === 'trend' && (showFuture || notFull) && <Info>{[showFuture && '虚线是以后，资产按现在的数不动', notFull && `${fullFrom} 以前账户没记全，不画`].filter(Boolean).join('；')}</Info>}
-            {shown === 'sources' && <Info>{notFull ? `${full[0].month} 以前账户没记全，不画；` : ''}柱子是累计的，几块加起来是净资产</Info>}
+            {shown === 'sources' && <Info>{notFull ? `${full[0].month} 以前账户没记全，不画；` : ''}柱子是累计的</Info>}
           </span>
           <span className="tools">
             {shown === 'trend' && <button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button>}
@@ -259,8 +259,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <div className="card side">
         <h2>
           <span className="t">资产构成
-            {by === 'class' && <Info>{alloc ? `短债 ETF 算现金；离目标差 ${alloc.band} 个百分点以上的标黄` : '短债 ETF 算现金，银行里的股票算股票'}</Info>}
-            {by === 'place' && <Info>跟账户开在哪走；股票、基金标过的按标的</Info>}
+            {by === 'class' && <Info>短债 ETF 算现金</Info>}
           </span>
           <span className="tools">
             <span className="seg" role="group" aria-label="怎么分">
@@ -305,16 +304,12 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看 */}
       <div className="card main">
         <h2>
-          <span className="t">按币种
-            {(s.usd_hkd || s.base === 'USD' || s.base === 'HKD') && (
-              <Info>{s.usd_hkd && `美元、港币一起跌 5%，净资产少约 ${B(s.usd_hkd.per_5pct)}。`}{(s.base === 'USD' || s.base === 'HKD') && `港币和美元挂钩，${s.base === 'USD' ? '港币' : '美元'}那一行几乎不随汇率变`}</Info>
-            )}
-          </span>
+          <span className="t">按币种</span>
         </h2>
         {s.by_currency.length === 0 ? <div className="muted">还没有账户</div> : <div className="scroll keep-rows">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">占资产</th><th className="num">汇率变 1%</th>
-              <th className="num"><span className="nw">汇率赚亏<Info>{`换来的外币按平均成本算，一共 ${signed(t.fx_unrealized, s.base, 0)}`}{t.fx_realized_year ? `；今年换回${name}的 ${signed(t.fx_realized_year, s.base, 0)}` : ''}</Info></span></th></tr></thead>
+              <th className="num">汇率赚亏</th></tr></thead>
             <tbody>
               {s.by_currency.map((c: any) => (
                 <tr key={c.currency}>
@@ -340,7 +335,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       </div>
       {/* 多快能用上（12-05）；每月要付的是月供加花销，定投能停、钱还是自己的，不算进去 */}
       <div className="card side">
-        <h2><span className="t">钱多快能用上<Info>{s.cash.word === '应急金' ? '月供里先息后本只算利息；够付几个月只算打了应急金标签的账户的现金' : '月供里先息后本只算利息；够付几个月只算随时能用的（内地的现金）'}</Info></span></h2>
+        <h2><span className="t">钱多快能用上</span></h2>
         <ShareBar items={liquidity} currency={s.base} />
         <table>
           <tbody>

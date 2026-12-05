@@ -5,7 +5,7 @@ import { GainBars } from '../investCharts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_NAME, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
-import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
+import { CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
 // 收在最下面一行里的：打了归档、中转的和销户的（第 28 节，以前是「折叠」的勾）
 const tucked = (a: any) => a.closed || !!a.folded
@@ -30,7 +30,7 @@ function Gains({ g, base }: { g: any; base: string }) {
   )
   return (
     <div className="card" id="gains">
-      <h2><span className="t">各账户赚亏<Info>从开户起算，归档、销户的也算</Info></span></h2>
+      <h2><span className="t">各账户赚亏</span></h2>
       <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, tag: tag(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
         totalSub={Math.round(t.fx_gain) !== 0 ? <>其中汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></> : undefined}
@@ -204,7 +204,7 @@ export default function Accounts(props: PageProps) {
         {s.accounts.length > 0 && (
           <div className="scroll">
             <table>
-              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新<Info>填余额、记流水、买卖里最晚的一天</Info></th></tr></thead>
+              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新</th></tr></thead>
               <tbody>
                 {front.map(accountRows)}
                 {back.length > 0 && (
@@ -394,7 +394,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
       {/* 有股票的（银行里的也一样）：现值 = 持仓的市值 + 现金；每只写成本和赚了多少（方案第 5 节「股票」） */}
       {a.has_holdings && (
         <section>
-          <h4>现值怎么来的<Info>成本含佣金税费；改持仓没填成本的按那天收盘价算</Info></h4>
+          <h4>现值怎么来的</h4>
           {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">股票都卖了，{what}也是 0</div> : (
             <div className="scroll"><table className="mini">
               <thead><tr><th>持仓</th><th className="num">股数</th><th className="num">价格</th><th className="num">市值</th><th className="num">成本</th><th className="num">赚了</th></tr></thead>
@@ -422,7 +422,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       {a.trades.length > 0 && (
         <section>
-          <h4>买卖<Info>落袋 = 到手的 − 卖掉那几股的成本</Info></h4>
+          <h4>买卖</h4>
           <div className="scroll"><table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th className="num">这个账户</th><th className="num">落袋</th><th>算进{what}了没有</th><th /></tr></thead>
             <tbody>{trades.map((t: any) => {
@@ -443,7 +443,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       {a.balances.length > 0 && (
         <section>
-          <h4>{what}记录<Info>差的是利息、花销这些没记流水的</Info></h4>
+          <h4>{what}记录</h4>
           <table className="mini">
             <thead><tr><th>日期</th><th>币种</th><th className="num">填的</th><th className="num">按流水算的</th><th className="num">差</th><th /><th /></tr></thead>
             <tbody>{bals.map((b: any) => (
@@ -459,9 +459,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
       )}
 
       <section className="wide">
-        <h4>流水
-          <Info>{a.method === 'journal' ? '流水只用来对入金' : `现值 = ${a.has_holdings ? '持仓 + ' : ''}最近一次填的${what} + 之后的流水`}</Info>
-        </h4>
+        <h4>流水</h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (
           <table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th>对方</th><th className="num">这个账户</th><th>算进现值了没有</th><th /></tr></thead>

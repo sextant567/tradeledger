@@ -84,7 +84,7 @@ export default function Rates({ s, reload }: PageProps) {
         </h2>
         <div className="legend">
           <span>1 {name}合多少人民币</span>
-          {mark && <Info>虚线是你换汇的平均成本，在它上面是赚的</Info>}
+          {mark && <Info>虚线是你换汇的平均成本</Info>}
         </div>
         <RateChart key={`${cur.currency}-${span}`} points={cur.points} label={`1 ${name}`} unit="人民币" span={span} mark={mark} />
         <div className="rate-stats">
@@ -109,7 +109,7 @@ export default function Rates({ s, reload }: PageProps) {
       </div>
       {(s.rates_market ?? []).length > 0 && (
         <div className="card">
-          <h2><span className="t">外汇交易中心报的全部汇率<Info>前面那种 1 个（日元 100 个）合多少后面那种</Info></span></h2>
+          <h2><span className="t">外汇交易中心报的全部汇率</span></h2>
           <div className="rate-grid">
             {s.rates_market.map((p: any) => (
               <div key={p.currency + p.quote}>

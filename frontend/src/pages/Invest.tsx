@@ -122,32 +122,32 @@ export default function Invest({ s }: PageProps) {
       </div>
       <div className="tiles">
         <div className="tile hero">
-          <div className="label">投资的钱<Info>银行的现金不算</Info></div>
+          <div className="label">投资的钱</div>
           <div className="value">{B(h.total)}</div>
           <div className="note">{h.rows.length} 只标的，{h.balances.length} 个账户的余额</div>
         </div>
         <div className="tile"><div className="label">{p.label}投资涨跌</div>
           <div className={'value ' + cls(p.gain)}>{S(p.gain)}</div>
           <div className="note">不含汇率</div></div>
-        <div className="tile"><div className="label">{p.label}收益率<Info>按月连乘，不年化，不含汇率</Info></div>
+        <div className="tile"><div className="label">{p.label}收益率</div>
           <div className={'value ' + cls(p.return_pct ?? 0)}>{p.return_pct === null ? '—' : `${p.return_pct >= 0 ? '+' : ''}${Number(p.return_pct).toFixed(1)}%`}</div>
           <div className="note">
             {benchEnd !== null && <span className="nw">{r.bench} {benchEnd >= 1 ? '+' : ''}{((benchEnd - 1) * 100).toFixed(1)}%</span>}
             {benchEnd !== null && p.max_drawdown ? '，' : ''}
             {p.max_drawdown ? <span className="nw">最大回撤 {pct(p.max_drawdown)}</span> : ''}
           </div></div>
-        <div className="tile"><div className="label">最大一只<Info>当现金用的短债 ETF 不算</Info></div>
+        <div className="tile"><div className="label">最大一只</div>
           <div className="value">{h.top1 === null ? '—' : pct(h.top1)}</div>
           <div className="note">{h.top5 === null ? '' : `最大 5 只 ${pct(h.top5)}`}</div></div>
       </div>
 
       <div className="grid2 even">
         <div className="card">
-          <h2><span className="t">收益率<Info>不含汇率</Info></span></h2>
+          <h2><span className="t">收益率</span></h2>
           <IndexLines points={p.series.map((x: Row) => ({ month: x.month, values: r.bench ? [x.index, x.bench] : [x.index] }))} series={series} label="合起来的收益率和基准" />
         </div>
         <div className="card">
-          <h2><span className="t">回撤<Info>按月底算，月中更深的看不到</Info></span></h2>
+          <h2><span className="t">回撤</span></h2>
           {p.series.length >= 2 && !hasDrawdown ? <div className="muted">每个月底都是这段时间的新高，没有回撤</div> : (
             <IndexLines points={p.series.map((x: Row) => ({ month: x.month, values: r.bench ? [1 + x.drawdown, x.bench_drawdown === null ? null : 1 + x.bench_drawdown] : [1 + x.drawdown] }))}
               series={series} label="合起来和基准离最高点差多少" area />
@@ -156,7 +156,7 @@ export default function Invest({ s }: PageProps) {
       </div>
 
       <div className="card">
-        <h2><span className="t">合并持仓<Info>同一只跨账户合起来，期权挂在标的下面</Info></span></h2>
+        <h2><span className="t">合并持仓</span></h2>
         <HoldingMap items={mapItems} classes={classes} currency={base} label="持仓分布：方块大小是市值，颜色是资产类别" />
         <div className="scroll">
           <table>
@@ -236,7 +236,7 @@ export default function Invest({ s }: PageProps) {
             label="每月底的投资的钱拆成投进去的、投资涨跌和汇率" />
         </div>
         <div className="card">
-          <h2><span className="t">折成{curName(base)}赚了多少<Info>开始以来，银行不算；路费是换汇的费用和点差</Info></span></h2>
+          <h2><span className="t">折成{curName(base)}赚了多少<Info>开始以来的，不跟上面选的时间段</Info></span></h2>
           <table>
             <tbody>
               <tr><td>投进去</td><td className="num">{B(fx.total.invested_base)}</td></tr>
@@ -256,7 +256,7 @@ export default function Invest({ s }: PageProps) {
       </div>
 
       <div className="card">
-        <h2><span className="t">定投和主动<Info>{`同样的钱、同样的日子买${r.bench ?? '基准'}，现在值多少`}</Info></span></h2>
+        <h2><span className="t">定投和主动</span></h2>
         {r.groups.length === 0 ? <div className="muted">还没有投资账户</div> : (
           <div className="scroll">
             <table>

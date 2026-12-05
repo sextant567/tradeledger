@@ -100,7 +100,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">模型<Info>对话和 AI 复盘的内容会发给这个接口</Info></span>
+        <span className="t">模型</span>
       </h2>
       {!llm ? (err ? <div className="error">{err}</div> : <Loading />) : (
         <>
@@ -134,7 +134,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
                 {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">取到的模型里没有它，换一个</span>}
               </dd>
-              <dt>看图的模型<Info>飞书上的截图先给它抄字；没挑的用默认模型</Info></dt>
+              <dt>看图的模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={{ ...llm, default: null, models: [...llm.see, ...llm.models.filter((m) => !llm.see.includes(m))] }}
                   current={llm.vision} none="和默认模型一样" pick={(model) => put('/api/settings/llm/vision', { model })} down />
@@ -213,7 +213,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">飞书<Info>你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
+        <span className="t">飞书</span>
       </h2>
       {!fs ? (err ? <div className="error">{err}</div> : <Loading />) : (
         <>
@@ -255,7 +255,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                   : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
               </dd>
               {fs.push && fs.user && <>
-                <dt>每周的账户<Info>内地休息的头一天早上、最后一天早上和晚上看一遍：常用账户的余额这周没填、嘉信没导入到美股休市前最后一个交易日的才推，填了、导了就不推</Info></dt>
+                <dt>每周的账户<Info>余额这周都填了、嘉信也导到了的就不推</Info></dt>
                 <dd>
                   {fs.week_next ? <>下次 {fs.week_next}</> : <span className="muted">还没排上</span>}
                   {fs.holidays_missing && <span className="muted">（今年的放假安排还没取到，先按周六周日算）</span>}
@@ -477,7 +477,7 @@ function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">本位币<Info>交易页签按券商的币种，不跟它</Info></span>
+        <span className="t">本位币</span>
         <span className="seg" role="group" aria-label="本位币">
           {BASES.map((b) => <button key={b} aria-pressed={b === (saving ?? s.base)} disabled={!!saving} onClick={() => void pick(b)}>{curName(b)}</button>)}
         </span>

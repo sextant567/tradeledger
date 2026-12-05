@@ -2,7 +2,6 @@
 // journal_stats.trade_stats 按当前筛选算好的，这里只显示；显示单位换美元、占净值、R，隐私模式下不写金额，按占开仓时净值画。净值、回撤是整个账户的，只跟时间范围。
 
 import { useCallback, useMemo, useState } from "react";
-import { Info } from "../ui";
 import { api, useQuery } from "./client";
 import { el } from "./lib/dom";
 import { alpha, type ChartColors, EChart, baseOption } from "../echart";
@@ -106,7 +105,7 @@ function ScoreRadar({ stats }: { stats: TradeStats }) {
   }, [signature]);
   return (
     <div className="card dash-score">
-      <h3>综合分<Info>六项各打 0 到 100 分，按权重加起来</Info></h3>
+      <h3>综合分</h3>
       <EChart build={build} height={210} label={axes.map((a) => `${a.name} ${a.score == null ? "算不出" : `${num(a.score, 0)} 分`}`).join("，")} />
       <div className="dash-total">
         <b className="num">{isNum(total) ? num(total, 1) : "—"}</b>

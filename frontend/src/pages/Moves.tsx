@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { save } from '../api'
 import { edit, moveFields } from '../forms'
 import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed, span, todayBJ } from '../fmt'
-import { FormDialog, Info, Tag } from '../ui'
+import { FormDialog, Tag } from '../ui'
 
 // 费用栏里每项的先后：按钱走的顺序，换汇的点差、汇出行收的、路上扣的、到了收款行扣的
 const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣', '到账多', '收款行', '其他']
@@ -44,7 +44,7 @@ export default function Moves({ s, reload, open }: PageProps) {
     <div className="stack">
       {(openMoves.length > 0 || openFlows.length > 0) && (
         <div className="card">
-          <h2><span className="t">没对上的汇款<Info>比导入的记录新的，下次导入就对上了</Info></span></h2>
+          <h2><span className="t">没对上的汇款</span></h2>
           <div className="scroll"><table>
             <thead><tr><th>日期</th><th>是什么</th><th className="num">多少</th><th /></tr></thead>
             <tbody>
@@ -70,7 +70,7 @@ export default function Moves({ s, reload, open }: PageProps) {
       )}
       {transit.length > 0 && (
         <div className="card">
-          <h2><span className="t">在途<Info>按汇出的金额算进资产</Info></span></h2>
+          <h2><span className="t">在途</span></h2>
           <div className="scroll"><table>
             <tbody>
               {transit.map((m: any) => (
@@ -89,7 +89,7 @@ export default function Moves({ s, reload, open }: PageProps) {
 
       <div className="grid2 even">
         <div className="card">
-          <h2><span className="t">外币成本<Info>汇兑盈亏 = 数量 ×（现在的汇率 − 平均成本）</Info></span></h2>
+          <h2><span className="t">外币成本</span></h2>
           {s.fx_pools.length === 0 ? <div className="muted">还没有换过外币</div> : (
             <div className="scroll"><table>
               <thead><tr><th>币种</th><th className="num">数量</th><th className="num">平均成本</th><th className="num">现在的汇率</th><th className="num">汇兑盈亏</th></tr></thead>
@@ -123,9 +123,7 @@ export default function Moves({ s, reload, open }: PageProps) {
 
       <div className="card">
         <h2>
-          <span className="t">流水
-            <Info>点差 = 成交汇率和当天市场价的差 × 金额</Info>
-          </span>
+          <span className="t">流水</span>
           <span className="tools"><button className="btn primary" onClick={add} disabled={!s.accounts.length}>记一笔</button></span>
         </h2>
         {s.moves.length === 0 ? <div className="muted">还没有流水</div> : (
