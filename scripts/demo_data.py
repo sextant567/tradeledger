@@ -159,7 +159,7 @@ CHECKLIST = {
          "fees": [{"kind": "汇出行", "currency": "CNY", "amount": "150"}], "note": "电汇"},
         {"on_date": "2026-10-21", "from_account": "hsbc", "from_currency": "HKD", "from_amount": "10000",
          "to_account": "schwab", "to_currency": "USD", "to_amount": "1270", "note": "电汇"},
-        # 渠道写在备注里，类型只看从哪到哪（方案第 29 节）：内地到香港走跨境支付通，当天到账
+        # 渠道写在备注里，类型只看从哪到哪（方案第 30 节）：内地到香港走跨境支付通，当天到账
         {"on_date": "2026-10-16", "from_account": "cmb", "from_currency": "CNY", "from_amount": "5000",
          "to_account": "hsbc", "to_currency": "HKD", "to_amount": "5840", "arrived_on": "2026-10-16", "note": "跨境支付通"},
         # 贷的钱花出去了：内地的现金不够付 3 个月的月供（12-05 起定投不算进去），有一条 info 的提醒

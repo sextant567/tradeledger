@@ -116,16 +116,18 @@ class Market:
             self._prices[p["symbol"]].append((day(p["on_date"]), D(p["close"]), p["currency"]))
         for series in (*self._rates.values(), *self._prices.values()):
             series.sort(key=lambda t: t[0])
+        # 每一串的日期另存一份：一页要查几千次，不每次重新列一遍
+        self._days = {id(s): [t[0] for t in s] for s in (*self._rates.values(), *self._prices.values())}
 
     def rate_info(self, currency: str, d: date, quote: str = "CNY") -> dict | None:
         """那天 1 currency 合多少 quote；那天没有用之前最近的一个，再没有用之后最近的。
         库里存了这一对（或者反过来的一对）用存的；没存的（美元合多少港币这种）用两种对人民币的相除，日期是两种里旧的那个。"""
         if currency == quote:
             return {"rate": ONE, "date": d, "source": "fixed"}
-        hit = _nearest(self._rates.get((currency, quote), []), d)
+        hit = self._nearest(self._rates.get((currency, quote), []), d)
         if hit:
             return {"rate": hit[1], "date": hit[0], "source": hit[2]}
-        hit = _nearest(self._rates.get((quote, currency), []), d)
+        hit = self._nearest(self._rates.get((quote, currency), []), d)
         if hit:
             return {"rate": ONE / hit[1], "date": hit[0], "source": hit[2]}
         if "CNY" in (currency, quote):
@@ -140,8 +142,11 @@ class Market:
         return info["rate"] if info else None
 
     def price_info(self, symbol: str, d: date) -> dict | None:
-        hit = _nearest(self._prices.get(symbol, []), d)
+        hit = self._nearest(self._prices.get(symbol, []), d)
         return {"close": hit[1], "date": hit[0], "currency": hit[2]} if hit else None
+
+    def _nearest(self, series: list[tuple], d: date):
+        return _nearest(series, d, self._days.get(id(series)))
 
     def history(self, currency: str, quote: str = "CNY") -> list[dict]:
         return [{"date": d, "rate": v, "source": s} for d, v, s in self._rates.get((currency, quote), [])]
@@ -156,10 +161,10 @@ def cfets_rank(pair: tuple[str, str]) -> tuple:
     return (CFETS_ORDER.index(c) if c in CFETS_ORDER else len(CFETS_ORDER), c)
 
 
-def _nearest(series: list[tuple], d: date):
+def _nearest(series: list[tuple], d: date, days: list[date] | None = None):
     if not series:
         return None
-    i = bisect.bisect_right([t[0] for t in series], d)
+    i = bisect.bisect_right(days if days is not None else [t[0] for t in series], d)
     return series[i - 1] if i > 0 else series[0]
 
 
@@ -796,15 +801,13 @@ SYNCED_MATCH_DAYS = 7  # 流水和券商记录的日子差几天以内算同一�
 
 def synced_legs(data: dict, accounts: dict) -> dict[int, list[dict]]:
     """导入账户（嘉信）的现值和投入只看券商记录，记录到哪天就算到哪天。转进转出的流水要等券商记录：这里列出每一笔和券商记录里
-    对上的那天（seen，还没有的是 None）。美元以外的不管（净值只有美元，第 22 节「等 AMP 的样本」）；还在路上的跨境汇款算在途，不在这里。
+    对上的那天（seen，还没有的是 None）。美元以外的不管（净值只有美元，第 22 节「净值同步」）；还在路上的跨境汇款算在途，不在这里。
 
     从开始对汇款那天算（journal_check_from，那以前的算新记的，第 7 节）；还没导入过的只看最后一天净值以后的。金额一样、差几天以内的，
     挑最近的一条，一条券商记录只对一笔。"""
-    reads = data.get("journal_reads") or []
-    if not reads:
+    floor = synced_from(data)
+    if floor is None:
         return {}
-    start = (data.get("settings") or {}).get("journal_check_from")
-    floor = day(start) if start else max(day(r["day"]) for r in reads) + timedelta(days=1)
     out: dict[int, list[dict]] = {}
     for aid, acct in accounts.items():
         if acct["method"] != "journal":
@@ -828,6 +831,15 @@ def synced_legs(data: dict, accounts: dict) -> dict[int, list[dict]]:
                 flows.remove(got)
         out[aid] = legs
     return out
+
+
+def synced_from(data: dict) -> date | None:
+    """导入账户的转账从哪天起等券商记录（synced_legs）：开始对汇款那天，还没导入过的是最后一天净值的第二天；没有净值的是 None。"""
+    reads = data.get("journal_reads") or []
+    if not reads:
+        return None
+    start = (data.get("settings") or {}).get("journal_check_from")
+    return day(start) if start else max(day(r["day"]) for r in reads) + timedelta(days=1)
 
 
 def synced_pending(aid: int, ix: dict, read: dict, as_of: date) -> list[dict]:
@@ -1149,22 +1161,23 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
 
 
 def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None,
-                 started_only: bool = False) -> dict:
+                 started_only: bool = False, states: dict[int, dict] | None = None) -> dict:
     """某天的全部资产：每个账户各币种的现值，加上在途的（按汇出的金额）；total 和 by_region 折本位币。
 
     started_only：只算那天已经开始记的账户（start_day，和「每月」一样）。算过去的月底要这样：还没开始记的账户没有填的数，
-    account_state 会把那以前的流水全加起来当余额（借的钱进来是正的、转出去和还款是负的），资产就多出来或者成了负数。"""
+    account_state 会把那以前的流水全加起来当余额（借的钱进来是正的、转出去和还款是负的），资产就多出来或者成了负数。
+    states：那天每个账户的 account_state 已经有了的（页面上读入库时算好的今天的，ledger.load_states），不再算。"""
     conv = Converter(market, base)
     rd = rate_day or as_of
     by_currency: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    states = {}
+    given, states = states, {}
     for a in ix["accounts"].values():
         if started_only:
             sd = start_day(a, ix)
             if sd is None or sd > as_of:
                 continue
-        st = account_state(a, ix, market, as_of)
+        st = (given or {}).get(a["id"]) or account_state(a, ix, market, as_of)  # 读完算好的以后才加的账户现算
         states[a["id"]] = st
         for cur, v in st["values"].items():
             by_currency[cur] += v
@@ -1253,8 +1266,43 @@ def index(data: dict) -> dict:
     return ix
 
 
-def build_summary(data: dict, today: date, now: datetime | None = None, base: str = "CNY") -> dict:
-    """base 是本位币：汇总、折算、外币成本都按它算。"""
+def _loan_schedules(data: dict, ix: dict, today: date) -> list[dict]:
+    return [{"loan": loan, "s": loan_schedule(loan, ix["payments_by_loan"].get(loan["id"], []), today)} for loan in data["loans"]]
+
+
+def _debt_by_currency(loans: list[dict]) -> dict[str, Decimal]:
+    out: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    for x in loans:
+        if x["s"]["remaining"] > 0:
+            out[x["loan"]["currency"]] += x["s"]["remaining"]
+    return out
+
+
+def summary_trend(data: dict, today: date, base: str = "CNY", past: list[dict] | None = None,
+                  states: dict[int, dict] | None = None) -> dict:
+    """总览的走势和以后每个月（GET /api/trend）：和 build_summary 里的是同一份。12-05 从整页的数里拆出来：要算每个过去的月底，
+    r76s 上要 0.25 秒，总览的卡片不用等它。past、states 是入库时算好的过去的月底、今天的账户（ledger.trend_past、load_states）。"""
+    ix = index(data)
+    market = Market(data["rates"], data["prices"])
+    conv = Converter(market, base)
+    loans = _loan_schedules(data, ix, today)
+    now_assets = assets_as_of(ix, market, today, base, states=states)
+    debt_base = sum((conv(v, c, today) for c, v in _debt_by_currency(loans).items()), ZERO)
+    trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base, past)
+    return {"trend": trend, "future": future}
+
+
+def rate_history(data: dict) -> list[dict]:
+    """汇率页签的图：美元、港币对人民币每天的（GET /api/rates，不跟着本位币变）。"""
+    market = Market(data["rates"], data["prices"])
+    return [{"currency": a, "quote": b, "points": market.history(a, b)} for a, b in RATE_PAIRS if market.history(a, b)]
+
+
+def build_summary(data: dict, today: date, now: datetime | None = None, base: str = "CNY", trend: bool = True,
+                  states: dict[int, dict] | None = None, past: list[dict] | None = None) -> dict:
+    """base 是本位币：汇总、折算、外币成本都按它算。
+    trend：带不带走势、以后每个月和汇率历史（对话、飞书要；网页的总览另取 summary_trend、rate_history，12-05 拆的）。
+    states、past：今天每个账户的 account_state、走势过去的月底（入库时算好的，ledger.load_states、trend_past）；没给的现算。"""
     if base not in BASES:
         raise ValueError(f"本位币只能是 {'、'.join(BASES)}")
     now = now or datetime.now(BJ)
@@ -1264,18 +1312,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     accounts = ix["accounts"]
 
     # 贷款
-    loans = []
-    for loan in data["loans"]:
-        s = loan_schedule(loan, ix["payments_by_loan"].get(loan["id"], []), today)
-        loans.append({"loan": loan, "s": s})
+    loans = _loan_schedules(data, ix, today)
 
     # 资产（现在）
-    now_assets = assets_as_of(ix, market, today, base)
+    now_assets = assets_as_of(ix, market, today, base, states=states)
     conv.missing |= now_assets["missing"]
-    debt_by_currency: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for x in loans:
-        if x["s"]["remaining"] > 0:
-            debt_by_currency[x["loan"]["currency"]] += x["s"]["remaining"]
+    debt_by_currency = _debt_by_currency(loans)
     assets_base = now_assets["total"]
     debt_base = sum((conv(v, c, today) for c, v in debt_by_currency.items()), ZERO)
     transit_base = now_assets["by_region"].get("transit", ZERO)
@@ -1422,9 +1464,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
             v, inv = st["values"].get(c, ZERO), st["invested"].get(c, ZERO)
             f = st["flows"].get(c)
             h = st["holdings"].get(c)
+            ib = None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, at)
             rows_.append({"currency": c, "value": v, "invested": inv, "gain": v - inv,
                           "gain_pct": (v - inv) / inv * 100 if inv else None, "value_base": conv(v, c, at),
-                          "in_base": None if a["kind"] == "bank" else gain_in_base(v, inv, c, fx_avg, conv, at),
+                          "in_base": ib,
+                          # 投入折本位币：外币的按平均成本（同 in_base），没换过的按现在的汇率；银行的没有投入。账户表最下面那行加起来用
+                          "invested_base": None if a["kind"] == "bank" else ib["invested"] if ib else conv(inv, c, at),
                           "cash": st["cash"].get(c),
                           # 持仓那一块：银行账户的投入、收益不写，只写持仓赚了多少（算得出成本的那几只）
                           "holdings": h and {"value": h["value"], "cost": h["cost"],
@@ -1467,9 +1512,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     # 嘉信最近一个交易日的净值和累计入金（账户页点开嘉信写着）
     journal_last = data["journal_reads"][-1] if data["journal_reads"] else None
 
-    # 走势和以后每个月
-    trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base)
-
     # 提醒
     alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out, cal)
 
@@ -1485,7 +1527,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         info = market.rate_info(a, today, b)
         if info and info["source"] == "cfets":
             rates_market.append({"currency": a, "quote": b, "unit": RATE_UNITS.get(a, 1), **info})
-    return {
+    out = {
         "today": today, "now": now, "base": base,
         "rates_now": rates_now, "rates_market": rates_market,
         "market_refreshed_at": data["settings"].get("market_refreshed_at"),
@@ -1504,16 +1546,17 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "monthly_out": {"loans": regular, "dca": dca_regular},
         "cash": {"amount": cash, "word": cash_name},
         "fees_year": fees_year,
-        "trend": trend, "future": future,
         "loans": [loan_view(x["loan"], x["s"], conv, today) for x in loans],
         "accounts": accounts_out,
         "gains": lifetime_gains(data, ix, market, conv, fx_avg, today, now_assets["states"]),
         "moves": moves_out, "fx_pools": pools_out,
         "dca_plans": plans_out,
-        "rate_history": [{"currency": a, "quote": b, "points": market.history(a, b)} for a, b in RATE_PAIRS
-                         if market.history(a, b)],
         "missing_rates": sorted(conv.missing),
     }
+    if trend:  # 走势和以后每个月
+        out["trend"], out["future"] = build_trend(ix, loans, market, today, now_assets, debt_base, base, past)
+        out["rate_history"] = rate_history(data)
+    return out
 
 
 def gain_in_base(value: Decimal, invested: Decimal, c: str, fx_avg: dict, conv: Converter, today: date) -> dict | None:
@@ -1649,19 +1692,26 @@ def loan_view(loan: dict, s: dict, conv: Converter, today: date) -> dict:
             "next": s["next"], "settled": s["settled"]}
 
 
-def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_now: Decimal, base: str = "CNY"):
+def trend_from(ix: dict) -> date | None:
+    """走势从哪天画起：第一次记资产（余额、流水、持仓、买卖、嘉信的净值）那天；贷款早就借了也不往前画，不然那几个月资产是 0。"""
+    starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
+    starts += [day(p["on_date"]) for p in [*ix["positions"], *ix["trades"]]] + [day(r["day"]) for r in ix["journal_reads"]]
+    return min(starts) if starts else None
+
+
+def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_now: Decimal, base: str = "CNY",
+                past: list[dict] | None = None):
     """每月一个点，折本位币：过去按月底（汇率、价格也按月底），这个月按今天，以后资产不动、负债按计划往下还。
 
     过去的月底只算那天已经开始记的账户（start_day），和「每月」的月底资产、负债、净资产是同一个数（12-05 改的：以前没开始记的
     银行也算，借的钱放进去、从它转出去和还款都加在一个没有底数的余额上，资产多出一大块或者成了负数）。
-    记全以前（monthly.full_from）还有没开始记的账户，那几个月的净资产不全；这里照样给，总览页、对话里从 full_from 起用。"""
+    记全以前（monthly.full_from）还有没开始记的账户，那几个月的净资产不全；这里照样给，总览页、对话里从 full_from 起用。
+    past：入库时算好的过去的月底（ledger.trend_past，和这里现算的一样），给了的不再算。"""
     conv = Converter(market, base)
-    # 从第一次记资产的那个月画起（从现在开始记，不补历史）；贷款早就借了也不往前画，不然那几个月资产是 0
-    starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
-    starts += [day(p["on_date"]) for p in [*ix["positions"], *ix["trades"]]] + [day(r["day"]) for r in ix["journal_reads"]]
-    trend = []
-    if starts:
-        d = min(starts).replace(day=1)
+    first = trend_from(ix)
+    trend = list(past) if past is not None else []
+    if first and past is None:
+        d = first.replace(day=1)
         cur_month = today.replace(day=1)
         while d < cur_month:
             me = month_end(d)

@@ -126,7 +126,7 @@ export function moveKind(m: { kind: string; with_fx: boolean }): string {
     opening: '期初', dca: '定投', deposit: '存入', withdraw: '取出', exchange: '换汇', transfer: '转账', remit: '跨境汇款', invalid: '？',
   }
   const s = base[m.kind] ?? m.kind
-  // 换了币种的写「（含换汇）」。类型只看从哪到哪；跨境支付通、电汇这类渠道看不出来，写在备注里（方案第 29 节）
+  // 换了币种的写「（含换汇）」。类型只看从哪到哪；跨境支付通、电汇这类渠道看不出来，写在备注里（方案第 30 节）
   return m.with_fx && ['transfer', 'remit', 'deposit', 'withdraw'].includes(m.kind) ? s + '（含换汇）' : s
 }
 

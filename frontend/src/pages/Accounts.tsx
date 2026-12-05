@@ -131,11 +131,14 @@ export default function Accounts(props: PageProps) {
     if (backOpen && back.some((a: any) => a.id === openId)) show(null)
     setShowBack(!backOpen)
   }
-  const count = (k: string) => back.filter((a: any) => !a.closed && a.tags.includes(k)).length
-  const nArchived = count('archived')
-  const nTransit = back.filter((a: any) => !a.closed && !a.tags.includes('archived')).length
-  const nClosed = back.filter((a: any) => a.closed).length
-  const backLabel = [nArchived && `归档 ${nArchived} 个`, nTransit && `中转 ${nTransit} 个`, nClosed && `销户 ${nClosed} 个`].filter(Boolean).join('，')
+  // 这一行只写「更多账户（N）」（12-05 晚上改的：以前分开写归档、中转、销户各几个，窄的时候折成三行；点开每个名字后面有标签，不用再数）。
+  // 和别的账户一样按列写现值、投入、收益，都折成本位币加起来（12-05 去掉了一个个的名字）；
+  // 销户的不加（数是销户那天的、不算进资产），银行的只加现值，没有投入、收益
+  const backLive = back.filter((a: any) => !a.closed)
+  const backValue = backLive.reduce((t: number, a: any) => t + a.value_base, 0)
+  const backInvest = backLive.filter((a: any) => a.kind !== 'bank').flatMap((a: any) => a.rows)
+  const backInvested = backInvest.reduce((t: number, r: any) => t + r.invested_base, 0)
+  const backGain = backInvest.reduce((t: number, r: any) => t + r.value_base - r.invested_base, 0)
   // 一个账户：每种货币一行，点开是 AccountDetail
   function accountRows(a: any) {
     const rows = shownRows(a)
@@ -210,8 +213,15 @@ export default function Accounts(props: PageProps) {
                 {front.map(accountRows)}
                 {back.length > 0 && (
                   <tr className={'click fold' + (backOpen ? ' open' : '')} onClick={toggleBack} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggleBack()}>
-                    <td colSpan={7} className="wrap"><span className="chev" /><span className="nw">{backLabel}</span>{!backOpen && <span className="muted">：<Names items={back.map((a: any) => a.name)} /></span>}</td>
-                    <td className="num">{B(back.reduce((t: number, a: any) => t + a.value_base, 0))}</td><td />
+                    <td className="acct"><span className="chev" />更多账户（{back.length}）</td>
+                    <td /><td /><td />
+                    <td className="num">{B(backValue)}</td>
+                    <td className="num">{backInvest.length ? B(backInvested) : <span className="muted">—</span>}</td>
+                    <td className={'num ' + (backInvest.length ? cls(backGain) : '')}>
+                      {backInvest.length ? <>{signed(backGain, s.base, 0)}{backInvested > 0 && <span className="muted">（{pct(backGain / backInvested * 100)}）</span>}</>
+                        : <span className="muted">—</span>}
+                    </td>
+                    <td className="num">{B(backValue)}</td><td />
                   </tr>
                 )}
                 {backOpen && back.map(accountRows)}

@@ -25,7 +25,7 @@
 - 第一次导入：读 `inbox/` 里的文件，先整理成「要导入的」清单（每条写来源文件和页码）给用户确认，确认了才写进库
 - 不存完整账号、卡号、身份证号，账户只存名称和可选的后四位
 - 电脑时钟是美东，用户按北京时间作息；贷款、汇款的日期按北京时间算
-- 页面上的字照 [docs/terms.md](docs/terms.md) 的术语写（12-05 定的，方案第 29 节）：表头、指标、类型、状态、按钮一个概念一个名字，用金融产品的说法；说明写短、不解释术语；对话里模型和账房的话照旧口语
+- 页面上的字照 [docs/terms.md](docs/terms.md) 的术语写（12-05 定的，方案第 30 节）：表头、指标、类型、状态、按钮一个概念一个名字，用金融产品的说法；说明写短、不解释术语；对话里模型和账房的话照旧口语
 - 页面样式只用 `frontend/src/styles.css` 的变量和组件类（文件开头写了规矩：控件两档高度、字号、数字字体、间距），不在页面里写颜色、字号。全站的对话框、下拉、日期、文字框、多选、提示用 Mantine（`theme.tsx` 接这些变量，只引要用的组件的样式，不引它的全局样式；弹层画在 body 下面，页面里的样式进不去，接全站样子的写在 `mantine.css`），图用 ECharts（`echart.tsx`；K 线 11-27 和日线分析一起删了，lightweight-charts 也去掉了），排序的表用 TanStack Table，日记用 Tiptap；能用现成的不手写（11-04 定的，11-05 定全站都换）；`table`、`th, td` 的样式会进日历里的表，`mantine.css` 里还原了；怎么算的这类说明放标题旁边的 ⓘ（`ui.tsx` 的 `Info`），不在卡片底下堆字；ⓘ 只写一句看数时会误会的（公式、标题看得出的、旁边已经写了的、设置页的说明都不加，12-05 删过一遍），细节写进方案，页面上已经列了的不再加点开的「明细」（12-05 定的）；不加 `.info` 这种不带范围的通用类名（撞过提醒的级别，提醒条整行没了）；改了页面在 1440、1024、768、375 四种宽度下查，深色、浅色都看，对话框和展开的行都点开，编的库（`scripts/demo_data.py`）里没有的情况先补上再查
 
 ## 怎么跑
@@ -41,7 +41,7 @@
 - 检查页面别用真库：`uv run python scripts/demo_data.py`（删掉重建 5432 上的 `tradeledger_demo`，归 `tradeledger_demo` 角色，它连不了真库；交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，r76s 的 8100 是常驻服务的真库），用完 `uv run python scripts/demo_data.py --drop`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
-  AMP 的导出还没人看过，解析没做
+  AMP 在账本里一直照月结单填权益（历史的补齐），交易日志以后收 CQG Desktop 导出的逐笔成交（12-05 定的），导出还没人看过，解析没做
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m tradeledger.importer inbox/清单.json --dry-run`（连真库，要设 `TRADELEDGER_DB`），用户确认后再去掉 `--dry-run`
 - 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的一个接口地址和 key（兼容 OpenAI
   的都行，不分是哪家的）、默认模型、思考强度（低、高发 OpenAI 的 `reasoning_effort`），存在库里 settings 的

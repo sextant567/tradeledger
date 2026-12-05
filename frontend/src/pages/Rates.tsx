@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
-import { Info } from '../ui'
+import { Info, Loading } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
@@ -18,8 +18,11 @@ type Series = { currency: string; quote: string; points: Point[] }
 // 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里。
 // 「刷新」马上取一次汇率和持仓的价格，后台本来每小时取；这次没取全当场写出来，不然点了和没点看着一样
 export default function Rates({ s, reload }: PageProps) {
-  const series: Series[] = s.rate_history
-  const [key, setKey] = useState(series[0]?.currency ?? '')
+  // 每天的汇率另取（12-05 从整页的数里拆出来的：只有这个页签用）；刷新完 s 变了跟着再取
+  const [series, setSeries] = useState<Series[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => { api<Series[]>('GET', '/api/rates').then((x) => { setSeries(x); setErr(null) }, (e) => setErr(e.message)) }, [s])
+  const [key, setKey] = useState('')
   const [span, setSpan] = useState<number | null>(183)
   const [days, setDays] = useState(false)
   const [fetching, setFetching] = useState(false)
@@ -38,6 +41,7 @@ export default function Rates({ s, reload }: PageProps) {
   }
   const refreshBtn = <button className="btn small" onClick={fetchNow} disabled={fetching}>{fetching ? '加载中…' : '刷新'}</button>
   const failure = failed && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{failed}</div>
+  if (!series) return err ? <div className="error">{err}</div> : <Loading page />
   const cur = series.find((p) => p.currency === key) ?? series[0]
   if (!cur) {
     return (
