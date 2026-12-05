@@ -3,9 +3,9 @@
 - 类别：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金。嘉信的现金和持仓从 account_snapshots 取（account_state 只给总数）
 - 在哪：钱放在哪是账户的地区（calc.assets_as_of 的 by_region）；资产在哪也跟账户的地区走，股票、ETF、基金、理财能手动标
   （asset_tags，key 是代码或者 a<账户编号>，期权跟着标的），标了的按标的算（12-05 改的：以前股票看 Yahoo 的发行人所在国，ETF、基金、理财没标的写未知）
-- 多快能用上（12-05）：随时能用（内地的现金，和 calc.build_summary 的「内地的现金」同一个口径）、几天能到（境外的现金、
-  短债 ETF、在途）、要卖才有（股票、基金、期权）、锁住的（理财和保险、期货权益）
-- 目标配置（12-05）：每类资产占资产合计的目标，存在 settings 的 targets；差几个百分点以上算离得远
+- 流动性（12-05）：即时可用（内地的现金，和 calc.build_summary 的「内地的现金」同一个口径）、数日到账（境外的现金、
+  短债 ETF、在途）、需变现（股票、基金、期权）、锁定（理财和保险、期货权益）
+- 目标配置（12-05）：每类资产占资产合计的目标，存在 settings 的 targets；偏离超过阈值（band，百分点）的标出来
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from .journal.journal import parse_option
 CLASSES = {"cash": "现金", "stock": "股票", "fund": "基金", "wealth": "理财和保险", "option": "期权", "futures": "期货权益", "other": "其他"}
 PLACES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡", "other": "其他"}
 BALANCE_CLASS = {"bank": "cash", "broker": "cash", "futures": "futures", "fund": "fund", "wealth": "wealth", "other": "other"}
-LIQUIDITY = {"now": "随时能用", "days": "几天能到", "sell": "要卖才有", "locked": "锁住的"}
+LIQUIDITY = {"now": "即时可用", "days": "数日到账", "sell": "需变现", "locked": "锁定"}
 TARGET_CLASSES = ("cash", "stock", "fund", "wealth", "option", "futures")  # 能定目标的几类；「其他」（类型是其他的账户）说不清是什么，不定
 TARGET_BAND = 5  # 默认差 5 个百分点以上算离得远
 _etfs: set[str] = set()
@@ -193,7 +193,7 @@ def clean_targets(body: dict) -> dict | None:
         raise Refused(f"几类加起来要是 100，现在是 {total}")
     band = TARGET_BAND if body.get("band") is None else body["band"]
     if not 1 <= int(band) <= 50:
-        raise Refused("差几个百分点算离得远：要在 1 到 50 之间")
+        raise Refused("偏离阈值要在 1 到 50 之间")
     return {"classes": classes, "band": int(band)}
 
 

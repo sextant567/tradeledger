@@ -138,7 +138,7 @@ def test_two_accounts_are_kept_apart(db, account):
 def test_amp_cannot_be_imported_yet(db):
     amp = ledger_db.insert(db, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures",
                                             "method": "balance"})["id"]
-    with pytest.raises(ledger_db.Refused, match="还不能导入"):
+    with pytest.raises(ledger_db.Refused, match="暂不支持导入"):
         pipeline.add_file(db, amp, "amp.csv", "a,b\n")
     row = next(a for a in pipeline.journal_accounts(db) if a["id"] == amp)
     assert not row["can_import"] and row["broker"] == "AMP"

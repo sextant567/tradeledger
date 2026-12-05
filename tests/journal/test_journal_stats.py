@@ -96,7 +96,7 @@ def test_score_is_the_expectancy_in_nav_with_its_interval():
     trades = weekly(12, 0.5) + weekly(8, -0.4, start="2026-06-01")
     score = js.trade_stats(journal(trades))["score"]
     assert score["expectancy"] == pytest.approx((12 * 0.5 - 8 * 0.4) / 20) and score["count"] == 20
-    assert score["low"] < score["expectancy"] < score["high"] and score["verdict"] in ("和 0 分不开", "显著为正")
+    assert score["low"] < score["expectancy"] < score["high"] and score["verdict"] in ("不显著", "显著为正")
     assert score["total"] == pytest.approx(12 * 0.5 - 8 * 0.4) and score["big_losses"] == 0 and score["sqn"] > 0
     few = js.trade_stats(journal(weekly(5, 0.5)))["score"]
     assert (few["low"], few["high"], few["verdict"]) == (None, None, None)  # 不到 10 笔不给区间
@@ -130,17 +130,17 @@ def test_insights_only_claim_differences_that_hold_up():
     trades = [trade(f"W-{i}", "2026-10-13", 50, days=1, nav_pct=0.5) for i in range(6)] + \
              [trade("BIG-1", "2026-10-14", -400, days=3, nav_pct=-4.0), trade("L-1", "2026-10-15", -50, days=3, nav_pct=-0.5)]
     lines = js.trade_stats(journal(trades))["insights"]
-    assert lines[0] == "每笔平均 -0.188% 净值（8 笔，笔数太少不给区间）；亏损超过净值 1% 的 1 笔。"
-    assert lines[1] == "盈亏比 0.22，胜率要高于 81.8% 才赚钱；你的胜率 75.0%，差 6.8 个百分点。"
-    assert "最大一笔亏损 -$400.00（BIG，2026-10-14 平仓，-4.00% 净值），相当于 8 笔平均盈利。" in lines
+    assert lines[0] == "每笔平均占净值 -0.188%（8 笔，样本不足，无区间）；亏损超过净值 1% 的 1 笔。"
+    assert lines[1] == "盈亏比 0.22，盈亏平衡胜率 81.8%；当前胜率 75.0%，低 6.8 个百分点。"
+    assert "最大单笔亏损 -$400.00（BIG，2026-10-14 平仓，占净值 -4.00%），相当于 8 笔平均盈利。" in lines
     # 亏损单拿得更久：都在同一周，聚类的 t 值算不了，不写
-    assert not any("亏损单平均拿" in line for line in lines)
+    assert not any("亏损单平均持仓" in line for line in lines)
     # 分在 20 周、亏损单一直多拿几天：站得住，写
     spread = [trade(f"W{i}-x", js.shift_day("2026-03-04", 7 * i), 50, entry=js.shift_day("2026-03-02", 7 * i), days=1, nav_pct=0.5)
               for i in range(20)]
     spread += [trade(f"L{i}-x", js.shift_day("2026-03-06", 7 * i), -50, entry=js.shift_day("2026-03-02", 7 * i), days=4 + i % 2,
                      nav_pct=-0.5) for i in range(20)]
-    assert any(line.startswith("亏损单平均拿 4.5 天，盈利单 1.0 天，差别在统计上站得住") for line in js.trade_stats(journal(spread))["insights"])
+    assert any(line.startswith("亏损单平均持仓 4.5 天，盈利单 1.0 天，差异显著") for line in js.trade_stats(journal(spread))["insights"])
     assert js.trade_stats(journal([]))["insights"] == []
 
 
@@ -239,7 +239,7 @@ def many(n: int, start_pnl: float = 10.0) -> list[dict]:
         day = js.shift_day("2026-06-01", i)
         pnl = start_pnl if i % 2 == 0 else -start_pnl / 2
         down = i % 6 == 0
-        facets = {"setup": "没写打法", "prep": "临时起意", "source": "在名单里", "ai": "顺着 AI" if i % 3 else "逆着 AI",
+        facets = {"setup": "未写策略", "prep": "临时起意", "source": "在名单里", "ai": "顺着 AI" if i % 3 else "逆着 AI",
                   "instrument": "个股",
                   "scaling": "摊低成本" if down else "一次建仓", "size": "轻仓 ≤10%", "risk": "≤0.5%", "drawdown": "正常（<10%）",
                   "recent": "正常", "discipline": "1 项" if down else "合规", "horizon": "1–5 个交易日",
@@ -302,7 +302,7 @@ def test_behavior_part():
     assert trades["rows"][4] == {"label": "摊低成本的比例", "kind": "rate", "values": [pytest.approx(100 / 3), 0.0]}
     days = winloss["day_contrast"]
     # 盈利日的前一天都是亏损日，只有第一天没有前一天
-    assert days["rows"][-1]["label"] == "前一天也亏损的比例" and days["rows"][-1]["values"] == [pytest.approx(100 * 11 / 12), 0.0]
+    assert days["rows"][-1]["label"] == "前一日也亏损的比例" and days["rows"][-1]["values"] == [pytest.approx(100 * 11 / 12), 0.0]
     assert "disposition" not in behavior and "timing" not in behavior
 
 
@@ -320,7 +320,7 @@ def test_compare_picks_groups_and_pivots_two_dimensions():
     chosen = js.trade_stats(data, parts=("compare",), choice=js.Choice(key="scaling", a="摊低成本", b="不存在", rows="ai", cols="hold"))["compare"]
     assert (chosen["a"], chosen["b"]) == ("摊低成本", "摊低成本")  # B 不在取值里：换成按顺序的第二个
     pivot = chosen["pivot"]
-    assert pivot["rows"] == ["顺着 AI", "逆着 AI"] and pivot["cols"] == ["当天平仓", "1–3 天", "4–14 天"]
+    assert pivot["rows"] == ["顺着 AI", "逆着 AI"] and pivot["cols"] == ["日内平仓", "1–3 天", "4–14 天"]
     assert sum(t["count"] for t in pivot["row_totals"]) == 30 and pivot["max_abs"] > 0
     assert "flagged" not in [k for k, _ in compare["dimensions"]] and "scaling" in [k for k, _ in compare["dimensions"]]
     with pytest.raises(ValueError):
@@ -337,7 +337,7 @@ def test_playbook_part():
     book = js.trade_stats(journal(trades, notes={"setups": {"突破": "放量过前高", "回踩": "回踩 MA20"}}), parts=("playbook",))["playbook"]
     assert (book["noted"], book["with_setup"], book["planned"]) == (2, 2, 1)
     # 两组净盈亏一样，按出现的先后（交易是平仓日新的在前）；setups 里写了规则、还没用过的排最后
-    assert [(r["name"], r["count"]) for r in book["setups"]] == [("没写打法", 2), ("突破", 2), ("回踩", 0)]
+    assert [(r["name"], r["count"]) for r in book["setups"]] == [("未写策略", 2), ("突破", 2), ("回踩", 0)]
     assert book["setups"][1]["avg_r"] == -1.5 and "avg_unit" not in book["setups"][1]
     assert [r["name"] for r in book["mistakes"]] == ["追高"] and [r["name"] for r in book["emotions"]] == ["急", ""]
     assert book["plan"] == {"avg_r": -1.5, "beyond": 1, "beyond_pnl": 10.0, "avg_rr": 2.0}

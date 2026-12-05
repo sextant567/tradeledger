@@ -91,8 +91,7 @@ def add_to_summary(s: dict, data: dict, today: date) -> dict:
     cash = s["cash"]["amount"]
     s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
     if out["total"] > 0 and cash < out["total"] * 3:
-        what = "月供和花销" if out["spend"] else "月供"
-        s["alerts"].append({"level": "info", "text": f"{s['cash']['word']} {money(cash, base)} 不够付 3 个月的{what}（每月 {money(out['total'], base)}）"})
+        s["alerts"].append({"level": "info", "text": f"现金覆盖月数不足 3 个月：{s['cash']['word']} {money(cash, base)}，每月刚性支出 {money(out['total'], base)}"})
     return transfers.add_to_summary(s, data)
 
 
@@ -179,8 +178,8 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
         if r is not None and (table, r["id"]) in chat_saved:
             return "对话"
         if table == "moves" and r is not None and r.get("dca_plan_id") and (plans.get(r["dca_plan_id"]) or {}).get("freq") == "daily":
-            return "自动记"
-        return "手填"
+            return "自动入账"
+        return "手动录入"
 
     out = []
     for e in book.events[aid]:
@@ -188,9 +187,9 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
             continue
         if e["role"] == "loan":
             what = ("放款 " if e["loan_kind"] == "disburse" else "还款 ") + loans.get(e["loan_id"], "")
-            src = "手填"
+            src = "手动录入"
         elif e["role"] == "trade":
-            what = f"{'买了' if e['side'] == 'buy' else '卖了'} {e['symbol']} {e['quantity']:f} 股"
+            what = f"{'买入' if e['side'] == 'buy' else '卖出'} {e['symbol']} {e['quantity']:f} 股"
             src = source("trades", {"id": e["trade_id"]})
         else:
             mv = book.moves[e["move_id"]]
@@ -200,9 +199,9 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
             elif other == aid:
                 what = "换汇"
             elif other is None:
-                what = mv.get("income_name") or mv.get("note") or ("其他进来的" if e["role"] == "in" else "花出去")
+                what = mv.get("income_name") or mv.get("note") or ("其他流入" if e["role"] == "in" else "支出")
             else:
-                what = ("从 " if e["role"] == "in" else "到 ") + names.get(other, "")
+                what = ("转入 · " if e["role"] == "in" else "转出 · ") + names.get(other, "")
             src = source("moves", mv)
         out.append({"date": e["date"], "what": what, "amount": e["amount"], "source": src})
     if acct["method"] == "journal":
@@ -218,11 +217,11 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
                     extra[kind] += D(amount)
         names_of = {"dividend": "股息", "interest": "利息", "other": "其他", "margin_interest": "融资利息", "tax": "预扣税"}
         for symbol, v in sorted(total.items(), key=lambda kv: -abs(kv[1])):
-            out.append({"date": last, "what": f"{symbol} 的盈亏（含手续费）", "amount": v, "source": "券商导出"})
+            out.append({"date": last, "what": f"{symbol} 盈亏（含交易费）", "amount": v, "source": "券商导出"})
         for kind, v in extra.items():
             out.append({"date": last, "what": names_of.get(kind, kind), "amount": v, "source": "券商导出"})
     elif row["residual"]:
-        out.append({"date": hi, "what": "没记的（月底的数减应剩）", "amount": row["residual"], "source": "倒算"})
+        out.append({"date": hi, "what": "轧差（月末 − 账面余额）", "amount": row["residual"], "source": "倒算"})
     return {"rows": sorted(out, key=lambda r: (str(r["date"] or ""), r["what"])), "currency": currency}
 
 

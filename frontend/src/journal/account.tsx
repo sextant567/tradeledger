@@ -49,7 +49,7 @@ export function sameFlows(index: (number | null)[], flows: number[], start: numb
 
 export function AccountTab({ view, range, onRange }: { view: AccountView | null; range: string; onRange: (range: string) => void }) {
   if (!view) {
-    return <div className="card"><p className="muted">还没有账户数据</p></div>;
+    return <div className="card"><p className="muted">暂无账户数据</p></div>;
   }
   const period = view.ranges[range] || view.ranges.all;
   const { last } = view;
@@ -74,15 +74,15 @@ export function AccountTab({ view, range, onRange }: { view: AccountView | null;
           <Tile label="账户净值" value={money(last.equity, 0)} note={`现金 ${money(last.cash, 0)} · 持仓 ${money(last.invested, 0)}`} />
           <Tile label={period.all ? "累计盈亏" : "区间盈亏"} value={<Pnl value={period.pnl} digits={0} />}
             note={period.all ? `净入金 ${money(last.deposits, 0)}` : `期间出入金 ${signedMoney(period.flow, 0)}`} />
-          <Tile label="收益率" value={<Delta value={period.mwr} />} note={`时间加权 ${signed(period.ret, 1)}`} />
+          <Tile label="资金加权收益率" value={<Delta value={period.mwr} />} note={`时间加权收益率 ${signed(period.ret, 1)}`} />
           {chosen ? <>
             <Tile label={`同样出入金买 ${bench}`} value={<Delta value={versus?.shadow_mwr} />}
-              note={isNum(versus?.gap) ? `现值 ${money(versus.shadow_end, 0)}，账户${versus.gap >= 0 ? "多" : "少"} ${money(Math.abs(versus.gap), 0)}` : undefined} />
+              note={isNum(versus?.gap) ? `期末市值 ${money(versus.shadow_end, 0)}，账户${versus.gap >= 0 ? "跑赢" : "跑输"} ${money(Math.abs(versus.gap), 0)}` : undefined} />
             <Tile label={`${bench} 同期`} value={<Delta value={versus?.ret} />}
-              note={isNum(versus?.excess) ? `按时间加权账户${versus.excess >= 0 ? "多" : "少"} ${num(Math.abs(versus.excess), 1)}%` : "含分红"} />
+              note={isNum(versus?.excess) ? `按时间加权账户${versus.excess >= 0 ? "跑赢" : "跑输"} ${num(Math.abs(versus.excess), 1)}%` : "含分红"} />
           </> : null}
           <Tile label="最大回撤" value={<Delta value={period.drawdown} />}
-            note={period.drawdown_from ? `${period.drawdown_from} 高点 → ${period.drawdown_to}` : "区间内没有回撤"} />
+            note={period.drawdown_from ? `${period.drawdown_from} 高点 → ${period.drawdown_to}` : "区间内无回撤"} />
           <Tile label="最近一个交易日" value={<Pnl value={last.pnl} digits={0} />} note={`${last.day} ${weekday(last.day)} · ${signed(last.change, 2)}`} />
         </div>
       </section>
@@ -117,9 +117,9 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
     return [
       multiLine(days, [
         { name: "账户净值", color: "--accent", values: slice(view.series.equity, period) },
-        ...(chosen ? [{ name: `同样的出入金买 ${bench}`, color: "--bench", values: shadow }] : []),
-        { name: "累计净入金", color: "--text-2", dashed: true, values: slice(view.series.deposits, period) },
-      ], { label: "账户净值、同样出入金买基准的市值和累计净入金", format: money, extra: (i) => ["当天盈亏 ", pnlNode(pnl[i])] }),
+        ...(chosen ? [{ name: `同样出入金买 ${bench}`, color: "--bench", values: shadow }] : []),
+        { name: "净入金", color: "--text-2", dashed: true, values: slice(view.series.deposits, period) },
+      ], { label: "账户净值、同样出入金买基准的市值和净入金", format: money, extra: (i) => ["当天盈亏 ", pnlNode(pnl[i])] }),
       multiLine(days, [
         { name: "账户", color: "--accent", values: period.account_curve },
         ...(chosen ? [{ name: bench, color: "--bench", values: benchCurve(chosen.index, period.start) }] : []),
@@ -129,7 +129,7 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
   return (
     <section className="grid-2">
       {isPrivate() ? (
-        <Card title="净值和净入金"><p className="muted">隐私模式下不画金额的图，看旁边的时间加权收益率。</p></Card>
+        <Card title="净值和净入金"><p className="muted">隐私模式下不显示金额图表，见时间加权收益率。</p></Card>
       ) : (
         <Card title="净值和净入金">
           <TimeChart options={worth} />
@@ -144,17 +144,17 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
 
 function Risk({ period }: { period: AccountRange }) {
   const r = period.risk;
-  if (!r) return <p className="muted small">交易日不到 20 天，不算风险指标</p>;
+  if (!r) return <p className="muted small">交易日不足 20 天，不计算风险指标</p>;
   return (
     <div>
       <div className="tiles quad">
         <Tile label="年化收益率" value={isNum(r.annual) ? signed(r.annual, 1) : "—"}
-          note={isNum(r.annual) ? `${r.days} 个交易日折算，时间加权` : `只有 ${r.days} 个交易日，不满一年不年化（看上面的区间收益）`} />
-        <Tile label="年化波动" value={rate(r.volatility)} />
+          note={isNum(r.annual) ? `${r.days} 个交易日折算，时间加权` : `仅 ${r.days} 个交易日，不满一年不年化`} />
+        <Tile label="年化波动率" value={rate(r.volatility)} />
         <Tile label="夏普比率" value={num(r.sharpe)} note={isNum(r.sharpe_low) ? `95% 区间 ${num(r.sharpe_low)} ~ ${num(r.sharpe_high)}` : undefined} />
         <Tile label="索提诺比率" value={num(r.sortino)} />
-        <Tile label="卡玛比率" value={num(r.calmar)} note={isNum(r.calmar) ? undefined : "不满一年不算（要用年化收益）"} />
-        <Tile label="最差的一天" value={signed(r.worst_day, 2)} note={`每 20 天有一天跌得比 ${signed(r.worst_5pct, 2)} 多（5% 分位）`} />
+        <Tile label="卡玛比率" value={num(r.calmar)} note={isNum(r.calmar) ? undefined : "不满一年不计算"} />
+        <Tile label="最差单日" value={signed(r.worst_day, 2)} note={`5% 分位 ${signed(r.worst_5pct, 2)}`} />
       </div>
     </div>
   );
@@ -162,8 +162,8 @@ function Risk({ period }: { period: AccountRange }) {
 
 function Drawdowns({ period }: { period: AccountRange }) {
   const underwater = useMemo(() => lineChart(period.underwater, {
-    color: "--down", label: "账户离前高的距离", tick: (v) => `${num(v, 0)}%`, pnl: true,
-    describe: (i) => [el("b", {}, period.underwater[i][0]), el("span", {}, `离前高 ${signed(period.underwater[i][1], 2)}`)],
+    color: "--down", label: "账户距前高的回撤", tick: (v) => `${num(v, 0)}%`, pnl: true,
+    describe: (i) => [el("b", {}, period.underwater[i][0]), el("span", {}, `距前高 ${signed(period.underwater[i][1], 2)}`)],
   }), [period]);
   return (
     <section className="grid-2">
@@ -175,7 +175,7 @@ function Drawdowns({ period }: { period: AccountRange }) {
           <div className="table-wrap">
             <table>
               {/* 和水下曲线并排只有半栏宽：恢复日和恢复用了几天并成一列，不用横着滚 */}
-              <thead><tr>{["高点", "最低点", "深度", "跌了", "恢复"].map((h, i) => <th key={h} className={[2, 3].includes(i) ? "r" : ""}>{h}</th>)}</tr></thead>
+              <thead><tr>{["高点", "最低点", "深度", "下跌天数", "恢复"].map((h, i) => <th key={h} className={[2, 3].includes(i) ? "r" : ""}>{h}</th>)}</tr></thead>
               <tbody>
                 {period.worst.map((e) => (
                   <tr key={e.peak}>
@@ -183,13 +183,13 @@ function Drawdowns({ period }: { period: AccountRange }) {
                     <td className="num">{e.trough}</td>
                     <td className="r"><Delta value={e.depth} /></td>
                     <td className="r num">{`${e.down_days} 天`}</td>
-                    <td className="num">{e.recovered ? <>{e.recovered}<span className="muted">{` · ${e.recover_days} 天`}</span></> : <span className="muted">还没恢复</span>}</td>
+                    <td className="num">{e.recovered ? <>{e.recovered}<span className="muted">{` · ${e.recover_days} 天`}</span></> : <span className="muted">未恢复</span>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ) : <p className="muted">这段时间没有回撤</p>}
+        ) : <p className="muted">区间内无回撤</p>}
       </Card>
     </section>
   );
@@ -206,7 +206,7 @@ function Exposure({ view, period }: { view: AccountView; period: AccountRange })
       { name: "多头市值", color: "--accent", values: pick(view.series.long) },
       { name: "空头市值", color: "--down", values: pick(view.series.short) },
       { name: "净值", color: "--text-2", dashed: true, values: pick(view.series.equity) },
-    ], { label: "每天收盘的多头、空头市值和净值", format: money, extra: (i) => [`持仓 ÷ 净值 ${rate(exposure[i], 0)} · ${count[i]} 个持仓`] });
+    ], { label: "每日收盘的多头市值、空头市值和净值", format: money, extra: (i) => [`敞口 ${rate(exposure[i], 0)} · 持仓 ${count[i]} 个`] });
   }, [view, period]);
   if (!options) return null;
   return (
@@ -219,7 +219,7 @@ function Exposure({ view, period }: { view: AccountView; period: AccountRange })
 }
 
 function PeriodTable({ title, unit, rows, bench }: { title: string; unit: "month" | "year"; rows: PeriodRow[]; bench?: Benchmark }) {
-  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "时间加权", ...(bench ? [benchLabel(bench), "账户相对"] : []), "出入金", unit === "month" ? "月末净值" : "年末净值"];
+  const heads = [unit === "month" ? "月份" : "年份", "盈亏", "时间加权收益率", ...(bench ? [benchLabel(bench), "超额收益"] : []), "出入金", unit === "month" ? "月末净值" : "年末净值"];
   return (
     <Card title={title}>
       <div className="table-wrap">
@@ -257,7 +257,7 @@ function Holdings({ view }: { view: AccountView }) {
               <tr key={h.name}>
                 <td>
                   <b>{h.name}</b>
-                  {h.estimated ? <span className="muted small" title="拿不到收盘价，按最近一次成交价估算"> 估算</span> : null}
+                  {h.estimated ? <span className="muted small" title="无收盘价，按最近一次成交价估算"> 估算</span> : null}
                 </td>
                 <td className="r num">{h.quantity == null ? "" : amount(h, h.quantity)}</td>
                 <td className="r num">{h.price == null ? "" : num(h.price)}</td>
@@ -281,7 +281,7 @@ function Flows({ period }: { period: AccountRange }) {
       <div className="tiles">
         {totals.map((t) => (
           <Tile key={t.kind} label={t.name} value={["deposit", "withdrawal"].includes(t.kind) ? money(t.total) : <Pnl value={t.total} />}
-            note={t.kind === "fees" ? `${t.count} 个交易日，已算在每笔交易的盈亏里` : `${t.count} 笔`} />
+            note={t.kind === "fees" ? `${t.count} 个交易日，已计入每笔交易的盈亏` : `${t.count} 笔`} />
         ))}
       </div>
       {items.length ? (
@@ -304,7 +304,7 @@ function Flows({ period }: { period: AccountRange }) {
             </table>
           </div>
         </details>
-      ) : <p className="muted">这段时间没有出入金、分红或利息</p>}
+      ) : <p className="muted">区间内无出入金、分红或利息</p>}
     </section>
   );
 }
@@ -314,7 +314,7 @@ function Splits({ rows }: { rows?: [string, string, number][] }) {
   if (!rows?.length) return null;
   return (
     <section>
-      <h2><span className="t">拆股<Info>比例不是整数比的要核对</Info></span></h2>
+      <h2><span className="t">拆股<Info>非整数比的需核对</Info></span></h2>
       <div className="card">
         <div className="table-wrap">
           <table>

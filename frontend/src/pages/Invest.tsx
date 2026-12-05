@@ -14,13 +14,13 @@ const ATTRS: [Attr, string][] = [['group', '按标的'], ['class', '按资产类
 const TOP_ROWS = 12
 const TOP_STACK = 5
 const MONEY: BarSeries[] = [
-  { key: 'principal', label: '投进去的', color: 'var(--text-3)' },
-  { key: 'invest', label: '投资涨跌', color: 'var(--up-1)', down: 'var(--down-1)' },
-  { key: 'fx', label: '汇率', color: 'var(--up-2)', down: 'var(--down-2)' },
+  { key: 'principal', label: '净投入', color: 'var(--text-3)' },
+  { key: 'invest', label: '投资盈亏', color: 'var(--up-1)', down: 'var(--down-1)' },
+  { key: 'fx', label: '汇兑盈亏', color: 'var(--up-2)', down: 'var(--down-2)' },
 ]
 const MONEY_LEGEND: LegendRow[] = [
-  { label: '加', items: [{ color: 'var(--text-3)', label: '投进去的' }, { color: 'var(--up-1)', label: '投资涨跌' }, { color: 'var(--up-2)', label: '汇率' }] },
-  { label: '减', items: [{ color: 'var(--down-1)', label: '投资涨跌' }, { color: 'var(--down-2)', label: '汇率' }] },
+  { label: '增加', items: [{ color: 'var(--text-3)', label: '净投入' }, { color: 'var(--up-1)', label: '投资盈亏' }, { color: 'var(--up-2)', label: '汇兑盈亏' }] },
+  { label: '减少', items: [{ color: 'var(--down-1)', label: '投资盈亏' }, { color: 'var(--down-2)', label: '汇兑盈亏' }] },
 ]
 
 // 颜色跟着东西走，切时间段不换色：按「全部」那段的先后分位置，撞了往后挪
@@ -58,7 +58,7 @@ export default function Invest({ s }: PageProps) {
   const d: Record<string, number> = p.detail ?? {}
   const places: Record<string, string> = r.places
   const classes: Record<string, string> = r.classes
-  if (!h.rows.length && !h.balances.length) return <div className="card muted">还没有投资账户；加了券商、基金账户，或者在银行里记了股票以后这里合起来算</div>
+  if (!h.rows.length && !h.balances.length) return <div className="card muted">还没有投资账户；新增券商、基金账户，或在银行账户里记录股票后按组合计算</div>
   const attrRows: { key: string; label: string; note?: string; value: number }[] =
     attr === 'group' ? p.by_group.map((g: Row) => ({ key: g.key, label: g.key, note: classes[g.class], value: g.value }))
       : attr === 'class' ? p.by_class
@@ -81,29 +81,29 @@ export default function Invest({ s }: PageProps) {
     stackValues.rest = points.map((x) => Object.entries(x[field] as Record<string, number>).filter(([k]) => !stackKeys.includes(k)).reduce((a, [, v]) => a + v, 0))
   }
   const steps = [
-    { label: '落袋', value: d.price_realized ?? 0 },
-    { label: '浮盈', value: d.price_unrealized ?? 0 },
+    { label: '已实现盈亏', value: d.price_realized ?? 0 },
+    { label: '浮动盈亏变动', value: d.price_unrealized ?? 0 },
     { label: '股息', value: d.dividend ?? 0 },
     { label: '利息', value: d.interest ?? 0 },
     { label: '其他', value: d.other ?? 0 },
-    { label: '毛收益', value: p.gross, total: true },
+    { label: '毛盈亏', value: p.gross, total: true },
     { label: '交易费', value: d.fees ?? 0 },
     { label: '融资利息', value: d.margin_interest ?? 0 },
     { label: '预扣税', value: d.tax ?? 0 },
-    { label: '净收益', value: p.net, total: true },
-    { label: '没拆开的', value: d.stock ?? 0 },
-    { label: '没记的', value: d.unrecorded ?? 0 },
-    { label: '投资涨跌', value: p.gain, total: true },
+    { label: '净盈亏', value: p.net, total: true },
+    { label: '未拆分', value: d.stock ?? 0 },
+    { label: '轧差', value: d.unrecorded ?? 0 },
+    { label: '投资盈亏', value: p.gain, total: true },
   ]
   const fx: Row = r.fx
-  const series = [{ label: '合起来', color: 'var(--asset-2)' }, ...(r.bench ? [{ label: r.bench, color: 'var(--text-3)' }] : [])]
+  const series = [{ label: '组合', color: 'var(--asset-2)' }, ...(r.bench ? [{ label: r.bench, color: 'var(--text-3)' }] : [])]
   const benchEnd: number | null = p.series.length ? p.series[p.series.length - 1].bench : null
   const hasDrawdown = p.series.some((x: Row) => x.drawdown < 0 || (x.bench_drawdown ?? 0) < 0)
   const mapItems: MapItem[] = [
     ...h.rows.map((x: Row) => ({
       key: x.key, label: x.key, cls: x.class, value: x.value_base, share: x.share,
       rows: [['类别', classes[x.class]], ['市值', money(x.value, x.currency, 0)], ['折' + curName(base), B(x.value_base)], ['占比', x.share === null ? '—' : pct(x.share)],
-        ...(x.gain === null ? [] : [['赚了', signed(x.gain, x.currency, 0)]])] as [string, string][],
+        ...(x.gain === null ? [] : [['浮动盈亏', signed(x.gain, x.currency, 0)]])] as [string, string][],
     })),
     ...h.balances.map((b: Row) => {
       const share = h.total ? (b.value_base / h.total) * 100 : null
@@ -122,35 +122,35 @@ export default function Invest({ s }: PageProps) {
       </div>
       <div className="tiles">
         <div className="tile hero">
-          <div className="label">投资的钱</div>
+          <div className="label">投资资产</div>
           <div className="value">{B(h.total)}</div>
-          <div className="note">{h.rows.length} 只标的，{h.balances.length} 个账户的余额</div>
+          <div className="note">{h.rows.length} 个标的，{h.balances.length} 个账户余额</div>
         </div>
-        <div className="tile"><div className="label">{p.label}投资涨跌</div>
+        <div className="tile"><div className="label">{p.label}投资盈亏</div>
           <div className={'value ' + cls(p.gain)}>{S(p.gain)}</div>
-          <div className="note">不含汇率</div></div>
-        <div className="tile"><div className="label">{p.label}收益率</div>
+          <div className="note">不含汇兑盈亏</div></div>
+        <div className="tile"><div className="label">{p.label}收益率（TWR）</div>
           <div className={'value ' + cls(p.return_pct ?? 0)}>{p.return_pct === null ? '—' : `${p.return_pct >= 0 ? '+' : ''}${Number(p.return_pct).toFixed(1)}%`}</div>
           <div className="note">
             {benchEnd !== null && <span className="nw">{r.bench} {benchEnd >= 1 ? '+' : ''}{((benchEnd - 1) * 100).toFixed(1)}%</span>}
             {benchEnd !== null && p.max_drawdown ? '，' : ''}
             {p.max_drawdown ? <span className="nw">最大回撤 {pct(p.max_drawdown)}</span> : ''}
           </div></div>
-        <div className="tile"><div className="label">最大一只</div>
+        <div className="tile"><div className="label">最大持仓</div>
           <div className="value">{h.top1 === null ? '—' : pct(h.top1)}</div>
-          <div className="note">{h.top5 === null ? '' : `最大 5 只 ${pct(h.top5)}`}</div></div>
+          <div className="note">{h.top5 === null ? '' : `前 5 大持仓 ${pct(h.top5)}`}</div></div>
       </div>
 
       <div className="grid2 even">
         <div className="card">
-          <h2><span className="t">收益率</span></h2>
-          <IndexLines points={p.series.map((x: Row) => ({ month: x.month, values: r.bench ? [x.index, x.bench] : [x.index] }))} series={series} label="合起来的收益率和基准" />
+          <h2><span className="t">时间加权收益率</span></h2>
+          <IndexLines points={p.series.map((x: Row) => ({ month: x.month, values: r.bench ? [x.index, x.bench] : [x.index] }))} series={series} label="组合时间加权收益率与基准" />
         </div>
         <div className="card">
           <h2><span className="t">回撤</span></h2>
-          {p.series.length >= 2 && !hasDrawdown ? <div className="muted">每个月底都是这段时间的新高，没有回撤</div> : (
+          {p.series.length >= 2 && !hasDrawdown ? <div className="muted">每个月末都创本期新高，没有回撤</div> : (
             <IndexLines points={p.series.map((x: Row) => ({ month: x.month, values: r.bench ? [1 + x.drawdown, x.bench_drawdown === null ? null : 1 + x.bench_drawdown] : [1 + x.drawdown] }))}
-              series={series} label="合起来和基准离最高点差多少" area />
+              series={series} label="组合与基准的回撤" area />
           )}
         </div>
       </div>
@@ -160,7 +160,7 @@ export default function Invest({ s }: PageProps) {
         <HoldingMap items={mapItems} classes={classes} currency={base} label="持仓分布：方块大小是市值，颜色是资产类别" />
         <div className="scroll">
           <table>
-            <thead><tr><th>标的</th><th>类别</th><th>资产在哪</th><th>账户</th><th className="num">数量</th><th className="num">成本</th><th className="num">市值</th><th className="num">赚了</th><th className="num">折{curName(base)}</th><th className="num">占比</th></tr></thead>
+            <thead><tr><th>标的</th><th>类别</th><th>资产地区</th><th>账户</th><th className="num">数量</th><th className="num">成本</th><th className="num">市值</th><th className="num">浮动盈亏</th><th className="num">折{curName(base)}</th><th className="num">占比</th></tr></thead>
             <tbody>
               {h.rows.map((x: Row) => (
                 <Fragment key={x.key}>
@@ -208,22 +208,22 @@ export default function Invest({ s }: PageProps) {
 
       <div className="card">
         <h2>
-          <span className="t">{p.label}赚亏从哪来<Info>账户自己那一行是利息和没记的</Info></span>
+          <span className="t">{p.label}盈亏归因<Info>账户那一行是利息和轧差</Info></span>
           <span className="tools">
             <span className="seg" role="group" aria-label="怎么分">
               {ATTRS.map(([k, label]) => <button key={k} className={attr === k ? 'on' : ''} aria-pressed={attr === k} onClick={() => setAttr(k)}>{label}</button>)}
             </span>
           </span>
         </h2>
-        {attrRows.length === 0 ? <div className="muted">这段时间没有</div> : (
+        {attrRows.length === 0 ? <div className="muted">本期没有</div> : (
           <div className={'grid2 attr' + (allAttr ? '' : ' even')}>
             <div>
-              <MonthBars months={labels} series={stackSeries} values={stackValues} net={points.map((x) => x.gain)} netLabel="投资涨跌" currency={base} partialLast={partialLast}
-                label="每月投资涨跌，按标的、资产类别或账户叠起来" />
+              <MonthBars months={labels} series={stackSeries} values={stackValues} net={points.map((x) => x.gain)} netLabel="投资盈亏" currency={base} partialLast={partialLast}
+                label="每月投资盈亏，按标的、资产类别或账户堆叠" />
             </div>
             <div>
-              <GainBars rows={shownAttr} total={p.gain} totalLabel="投资涨跌" currency={base} label="这段时间的投资涨跌按标的、资产类别或账户排" />
-              {attrRows.length > TOP_ROWS && <button className="btn link" onClick={() => setAllAttr(!allAttr)}>{allAttr ? '只看前面的' : `看全部 ${attrRows.length} 行`}</button>}
+              <GainBars rows={shownAttr} total={p.gain} totalLabel="投资盈亏" currency={base} label="本期投资盈亏按标的、资产类别或账户排序" />
+              {attrRows.length > TOP_ROWS && <button className="btn link" onClick={() => setAllAttr(!allAttr)}>{allAttr ? '收起' : `展开全部（${attrRows.length} 条）`}</button>}
             </div>
           </div>
         )}
@@ -231,28 +231,28 @@ export default function Invest({ s }: PageProps) {
 
       <div className="grid2 even">
         <div className="card">
-          <h2><span className="t">投资的钱从哪来</span></h2>
-          <MonthBars months={labels} series={MONEY} values={moneyValues} legendRows={MONEY_LEGEND} net={points.map((x) => x.value)} netLabel="投资的钱" netPlain currency={base} partialLast={partialLast}
-            label="每月底的投资的钱拆成投进去的、投资涨跌和汇率" />
+          <h2><span className="t">投资资产构成</span></h2>
+          <MonthBars months={labels} series={MONEY} values={moneyValues} legendRows={MONEY_LEGEND} net={points.map((x) => x.value)} netLabel="投资资产" netPlain currency={base} partialLast={partialLast}
+            label="月末投资资产拆成净投入、投资盈亏和汇兑盈亏" />
         </div>
         <div className="card">
-          <h2><span className="t">折成{curName(base)}赚了多少<Info>开始以来的，不跟上面选的时间段</Info></span></h2>
+          <h2><span className="t">折{curName(base)}盈亏<Info>自开始记录以来，不随所选时间段</Info></span></h2>
           <table>
             <tbody>
-              <tr><td>投进去</td><td className="num">{B(fx.total.invested_base)}</td></tr>
-              <tr><td>现在值</td><td className="num">{B(fx.total.value_base)}</td></tr>
-              <tr><td>投资赚的</td><td className={'num ' + cls(fx.total.invest_gain)}>{S(fx.total.invest_gain)}</td></tr>
-              <tr><td>纯汇率</td><td className={'num ' + cls(fx.total.pure_fx)}>{S(fx.total.pure_fx)}</td></tr>
-              <tr><td>路费（换汇的点差、汇款的费用）</td><td className={'num ' + cls(-fx.total.road)}>{S(-fx.total.road)}</td></tr>
-              <tr className="total"><td>一共赚了</td><td className={'num ' + cls(fx.total.gain)}>{S(fx.total.gain)}</td></tr>
+              <tr><td>净投入</td><td className="num">{B(fx.total.invested_base)}</td></tr>
+              <tr><td>净值</td><td className="num">{B(fx.total.value_base)}</td></tr>
+              <tr><td>投资盈亏</td><td className={'num ' + cls(fx.total.invest_gain)}>{S(fx.total.invest_gain)}</td></tr>
+              <tr><td>汇兑盈亏</td><td className={'num ' + cls(fx.total.pure_fx)}>{S(fx.total.pure_fx)}</td></tr>
+              <tr><td>汇兑成本（点差 + 汇款费用）</td><td className={'num ' + cls(-fx.total.road)}>{S(-fx.total.road)}</td></tr>
+              <tr className="total"><td>盈亏</td><td className={'num ' + cls(fx.total.gain)}>{S(fx.total.gain)}</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
       <div className="card">
-        <h2><span className="t">{p.label}从毛到净<Info>没拆开的是手记账户的买卖，没记的是基金、理财余额的变化</Info></span></h2>
-        {points.length === 0 ? <div className="muted">这段时间没有</div> : <Waterfall steps={steps} currency={base} label="从毛收益到净收益，再到投资涨跌" />}
+        <h2><span className="t">{p.label}毛盈亏到净盈亏<Info>未拆分是手记账户的买卖，轧差是基金、理财余额的变动</Info></span></h2>
+        {points.length === 0 ? <div className="muted">本期没有</div> : <Waterfall steps={steps} currency={base} label="从毛盈亏到净盈亏，再到投资盈亏" />}
       </div>
 
       <div className="card">
@@ -260,7 +260,7 @@ export default function Invest({ s }: PageProps) {
         {r.groups.length === 0 ? <div className="muted">还没有投资账户</div> : (
           <div className="scroll">
             <table>
-              <thead><tr><th>用途</th><th className="num">投进去</th><th className="num">现在值</th><th className="num">赚了</th>{r.bench && <th className="num">同样的钱买 {r.bench}</th>}{r.bench && <th className="num">比它</th>}</tr></thead>
+              <thead><tr><th>用途</th><th className="num">净投入</th><th className="num">净值</th><th className="num">盈亏</th>{r.bench && <th className="num">同等资金买入 {r.bench}</th>}{r.bench && <th className="num">相对基准</th>}</tr></thead>
               <tbody>
                 {r.groups.map((g: Row) => (
                   <tr key={g.key}>

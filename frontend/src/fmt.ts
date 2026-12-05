@@ -72,12 +72,12 @@ export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '�
 // 账户的标签（方案第 28 节，代号和名字跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：常用、归档最多一个；
 // 扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改
 export const ACCOUNT_TAGS: [string, string, string][] = [
-  ['frequent', '常用', '每周维护时问余额（嘉信是问导入）；记流水、填余额挑账户时排在前面'],
-  ['archived', '归档', '不用了、还没销户的：账户表折到最下面一行，问数时不列，照样算进资产'],
-  ['transit', '中转', '钱只是路过（购汇的内地卡、Wise）：也折到最下面；每周看剩没剩着钱'],
-  ['salary', '工资卡', '记一笔收入默认进这个账户'],
-  ['emergency', '应急金', '现金够付几个月只算打了这个的账户；一个都没打的算内地全部的现金'],
-  ['to_close', '待销户', '打算销的：每周那张底下列一行，销了填销户日期'],
+  ['frequent', '常用', '每周维护时核对余额（嘉信为导入交易记录）；新增流水、更新余额时排在前面'],
+  ['archived', '归档', '停用、未销户：账户表收进最后一行，问数时不列出，仍计入资产'],
+  ['transit', '中转', '资金过路（购汇用的内地卡、Wise）：收进最后一行；每周检查留存的余额'],
+  ['salary', '工资卡', '记录收入时的默认入账账户'],
+  ['emergency', '应急金', '现金覆盖月数只计这些账户；都未标记时计内地全部现金'],
+  ['to_close', '待销户', '计划销户：列在「本周账户核对」底部，销户后填写销户日期'],
 ]
 export const TAG_NAME: Record<string, string> = { ...Object.fromEntries(ACCOUNT_TAGS.map(([k, n]) => [k, n])), loan_debit: '扣还款', dca_debit: '扣定投' }
 export const TAG_STATUS = ['frequent', 'archived']
@@ -126,7 +126,8 @@ export function moveKind(m: { kind: string; with_fx: boolean }): string {
     opening: '期初', dca: '定投', deposit: '存入', withdraw: '取出', exchange: '换汇', transfer: '转账', remit: '跨境汇款', invalid: '？',
   }
   const s = base[m.kind] ?? m.kind
-  return m.with_fx && ['transfer', 'remit', 'deposit', 'withdraw'].includes(m.kind) ? s + '带换汇' : s
+  // 换了币种的写「（含换汇）」。类型只看从哪到哪；跨境支付通、电汇这类渠道看不出来，写在备注里（方案第 29 节）
+  return m.with_fx && ['transfer', 'remit', 'deposit', 'withdraw'].includes(m.kind) ? s + '（含换汇）' : s
 }
 
 // 北京时间的今天（电脑的时钟是美东）

@@ -11,7 +11,7 @@ import type { MacroEvent, MonthCalendar as Month } from "./types";
 /** 一个有数的格子：pnl 定颜色和金额，pct 是不写金额时写的数（占净值或 R），note 是第二行的小字，title 是悬停的说明 */
 export type CalendarCell = { pnl: number; pct?: number | null; note?: string; title?: string };
 
-export function MonthCalendar({ months, cells, events = [], onOpen, picked = null, empty = "没有平仓的日子", countUnit, unit, diary }: {
+export function MonthCalendar({ months, cells, events = [], onOpen, picked = null, empty = "无平仓记录", countUnit, unit, diary }: {
   months: Month[];
   cells: Map<string, CalendarCell>;
   events?: MacroEvent[];
@@ -63,8 +63,8 @@ export function MonthCalendar({ months, cells, events = [], onOpen, picked = nul
               <span className="cal-events">{found.map((e) => <span key={e.kind} className="cal-event" title={e.text}>{e.kind}</span>)}</span>
             ) : null;
             const wrote = diary?.has(day);
-            const top = <span className="cal-top"><span className="muted">{Number(day.slice(8))}{wrote ? <i className="cal-diary" aria-label="写了日记" /> : null}</span>{badges}</span>;
-            const about = [`${day} ${weekday(day)}`, ...found.map((e) => e.text), ...(wrote ? ["写了日记"] : [])].join("；");
+            const top = <span className="cal-top"><span className="muted">{Number(day.slice(8))}{wrote ? <i className="cal-diary" aria-label="已写日记" /> : null}</span>{badges}</span>;
+            const about = [`${day} ${weekday(day)}`, ...found.map((e) => e.text), ...(wrote ? ["已写日记"] : [])].join("；");
             if (!d && wrote) {
               return <div key={day} className="cal-day cal-none has-trades" role="link" tabIndex={0} title={`${about}，点击查看`}
                 onClick={() => onOpen(day)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(day); }}>{top}</div>;

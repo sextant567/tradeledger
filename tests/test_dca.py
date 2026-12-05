@@ -244,14 +244,14 @@ def test_holiday_alerts(app):
     c.execute("DELETE FROM cn_holidays")
     c.commit()
     s = j(client.get("/api/summary"))
-    assert any("2026 年的放假安排还没取到" in a["text"] for a in s["alerts"])
+    assert any("2026 年节假日安排未获取" in a["text"] for a in s["alerts"])
     put_holidays(c, 2026, HOLIDAYS_2026)
     put_holidays(c, 2027, [])
     today["d"] = date(2026, 12, 2)
     s = j(client.get("/api/summary"))
-    assert any("2027 年的放假安排国务院还没发" in a["text"] for a in s["alerts"])
+    assert any("2027 年节假日安排国务院尚未发布" in a["text"] for a in s["alerts"])
     today["d"] = date(2026, 11, 2)
-    assert not any("放假安排" in a["text"] for a in j(client.get("/api/summary"))["alerts"])
+    assert not any("节假日安排" in a["text"] for a in j(client.get("/api/summary"))["alerts"])
 
 
 def test_holidays_refresh(conn):

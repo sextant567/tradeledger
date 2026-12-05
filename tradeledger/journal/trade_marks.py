@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from statistics import mean, quantiles
 
-HELD_LOSER_TIMES = 2    # 亏损单拿得超过盈利单平均的几倍算「拿着亏的」
+HELD_LOSER_TIMES = 2    # 亏损单拿得超过盈利单平均的几倍算「亏损持有过久」
 LARGE_QUANTILE = 2      # 四分位的第几条线（0 起）以上算大仓位：前 25%；股票和期权分开比
 
-MARKS = ["拿着亏的", "超过平均持仓", "连续亏损", "分批进", "分批出", "大仓位"]
+MARKS = ["亏损持有过久", "超过平均持仓", "连续亏损", "分批建仓", "分批平仓", "大仓位"]
 
 
 def _total(view: dict) -> float:
@@ -37,15 +37,15 @@ def attach(views: list[dict]) -> None:
         out, total, days = set(), _total(v), v["days"]
         if days > 0:
             if total < 0 and win_days is not None and days > HELD_LOSER_TIMES * win_days:
-                out.add("拿着亏的")
+                out.add("亏损持有过久")
             if avg_days is not None and days > avg_days:
                 out.add("超过平均持仓")
         if total < 0 and (v.get("streak") or 0) < 0:
             out.add("连续亏损")
         if v.get("entry_style") == "分批建仓":
-            out.add("分批进")
+            out.add("分批建仓")
         if v.get("exit_style") == "分批平仓":
-            out.add("分批出")
+            out.add("分批平仓")
         line = lines.get(v.get("asset"))
         if line is not None and v["quantity"] > line:
             out.add("大仓位")

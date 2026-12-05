@@ -88,13 +88,13 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
       }],
     };
   }, [signature, guides.x, guides.y, guides.diagonal]);
-  if (!enough) return <p className="muted">数据太少，画不出来</p>;
+  if (!enough) return <p className="muted">数据不足，无法绘图</p>;
   const on = active == null ? null : points[active];
   return (
     <div className="timechart">
       <Readout>
-        {on ? <>{describe(on.t)}{on.clipped ? <span className="muted">超出坐标范围，画在边上</span> : null}</>
-          : <span className="muted">{`${points.length} 笔，把鼠标放在点上看是哪一笔` + (clipped ? `；空心的 ${clipped} 个点超出坐标范围，压在边上` : "")}</span>}
+        {on ? <>{describe(on.t)}{on.clipped ? <span className="muted">超出坐标范围，显示在边缘</span> : null}</>
+          : <span className="muted">{`${points.length} 笔，悬停查看明细` + (clipped ? `；空心的 ${clipped} 个点超出坐标范围，显示在边缘` : "")}</span>}
       </Readout>
       <EChart build={build} height={260} label={label} onItem={setActive} onItemClick={onPick ? (i) => onPick(points[i].t) : undefined} />
     </div>
@@ -131,7 +131,7 @@ export function HistogramChart({ data, format, tick = format, label }: { data: H
   return (
     <div className="timechart">
       <Readout>
-        {active == null ? <span className="muted">{`${total} 笔，把鼠标放在柱子上看`}</span>
+        {active == null ? <span className="muted">{`${total} 笔，悬停查看明细`}</span>
           : <><b>{name(active)}</b><span>{`${bins[active].n} 笔（${rate(total ? (100 * bins[active].n) / total : null)}）`}</span></>}
       </Readout>
       <EChart build={build} height={200} label={label} onCursor={pick} />

@@ -80,14 +80,14 @@ def test_journal_trades_carry_the_check_and_the_stats_group_by_it():
     assert build_journal(executions, [], {}, date(2026, 10, 28))["checks_since"] is None
 
     stats = journal_stats.trade_stats(data, parts=("reports", "compare"),
-                                      choice=journal_stats.Choice(key="check", a="做了检查", b="没做"))
+                                      choice=journal_stats.Choice(key="check", a="已检查", b="未检查"))
     rows = {r["name"]: (r["count"], r["pnl"]) for r in journal_stats.group_trades(data["trades"], journal_stats.check_label, journal_stats.CHECK_ORDER)}
-    assert list(rows) == ["做了检查", "提醒了还下", "没做"] and rows["没做"] == (1, -100.0)  # 还拿着的 AVGO 不进统计
+    assert list(rows) == ["已检查", "有提醒仍下单", "未检查"] and rows["未检查"] == (1, -100.0)  # 还拿着的 AVGO 不进统计
     assert stats["reports"]["checks_since"] == "2026-10-23"
     compare = stats["compare"]
-    assert ["check", "开仓前的下单前检查"] in compare["dimensions"]
-    assert (compare["a"], compare["b"], compare["body"]["counts"]) == ("做了检查", "没做", [1, 1])
-    assert [o["value"] for o in compare["options"]] == ["做了检查", "提醒了还下", "没做"]  # META 不分进这一栏
+    assert ["check", "下单前检查"] in compare["dimensions"]
+    assert (compare["a"], compare["b"], compare["body"]["counts"]) == ("已检查", "未检查", [1, 1])
+    assert [o["value"] for o in compare["options"]] == ["已检查", "有提醒仍下单", "未检查"]  # META 不分进这一栏
 
 
 def test_coverage_only_lists_recent_ones():

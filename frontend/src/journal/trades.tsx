@@ -42,9 +42,9 @@ const SHOWN: Col[] = [
 ];
 const OPTIONAL: Col[] = [
   ["direction", "方向", (t) => strategy(t), (t) => strategy(t)],
-  ["days", "天数", (t) => t.days, (t) => num(t.days, 0), true],
+  ["days", "持仓天数", (t) => t.days, (t) => num(t.days, 0), true],
   ["quantity", "数量", (t) => t.quantity, (t) => (t.open && t.open_quantity !== t.quantity
-    ? `${amount(t, t.quantity)} · 剩 ${num(t.open_quantity, (t.open_quantity ?? 0) % 1 ? 4 : 0)}` : amount(t, t.quantity)), true],
+    ? `${amount(t, t.quantity)} · 剩余 ${num(t.open_quantity, (t.open_quantity ?? 0) % 1 ? 4 : 0)}` : amount(t, t.quantity)), true],
   ["cost", "开仓金额", (t) => t.cost, (t) => money(t.cost), true],
   ["fees", "手续费", (t) => t.fees, (t) => money(t.fees), true],
   ["nav_pct", "占净值", (t) => t.nav_pct, (t) => <Delta value={t.nav_pct} digits={2} />, true],
@@ -162,7 +162,7 @@ function PreviewBody({ t }: { t: Trade }) {
         ["方向", strategy(t)],
         ["开仓日", t.entry_date],
         ["平仓日", t.exit_date ?? null],
-        ["持仓", `${t.days} 天`],
+        ["持仓天数", `${t.days} 天`],
         ["数量", amount(t, t.quantity)],
         ["入场均价", num(t.avg_entry)],
         ["出场均价", num(t.avg_exit)],
@@ -173,7 +173,7 @@ function PreviewBody({ t }: { t: Trade }) {
         ["已复盘", t.reviewed ? "是" : null],
       ]} />
       {t.note?.text ? <p className="tp-note small">{t.note.text}</p> : null}
-      <Link to={url} className="btn primary tp-open">打开单笔页</Link>
+      <Link to={url} className="btn primary tp-open">查看单笔页</Link>
     </div>
   );
 }
@@ -208,7 +208,7 @@ function PeriodSwitch({ filters, onFilters, closedDays }: { filters: Filters; on
   const last = days.at(-1);
   return (
     <div className="tp-period">
-      <div className="seg" role="group" aria-label="看哪段时间">
+      <div className="seg" role="group" aria-label="时间范围">
         <button type="button" aria-pressed={mode === "day"} disabled={!last} onClick={() => { if (last && mode !== "day") setDay(last); }}>日</button>
         <button type="button" aria-pressed={mode === "week"} disabled={!last} onClick={() => { if (last && mode !== "week") setWeek(mondayOf(last)); }}>周</button>
         <button type="button" aria-pressed={mode === "all"} onClick={() => { if (mode !== "all") onFilters({ ...filters, range: "all", start: "", end: "" }); }}>全部</button>
@@ -254,7 +254,7 @@ export function TradesTab({ trades, opens, stats, filters, onFilters, all }: {
         <Tile label="净盈亏" value={<Pnl value={s.net} />} note={`${s.count} 笔已平仓`} />
         <Tile label="利润因子" value={factor(s.profit_factor)} extra={<Meter parts={[[s.gross_profit, "--up", "总盈利"], [s.gross_loss, "--down", "总亏损"]]} />} />
         <Tile label="胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
-        <Tile label="盈亏比" value={num(s.payoff)} note={`平均赚 ${money(s.avg_win)} · 平均亏 ${money(s.avg_loss)}`}
+        <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
           extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
       </div>
       <div className="card">

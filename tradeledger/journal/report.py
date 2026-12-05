@@ -17,7 +17,7 @@ TOP_SYMBOLS = 10  # 交叉矩阵看前几个标的（按笔数）
 WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 MONTHS = [f"{m} 月" for m in range(1, 13)]
 # 每档的上限（含）
-HOLD = [("当天平", 0), ("1 天", 1), ("2–5 天", 5), ("6–20 天", 20), ("20 天以上", math.inf)]
+HOLD = [("日内平仓", 0), ("1 天", 1), ("2–5 天", 5), ("6–20 天", 20), ("20 天以上", math.inf)]
 QUANTITY = [("1–4 股", 4), ("5–9 股", 9), ("10–19 股", 19), ("20–49 股", 49), ("50–99 股", 99), ("100–499 股", 499), ("500–999 股", 999),
             ("1000 股以上", math.inf)]
 AMOUNT = [("2 万以下", 20_000), ("2–4 万", 40_000), ("4–6 万", 60_000), ("6–8 万", 80_000), ("8–10 万", 100_000), ("10–14 万", 140_000), ("14 万以上", math.inf)]
@@ -27,10 +27,10 @@ DAY_ENTRIES = [("1–3 笔", 3), ("4–7 笔", 7), ("8–15 笔", 15), ("16 笔�
 PRICE = [("$2 以下", 2), ("$2–5", 5), ("$5–10", 10), ("$10–20", 20), ("$20–50", 50), ("$50–100", 100), ("$100–200", 200), ("$200–500", 500),
          ("$500–5000", 5000), ("$5000 以上", math.inf)]
 R = [("-2R 以下", -2), ("-2R ~ -1R", -1), ("-1R ~ 0", 0), ("0 ~ 1R", 1), ("1R ~ 2R", 2), ("2R ~ 3R", 3), ("3R 以上", math.inf)]
-SIZE_RATIO = [("不到一半", 0.5), ("0.5–1.5 倍", 1.5), ("1.5–3 倍", 3), ("3 倍以上", math.inf)]
-PREVIOUS = ["前一个交易日盈利", "前一个交易日持平", "前一个交易日亏损", "前几天没有平仓"]
-STREAK = ["之前连亏 3 笔以上", "之前连亏 1–2 笔", "之前没有交易或持平", "之前连赚 1–2 笔", "之前连赚 3 笔以上"]
-REENTRY = ["当天就再进", "1 天后再进", "2 天后再进", "3 天后再进", "其他"]
+SIZE_RATIO = [("0.5 倍以下", 0.5), ("0.5–1.5 倍", 1.5), ("1.5–3 倍", 3), ("3 倍以上", math.inf)]
+PREVIOUS = ["前一个交易日盈利", "前一个交易日持平", "前一个交易日亏损", "前几日无平仓"]
+STREAK = ["之前连亏 3 笔以上", "之前连亏 1–2 笔", "之前没有交易或持平", "之前连胜 1–2 笔", "之前连胜 3 笔以上"]
+REENTRY = ["当天再入场", "1 天后再入场", "2 天后再入场", "3 天后再入场", "其他"]
 
 
 def _is_num(x) -> bool:
@@ -74,23 +74,23 @@ def _dte(t: dict):
 def previous_label(t: dict) -> str:
     pnl = t.get("previous_day_pnl")
     if not _is_num(pnl):
-        return "前几天没有平仓"
+        return "前几日无平仓"
     return "前一个交易日亏损" if pnl < 0 else "前一个交易日盈利" if pnl > 0 else "前一个交易日持平"
 
 
 def streak_label(t: dict) -> str:
     n = t.get("streak") or 0
     return "之前连亏 3 笔以上" if n <= -3 else "之前连亏 1–2 笔" if n < 0 else "之前没有交易或持平" if n == 0 \
-        else "之前连赚 1–2 笔" if n < 3 else "之前连赚 3 笔以上"
+        else "之前连胜 1–2 笔" if n < 3 else "之前连胜 3 笔以上"
 
 
 def _reentry(t: dict) -> str:
     n = t.get("reentry_days")
-    return "其他" if n is None or n > 3 else "当天就再进" if n == 0 else f"{n} 天后再进"
+    return "其他" if n is None or n > 3 else "当天再入场" if n == 0 else f"{n} 天后再入场"
 
 
 def _setup(t: dict) -> str:
-    return _facet(t, "setup") or "没写打法"
+    return _facet(t, "setup") or "未写策略"
 
 
 # (键, 名字, 这笔落在哪档（一档、几档或不算）, 档的顺序（None 按笔数）, 没有交易的档也列出来)
@@ -122,11 +122,11 @@ TABS: list[tuple[str, str, list[Dim]]] = [
     ]),
     ("behavior", "行为", [
         ("scaling", "加仓方式", lambda t: _facet(t, "scaling"), ["一次建仓", "顺势加仓", "摊低成本", "摊低又加仓"], False),
-        ("previous", "前一天赚亏", previous_label, PREVIOUS, False),
+        ("previous", "前一日盈亏", previous_label, PREVIOUS, False),
         ("streak", "连胜连亏", streak_label, STREAK, False),
         ("size_ratio", "仓位倍数", lambda t: _below(SIZE_RATIO, t.get("size_ratio")), _names(SIZE_RATIO), False),
         ("exit_style", "平仓方式", lambda t: t.get("exit_style"), ["一次平仓", "分批平仓"], False),
-        ("reentry", "亏损后再进场", _reentry, REENTRY, False),
+        ("reentry", "亏损后再入场", _reentry, REENTRY, False),
         ("day_entries", "当天开仓笔数", lambda t: _up_to(DAY_ENTRIES, t.get("day_entries")), _names(DAY_ENTRIES), False),
         ("recent", "近况", lambda t: _facet(t, "recent"), None, False),
         ("drawdown", "账户回撤", lambda t: _facet(t, "drawdown"), None, False),
