@@ -1076,6 +1076,27 @@ def test_overview_trend_starts_when_the_books_are_full(tmp_path):
     conn.close()
 
 
+def test_overview_gives_total_gain(tmp_path):
+    """看总览带上总盈亏（和总览页 12-05 加的那块一样）：各账户从开户起赚亏的合计，拆成投资和汇率，收起来的也算；
+    没有一个账户有赚亏的不给。投进去、拿回来的合计不给。"""
+    conn = db.connect(testdb(tmp_path / "t.db"))
+    cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="15000", is_opening=True)
+    today = date(2026, 12, 5)
+    look = lambda: chat.build(db.load_all(conn), today, call("get_overview"), check=lambda *_: {})["payload"]["data"]
+    assert "total_gain" not in look()  # 银行里没有股票：不算赚亏
+    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tucked=True)
+    add(conn, "balances", account_id=gone["id"], currency="CNY", on_date="2026-10-01", amount="0", is_opening=True,
+        opening_invested="15000")
+    fund = add(conn, "accounts", name="基金", region="cn", kind="fund", method="balance")
+    add(conn, "balances", account_id=fund["id"], currency="CNY", on_date="2026-10-01", amount="10000", is_opening=True,
+        opening_invested="8000")
+    got = look()["total_gain"]
+    assert (got["gain"], got["investment_gain"], got["fx_gain"]) == (-13000, -13000, 0)
+    assert "put_in" not in got and "fx_unrealized" in got["note"]
+    conn.close()
+
+
 def test_several_loan_periods_paid_as_planned_at_once(setup):
     """「到上个月都按计划还了」：一次填成一张，列的是到那天为止还没确认的几期，存了按应还日、计划的金额记；能撤销；
     账本的情况里写着过了应还日还没确认的有几期；和金额一起说的、到那天没有没确认的退回去。"""

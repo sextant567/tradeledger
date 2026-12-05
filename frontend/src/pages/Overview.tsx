@@ -12,28 +12,32 @@ const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
 
-// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、攒的、投资、汇率、利息和路费累加，几块加起来正好是净资产。
-// 从记全的那个月（full_from，最后一次大笔新记的）起累加：那以前还有没记的账户，净资产不全，不画（12-05 改的）
+// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、收入、花销、投资、汇率、利息和路费累加，几块加起来正好是净资产。
+// 从记全的那个月（full_from，最后一次大笔新记的）起累加：那以前还有没记的账户，净资产不全，不画（12-05 改的）。
+// 收入（工资这些，含其他进来的）和花销分开画（12-05 改的：以前合成「攒的」一块，花得比挣得多就只看到往下的，看不出工资记了没有）；
+// 和「每月」的涨跌图一样，花销（含银行余额倒算的）是正的时候也是绿的
 const flow = (n: number) => ({ color: `var(--up-${n})`, down: `var(--down-${n})` })
 const SOURCES: BarSeries[] = [
   { key: 'started', label: '最初记的', color: 'var(--text-3)' },
-  { key: 'saved', label: '攒的', ...flow(3) },
+  { key: 'income', label: '收入', ...flow(3) },
+  { key: 'spend', label: '花销', ...flow(3) },
   { key: 'invest', label: '投资', ...flow(1) },
   { key: 'fx', label: '汇率', ...flow(2) },
   { key: 'cost', label: '利息和路费', color: 'var(--debt-1)' },
 ]
 const SOURCES_LEGEND: LegendRow[] = [
-  { label: '加', items: [{ color: 'var(--text-3)', label: '最初记的' }, { color: 'var(--up-3)', label: '攒的' }, { color: 'var(--up-1)', label: '投资' }, { color: 'var(--up-2)', label: '汇率' }] },
-  { label: '减', items: [{ color: 'var(--down-3)', label: '攒的' }, { color: 'var(--down-1)', label: '投资' }, { color: 'var(--down-2)', label: '汇率' }, { color: 'var(--debt-1)', label: '利息和路费' }] },
+  { label: '加', items: [{ color: 'var(--text-3)', label: '最初记的' }, { color: 'var(--up-3)', label: '收入' }, { color: 'var(--up-1)', label: '投资' }, { color: 'var(--up-2)', label: '汇率' }] },
+  { label: '减', items: [{ color: 'var(--down-3)', label: '花销' }, { color: 'var(--down-1)', label: '投资' }, { color: 'var(--down-2)', label: '汇率' }, { color: 'var(--debt-1)', label: '利息和路费' }] },
 ]
 
 function sourcesOf(months: any[]) {
-  const values: Record<string, number[]> = { started: [], saved: [], invest: [], fx: [], cost: [] }
-  const sum = { started: months[0]?.net_prev ?? 0, saved: 0, invest: 0, fx: 0, cost: 0 }
+  const values: Record<string, number[]> = { started: [], income: [], spend: [], invest: [], fx: [], cost: [] }
+  const sum = { started: months[0]?.net_prev ?? 0, income: 0, spend: 0, invest: 0, fx: 0, cost: 0 }
   for (const m of months) {
     const c = m.components
     sum.started += m.opening
-    sum.saved += c.income + c.other_in + c.spend
+    sum.income += c.income + c.other_in
+    sum.spend += c.spend
     sum.invest += c.invest
     sum.fx += c.fx
     sum.cost += c.interest + c.costs
@@ -137,6 +141,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <div className="value">{B(t.month_due)}</div>
           <div className="note">已还 {B(t.month_paid)}</div>
         </div>
+        {/* 总盈亏（12-05 加的）：账户页「各账户赚亏」的合计，从开户起、销户的也算；不写其中汇率，和右边的汇兑盈亏口径不一样，
+            放一起看着像对不上（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
+        {s.gains.rows.length > 0 && (
+          <div className="tile">
+            <div className="label">总盈亏<Info>各账户从开户起的赚亏加起来，销户的也算</Info></div>
+            <div className={'value ' + cls(s.gains.total.gain)}>{signed(s.gains.total.gain, s.base, 0)}</div>
+            <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>看各账户 →</button></div>
+          </div>
+        )}
         {/* 大数字写还没换回本位币的外币按现在的汇率赚亏多少；今年换回来已经实现的，大多数时候是 0，写在下面 */}
         <div className="tile">
           <div className="label">汇兑盈亏<Info>手里的外币按现在的汇率算，赚亏多少</Info></div>
@@ -203,7 +216,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <h2><span className="t">净资产从哪来<Info>{full.length < months.length ? `${full[0].month} 以前账户没记全，不画；` : ''}柱子是累计的，几块加起来是净资产</Info></span></h2>
           <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
             net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
-            label="每月底的净资产拆成最初记的、攒的、投资、汇率、利息和路费" />
+            label="每月底的净资产拆成最初记的、收入、花销、投资、汇率、利息和路费" />
         </div>
       )}
       <div className={'card side' + (months.length > 1 ? '' : ' wide')}>
