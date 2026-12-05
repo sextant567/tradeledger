@@ -1524,7 +1524,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         if emergency or (a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix))):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
-    cash_name = "应急金" if emergency else "内地的现金"
+    cash_name = "应急金" if emergency else "内地现金"
 
     # 账户
     fx_avg = {c: (p["cost"] / p["qty"] if p["qty"] > 0 else None) for c, p in fx["pools"].items()}
