@@ -1275,7 +1275,7 @@ def test_new_loan_and_dca_plan(setup):
     card = run(model, bot, sent, "借了车贷 10 万，年利率 3.6，12 期，12 月 15 号第一期，招行扣",
                fn("add_loan", "l1", loan_name="车贷", principal=100000, rate=3.6, months=12, first_due="2026-12-15", account=ids["cmb"]))
     assert texts(card)[1:] == ["**新增贷款**", "**车贷 ¥100,000，12 期，年利率 3.6%**",
-                               "等额本息（未指定，默认此方式） · 首期 12-15 应还 ¥8,496.73 · 利息合计 ¥1,960.71 · 2027-11-15 结清 · 扣款账户 招行"]
+                               "等额本息（默认） · 首期 12-15 应还 ¥8,496.73 · 利息合计 ¥1,960.71 · 2027-11-15 结清 · 扣款账户 招行"]
     says(bot, "存")
     [loan] = ok(c.get("/api/summary"))["loans"]
     assert (loan["name"], loan["principal"], loan["months"], loan["method"], loan["account_id"]) == ("车贷", "100000", 12, "annuity", ids["cmb"])

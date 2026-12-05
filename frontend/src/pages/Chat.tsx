@@ -294,7 +294,7 @@ function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
   const can = value.trim() !== '' && !busy
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); if (can) send() }}>
-      <textarea ref={ta} rows={1} value={value} aria-label="说一句" placeholder="说一句，比如：昨天工资到了 2 万 3"
+      <textarea ref={ta} rows={1} value={value} aria-label="说一句" placeholder="说一句"
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
           // 回车发出去，Shift+回车换行；输入法还在拼字时的回车是给输入法的
@@ -339,7 +339,6 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
   return (
     <div className="welcome">
       <h2>说一句，帮你填好</h2>
-      <p className="muted"><Names items={['换汇', '汇款', '工资', '还款', '定投', '月末余额', '买卖股票都行']} /></p>
       <div className="chips">
         {examples.map((t) => <button key={t} className="chip" onClick={() => pick(t)}>{t}</button>)}
       </div>
@@ -569,7 +568,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         lines: [
           ['日期', day(r.on_date)],
           ['标的', <span className="nw">{r.symbol} {r.quantity != null && `${Number(r.quantity).toLocaleString('en-US')} 股`}</span>],
-          [sell ? '卖出所得' : '买入金额', r.amount == null ? '—' : <>{amt(r.amount, r.currency)}{est && <Tag kind="warn">按 {day(est.date)} 收盘价估算，请按成交记录编辑</Tag>}</>],
+          [sell ? '卖出所得' : '买入金额', r.amount == null ? '—' : <>{amt(r.amount, r.currency)}{est && <Tag kind="warn">按 {day(est.date)} 收盘价估算</Tag>}</>],
           ...(d.info.held != null ? [['原持仓', `${Number(d.info.held).toLocaleString('en-US')} 股`] as [string, ReactNode]] : []),
           ...note(r.note),
         ],
@@ -603,7 +602,6 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       if (p.action === 'amount') lines.push(['修改为', <span className="nw">每期 {amt(p.amount, cur)}，下一期起生效</span>])
       return {
         title: `定投${DCA_ACTION[p.action] ?? ''}`, sub: i.name, lines,
-        warn: p.action === 'resume' && d.status === 'pending' ? '暂停期间不补记，也不计为未扣款' : undefined,
         go: i.account_id ? [`accounts#a${i.account_id}`, '账户'] : undefined,
       }
     }
@@ -655,7 +653,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         title: '新增贷款', sub: r.name,
         lines: [
           ['贷款金额', <span className="nw">{amt(r.principal, cur)}，{r.months} 期，年利率 {r.annual_rate_pct}%</span>],
-          ['还款方式', <>{LOAN_METHOD[r.method] ?? r.method}{!i.method_said && <span className="muted">（未指定，默认此方式）</span>}{r.interest_basis === 'daily' && <span className="muted">，按天计息</span>}</>],
+          ['还款方式', <>{LOAN_METHOD[r.method] ?? r.method}{!i.method_said && <span className="muted">（默认）</span>}{r.interest_basis === 'daily' && <span className="muted">，按天计息</span>}</>],
           ...(i.first_payment != null ? line('首期', <span className="nw">{day(i.first_due)} 应还 {amt(i.first_payment, cur)}</span>) : []),
           ...(i.interest_total != null ? line('利息合计', <>{amt(i.interest_total, cur)}{i.last_due && <span className="muted">，{day(i.last_due)} 结清</span>}</>) : []),
           ...(r.account_id ? line('扣款账户', accName(s, r.account_id)) : []),
@@ -755,7 +753,6 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ...comps.map(([k, x]) => [COMPONENT[k] ?? k, signed(Number(x), base, 0)] as [string, ReactNode]),
           ...(i.records_total ? line('原因', `存档后修改了 ${i.records_total} 条记录${i.imported ? '，并导入了交易记录' : ''}`) : []),
         ] : [],
-        warn: p.month && d.status === 'pending' ? '点「确认」按重算结果更新该月存档' : undefined,
         go: ['monthly', '每月'],
       }
     }
@@ -877,7 +874,7 @@ function AnswerCard({ d, s, go }: { d: Draft; s: S; go: (path: string) => void }
       </div>
       {d.problems.length > 0 ? d.problems.map((x) => <div key={x} className="draft-problem">{x}</div>) : body}
       {d.problems.length === 0 && (p.missing ?? []).length > 0 && (
-        <div className="draft-warn">缺少{(p.missing as string[]).map(curName).join('、')}汇率，折算为{curName(base)}的金额不完整</div>
+        <div className="draft-warn">缺{(p.missing as string[]).map(curName).join('、')}汇率，折算不完整</div>
       )}
       {d.problems.length === 0 && to && (
         <div className="draft-actions"><button className="btn link" onClick={() => go(to[0])}>前往{to[1]}</button></div>
@@ -979,7 +976,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                       <span className="nw">{r.name}</span>
                       {/* 11-28 以前存的没有 filled_on，那时的 updated_on 就是填的那天；以后的 updated_on 算上了之后的流水 */}
                       {('filled_on' in r ? r.filled_on : r.updated_on) && r.method === 'balance'
-                        && <div className="muted">{day('filled_on' in r ? r.filled_on : r.updated_on)} 实际余额加之后的流水</div>}
+                        && <div className="muted">{day('filled_on' in r ? r.filled_on : r.updated_on)} 实际余额 + 此后流水</div>}
                     </td>
                     <td className="num">
                       {(r.rows as Row[]).map((x) => <div key={x.currency} className="nw">{amt(x.value, x.currency)}</div>)}
@@ -1013,7 +1010,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
       const rows: Row[] = p.rows ?? []
       return [`${day(p.from)} 到 ${day(p.to)} 已平仓交易${p.symbol ? `（仅 ${p.symbol}）` : ''}`, (
         <>
-          {rows.map((r) => r.empty ? <div key={r.account_id} className="muted">{r.name}：暂无交易日志，请在「设置」页签导入</div> : (
+          {rows.map((r) => r.empty ? <div key={r.account_id} className="muted">{r.name}：暂无交易日志</div> : (
             <Fragment key={r.account_id}>
               {rows.length > 1 && <div><b>{r.name}</b></div>}
               {!r.count ? <div className="muted">期间无已平仓交易{r.open ? `，持仓中 ${r.open} 笔` : ''}</div> : (
@@ -1082,7 +1079,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
               ))}
             </tbody>
           </table>
-          {p.more > 0 && <div className="muted">还有 {p.more} 条，前往流水页签查看</div>}
+          {p.more > 0 && <div className="muted">还有 {p.more} 条</div>}
         </>
       )]
     }
@@ -1121,7 +1118,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
         { key: 'income_name', label: '收入类别', required: true, suggest: incomeNames(s), placeholder: '工资、奖金、房租收入……' },
         { key: 'on_date', label: '到账日期', type: 'date', required: true },
         { key: 'to_account', label: '入账账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
-        { key: 'to_amount', label: '到账金额', type: 'money', required: true, hint: '税后实际到账金额',
+        { key: 'to_amount', label: '到账金额', type: 'money', required: true, hint: '税后到账金额',
           unit: { key: 'to_currency', label: '币种', type: 'currency', required: true } },
         { key: 'note', label: '备注', type: 'note' },
       ]
@@ -1135,7 +1132,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'on_date', label: '日期', type: 'date', required: true },
         ...rows.map((r, i): Field => ({
-          key: `x${i}`, type: 'money', hint: qty ? undefined : '留空则不记录',
+          key: `x${i}`, type: 'money',
           label: qty ? `${r.symbol}（股）` : `${accName(s, r.account_id)} · ${curName(r.currency)}`,
         })),
       ]
@@ -1161,8 +1158,8 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     case 'prepay':
       fields = [
         { key: 'paid_on', label: '日期', type: 'date', required: true },
-        { key: 'amount', label: '金额', type: 'money', required: true, hint: '扣款金额；未填本金的全部计为本金' },
-        { key: 'principal', label: '其中本金', type: 'money', hint: '含利息的填其中本金，其余计为利息' },
+        { key: 'amount', label: '金额', type: 'money', required: true },
+        { key: 'principal', label: '其中本金', type: 'money' },
         { key: 'recalc', label: '提前还款后', type: 'select', required: true,
           options: [['shorten', '缩短期限：月供不变'], ['reduce', '减少月供：剩余期数不变']] },
         { key: 'note', label: '备注', type: 'note' },
@@ -1222,7 +1219,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       toPayload = (v) => ({ ...p, ...v })
       break
     case 'close_account':
-      fields = [{ key: 'closed_on', label: '销户日期', type: 'date', required: true, hint: '自该日起不计入资产，历史记录保留' }]
+      fields = [{ key: 'closed_on', label: '销户日期', type: 'date', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break

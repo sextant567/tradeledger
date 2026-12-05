@@ -46,7 +46,7 @@ export function ShownCard({ payload, problems, when }: { payload: Row; problems:
       </div>
       {problems.length > 0 ? problems.map((x) => <div key={x} className="draft-problem">{x}</div>)
         : blocks.map((b, i) => <ShownBlock key={i} b={b} />)}
-      {flagged && <div className="hint shown-note">{MARK} 模型算的：本轮查看的账本数据中没有此数</div>}
+      {flagged && <div className="hint shown-note">{MARK} 模型算的，账本里没有此数</div>}
     </div>
   )
 }

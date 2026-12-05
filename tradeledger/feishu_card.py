@@ -239,8 +239,8 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         if i.get("payoff"):
             interest = (_dec(r.get("amount")) or 0) - (_dec(r.get("principal")) or 0)
             assumed = i.get("assumed") or []
-            warn = (f"第 {'、'.join(map(str, assumed))} 期待确认，暂按已按计划还款计算；保存后到「贷款」确认" if assumed
-                    else "未提供扣款金额，暂按剩余本金记录；银行连同利息扣款的，到网页上编辑" if interest <= 0 else None)
+            warn = (f"第 {'、'.join(map(str, assumed))} 期待确认，保存后到「贷款」确认" if assumed
+                    else "暂按剩余本金记，含利息的到网页上改" if interest <= 0 else None)
             return View(named("提前结清"), [f"扣款 {amt(r.get('amount'), cur)}"],
                         [n.when(r.get("paid_on")), f"剩余本金 {amt(r.get('principal'), cur)}",
                          f"其中利息 {amt(interest, cur)}" if interest > 0 else None, note(r.get("note"))], warn)
@@ -272,7 +272,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         title = ("卖出" if sell else "买入") + (f" · {n.account(r.get('account_id'))}" if r.get("account_id") else "")
         shares = f" {qty(r.get('quantity'))} 股" if r.get("quantity") is not None else ""
         money = "" if r.get("amount") is None else f"，{'卖出所得' if sell else '买入金额'} {amt(r.get('amount'), r.get('currency'))}"
-        warn = (f"金额按 {n.day(i['estimate'].get('date'))} 收盘价估算，以成交记录为准"
+        warn = (f"金额按 {n.day(i['estimate'].get('date'))} 收盘价估算"
                 if r.get("amount") is not None and i.get("estimate") else None)
         return View(title, [f"{r.get('symbol')}{shares}{money}"],
                     [n.when(r.get("on_date")), f"原持仓 {qty(i['held'])} 股" if i.get("held") is not None else None,
@@ -298,14 +298,13 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
                 "amount": f"每期 {amt(p.get('amount'), cur)}，下一期起生效"}.get(action, "")
         detail = [f"原计划{_dca_when(i)} {amt(i.get('amount'), cur)}",
                   f"{n.day(i.get('paused_on'))} 起暂停" if action == "resume" else None]
-        warn = "暂停期间不补记，也不计为未扣款" if action == "resume" else None
-        return View(named(f"定投{DCA_ACTION.get(action, '')}"), [main] if main else [], detail, warn)
+        return View(named(f"定投{DCA_ACTION.get(action, '')}"), [main] if main else [], detail)
     if kind == "close_account":
         if not p.get("account_id"):
             return View(named("销户"))
         left = "、".join(amt(r.get("value"), r.get("currency")) for r in i.get("left") or [])
         return View(named("销户"), [f"{n.when(p.get('closed_on')) or '今天'}销户"], [f"剩余资产 {left}" if left else None],
-                    "销户后不再计入资产：请先转出并新增流水，再销户" if left else None)
+                    "还有余额：先转出再销户" if left else None)
     if kind == "account_new":
         r = p.get("row") or {}
         what = calc.REGION_NAMES.get(r.get("region"), "") + KIND_NAMES.get(r.get("kind"), "")
@@ -333,7 +332,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         r = p.get("row") or {}
         cur = r.get("currency") or "CNY"
         main = f"{r.get('name') or ''} {amt(r.get('principal'), cur)}，{r.get('months') or '—'} 期，年利率 {r.get('annual_rate_pct') or '—'}%"
-        method = LOAN_METHODS.get(r.get("method"), "") + ("" if i.get("method_said") else "（未指定，默认此方式）")
+        method = LOAN_METHODS.get(r.get("method"), "") + ("" if i.get("method_said") else "（默认）")
         detail = [method, "按天计息" if r.get("interest_basis") == "daily" else None,
                   f"首期 {n.day(i['first_due'])} 应还 {amt(i['first_payment'], cur)}" if i.get("first_payment") is not None else None,
                   f"利息合计 {amt(i['interest_total'], cur)}" if i.get("interest_total") is not None else None,
@@ -684,7 +683,7 @@ def answer(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
     title, out = fn(p, n, base, t) if fn else ("无法识别", [md("无法识别查询内容")])
     missing = p.get("missing") or []
     if missing:
-        out.append(md(f"⚠️ 缺少{'、'.join(calc.currency_name(c) for c in missing)}汇率，折算为{calc.currency_name(base)}的金额不完整"))
+        out.append(md(f"⚠️ 缺{'、'.join(calc.currency_name(c) for c in missing)}汇率，折算不完整"))
     return title, out
 
 
@@ -838,7 +837,7 @@ def _trades(p: dict, n: Names, base: str, t: _Tables):
         if out:
             out.append(HR)
         if r.get("empty"):
-            out.append(md(f"**{plain(r['name'])}** 暂无交易日志，请在「设置」页签导入"))
+            out.append(md(f"**{plain(r['name'])}** 暂无交易日志"))
             continue
         if not r.get("count"):
             out.append(md(f"**{plain(r['name'])}** {plain(span)}无已平仓交易" + (f"，持仓中 {r['open']} 笔" if r.get("open") else "")))
@@ -921,7 +920,7 @@ def _moves(p: dict, n: Names, base: str, t: _Tables):
         table.append([n.day(r["on_date"]), what + ("（在途）" if r.get("in_transit") else ""), money])
     out = t.table([("day", "日期", "left"), ("what", "类型", "left"), ("amount", "金额", "right")], table)
     if p.get("more"):
-        out.append(md(f"还有 {p['more']} 条，前往流水页签查看", grey=True))
+        out.append(md(f"还有 {p['more']} 条", grey=True))
     return title, out
 
 
@@ -1024,7 +1023,7 @@ def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
                 out += t.table([("x", title or "", "left"), ("s", "", "left"), ("y", "", "right")],
                                [[v["x"], v["s"], v["text"]] for v in values])
     if any(c.get("ok") is False for c in _number_cells(p)):
-        out.append(md(f"{CALC_MARK} 模型算的：本轮查看的账本数据中没有此数", size="notation", grey=True))
+        out.append(md(f"{CALC_MARK} 模型算的，账本里没有此数", size="notation", grey=True))
     return p.get("title") or "账本数据", out
 
 
