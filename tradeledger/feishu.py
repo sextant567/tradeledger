@@ -1164,7 +1164,7 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     # 今天的账户、平时的花销（从每月的账倒算）读入库时算好的（ledger.py），和打开总览一样；提醒用不着走势
     states = ledger.load_states(c, today)
     s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states)
-    s = monthly.add_to_summary(s, data, today, ledger.load_monthly(c, today, base), states)
+    s = monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base))
     # 一笔贷款好几期没确认的（刚开始用）：提醒里一行加一个「到上个月都按计划还了」，到上个月的几期不再一期一行
     until = (today.replace(day=1) - timedelta(days=1)).isoformat()
     alerts, through = [], set()

@@ -927,14 +927,15 @@ class _Fill:
             self.problems.append(text)
 
     def summary(self) -> dict:
-        """总览页上的那些数（问数、销户时看还剩多少用），一张草稿只算一次。今天的账户、走势过去的月底、每月的账读入库时算好的，
+        """总览页上的那些数（问数、销户时看还剩多少用），一张草稿只算一次。今天的账户、走势过去的月底、平时的花销读入库时算好的，
         和总览页一样。"""
         if self._summary is None:
             states = self.states()
             past = ledger.trend_past(self.conn, self.today, self.base) if self._as_stored else None
             s = calc.build_summary(self.data, self.today, db.now_bj(), base=self.base, states=states, past=past)
-            # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条
-            self._summary = monthly.add_to_summary(s, self.data, self.today, self.monthly(), states)
+            # 提醒和总览页一样：加上 monthly.add_to_summary 的那几条；平时的花销读补算时算好的，没有的拿整份每月算
+            spend = ledger.load_spend(self.conn, self.today, self.base) if self._as_stored else None
+            self._summary = monthly.add_to_summary(s, self.data, self.today, None if spend is not None else self.monthly(), states, spend)
         return self._summary
 
     def monthly(self) -> dict:

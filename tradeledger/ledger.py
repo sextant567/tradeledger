@@ -60,8 +60,9 @@ def refresh(conn: db.Connection, today: date | None = None) -> bool:
 
 
 def _due(conn: db.Connection, today: date) -> bool:
-    return conn.execute("SELECT (SELECT computed_on FROM ledger_state) IS DISTINCT FROM %s OR EXISTS (SELECT 1 FROM ledger_dirty)",
-                        (today,)).fetchone()[0]
+    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）。"""
+    return conn.execute("SELECT (SELECT computed_on FROM ledger_state) IS DISTINCT FROM %s OR EXISTS (SELECT 1 FROM ledger_dirty) "
+                        "OR (SELECT spend FROM ledger_state) IS NULL", (today,)).fetchone()[0]
 
 
 def global_facts(book: monthly._Book, data: dict) -> dict:
@@ -126,6 +127,19 @@ def _compute(conn: db.Connection, data: dict, today: date, state, dirty: list[da
                               [(aid, Jsonb(_enc(account_state(a, book.ix, book.market, today)))) for aid, a in book.accounts.items()])
     conn.execute("""INSERT INTO ledger_state (id, computed_on, facts) VALUES (1, %s, %s)
                     ON CONFLICT (id) DO UPDATE SET computed_on = excluded.computed_on, facts = excluded.facts""", (today, Jsonb(facts)))
+    conn.execute("UPDATE ledger_state SET spend = %s", (Jsonb(_spends(conn, today)),))
+
+
+def _spends(conn: db.Connection, today: date) -> dict[str, list]:
+    """平时每月的花销（monthly.usual_spend）三种本位币各一个：用的是全部月份按本位币折完的（从哪个月起记全、最近几个整月的花销），
+    读的时候算要 0.14 秒（r76s），总览、飞书的提醒、对话里看总览每次都要。读刚存好的表，和 load_monthly 读到的一样。"""
+    facts = _facts(conn)
+    out = {}
+    for base, ctx in _ctxs(conn, calc.BASES).items():
+        months = [monthly.assemble(f, ctx) for f in facts]
+        spend, n = monthly.usual_spend({"months": months, "full_from": monthly.full_from(months)})
+        out[base] = [None if spend is None else str(spend), n]
+    return out
 
 
 def _store(conn: db.Connection, f: dict) -> None:
@@ -202,6 +216,20 @@ def load_states(conn: db.Connection, today: date | None = None) -> dict[int, dic
     return {r["account_id"]: _dec(r["state"]) for r in rows}
 
 
+def load_spend(conn: db.Connection, today: date | None = None, base: str = "CNY") -> tuple[Decimal | None, int] | None:
+    """平时每月的花销和用了几个月（和 monthly.usual_spend 拿整份每月算的一样）：先补算，再读补算时算好的。
+    在事务里的是 None（拿整份每月现算）。"""
+    today = today or calc.today_bj()
+    if _in_tx(conn):
+        return None
+    refresh(conn, today)
+    got = conn.execute("SELECT spend -> %s FROM ledger_state", (base,)).fetchone()
+    if got is None or got[0] is None:
+        return None
+    spend, n = got[0]
+    return (None if spend is None else D(spend)), n
+
+
 @contextmanager
 def _reading(conn: db.Connection):
     """几张表在一个快照里读：读到一半别的请求算完了，也不会一半是新的一半是旧的。"""
@@ -215,6 +243,11 @@ def _in_tx(conn: db.Connection) -> bool:
 
 
 def _ctx(conn: db.Connection, base: str) -> monthly.Ctx:
+    return _ctxs(conn, (base,))[base]
+
+
+def _ctxs(conn: db.Connection, bases) -> dict[str, monthly.Ctx]:
+    """折本位币要的（monthly.Ctx），几种本位币读一遍库。"""
     state = conn.execute("SELECT facts FROM ledger_state").fetchone()
     starts = {int(a): _day(d) for a, d in (state[0]["starts"] if state else {}).items()}
     accounts = {a["id"]: a for a in db.rows(conn, "SELECT * FROM accounts ORDER BY id")}
@@ -228,8 +261,8 @@ def _ctx(conn: db.Connection, base: str) -> monthly.Ctx:
                      "interest": p["interest"]})
     market = Market(db.rows(conn, "SELECT * FROM rates ORDER BY currency, quote, on_date"), [])
     tags = Tags({"symbol_profiles": db.rows(conn, "SELECT symbol, type, name, country FROM symbol_profiles ORDER BY symbol")})
-    return monthly.Ctx(accounts, starts, [(x, {"principal": D(x["principal"]), "events": events[x["id"]]}) for x in loans], pays,
-                       market, base, tags)
+    schedules = [(x, {"principal": D(x["principal"]), "events": events[x["id"]]}) for x in loans]
+    return {b: monthly.Ctx(accounts, starts, schedules, pays, market, b, tags) for b in bases}
 
 
 def _facts(conn: db.Connection) -> list[dict]:
