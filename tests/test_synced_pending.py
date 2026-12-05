@@ -175,8 +175,6 @@ def test_items_and_invest_page_follow(conn):
 
     r = invest.build(data, today, "USD")
     assert r["periods"]["all"]["gain"] == 500  # 总收益不含这笔转账，和每月对得上
-    active = next(g for g in r["groups"] if g["key"] == "active")
-    assert active["value"] == 15500 and active["invested"] == 15000 and active["gain"] == 500
 
 
 def test_summary_marks_the_pending_move(conn):

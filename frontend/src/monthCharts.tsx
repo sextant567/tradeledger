@@ -1,7 +1,7 @@
-// 「每月」「投资」页签的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的每个月再画一道短横线
+// 「每月」页签和总览的图：每个月一根柱，几块叠起来；往上的从 0 往上叠，往下的从 0 往下叠，有净变化的每个月再画一道短横线
 import { useCallback, useState } from 'react'
 import { niceTicks, useWidth } from './charts'
-import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
+import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { compact, money, num } from './fmt'
 
 // down：这一块是负数（往下）时用的颜色，不填和往上一样
@@ -173,121 +173,6 @@ export function MonthBars(props: {
         </div>
       )}
       <EChart build={build} height={own} label={props.label} onSize={setDrawn} onPick={props.onPick ? (i) => props.onPick!(Math.round(i)) : undefined} />
-    </div>
-  )
-}
-
-// 两条线比谁走得高（都从 1 起）：投资页的合起来和基准。一根轴，线 2px，指到哪个月写两边多少。
-// area：第一条线和 1 那根线之间铺一层底色（回撤图：水面以下）
-export function IndexLines(props: { points: { month: string; values: (number | null)[] }[]; series: { label: string; color: string }[]; label: string; area?: boolean }) {
-  const { points, series } = props
-  const [ref, width] = useWidth()
-  const signature = JSON.stringify([points, series, props.area, width])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const build = useCallback((c: ChartColors) => {
-    const m = { l: 48, r: 14, t: 10, b: 26 }
-    const all = points.flatMap((p) => p.values).filter((v): v is number => v !== null)
-    const ticks = niceTicks(Math.min(1, ...all), Math.max(1, ...all), 4)
-    const iw = width - m.l - m.r
-    const last = points.length - 1
-    const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(iw / 64))))
-    const pct = (v: number) => (Math.abs(v - 1) < 1e-9 ? '0%' : `${v > 1 ? '+' : ''}${((v - 1) * 100).toFixed(1)}%`)
-    return {
-      ...baseOption(c),
-      grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
-      tooltip: {
-        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: c.v('--line-strong'), type: 'solid' } },
-        formatter: (ps: { dataIndex: number }[]) => {
-          const p = points[ps[0].dataIndex]
-          return tipHtml(p.month, series.flatMap((s, k) => (p.values[k] === null ? [] : [{ name: s.label, value: pct(p.values[k] as number) }])))
-        },
-      },
-      xAxis: { type: 'category', data: points.map((p) => p.month), boundaryGap: false, axisLine: { show: false }, axisTick: { show: false },
-        // 隔着写月份，最后一个月总写；前一个离它太近就不写，不然叠在一起
-        axisLabel: { ...axisText(c), interval: (i: number) => (i % every === 0 && ((last - i) / last) * iw > 44) || i === last, formatter: (mo: string) => mo.slice(2) } },
-      yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
-        axisLabel: { ...axisText(c), formatter: pct }, splitLine: { lineStyle: { color: c.grid } } },
-      series: series.map((s, k) => {
-        const color = c.css(s.color)
-        return {
-          type: 'line', name: s.label, data: points.map((p) => p.values[k]), connectNulls: true, showSymbol: false, symbol: 'circle', symbolSize: 9,
-          lineStyle: { color, width: 2 }, itemStyle: { color, borderColor: c.surface, borderWidth: 2 },
-          ...(props.area && k === 0 ? { areaStyle: { origin: 1, color: alpha(c.down, 0.28) } } : {}),
-          ...(k === 0 ? { markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 1 }], lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } } } : {}),
-        }
-      }),
-    }
-  }, [signature])
-  if (points.length < 2) return <div ref={ref} className="muted">还不够画图</div>
-  return (
-    <div className="chart" ref={ref}>
-      <div className="legend">{series.map((s) => <span className="key" key={s.label}><span className="swatch" style={{ background: s.color }} />{s.label}</span>)}</div>
-      <EChart build={build} height={240} label={props.label} />
-    </div>
-  )
-}
-
-// 瀑布：从毛收益一步步减到净收益，再加上拆不开的到投资涨跌。合计的柱子从 0 起，别的柱子接着上一步
-export function Waterfall(props: { steps: { label: string; value: number; total?: boolean }[]; currency: string; label: string }) {
-  const { currency } = props
-  const steps = props.steps.filter((s) => s.total || s.value !== 0)
-  const [ref, width] = useWidth()
-  const m = { l: 56, r: 10, t: 22, b: 40 }
-  let run = 0
-  const bars = steps.map((s) => {
-    const from = s.total ? 0 : run
-    const to = s.total ? s.value : run + s.value
-    run = to
-    return { ...s, from, to }
-  })
-  const slot = (width - m.l - m.r) / Math.max(1, bars.length)
-  // 窄的时候放不下每一根的字：图上只写合计那几根，每一步列在图下面（手机上也没有提示框）
-  const narrow = slot < 52
-  const signature = JSON.stringify([bars, currency, width])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const build = useCallback((c: ChartColors) => {
-    const ticks = niceTicks(Math.min(0, ...bars.flatMap((b) => [b.from, b.to])), Math.max(1, ...bars.flatMap((b) => [b.from, b.to])), 4)
-    const bw = Math.max(8, Math.min(36, slot * 0.55))
-    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--asset-2)' : b.value >= 0 ? 'var(--up-2)' : 'var(--down-2)')
-    return {
-      ...baseOption(c),
-      grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
-      tooltip: { ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
-        formatter: (ps: { dataIndex: number }[]) => tipHtml('', [{ name: bars[ps[0].dataIndex].label, value: money(bars[ps[0].dataIndex].value, currency, 0) }]) },
-      xAxis: { type: 'category', data: bars.map((b) => b.label), axisLine: { show: false }, axisTick: { show: false },
-        axisLabel: { ...axisText(c), interval: 0, margin: 22, formatter: (name: string, i: number) => (!narrow || bars[i].total ? name : '') } },
-      yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
-        axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
-      series: [{
-        type: 'custom', clip: false, data: bars.map((b, i) => [i, b.from, b.to]), encode: { x: 0, y: [1, 2] },
-        markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 0 }], lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } },
-        renderItem: (params: { dataIndex: number }, api: RenderApi) => {
-          const i = params.dataIndex
-          const b = bars[i]
-          const [px, a] = api.coord([i, b.from])
-          const [, z] = api.coord([i, b.to])
-          const top = Math.min(a, z)
-          const children: object[] = [{ type: 'rect', shape: { x: px - bw / 2, y: top, width: bw, height: Math.max(1, Math.abs(a - z)), r: 3 }, style: { fill: fill(b) } }]
-          if (i < bars.length - 1) children.push({ type: 'line', shape: { x1: px + bw / 2, x2: px + slot - bw / 2, y1: z, y2: z }, style: { stroke: c.v('--line-strong'), lineWidth: 1 } })
-          if (!narrow || b.total) children.push({ type: 'text', x: px, y: top - 6, style: { text: compact(b.value), textAlign: 'center', textVerticalAlign: 'bottom', fontSize: 11, fill: c.text2, fontFamily: c.font } })
-          return { type: 'group', children }
-        },
-      }],
-    }
-  }, [signature])
-  if (!steps.length) return <div ref={ref} className="muted">还没有数</div>
-  return (
-    <div className="chart" ref={ref}>
-      <EChart build={build} height={240} label={props.label} />
-      {narrow && (
-        <table>
-          <tbody>
-            {bars.map((b) => (
-              <tr key={b.label} className={b.total ? 'total' : undefined}><td>{b.label}</td><td className="num">{money(b.value, currency, 0)}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   )
 }

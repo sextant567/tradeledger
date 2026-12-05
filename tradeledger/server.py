@@ -29,7 +29,7 @@ from .journal import api as journal_api, pipeline as journal_pipeline, review as
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "invest", "journal", "chat", "settings"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "journal", "chat", "settings"]
 # 汇率、价格一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -53,7 +53,6 @@ class AccountIn(BaseModel):
     note: str | None = None
     opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
     closed_on: date | None = None
-    purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
     tags: list[str] = []  # 标签（第 28 节）：常用、归档、中转……，代号在 tags.py；归档、中转的账户页折在最下面，照样算进资产
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
@@ -554,15 +553,14 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 「投资」页签（第 22 节）：所有投资账户合起来
+    # 所有投资账户合起来（第 22 节）：总览的「今年投资收益率」
     @app.get("/api/invest")
     def invest_report(base: str | None = None):
         c = conn()
         try:
             base, today = base_of(c, base), calc.today_bj()
-            months = ledger.load_monthly(c, today, base)  # 先读算好的每月、今天的账户（换了一天会先记上定投），再读整份的数
-            states = ledger.load_states(c, today)
-            return page_json(invest.build(db.load_all(c), today, base, months, states))
+            months = ledger.load_monthly(c, today, base)  # 先读算好的每月（换了一天会先记上定投），再读整份的数
+            return page_json(invest.build(db.load_all(c), today, base, months))
         finally:
             c.close()
 

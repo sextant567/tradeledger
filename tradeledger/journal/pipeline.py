@@ -24,7 +24,7 @@ from .util import num
 
 log = logging.getLogger(__name__)
 
-BENCHMARK = "SPY"  # 账户、投资页的那条对比线
+BENCHMARK = "SPY"  # 交易页的账户、总览和对话的投资收益率比的那条线
 US_3M = "^IRX"  # 13 周国债贴现率：无风险利率
 CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（check_import）
 
@@ -336,7 +336,7 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
                "realized": num(realized.get(d, 0.0) + fees.get(d, 0.0))}
         if row["moves"] or row["income"] or row["fees"] or row["realized"]:
             out.append(row)
-    # 还拿着的：代码 → 数量、成本（先进先出的批次），投资页的合并持仓用；基准（SPY，含分红）每天的价，「同样的出入金都买基准」用
+    # 还拿着的：代码 → 数量、成本（先进先出的批次），对话里问持仓用；基准（SPY，含分红）每天的价，投资收益率和基准比用
     held = [[t.symbol, sum(lot[0] for lot in t.lots), sum(lot[0] * lot[1] for lot in t.lots) * t.multiplier]
             for t in match_trades(executions) if not t.closed]
     series = equity.get("series") or []

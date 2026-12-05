@@ -110,10 +110,10 @@ export default function Overview({ s, reload, open, go }: PageProps) {
     api('GET', `/api/monthly?base=${s.base}`).then((r: any) => { setMonths(r.months); setFullFrom(r.full_from) },
       () => { setMonths([]); setFullFrom(null) })
   }, [s])
-  // 今年投资收益率：和「投资」页签的「今年」同一个数（不含汇率）；undefined 是还没取到，null 是没有投资账户或者取不到
+  // 今年投资收益率：所有投资账户合起来、按月连乘（不含汇率，方案第 22 节）；undefined 是还没取到，null 是没有投资账户或者取不到
   const [inv, setInv] = useState<any>(undefined)
   useEffect(() => {
-    api('GET', `/api/invest?base=${s.base}`).then((r: any) => setInv(r.holdings.rows.length || r.holdings.balances.length ? r : null), () => setInv(null))
+    api('GET', `/api/invest?base=${s.base}`).then((r: any) => setInv(r.empty ? null : r), () => setInv(null))
   }, [s])
   // 走势和以后每个月另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
   const [tr, setTr] = useState<{ trend: any[]; future: any[] } | null>(null)

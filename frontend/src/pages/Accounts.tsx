@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
-import { GainBars } from '../investCharts'
+import { GainBars } from '../charts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
 import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_NAME, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
@@ -20,7 +20,7 @@ const clean = (x: string) => x.replace(/,/g, '').trim()
 
 // 各账户赚亏（12-05 加的）：每个投资账户从开户起赚亏多少，收起来的、销户的也算，以前的盈亏在这里看，不进净资产。
 // 放在账户表、定投计划下面，只有一张按赚亏排的条（12-05 去掉了上面一排合计和「值多少、赚了多少」的图：投进去两边都算转账，
-// 现在值和投资页重复，赚的几个亏的几个数个数没意义）。每个账户数下面写开了多久、年化，合计下面写其中汇率多少
+// 现在值和当时的投资页重复，赚的几个亏的几个数个数没意义）。每个账户数下面写开了多久、年化，合计下面写其中汇率多少
 // ⓘ 只写一句看数时会疑惑的，怎么算的细节在方案第 5 节
 function Gains({ g, base }: { g: any; base: string }) {
   const t = g.total

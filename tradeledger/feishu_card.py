@@ -29,7 +29,6 @@ QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "J
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "账户"}
 LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_only": "先息后本"}
 RECORD_NAMES = {"move": "流水", "balance": "余额", "trade": "买卖"}
-PURPOSES = {"dca": "长期定投", "active": "主动交易", None: "不写"}
 COMPONENTS = {"income": "收入", "other_in": "其他进来的", "spend": "花销", "invest": "投资涨跌", "fx": "汇率涨跌", "interest": "利息",
               "costs": "费用"}
 SAVE_LABEL = {"review": "开始复盘", "month_accept": "确认"}  # 「存」按钮写什么
@@ -327,8 +326,6 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
             main.append(f"尾号改成 {ch['last4']}")
         if "note" in ch:
             main.append(f"备注改成「{ch['note']}」")
-        if "purpose" in ch:
-            main.append(f"用途改成{PURPOSES.get(ch['purpose'], ch['purpose'])}")
         if "closed_on" in ch:
             main.append("重新打开")
         return View(named("改账户"), main)

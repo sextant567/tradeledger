@@ -484,7 +484,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 - 定投暂停、恢复、停掉、改每期的金额用 change_dca；「先停了」是暂停，说了不定投了、取消了才是停掉；没说从哪天起的不写（按明天）
 - 账户销户、不用了用 close_account
 - 新开了一个账户、要记一个新账户用 add_account；改名、打标签去标签（常用、归档、中转、工资卡、应急金、待销户；
-  「不用了」「收起来」是归档，账户还要留着）、改尾号、改备注、改用途（定投、主动交易）、重新打开关掉的账户用 edit_account
+  「不用了」「收起来」是归档，账户还要留着）、改尾号、改备注、重新打开关掉的账户用 edit_account
 - 发工资、记收入没说进哪个账户的，进标着工资卡的那个
 - 贷款一次性全部还清用 prepay_loan，all 写 true；银行一共扣了多少写 amount，没说就不写，剩的本金账本自己算
 - 一笔贷款好几期都按计划还了（「到上个月都还了」「之前的都按计划还了」，刚开始用补以前的）：调一次 pay_loan、写 until，
@@ -753,7 +753,7 @@ TOOLS = [
         "note": {"type": "string", "description": "备注"},
         "replaces": _REPLACES,
     }, []),
-    _fn("edit_account", "改一个账户：改名、打标签、去掉标签、改尾号、改备注、改用途、重新打开关掉的。只写要改的。", {
+    _fn("edit_account", "改一个账户：改名、打标签、去掉标签、改尾号、改备注、重新打开关掉的。只写要改的。", {
         "account": _id("账户编号"),
         "name": {"type": "string", "description": "新名字"},
         "add_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS},
@@ -762,7 +762,6 @@ TOOLS = [
         "remove_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS}, "description": "去掉哪些标签"},
         "last4": {"type": "string", "description": "新的后四位"},
         "note": {"type": "string", "description": "新的备注"},
-        "purpose": {"type": "string", "enum": ["dca", "active", "none"], "description": "用途：dca 长期定投、active 主动交易、none 不写"},
         "reopen": {"type": "boolean", "description": "true：关掉的账户重新打开"},
         "replaces": _REPLACES,
     }, ["account"]),
@@ -848,7 +847,7 @@ TOOLS = [
         "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。归档、中转的账户点了名才给；tags 是账户的标签。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
-        "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。和投资页的合并持仓一样。", {
+        "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_loans", "看贷款：每笔借了多少（principal）、还欠多少（remaining）、本金已还多少（paid_principal）、下一期哪天还多少、"
         "已还几期、哪天还清；写了 loan 的再给这一笔每期的还款计划。", {
@@ -1512,8 +1511,6 @@ def _edit_account(x: _Fill, a: dict):
     changes = {}
     if a.get("reopen") is True:
         changes["closed_on"] = None
-    if a.get("purpose") in ("dca", "active", "none"):
-        changes["purpose"] = None if a["purpose"] == "none" else a["purpose"]
     if str(a.get("name") or "").strip():
         name = str(a["name"]).strip()
         if name != acc["name"] and any(o["name"] == name and o["id"] != aid and not _closed(o, x.today) for o in x.accounts.values()):
@@ -2072,13 +2069,13 @@ def _ask_trades(x: _Fill, a: dict) -> dict:
 
 
 def _ask_invest(x: _Fill, a: dict) -> dict:
-    """投资收益（和投资页同一个函数）：今年、近 12 个月、全部，各一行；基准是投资页上比的那个。"""
+    """投资收益（和总览的今年投资收益率同一个函数）：今年、近 12 个月、全部，各一行；基准是交易日志里比的那个（SPY）。"""
     from . import invest
     period = a.get("period")
     if period not in (None, "") and period not in invest.PERIODS:
         x.bad(f"看不懂问的是哪一段：{period}")
         return {}
-    report = invest.build(x.data, x.today, x.base, x.monthly(), x.states())
+    report = invest.build(x.data, x.today, x.base, x.monthly())
     rows = []
     for key in [period] if period else list(invest.PERIODS):
         p = report["periods"][key]
@@ -2191,7 +2188,7 @@ def _look_accounts(x: _Fill, a: dict) -> dict:
 
 
 def _look_holdings(x: _Fill, a: dict) -> dict:
-    """持仓（和投资页的合并持仓同一个函数）：同一只跨账户合起来，期权挂在标的下面；只看某个账户的只算那个账户。
+    """持仓：同一只跨账户合起来，期权挂在标的下面；只看某个账户的只算那个账户。
     券商的现金、基金、理财这些不是一只只的，列在 balances（银行的现金不算投资，不列）。"""
     from . import invest
     aid = x.account(a.get("account"), "账户", required=False)

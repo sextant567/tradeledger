@@ -41,11 +41,11 @@ def diffs(a, b, path="", out=None) -> list:
 
 
 def pages(data, today, b, report, past=None, states=None) -> dict:
-    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、投资页。"""
+    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、今年投资收益率。"""
     at = datetime.combine(today, time(9), calc.BJ)
     s = calc.build_summary(data, today, at, base=b, trend=False, states=states)
     return {"monthly": report, "trend": calc.summary_trend(data, today, b, past, states),
-            "summary": monthly.add_to_summary(s, data, today, report, states), "invest": invest.build(data, today, b, report, states)}
+            "summary": monthly.add_to_summary(s, data, today, report, states), "invest": invest.build(data, today, b, report)}
 
 
 def live(conn, today=TODAY) -> dict:

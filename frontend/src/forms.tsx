@@ -32,7 +32,6 @@ export const accountFields: Field[] = [
   { key: 'kind', label: '类型', type: 'select', options: opts(ACCOUNT_KIND), required: true,
     hint: '按机构定：香港的银行里也买股票的，还是银行' },
   { key: 'last4', label: '账号后四位', hint: '可以不填，只用来区分同一家的两个账户；不存完整账号' },
-  { key: 'purpose', label: '用途', type: 'select', options: [['dca', '长期定投'], ['active', '主动交易']], hint: '「投资」页里分开比定投和主动；空着的按有没有定投计划定' },
   { key: 'tags', label: '标签', type: 'tags', hint: '常用和归档只能挑一个；扣还款、扣定投看贷款和定投的扣款账户，自动标' },
   { key: 'opened_on', label: '开户日期', type: 'date', hint: '可以不填：开始记账以前就有的账户填了，赚亏的年化从这天算' },
   { key: 'closed_on', label: '销户日期', type: 'date', hint: '那天以后不算进资产，账户表里照样写销户那天的数' },

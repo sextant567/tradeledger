@@ -230,7 +230,7 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
 
 
 def strip_for_page(report: dict) -> dict:
-    """「每月」页用不到每个月按标的的明细（投资页才用），不发给页面。"""
+    """「每月」页用不到每个月按标的的明细（对话问投资收益时按类别拆用），不发给页面。"""
     for m in report["months"]:
         m.pop("invest_items", None)
     return report
@@ -572,7 +572,7 @@ def assemble(f: dict, ctx: Ctx) -> dict:
     by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
     income_items: dict[tuple, dict] = {}
     items_out: dict[str, dict] = {}
-    range_base = range_flow = range_new = ZERO
+    range_base = range_flow = ZERO
 
     for r in f["rows"]:
         aid, cur = r["account_id"], r["currency"]
@@ -620,11 +620,9 @@ def assemble(f: dict, ctx: Ctx) -> dict:
         if bank:
             range_base += (q0 - c0) * r1
             range_flow -= trade * r1
-            range_new += (q0 - c0) * r1 if new else ZERO
         else:
             range_base += q0 * r1
             range_flow += known * r1
-            range_new += q0 * r1 if new else ZERO
         spent_recorded += r["spent"] * r1
         opening += r["opening"] * r1 + (q0 * r0 if new else ZERO)
         net_prev += ZERO if new else q0 * r0
@@ -695,7 +693,6 @@ def assemble(f: dict, ctx: Ctx) -> dict:
         "net_start": net_prev + opening,
         "change": change, "net_end": net_end, "assets_end": assets_end, "debt_end": debt_end,
         "components": comps, "invest_detail": detail, "invest_items": items_out, "range_base": range_base, "range_flow": range_flow,
-        "range_new": range_new,  # range_base 里这个月才开始记的账户第一次记的数：不是上个月底留下来的
         "spend_recorded": spent_recorded,
         # 按说是 0：几块加起来和净资产的变化对不上的部分
         "unexplained": net_end - net_prev - opening - change,
