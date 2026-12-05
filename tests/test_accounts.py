@@ -106,6 +106,22 @@ def test_schwab_in_base(conn):
     v = a["rows"][0]["in_base"]
     assert v["invested"] == 272000 and v["value"] == 333000 and v["gain"] == 61000
     assert v["investment_gain"] == 66600 and v["fx_gain"] == -5600
+    assert a["rows"][0]["invested_base"] == 272000  # 账户表最下面那行加的投入：和 in_base 一样按平均成本
+
+
+def test_invested_base(conn):
+    """投入折本位币：人民币的就是投入，没换过的外币按现在的汇率，银行的没有。"""
+    rate(conn, "2026-10-01", "USD", "6.66")
+    fund = acct(conn, "基金", "cn", "fund", "balance")
+    ib = acct(conn, "盈透", "us", "broker", "balance")
+    bank = acct(conn, "招行", "cn", "bank", "balance")
+    add(conn, "balances", account_id=fund, currency="CNY", on_date="2026-10-01", amount="5000", is_opening=True)
+    add(conn, "balances", account_id=ib, currency="USD", on_date="2026-10-01", amount="1000", is_opening=True)
+    add(conn, "balances", account_id=bank, currency="CNY", on_date="2026-10-01", amount="3000", is_opening=True)
+    rows = {a["id"]: a["rows"][0] for a in summary(conn)["accounts"] if a["id"] in (fund, ib, bank)}
+    assert rows[fund]["invested_base"] == 5000
+    assert rows[ib]["invested_base"] == 6660
+    assert rows[bank]["invested_base"] is None
 
 
 
