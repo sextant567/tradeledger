@@ -81,7 +81,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 
   function clearKey() {
     open(
-      <ConfirmDialog title="清除 API Key" okLabel="清除" text="清除后无法使用对话，需重新填写。"
+      <ConfirmDialog title="清除 API Key" okLabel="清除" text="清除后无法使用对话。"
         onOk={async () => setData(await api<Data>('PUT', '/api/settings/llm', { key: null }))}
         onClose={() => open(null)} />,
     )
@@ -113,7 +113,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
             <label>
               <span>API Key</span>
               <TextInput type="password" value={key} onChange={(e) => setKey(e.currentTarget.value)} required={!llm.has_key} autoComplete="new-password" spellCheck={false}
-                placeholder={llm.has_key ? (llm.key_tail ? `已填写（尾号 ${llm.key_tail}），留空则不更换` : '已填写，留空则不更换') : ''} />
+                placeholder={llm.has_key ? (llm.key_tail ? `尾号 ${llm.key_tail}，留空不变` : '已填写，留空不变') : ''} />
             </label>
             <div className="full settings-save">
               <button type="submit" className="btn primary" disabled={saving || (!key && base.trim() === (llm.base ?? ''))}>保存</button>
@@ -122,7 +122,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
               {llm.ready && (
                 trying ? <span className="muted">测试中…</span>
                   : llm.error ? <span className="neg">{llm.error}{llm.tried_at && <span className="muted nw">（{when(llm.tried_at)}）</span>}</span>
-                  : llm.fetched_at ? <span>连接正常：{when(llm.fetched_at)} 获取到 {llm.models.length} 个模型</span>
+                  : llm.fetched_at ? <span>连接正常，{llm.models.length} 个模型<span className="muted nw">（{when(llm.fetched_at)}）</span></span>
                   : <span className="muted">未测试</span>
               )}
             </div>
@@ -133,13 +133,13 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
               <dt>默认模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
-                {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">不在模型列表中，请更换</span>}
+                {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">不在模型列表中</span>}
               </dd>
               <dt>识图模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={{ ...llm, default: null, models: [...llm.see, ...llm.models.filter((m) => !llm.see.includes(m))] }}
                   current={llm.vision} none="同默认模型" pick={(model) => put('/api/settings/llm/vision', { model })} down />
-                {llm.vision && llm.fetched_at && !llm.see.includes(llm.vision) && !llm.models.includes(llm.vision) && <span className="neg">不在模型列表中，请更换</span>}
+                {llm.vision && llm.fetched_at && !llm.see.includes(llm.vision) && !llm.models.includes(llm.vision) && <span className="neg">不在模型列表中</span>}
               </dd>
               <dt className="seg-row">思考强度</dt>
               <dd className="kv-pick">
@@ -228,7 +228,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
               <span>App Secret</span>
               <TextInput type="password" value={secret} onChange={(e) => setSecret(e.currentTarget.value)} required={!fs.has_secret}
                 autoComplete="new-password" spellCheck={false}
-                placeholder={fs.has_secret ? (fs.secret_tail ? `已填写（尾号 ${fs.secret_tail}），留空则不更换` : '已填写，留空则不更换') : ''} />
+                placeholder={fs.has_secret ? (fs.secret_tail ? `尾号 ${fs.secret_tail}，留空不变` : '已填写，留空不变') : ''} />
             </label>
             <div className="full settings-save">
               <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (fs.app_id ?? ''))}>保存</button>
@@ -285,7 +285,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
         : !accounts ? <SkelLines n={3} />
-        : !accounts.length ? <div className="muted">暂无支持导入交易记录的券商账户</div>
+        : !accounts.length ? <div className="muted">暂无可导入的券商账户</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>
   )
@@ -323,7 +323,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
       try {
         const got = await api<{ new: boolean; executions: number; cash_flows: number; added: number; flows_added: number }>(
           'POST', '/api/journal/files', { account: account.id, name: file.name, text: await file.text() })
-        out.push({ name: file.name, ok: true, text: got.new ? `${got.executions} 笔成交、${got.cash_flows} 条资金流水，新增 ${got.added} 笔、${got.flows_added} 条` : '已导入过' })
+        out.push({ name: file.name, ok: true, text: got.new ? `新增 ${got.added} 笔成交、${got.flows_added} 条资金流水` : '已导入过' })
       } catch (e: any) {
         out.push({ name: file.name, ok: false, text: e.message })
       }
@@ -354,7 +354,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
       <div className="import-head">
         <span className="t">
           <b>{account.name}</b>
-          <span className="muted">{account.can_import ? `${account.broker}网站导出的交易历史（JSON 或 CSV）` : '暂不支持导入'}</span>
+          <span className="muted">{account.can_import ? `${account.broker}导出的 JSON 或 CSV` : '暂不支持导入'}</span>
         </span>
         <span className="tools">
           {job?.running && <span className="muted">{job.running === 'review' ? 'AI 复盘中…' : '计算中…'}</span>}

@@ -34,7 +34,7 @@ function Gains({ g, base }: { g: any; base: string }) {
       <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, tag: tag(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
         totalSub={Math.round(t.fx_gain) !== 0 ? <>其中汇兑盈亏 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></> : undefined}
-        label="各账户开户以来的盈亏，向右为盈利，向左为亏损" />
+        label="各账户盈亏" />
     </div>
   )
 }
@@ -228,7 +228,7 @@ export default function Accounts(props: PageProps) {
               </tbody>
               <tfoot>
                 {s.top.in_transit > 0 && (
-                  <tr><td colSpan={7}>在途<span className="muted">（按汇出金额计）</span></td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
+                  <tr><td colSpan={7}>在途</td><td className="num">{B(s.top.in_transit)}</td><td /></tr>
                 )}
                 <tr className="total"><td colSpan={7}>资产合计</td><td className="num">{B(s.top.assets)}</td><td /></tr>
               </tfoot>
@@ -281,10 +281,10 @@ function emptyText(a: any): string {
 const FLOW_STATUS: Record<string, (e: any) => React.ReactNode> = {
   counted: () => '已计入',
   in_fill: (e) => <span className="muted">已含在 {md(e.since)} 实际余额中</span>,
-  transit: () => <Tag kind="warn">在途，到账后计入</Tag>,
+  transit: () => <Tag kind="warn">在途</Tag>,
   later: () => <span className="muted">未到日期</span>,
   journal: () => <span className="muted">按交易日志入金计</span>,
-  pending: () => <span className="muted">券商记录未到，暂计入净值</span>,
+  pending: () => <span className="muted">待导入</span>,
 }
 
 // 贷款进出这个账户的：借的钱放款那天进来，确认过的还款出去
@@ -502,15 +502,14 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
           {plans.map((p: any) => {
             const role = <Tag>{p.account_id === a.id ? '定投账户' : '扣款账户'}</Tag>
             return p.freq === 'daily' ? (
-              <div key={p.id}>定投 {p.name}{role}：每个交易日 {money(Number(p.amount), p.currency)}，自动入账；本月已扣 {p.month_done_days} 天 {money(p.month_done_amount, p.currency)}，累计 {p.done_count} 天 {money(p.done_amount, p.currency)}
+              <div key={p.id}>定投 {p.name}{role}：每个交易日 {money(Number(p.amount), p.currency)}；本月已扣 {p.month_done_days} 天 {money(p.month_done_amount, p.currency)}，累计 {p.done_count} 天 {money(p.done_amount, p.currency)}
                 <button className="btn link" onClick={() => dcaDaysDialog(open, reload, p)}>未扣款日</button></div>
             ) : (
               <div key={p.id}>定投 {p.name}{role}：每期金额 {money(Number(p.amount), p.currency)}，下次扣款 {p.next_due ? md(p.next_due) : '—'}</div>
             )
           })}
           {loans.length > 0 && (
-            <div>贷款 <Names items={loans.map((l: any) => l.name)} /><Tag>扣款账户</Tag>
-              <span className="muted">（点「确认还款」后从{what}中扣减，无需另记流水）</span></div>
+            <div>贷款 <Names items={loans.map((l: any) => l.name)} /><Tag>扣款账户</Tag></div>
           )}
         </section>
       )}
@@ -526,7 +525,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
         <td className="num">{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => (
           <div key={i} className={cls(e.amount)}>{e.role === 'fee' && <span className="muted">{e.fee_kind}费用 </span>}{signed(e.amount, e.currency)}</div>
         ))}</td>
-        <td>{ev.length === 0 ? <span className="muted">期初，仅用于计算外币成本</span> : ev.map((e: any, i: number) => <div key={i}>{FLOW_STATUS[e.status](e)}</div>)}</td>
+        <td>{ev.length === 0 ? <span className="muted">—</span> : ev.map((e: any, i: number) => <div key={i}>{FLOW_STATUS[e.status](e)}</div>)}</td>
         <td className="num">{m
           ? <button className="btn small" onClick={() => edit(open, reload, '编辑流水', 'moves', moveFields(s), m)}>编辑</button>
           : <button className="btn small" onClick={() => go('loans')}>前往贷款</button>}</td>
@@ -612,7 +611,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
         <div className="form">
           <label><span>日期</span><DateInput value={day} onChange={setDay} required /></label>
           <div className="check" style={{ alignSelf: 'end' }}>
-            <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初（首次记账）" />
+            <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初" />
           </div>
         </div>
         <div className="scroll"><table className="fill">
@@ -628,7 +627,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
                     <CurrencySelect className="inline cur" v={r.currency} set={(c) => upd(i, 'currency', c)} />
                   )}</td>
                   <td className="num">{now === undefined ? <span className="muted">—</span> : (
-                    <>{money(now, r.currency)} <button type="button" className="btn link" title="与银行 App 一致，填入账面余额" disabled={r.saved}
+                    <>{money(now, r.currency)} <button type="button" className="btn link" disabled={r.saved}
                       onClick={() => upd(i, 'amount', String(now))}>按账面</button></>
                   )}</td>
                   <td><TextInput className="inline number-in" inputMode="decimal" aria-label="实际余额" value={r.amount} disabled={r.saved} data-autofocus={i === 0 ? '' : undefined}
@@ -798,11 +797,10 @@ function TradeDialog({ a, side, row, reload, close, open }: {
           {held && <span className="hint">持有 {num(held.quantity, 4)} 股{held.price != null && `，${md(held.price_date)} 收盘 ${money(held.price, held.currency, 3)}`}</span>}
         </label>
         <label><span>{sell ? '卖出股数' : '买入股数'}</span><TextInput className="number-in" inputMode="decimal" value={v.quantity} onChange={(e) => set('quantity', e.currentTarget.value)} required /></label>
-        <label className="full"><span>{sell ? '到账金额（已扣费用）' : '付款金额（含佣金、印花税等费用）'}</span>
+        <label className="full"><span>{sell ? '到账金额（已扣费用）' : '付款金额（含费用）'}</span>
           <div className="amount"><CurrencySelect v={cur} set={(c) => set('currency', c)} required />
             <TextInput className="number-in" inputMode="decimal" value={v.amount} onChange={(e) => set('amount', e.currentTarget.value)} required aria-label="金额" /></div>
-          <span className="hint">{`按成交记录填写${held?.price != null && q > 0 && held.currency === cur ? `；按收盘价约 ${money(q * held.price, cur)}` : ''}。`
-            + `${sell ? `计入${a.cash_word ?? '余额'}` : `从${a.cash_word ?? '余额'}扣减`}，成本和已实现盈亏按此计算`}</span>
+          {held?.price != null && q > 0 && held.currency === cur && <span className="hint">按收盘价约 {money(q * held.price, cur)}</span>}
         </label>
         <label className="full"><span>备注</span><Textarea autosize minRows={3} maxRows={8} value={v.note} onChange={(e) => set('note', e.currentTarget.value)} /></label>
         {err && <div className="error full">{err}</div>}

@@ -1178,8 +1178,7 @@ def file_done(name: str, account: str, got: dict | None = None, error: str | Non
     """导完了（got 是 pipeline.add_file 回的）或者没导成（error）；写法照网页「导入交易记录」。"""
     if error:
         return card([md(f"{plain(name)} 未能导入{plain(account)}：{plain(error)}")], "导入失败", "orange")
-    lines = [f"{plain(name)}：" + (f"{got['executions']} 笔成交、{got['cash_flows']} 条资金流水，新增 {got['added']} 笔、"
-                                   f"{got['flows_added']} 条" if got["new"] else "已导入过")]
+    lines = [f"{plain(name)}：" + (f"新增 {got['added']} 笔成交、{got['flows_added']} 条资金流水" if got["new"] else "已导入过")]
     lines += [f"⚠️ {plain(w)}" for w in (got.get("warnings") or [])[:3]]
     elements = [md("\n".join(lines))]
     if rebuilding:
