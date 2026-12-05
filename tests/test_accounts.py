@@ -178,6 +178,7 @@ def test_a_wire_with_no_matching_deposit_is_listed_and_alerted(conn):
     assert [c["id"] for c in r["open_moves"][0]["candidates"]] == ["2026-10-16-9000"]
     s = transfers.add_to_summary({"alerts": []}, db.load_all(conn))
     assert "1 笔流水未匹配" in s["alerts"][0]["text"] and "1 笔券商出入金未记流水" in s["alerts"][0]["text"]
+    assert s["alerts"][0]["kind"] == "upkeep"  # 记账维护的：总览上收成一行「记账待处理」
     # 手动配上就不再列（金额不一样也行：人认的）
     add(conn, "transfer_links", move_id=m["id"], account_id=schwab, flow_id="2026-10-16-9000")
     r = transfers.reconcile(db.load_all(conn))
@@ -285,7 +286,7 @@ def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
     # 09-25 进来的美元在人民币期初以前，也算
     assert rows["USD"]["value"] == 10300 and rows["USD"]["flow_since"] is None
     assert not rows["USD"]["cash_negative"]
-    assert any("招行人民币账面余额为负" in a["text"] for a in s["alerts"])
+    assert any("招行人民币账面余额为负" in a["text"] and a["kind"] == "upkeep" for a in s["alerts"])
 
 
 def test_folded_account_still_counts_but_is_not_nagged(conn):

@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from . import tags as account_tags, transfers
-from .assets import BALANCE_CLASS, Tags, account_items, allocation, breakdown, targets_of
+from .assets import BALANCE_CLASS, Tags, account_items, breakdown
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
                    cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, market_of, month_end, month_key, move_kind,
                    read_as_of, remaining_as_of, start_day)
@@ -77,24 +77,29 @@ def usual_spend(report: dict) -> tuple[Decimal | None, int]:
 def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None, states: dict[int, dict] | None = None,
                    spend: tuple[Decimal | None, int] | None = None) -> dict:
     """calc.build_summary 以外、要别的几份数的。总览、飞书每天推的提醒、对话里看总览都用这一份，三处一样：
-    - 资产构成、多快能用上（assets.breakdown），和目标配置比差多少（assets.allocation，没定目标的是 None）
+    - 资产构成、多快能用上（assets.breakdown）
     - 每月要付的：月供加花销（每月的账倒算的，usual_spend），内地的现金（打了应急金标签的只算那几个，calc 里算好，
-      s["cash"]["word"] 是叫什么）够付几个月，不够付 3 个月的提醒。
-      12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算
+      s["cash"]["word"] 是叫什么）够付几个月，不够付 3 个月的提醒（kind 是 liquidity：总览上标在流动性那张卡片里，不进最上面）。
+      12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算。
+      花销还没算出来的（记全以后不到 3 个整月）：合计和够付几个月都是空的，不再只拿月供除（12-05 晚上改的，除出来偏长）；
+      months_max 是只按月供算的够付几个月，真的只会更短，它不够 3 个月的照样提醒
     - 券商出入金没对上的（transfers）
     上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（12-05 起常用账户的余额每周在飞书上推着对一下，weekly）。
     report 是按 s["base"] 的整份每月、states 是今天的账户、spend 是平时的花销（usual_spend 那两个数）：页面上读入库时算好的
     （ledger.load_monthly、load_states、load_spend）；给了 spend 的不用 report，都没给的现算。"""
     base = s["base"]
     s["assets"] = breakdown(data, today, base, states)
-    s["allocation"] = allocation(s["assets"], targets_of(data["settings"]))
     out = s["monthly_out"]
     out["spend"], out["spend_months"] = spend if spend is not None else usual_spend(report or build_monthly(data, today, base))
-    out["total"] = out["loans"] + (out["spend"] or ZERO)
+    out["total"] = None if out["spend"] is None else out["loans"] + out["spend"]
     cash = s["cash"]["amount"]
-    s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
-    if out["total"] > 0 and cash < out["total"] * 3:
-        s["alerts"].append({"level": "info", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
+    s["cash"]["months"] = cash / out["total"] if out["total"] else None
+    s["cash"]["months_max"] = cash / out["loans"] if out["total"] is None and out["loans"] > 0 else None
+    if s["cash"]["months"] is not None and s["cash"]["months"] < 3:
+        s["alerts"].append({"level": "info", "kind": "liquidity", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
+    elif s["cash"]["months_max"] is not None and s["cash"]["months_max"] < 3:
+        s["alerts"].append({"level": "info", "kind": "liquidity",
+                            "text": f"{s['cash']['word']}不足 3 个月月供（{s['cash']['months_max']:.1f} 个月）"})
     return transfers.add_to_summary(s, data)
 
 

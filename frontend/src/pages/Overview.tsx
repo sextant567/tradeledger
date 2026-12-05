@@ -3,9 +3,9 @@ import type { PageProps } from '../App'
 import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
-import { cls, curName, inBase, money, pct, signed } from '../fmt'
+import { cls, curName, FREQ, inBase, money, pct, signed } from '../fmt'
 import { Bar } from '../skeleton'
-import { Field, FormDialog, Info, Tag } from '../ui'
+import { ConfirmDialog, Field, FormDialog, Info, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
@@ -15,8 +15,6 @@ const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], [
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
 // 多快能用上：越好拿出来越显眼，和资产类别一样用靛紫一家
 const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--asset-1)', days: 'var(--asset-2)', sell: 'var(--asset-4)', locked: 'var(--asset-5)' }
-// 能定目标的几类（assets.TARGET_CLASSES）；「其他」（类型是其他的账户）说不清是什么，不定
-const TARGET_CLASSES: [string, string][] = [['cash', '现金'], ['stock', '股票'], ['fund', '基金'], ['wealth', '理财和保险'], ['option', '期权'], ['futures', '期货权益']]
 
 // 标资产在哪：没标的跟账户走，排在前面；空着的不存
 function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
@@ -37,25 +35,8 @@ function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
   )
 }
 
-// 定目标配置（12-05）：每类占资产合计的百分之几，加起来要是 100、空着算 0；都空着是不定了。存在 settings 的 targets
-function targetDialog(open: any, reload: () => Promise<void>, alloc: any, now: Record<string, number>) {
-  const had: Record<string, number> = Object.fromEntries((alloc?.rows ?? []).map((r: any) => [r.key, r.target]))
-  const fields: Field[] = [
-    ...TARGET_CLASSES.map(([k, label]): Field => ({ key: k, label: `${label}（%）`, type: 'int', hint: `当前 ${pct(now[k] ?? 0)}` })),
-    { key: 'band', label: '偏离阈值（百分点）', type: 'int', placeholder: '5' },
-  ]
-  open(
-    <FormDialog title="目标配置" submitLabel="保存"
-      initial={{ ...Object.fromEntries(TARGET_CLASSES.map(([k]) => [k, alloc ? (had[k] ?? 0) : ''])), band: alloc?.band ?? '' }}
-      fields={fields}
-      extra={<div className="hint">合计须为 100；全部留空为不设</div>}
-      onSubmit={(d: any) => api('PUT', '/api/settings/targets', d)}
-      onDone={reload} onClose={() => open(null)} />,
-  )
-}
-
-// 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产走势（近 12 个月）挨着资产构成（类别、地区，
-// 目标配置），按币种挨着钱多快能用上（每月要付多少、现金够付几个月）；这个月占满一排。
+// 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产走势（近 12 个月）挨着资产构成（类别、地区），
+// 按币种挨着钱多快能用上（每月要付多少、现金够付几个月）；这个月占满一排。目标配置 12-05 晚上去掉了（方案第 10 节）
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）；这个月应还、汇兑盈亏 12-05 从最上面一排挪进下面的卡片。
 // 总览只看现在和最近一年（12-05 定的）：走势固定画近 12 个月，记了几年也不压扁；按日期挑一段、归因、更早的走势都在「每月」，
 // 以后每个月的月供在「贷款」
@@ -65,6 +46,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const name = curName(s.base)
   const [by, setBy] = useState<'class' | 'place'>('class')
   const [err, setErr] = useState<string | null>(null)
+  const [upkeepOpen, setUpkeepOpen] = useState(false)
   const act = (f: () => Promise<void>) => f().catch((e) => setErr(e.message))
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
   const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
@@ -96,48 +78,132 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const trend = (tr?.trend ?? []).filter((p: any) => p.kind === 'now' || (p.kind === 'past' && p.month >= cut))
   // 资产构成：按资产类别、按地区（资产在哪：跟账户走，标过的按标的），合计都是资产合计（含在途）
   const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--line-strong)' }] : []
-  const alloc = s.allocation
-  const classItems: Share[] = [
-    ...s.assets.by_class.map((c: any) => ({ key: c.key, label: c.label, value: c.value, color: CLASS_COLOR[c.key] })),
-    // 定了目标、现在一点没有的也列出来
-    ...(alloc?.rows ?? []).filter((r: any) => !s.assets.by_class.some((c: any) => c.key === r.key))
-      .map((r: any) => ({ key: r.key, label: r.label, value: 0, color: CLASS_COLOR[r.key] })),
-    ...transit,
-  ]
   const shares: Record<typeof by, Share[]> = {
-    class: classItems,
+    class: [...s.assets.by_class.map((c: any) => ({ key: c.key, label: c.label, value: c.value, color: CLASS_COLOR[c.key] })), ...transit],
     place: [...s.assets.by_place.map((c: any) => ({ key: c.key, label: c.label, value: c.value, color: PLACE_COLOR[c.key] ?? 'var(--text-3)' })), ...transit],
   }
-  const positive = classItems.reduce((a, x) => a + (x.value > 0 ? x.value : 0), 0)
-  const classPct = Object.fromEntries(classItems.map((x) => [x.key, positive && x.value > 0 ? (x.value / positive) * 100 : 0]))
-  const marks = alloc ? Object.fromEntries(alloc.rows.map((r: any) => [r.key, r.far
-    ? <Tag kind="warn" solo>目标 {pct(r.target, 0)}</Tag>
-    : <span className="muted">目标 {pct(r.target, 0)}</span>])) : undefined
   // 钱放在哪（账户开在哪）和资产在哪只差手动标过的：差了才写一行
   const byRegion = s.by_region.filter((r: any) => r.region !== 'transit')
   const placeOf = Object.fromEntries(s.assets.by_place.map((c: any) => [c.key, c.value]))
   const regionDiffers = byRegion.some((r: any) => Math.abs((placeOf[r.region] ?? 0) - r.assets_base) > 0.5)
   const liquidity: Share[] = s.assets.liquidity.map((r: any) => ({ key: r.key, label: r.label, value: r.value, color: LIQUIDITY_COLOR[r.key] }))
   const mo = s.monthly_out
+  // 现金覆盖月数：月均支出还没有的，写只按月供算的上限（真的只会更短）；不够 3 个月的标黄，最上面的提醒里就不再写
+  const covers: number | null = s.cash.months ?? s.cash.months_max
+  const coverText = covers === null ? '—' : `${s.cash.months === null ? '不足 ' : ''}${covers.toFixed(1)} 个月`
+  const cover = covers !== null && covers < 3 ? <Tag kind="warn" solo>{coverText}</Tag> : coverText
   const pool = Object.fromEntries(s.fx_pools.map((p: any) => [p.currency, p]))
   const fxOf = (c: string) => pool[c]?.unrealized ?? null
   const pegFx = ['USD', 'HKD'].some((c) => pool[c]) ? (fxOf('USD') ?? 0) + (fxOf('HKD') ?? 0) : null
-  // 确认了没有：过了日期的红，三天内的黄，再往后的灰
+  // 确认了没有：过了日期的红（写逾期几天），三天内的黄，再往后的灰
   const due = (r: any) => {
-    if (r.overdue) return <Tag kind="red" solo>逾期</Tag>
+    if (r.overdue) return <Tag kind="red" solo>逾期 {-daysTo(r.due)} 天</Tag>
     const n = daysTo(r.due)
     return n <= 3 ? <Tag kind="warn" solo>{n === 0 ? '今天到期' : `${n} 天后到期`}</Tag> : <span className="muted">未到期</span>
+  }
+  // 提醒（12-05 晚上分开的）：要掏钱的一条一行；记账维护的（kind 是 upkeep：余额为负、没取到价格、出入金没记流水、放假安排）
+  // 收成一行「记账待处理」，点了展开。好几期逾期的（带 loan_id）在下面「往月逾期」里合成了一行，现金不够付 3 个月的标在流动性里，这里都不写
+  const alerts = s.alerts.filter((a: any) => !a.loan_id && a.kind !== 'liquidity')
+  const moneyAlerts = alerts.filter((a: any) => a.kind !== 'upkeep')
+  const upkeep = alerts.filter((a: any) => a.kind === 'upkeep')
+  const alertRow = (a: any, i: number) => (
+    <li key={`${a.kind ?? ''}${i}`} className={a.level}><span className="icon" aria-label={a.level}>{ICON[a.level]}</span><span>{a.text}</span>
+      {a.account_id && <button className="btn link" onClick={() => go(`accounts#a${a.account_id}`)}>查看账户 →</button>}
+      {!a.account_id && a.tab && <button className="btn link" onClick={() => go(a.tab)}>前往「{TAB_NAME[a.tab]}」→</button>}</li>
+  )
+  // 往月逾期和本月（12-05 晚上拆开的：以前一张「本月」里列着几个月前没确认的，标题右边的应还又只算本月，对不上）。
+  // 往月逾期：上个月底以前到期、还没确认的；一笔贷款超过 2 期的合成一行，点「批量确认至上月」（和贷款页、飞书的提醒一样）。
+  // 本月：这个月到期的，标题右边的应还、已还就是这些；每周、每两周扣的定投一个计划一行，写下一期，按钮确认下一期
+  const monthStart = `${String(s.today).slice(0, 7)}-01`
+  const [ty, tm] = String(s.today).split('-').map(Number)
+  const lastMonthEnd = new Date(Date.UTC(ty, tm - 1, 0)).toISOString().slice(0, 10)
+  const groupBy = (rows: any[], key: string) => {
+    const out = new Map<number, any[]>()
+    for (const r of rows) out.set(r[key], [...(out.get(r[key]) ?? []), r])
+    return [...out.values()]
+  }
+  const pastLoans = groupBy(s.this_month.loans.filter((r: any) => r.due < monthStart), 'loan_id')
+  const pastDca = s.this_month.dca.filter((r: any) => !r.daily && r.due < monthStart)
+  const pastCount = pastLoans.reduce((a, rows) => a + rows.length, 0) + pastDca.length
+  const nowLoans = s.this_month.loans.filter((r: any) => r.due >= monthStart)
+  const nowDca = groupBy(s.this_month.dca.filter((r: any) => r.daily || r.due >= monthStart), 'plan_id')
+  const through = (rows: any[]) => open(
+    <ConfirmDialog title="批量确认至上月" okLabel="确认"
+      text={`${rows[0].name}第 ${rows[0].period}–${rows[rows.length - 1].period} 期按计划确认为已还？`}
+      onOk={() => api('POST', `/api/loans/${rows[0].loan_id}/confirm-through`, { until: lastMonthEnd })} onDone={reload} onClose={() => open(null)} />,
+  )
+  const head = <thead><tr><th>项目</th><th>到期日</th><th className="num">金额</th><th>状态</th><th /></tr></thead>
+  const loanRow = (r: any) => (
+    <tr key={`l${r.loan_id}-${r.period}`}>
+      <td>{r.name} <span className="muted">第 {r.period} 期</span></td>
+      <td className="date">{r.due}</td>
+      <td className="num">{money(r.payment, r.currency)}</td>
+      <td>{r.confirmed ? <>已还 {money(r.paid, r.currency)}{r.short > 0 && <Tag kind="warn">部分还款，差额 {money(r.short, r.currency)}</Tag>}</> : due(r)}</td>
+      {/* 未到应还日的「已还」要问真正哪天还的，不直接记 */}
+      <td className="num">{!r.confirmed && (r.due <= s.today ? (
+        <>
+          <button className="btn small primary" onClick={() => act(() => quickPay(r.loan_id, r.period, reload))}>确认还款</button>{' '}
+          <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>按实际金额</button>
+        </>
+      ) : (
+        <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>确认还款</button>
+      ))}</td>
+    </tr>
+  )
+  const lateGroup = (rows: any[]) => (
+    <tr key={`lg${rows[0].loan_id}`}>
+      <td>{rows[0].name} <span className="muted">第 {rows[0].period}–{rows[rows.length - 1].period} 期</span></td>
+      <td className="date">{rows[0].due}<div className="hint">至 {rows[rows.length - 1].due}</div></td>
+      <td className="num">{money(rows.reduce((a: number, r: any) => a + r.payment, 0), rows[0].currency)}</td>
+      <td>{due(rows[0])}</td>
+      <td className="num"><button className="btn small primary" onClick={() => through(rows)}>批量确认至上月</button></td>
+    </tr>
+  )
+  const dcaRow = (r: any) => (
+    <tr key={`d${r.plan_id}-${r.due}`}>
+      <td>定投 {r.name}</td>
+      <td className="date">{r.due}</td>
+      <td className="num">{money(r.amount, r.currency)}</td>
+      <td>{r.confirmed ? '已扣款' : due(r)}</td>
+      <td className="num">{!r.confirmed && <button className="btn small primary" onClick={() => act(() => quickDca(r.plan_id, r.due, reload))}>确认扣款</button>}</td>
+    </tr>
+  )
+  // 每个交易日扣的一个计划一行：自动入账，不用点「已扣款」；没扣成的那天在「未扣款日」里标
+  const dailyRow = (r: any) => (
+    <tr key={`d${r.plan_id}`}>
+      <td>定投 {r.name}</td>
+      <td>每个交易日</td>
+      <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">本月 {r.month_days} 天</span></div></td>
+      <td><span className="nw">已扣款 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 天</Tag>}</td>
+      <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
+    </tr>
+  )
+  // 一个月扣几期的（每周、每两周）：写下一期没扣的，按钮确认这一期；都扣了的写最后一期
+  const planRow = (rows: any[]) => {
+    const next = rows.find((r: any) => !r.confirmed)
+    const shown = next ?? rows[rows.length - 1]
+    const done = rows.filter((r: any) => r.confirmed).length
+    return (
+      <tr key={`dp${rows[0].plan_id}`}>
+        <td>定投 {rows[0].name}</td>
+        <td><span className="date">{shown.due}</span><div className="hint">{FREQ[planById[rows[0].plan_id]?.freq] ?? ''}</div></td>
+        <td className="num">{money(rows.reduce((a: number, r: any) => a + r.amount, 0), rows[0].currency)}<div className="hint"><span className="nw">本月 {rows.length} 期</span></div></td>
+        <td>{next ? due(next) : '已扣款'}<div className="hint">已扣款 {done}/{rows.length} 期</div></td>
+        <td className="num">{next && <button className="btn small primary" onClick={() => act(() => quickDca(next.plan_id, next.due, reload))}>确认扣款</button>}</td>
+      </tr>
+    )
   }
 
   return (
     <div>
-      {s.alerts.length > 0 && (
+      {alerts.length > 0 && (
         <ul className="alerts">
-          {s.alerts.map((a: any, i: number) => (
-            <li key={i} className={a.level}><span className="icon" aria-label={a.level}>{ICON[a.level]}</span><span>{a.text}</span>
-              {a.account_id && <button className="btn link" onClick={() => go(`accounts#a${a.account_id}`)}>查看账户 →</button>}
-              {!a.account_id && a.tab && <button className="btn link" onClick={() => go(a.tab)}>前往「{TAB_NAME[a.tab]}」→</button>}</li>
-          ))}
+          {moneyAlerts.map(alertRow)}
+          {upkeep.length > 0 && (
+            <li className="info"><span className="icon" aria-label="info">{ICON.info}</span><span>记账待处理 {upkeep.length} 项</span>
+              <button className="btn link" aria-expanded={upkeepOpen} onClick={() => setUpkeepOpen((x) => !x)}>{upkeepOpen ? '收起' : '展开'}</button></li>
+          )}
+          {upkeepOpen && upkeep.map(alertRow)}
         </ul>
       )}
 
@@ -217,19 +283,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             </span>
           </span>
         </h2>
-        <ShareBar items={shares[by]} currency={s.base} marks={by === 'class' ? marks : undefined} />
-        {by === 'class' && s.assets.risk > 0 && (
-          <div className="hint" style={{ marginTop: 8 }}>
-            股票、基金、期权、期货 {B(s.assets.risk)}{t.net_worth > 0 && <>，占净资产 {pct((s.assets.risk / t.net_worth) * 100, 0)}</>}
-          </div>
-        )}
+        <ShareBar items={shares[by]} currency={s.base} />
         {by === 'place' && regionDiffers && (
           <div className="hint" style={{ marginTop: 8 }}>按账户地区：{byRegion.map((r: any) => `${r.name} ${B(r.assets_base)}`).join('、')}</div>
         )}
-        <div style={{ marginTop: 8 }}>
-          {by === 'class' && <button className="btn small" onClick={() => targetDialog(open, reload, alloc, classPct)}>{alloc ? '编辑目标配置' : '设置目标配置'}</button>}
-          {by === 'place' && s.assets.tag_items.length > 0 && <button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标注资产地区</button>}
-        </div>
+        {by === 'place' && s.assets.tag_items.length > 0 && (
+          <div style={{ marginTop: 8 }}>
+            <button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标注资产地区</button>
+          </div>
+        )}
       </div>
       {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看 */}
       <div className="card main">
@@ -270,62 +332,47 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <table>
           <tbody>
             <tr><td>月供</td><td className="num">{B(mo.loans)}</td></tr>
-            <tr><td>月均支出<span className="muted">{mo.spend === null ? '（不足 3 个月）' : `（近 ${mo.spend_months} 个月中位数）`}</span></td>
+            <tr><td>月均支出<span className="muted">{mo.spend === null ? '（数据不足 3 个月）' : `（近 ${mo.spend_months} 个月中位数）`}</span></td>
               <td className="num">{mo.spend === null ? '—' : B(mo.spend)}</td></tr>
-            <tr className="total"><td>每月刚性支出</td><td className="num">{B(mo.total)}</td></tr>
-            <tr><td>现金覆盖月数<span className="muted">（{s.cash.word}）</span></td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
+            <tr className="total"><td>每月刚性支出</td><td className="num">{mo.total === null ? '—' : B(mo.total)}</td></tr>
+            <tr><td>{s.cash.word}</td><td className="num">{B(s.cash.amount)}</td></tr>
+            <tr><td>现金覆盖月数</td><td className="num">{cover}</td></tr>
             {mo.dca > 0 && <tr><td>定投<span className="muted">（未计入）</span></td><td className="num muted">{B(mo.dca)}</td></tr>}
           </tbody>
         </table>
       </div>
       </div>
 
+      {pastCount > 0 && (
+        <div className="card">
+          <h2>
+            <span className="t">往月逾期</span>
+            <span className="tools"><span className="hint">共 {pastCount} 期</span></span>
+          </h2>
+          <div className="scroll">
+            <table>
+              {head}
+              <tbody>
+                {pastLoans.map((rows) => (rows.length > 2 ? lateGroup(rows) : rows.map(loanRow)))}
+                {pastDca.map(dcaRow)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="card">
         <h2>
           <span className="t">本月</span>
           {t.month_due > 0 && <span className="tools"><span className="hint">应还 {B(t.month_due)}，已还 {B(t.month_paid)}</span></span>}
         </h2>
-        {s.this_month.loans.length === 0 && s.this_month.dca.length === 0 && <div className="muted">本月无还款和定投</div>}
-        {(s.this_month.loans.length > 0 || s.this_month.dca.length > 0) && (
+        {nowLoans.length === 0 && nowDca.length === 0 ? <div className="muted">本月无还款和定投</div> : (
           <div className="scroll">
             <table>
-              <thead><tr><th>项目</th><th>到期日</th><th className="num">金额</th><th>状态</th><th /></tr></thead>
+              {head}
               <tbody>
-                {s.this_month.loans.map((r: any) => (
-                  <tr key={`l${r.loan_id}-${r.period}`}>
-                    <td>{r.name} <span className="muted">第 {r.period} 期</span></td>
-                    <td className="date">{r.due}</td>
-                    <td className="num">{money(r.payment, r.currency)}</td>
-                    <td>{r.confirmed ? <>已还 {money(r.paid, r.currency)}{r.short > 0 && <Tag kind="warn">部分还款，差额 {money(r.short, r.currency)}</Tag>}</> : due(r)}</td>
-                    {/* 未到应还日的「已还」要问真正哪天还的，不直接记 */}
-                    <td className="num">{!r.confirmed && (r.due <= s.today ? (
-                      <>
-                        <button className="btn small primary" onClick={() => act(() => quickPay(r.loan_id, r.period, reload))}>确认还款</button>{' '}
-                        <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>按实际金额</button>
-                      </>
-                    ) : (
-                      <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>确认还款</button>
-                    ))}</td>
-                  </tr>
-                ))}
-                {/* 每个交易日扣的一个计划一行：自动入账，不用点「已扣款」；没扣成的那天在「未扣款日」里标 */}
-                {s.this_month.dca.map((r: any) => r.daily ? (
-                  <tr key={`d${r.plan_id}`}>
-                    <td>定投 {r.name}</td>
-                    <td>每个交易日</td>
-                    <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">本月 {r.month_days} 天</span></div></td>
-                    <td><span className="nw">已扣款 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 天</Tag>}</td>
-                    <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
-                  </tr>
-                ) : (
-                  <tr key={`d${r.plan_id}-${r.due}`}>
-                    <td>定投 {r.name}</td>
-                    <td className="date">{r.due}</td>
-                    <td className="num">{money(r.amount, r.currency)}</td>
-                    <td>{r.confirmed ? '已扣款' : due(r)}</td>
-                    <td className="num">{!r.confirmed && <button className="btn small primary" onClick={() => act(() => quickDca(r.plan_id, r.due, reload))}>确认扣款</button>}</td>
-                  </tr>
-                ))}
+                {nowLoans.map(loanRow)}
+                {nowDca.map((rows) => (rows[0].daily ? dailyRow(rows[0]) : rows.length > 1 ? planRow(rows) : dcaRow(rows[0])))}
               </tbody>
             </table>
           </div>

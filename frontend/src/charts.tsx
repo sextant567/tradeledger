@@ -1,6 +1,6 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml, vertical } from './echart'
-import { cls, compact, money, rate, signed } from './fmt'
+import { cls, money, rate, signed } from './fmt'
 import { Tag } from './ui'
 
 // 资产按什么分都用靛紫一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
@@ -46,15 +46,13 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
 
 export type Share = { key: string; label: string; value: number; color: string }
 
-// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 的不写，负数的（卖出的期权）只写金额，不画。
-// marks：每项后面再加一格（资产构成的目标配置）；有 mark 的项是 0 也列出来（定了目标、现在一点没有的）
-export function ShareBar({ items, currency, marks }: { items: Share[]; currency: string; marks?: Record<string, ReactNode> }) {
+// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 的不写，负数的（卖出的期权）只写金额，不画
+export function ShareBar({ items, currency }: { items: Share[]; currency: string }) {
   const shown = items.filter((x) => x.value > 0.5)
-  const negative = items.filter((x) => x.value < -0.5 || (Math.abs(x.value) <= 0.5 && marks?.[x.key] !== undefined))
+  const negative = items.filter((x) => x.value < -0.5)
   const total = shown.reduce((a, x) => a + x.value, 0)
   if (!total) return <div className="muted">暂无资产</div>
   const pctOf = (v: number) => (v / total) * 100
-  const mark = (x: Share) => marks && <td className="num">{marks[x.key]}</td>
   return (
     <div className="share-wrap">
       <div className="sharebar" role="img" aria-label={shown.map((x) => `${x.label} ${pctOf(x.value).toFixed(0)}%`).join('，')}>
@@ -67,15 +65,13 @@ export function ShareBar({ items, currency, marks }: { items: Share[]; currency:
               <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
               <td className="num">{money(x.value, currency, 0)}</td>
               <td className="num muted">{pctOf(x.value) < 0.1 ? '<0.1' : pctOf(x.value).toFixed(1)}%</td>
-              {mark(x)}
             </tr>
           ))}
           {negative.map((x) => (
             <tr key={x.key}>
               <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
               <td className="num">{money(x.value, currency, 0)}</td>
-              <td className="num muted">{x.value < 0 ? '—' : '0%'}</td>
-              {mark(x)}
+              <td className="num muted">—</td>
             </tr>
           ))}
         </tbody>
@@ -85,14 +81,24 @@ export function ShareBar({ items, currency, marks }: { items: Share[]; currency:
 }
 
 const SERIES = [
-  { key: 'assets', label: '资产合计', color: 'var(--asset-2)' },
-  { key: 'debt', label: '负债合计', color: 'var(--down-2)' },
-  { key: 'net', label: '净资产', color: 'var(--text)' },
+  { key: 'assets', label: '资产合计' },
+  { key: 'debt', label: '负债合计' },
+  { key: 'net', label: '净资产' },
 ] as const
 
 type TrendPoint = { month: string; assets: number; debt: number; net: number; kind: 'past' | 'now' | 'future' }
 
-// 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）；没给以后的点就画到现在为止。
+// 刻度的字：过万的写几万、过亿的写几亿，小数位跟着刻度的间隔走（间隔 5 千写 57.5万），不出两个一样的字
+function tickLabel(ticks: number[]): (v: number) => string {
+  const top = Math.max(...ticks.map(Math.abs))
+  const [unit, name] = top >= 1e8 ? [1e8, '亿'] : top >= 1e4 ? [1e4, '万'] : [1, '']
+  const step = String(Number(((ticks[1] - ticks[0]) / unit).toFixed(6)))
+  const digits = step.includes('.') ? step.split('.')[1].length : 0
+  return (v) => (v === 0 ? '0' : (v / unit).toFixed(digits) + name)
+}
+
+// 走势：只画净资产一条线（12-05 晚上改的：以前资产、负债、净资产三条，纵轴从 0 起，净资产一年动几万看着是平的），
+// 纵轴贴着净资产的高低；资产合计、负债合计写在提示框里。每月一个点，过去实线、以后虚线；没给以后的点就画到现在为止。
 // 没有「今日」那个点（「每月」挑了往年）：全是实线，最后一个点写月份，不画「现在」那道竖线
 export function TrendChart({ points, currency }: { points: TrendPoint[]; currency: string }) {
   const [ref, width] = useWidth()
@@ -100,29 +106,30 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
   const signature = JSON.stringify([points, currency, width])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
-    const m = { l: 52, r: 16, t: 12, b: 28 }
-    const ticks = niceTicks(Math.min(0, ...vals), Math.max(...vals, 1))
+    const m = { l: 56, r: 16, t: 12, b: 28 }
+    const nets = points.map((p) => p.net)
+    const lo = Math.min(...nets)
+    const hi = Math.max(...nets)
+    const pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.02 || 1
+    const ticks = niceTicks(lo - pad, hi + pad, 4)
     const last = points.length - 1
     const hasNow = points.some((p) => p.kind === 'now')
     const nowIdx = hasNow ? points.findIndex((p) => p.kind === 'now') : last
     const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((width - m.l - m.r) / 70))))
-    const lines = SERIES.flatMap((s, k) => {
-      const color = c.css(s.color)
-      const values = points.map((p) => p[s.key])
-      const base = { type: 'line', name: s.label, showSymbol: points.length === 1, symbol: 'circle', symbolSize: 9, lineStyle: { color, width: 2 },
-        itemStyle: { color, borderColor: c.surface, borderWidth: 2 }, emphasis: { scale: false } }
-      return [
-        { ...base, data: values.map((v, i) => (i <= nowIdx ? v : null)),
-          // 资产那条线底下一层很淡的底色，到 0 线为止
-          ...(s.key === 'assets' && nowIdx > 0 ? { areaStyle: { origin: 0, color: vertical([[0, alpha(color, 0.16)], [1, alpha(color, 0)]]) } } : {}),
-          // 0 线和「现在」那一道竖线
-          ...(k === 0 ? { markLine: { silent: true, symbol: 'none', label: { show: false }, data: [
-            { yAxis: 0, lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } },
-            ...(hasNow ? [{ xAxis: nowIdx, lineStyle: { color: c.v('--line'), type: 'solid', width: 1 } }] : []),
-          ] } } : {}) },
-        ...(nowIdx < last ? [{ ...base, data: values.map((v, i) => (i >= nowIdx ? v : null)), lineStyle: { color, width: 2, type: [6, 5] } }] : []),
-      ]
-    })
+    const color = c.text
+    const base = { type: 'line', name: '净资产', showSymbol: points.length === 1, symbol: 'circle', symbolSize: 9, lineStyle: { color, width: 2 },
+      itemStyle: { color, borderColor: c.surface, borderWidth: 2 }, emphasis: { scale: false } }
+    const crossesZero = ticks[0] < 0 && ticks[ticks.length - 1] > 0
+    const lines = [
+      { ...base, data: nets.map((v, i) => (i <= nowIdx ? v : null)),
+        // 线底下一层很淡的底色，到图的底边为止；跨过 0 的画一道 0 线，「现在」画一道竖线
+        ...(nowIdx > 0 ? { areaStyle: { origin: 'start', color: vertical([[0, alpha(color, 0.10)], [1, alpha(color, 0)]]) } } : {}),
+        markLine: { silent: true, symbol: 'none', label: { show: false }, data: [
+          ...(crossesZero ? [{ yAxis: 0, lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } }] : []),
+          ...(hasNow ? [{ xAxis: nowIdx, lineStyle: { color: c.v('--line'), type: 'solid', width: 1 } }] : []),
+        ] } },
+      ...(nowIdx < last ? [{ ...base, data: nets.map((v, i) => (i >= nowIdx ? v : null)), lineStyle: { color, width: 2, type: [6, 5] } }] : []),
+    ]
     return {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
@@ -131,27 +138,23 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         formatter: (ps: { dataIndex: number }[]) => {
           const p = points[ps[0].dataIndex]
           return tipHtml(`${p.month}${p.kind === 'future' ? '（按计划）' : p.kind === 'now' ? '（今日）' : ''}`,
-            SERIES.map((s) => ({ name: s.label, value: money(p[s.key], currency, 0), color: c.css(s.color) })))
+            SERIES.map((s) => ({ name: s.label, value: money(p[s.key], currency, 0), bold: s.key === 'net' })))
         },
       },
       xAxis: { type: 'category', data: points.map((p) => p.month), boundaryGap: points.length === 1, axisLine: { show: false }, axisTick: { show: false },
         axisLabel: { ...axisText(c), interval: (i: number) => i === nowIdx || (i % every === 0 && Math.abs(i - nowIdx) * ((width - m.l - m.r) / Math.max(1, last)) > 36),
           formatter: (month: string, i: number) => (hasNow && i === nowIdx ? '今日' : month.slice(2)) } },
       yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
-        axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
+        axisLabel: { ...axisText(c), formatter: tickLabel(ticks) }, splitLine: { lineStyle: { color: c.grid } } },
       series: lines,
     }
   }, [signature])
   // 还什么都没记（只有今天一个点、全是 0）：不画一张刻度是 0、0、1、1 的空图
   if (vals.every((v) => v === 0)) return <div ref={ref} className="muted">还没有数</div>
+  // 只有一条线，不要图例；高度是以前图例加图的高度，旁边的卡片和没取到时的灰块不用跟着改
   return (
     <div className="chart" ref={ref}>
-      <div className="legend">
-        {SERIES.map((s) => (
-          <span className="key" key={s.key}><span className="swatch" style={{ background: s.color }} />{s.label}</span>
-        ))}
-      </div>
-      <EChart build={build} height={280} label="资产合计、负债合计、净资产走势" />
+      <EChart build={build} height={308} label="净资产走势" />
     </div>
   )
 }

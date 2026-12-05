@@ -693,6 +693,8 @@ UPDATE accounts SET tags = tags - ARRAY['spending', 'savings', 'retirement', 'ed
 WHERE tags ?| ARRAY['spending', 'savings', 'retirement', 'education', 'term', 'tax_favored', 'high_risk', 'family'];
 UPDATE accounts SET tags = tags - ARRAY['frequent', 'archived'] WHERE tags ? 'to_close' AND tags ?| ARRAY['frequent', 'archived'];
 """),
+    # 目标配置去掉了（12-05 晚上，方案第 10 节）：定过的清掉
+    (15, "DELETE FROM settings WHERE key = 'targets'"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
