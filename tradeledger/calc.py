@@ -1244,7 +1244,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
     accounts = ix["accounts"]
-    polaris_ids = {a["id"] for a in data["accounts"] if a["method"] == "polaris"}
 
     # 贷款
     loans = []
@@ -1328,7 +1327,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     by_region = [{"region": k, "name": REGION_NAMES.get(k, "在途"), "assets_base": v,
                   "pct": v / assets_base * 100 if assets_base else None}
                  for k, v in sorted(now_assets["by_region"].items(), key=lambda kv: [*REGION_NAMES, "transit"].index(kv[0]))]
-    schwab_base = sum((conv(v, c, today) for aid in polaris_ids for c, v in now_assets["states"][aid]["values"].items()), ZERO)
 
     # 这个月、每月固定出去多少
     ms, me = today.replace(day=1), month_end(today)
@@ -1479,7 +1477,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]),
                        "dca": sorted(month_dca, key=lambda r: r["due"] or date.min)},
         "by_currency": by_currency, "usd_hkd": usd_hkd, "by_region": by_region,
-        "schwab_share": schwab_base / assets_base * 100 if assets_base and polaris_ids else None,
         # 每月要出去的：月供、定投；花销、合计和现金够付几个月要每月的账，在 monthly.add_to_summary 里补上
         "monthly_out": {"loans": regular, "dca": dca_regular},
         "cash": {"amount": cash},

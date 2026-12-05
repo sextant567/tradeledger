@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
 import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
-import { cls, curName, inBase, money, pct, signed, syncName } from '../fmt'
+import { cls, curName, inBase, money, pct, signed } from '../fmt'
 import { BarSeries, LegendRow, MonthBars } from '../monthCharts'
 import { Field, FormDialog, Info, Tag } from '../ui'
 
@@ -266,7 +266,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         {by === 'place' && regionDiffers && (
           <div className="hint" style={{ marginTop: 8 }}>按账户开在哪：{byRegion.map((r: any) => `${r.name} ${B(r.assets_base)}`).join('、')}</div>
         )}
-        {s.schwab_share !== null && <div className="hint">{syncName(s)}占资产合计 {pct(s.schwab_share)}</div>}
         <div style={{ marginTop: 8 }}>
           {by === 'class' && <button className="btn small" onClick={() => targetDialog(open, reload, alloc, classPct)}>{alloc ? '改目标配置' : '定目标配置'}</button>}
           {by === 'place' && s.assets.tag_items.length > 0 && <button className="btn small" onClick={() => tagDialog(open, reload, s.assets.tag_items)}>标资产在哪</button>}
