@@ -25,6 +25,7 @@ import httpx
 from fastapi import HTTPException
 
 from . import calc, db, institutions, monthly
+from . import tags as account_tags
 
 # 接口都照 OpenAI 的写法：{接口地址}/chat/completions 说话，{接口地址}/models 有哪些模型，不管接的是哪家（智谱、千问云……
 # 兼容 OpenAI 的都行），也不带哪家自己的参数。
@@ -440,7 +441,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
   - 一样东西有好几个数的（持仓的股数、市值、成本、赚了多少；账户的几种货币）：先把最要紧的那个数画成横条，
     明细的表（5 列以内）放在图下面
   - 只放问到的，一张卡片 1 到 3 块。用户没说以哪种货币展示的，表里按原来的币种列
-- 账户列表里标着收起来的，用户点了名才看
+- 账户列表里标着归档、中转的，用户点了名才看
 - 问的账本里没有、工具给不了的，直说查不到，不要拿相近的凑
 - 用中文，简短，不用 Markdown
 
@@ -482,8 +483,9 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 定投、账户、贷款的变化：
 - 定投暂停、恢复、停掉、改每期的金额用 change_dca；「先停了」是暂停，说了不定投了、取消了才是停掉；没说从哪天起的不写（按明天）
 - 账户销户、不用了用 close_account
-- 新开了一个账户、要记一个新账户用 add_account；改名、收起来（不常用、只是中转的，问数时不列）、放回来、改尾号、改备注、
-  改用途（定投、主动交易）、重新打开关掉的账户用 edit_account
+- 新开了一个账户、要记一个新账户用 add_account；改名、打标签去标签（常用、归档、中转、工资卡、应急金、待销户；
+  「不用了」「收起来」是归档，账户还要留着）、改尾号、改备注、改用途（定投、主动交易）、重新打开关掉的账户用 edit_account
+- 发工资、记收入没说进哪个账户的，进标着工资卡的那个
 - 贷款一次性全部还清用 prepay_loan，all 写 true；银行一共扣了多少写 amount，没说就不写，剩的本金账本自己算
 - 一笔贷款好几期都按计划还了（「到上个月都还了」「之前的都按计划还了」，刚开始用补以前的）：调一次 pay_loan、写 until，
   不要一期一期调；金额、日子和计划不一样的那几期一期一期说
@@ -531,7 +533,8 @@ def _account_line(a: dict, data: dict, today: date) -> str:
         if m["to_account"] == a["id"]:
             curs.add(m["to_currency"])
     curs |= set(inst["currencies"] if inst else [])
-    kind = calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]] + ("，收起来的" if a.get("tucked") else "")
+    words = account_tags.words(a)
+    kind = calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]] + (f"，标签：{words}" if words else "")
     bits = [f"{a['id']}：{a['name']}" + (f"（尾号 {a['last4']}）" if a["last4"] else ""),
             inst["name"] if inst else "—",
             kind + ("，" + SYNC_NOTE if a["method"] == "journal" else ""),
@@ -750,10 +753,13 @@ TOOLS = [
         "note": {"type": "string", "description": "备注"},
         "replaces": _REPLACES,
     }, []),
-    _fn("edit_account", "改一个账户：改名、收起来（问数时不列，照样算进资产）、放回来、改尾号、改备注、改用途、重新打开关掉的。只写要改的。", {
+    _fn("edit_account", "改一个账户：改名、打标签、去掉标签、改尾号、改备注、改用途、重新打开关掉的。只写要改的。", {
         "account": _id("账户编号"),
         "name": {"type": "string", "description": "新名字"},
-        "tucked": {"type": "boolean", "description": "true 收起来，false 放回来"},
+        "add_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS},
+                     "description": "打上哪些标签：" + "；".join(f"{t['key']} {t['name']}（{t['hint']}）" for t in account_tags.TAGS)
+                                    + "。常用和归档只能有一个，打了一个另一个自动去掉"},
+        "remove_tags": {"type": "array", "items": {"type": "string", "enum": account_tags.KEYS}, "description": "去掉哪些标签"},
         "last4": {"type": "string", "description": "新的后四位"},
         "note": {"type": "string", "description": "新的备注"},
         "purpose": {"type": "string", "enum": ["dca", "active", "none"], "description": "用途：dca 长期定投、active 主动交易、none 不写"},
@@ -839,7 +845,7 @@ TOOLS = [
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
         "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 journal）updated_on 是日志算到哪天。"
-        "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。收起来的账户点了名才给。", {
+        "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。归档、中转的账户点了名才给；tags 是账户的标签。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
         "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。和投资页的合并持仓一样。", {
@@ -1471,7 +1477,7 @@ def _new_account(x: _Fill, a: dict):
 
 
 def _edit_account(x: _Fill, a: dict):
-    """改一个账户：只改说了的几项（名字、收起来、尾号、备注），别的照原样。"""
+    """改一个账户：只改说了的几项（名字、标签、尾号、备注），别的照原样。"""
     if a.get("reopen") is True:  # 重新打开的是关掉的账户：x.account 会说它关掉了
         acc = x.accounts.get(_int(a.get("account")))
         if acc is None:
@@ -1493,18 +1499,23 @@ def _edit_account(x: _Fill, a: dict):
         if name != acc["name"] and any(o["name"] == name and o["id"] != aid and not _closed(o, x.today) for o in x.accounts.values()):
             x.bad(f"已经有叫{name}的账户了")
         changes["name"] = name
-    if isinstance(a.get("tucked"), bool):
-        changes["tucked"] = a["tucked"]
+    add = [k for k in a.get("add_tags") or [] if k in account_tags.KEYS]
+    drop = {k for k in a.get("remove_tags") or [] if k in account_tags.KEYS}
+    if add or drop:
+        had = account_tags.of(acc)
+        if account_tags.STATUS & set(add):  # 常用、归档只能有一个：打了一个另一个去掉
+            drop |= account_tags.STATUS - set(add)
+        changes["tags"] = [k for k in account_tags.KEYS if (k in had or k in add) and k not in drop]
     if a.get("last4") not in (None, ""):
         changes["last4"] = re.sub(r"\s", "", str(a["last4"]))[-4:]
     if a.get("note") not in (None, ""):
         changes["note"] = x.note(a["note"])
-    changes = {k: v for k, v in changes.items() if v != (bool(acc[k]) if k == "tucked" else acc[k])}
+    changes = {k: v for k, v in changes.items() if v != (account_tags.of(acc) if k == "tags" else acc[k])}
     if not changes:
         x.bad("没说改什么，或者和现在的一样")
-    before = {k: bool(acc[k]) if k == "tucked" else acc[k] for k in changes}
+    before = {k: account_tags.of(acc) if k == "tags" else acc[k] for k in changes}
     if not x.problems:
-        x.row("accounts", {**{k: acc[k] for k in db.COLUMNS["accounts"]}, "tucked": bool(acc["tucked"]), **changes})
+        x.row("accounts", {**{k: acc[k] for k in db.COLUMNS["accounts"]}, "tags": account_tags.of(acc), **changes})
     return "account_edit", {"account_id": aid, "version": acc["version"], "changes": changes}, {"name": acc["name"], "before": before}
 
 
@@ -1880,13 +1891,14 @@ def _ask_accounts(x: _Fill, a: dict, trend: bool = True) -> dict:
     s = x.summary()
     rows = []
     for v in s["accounts"]:
-        if (aid is not None and v["id"] != aid) or (aid is None and (v["closed"] or v["tucked"])):
-            continue  # 收起来的不列（照样算进净资产），点了名才列
+        if (aid is not None and v["id"] != aid) or (aid is None and (v["closed"] or v["folded"])):
+            continue  # 归档、中转的不列（照样算进净资产），点了名才列
         cur_rows = [{"currency": r["currency"], "value": r["value"], "value_base": r["value_base"]} for r in v["rows"] if r["value"]]
         if aid is None and not cur_rows:
             continue
         rows.append({"account_id": v["id"], "name": v["name"], "method": v["method"], "updated_on": v["updated_on"],
-                     "filled_on": v["filled_on"], "value_base": v["value_base"], "rows": cur_rows})
+                     "filled_on": v["filled_on"], "value_base": v["value_base"], "rows": cur_rows,
+                     "tags": [account_tags.NAMES[k] for k in v["tags"] + v["auto_tags"]]})
     out = {"rows": sorted(rows, key=lambda r: -r["value_base"]) if aid is None else rows,
            "totals": _by_currency((x_["currency"], x_["value"]) for r in rows for x_ in r["rows"])}
     if aid is None:

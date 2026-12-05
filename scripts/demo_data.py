@@ -22,27 +22,30 @@ from tradeledger.journal import fake_market, pipeline, store
 
 CHECKLIST = {
     "accounts": [
-        {"ref": "cmb", "institution": "cmb", "last4": "0001"},
+        # 标签（第 28 节）：常用的每周问余额；工资卡是记收入默认进的；打了应急金的，「现金够付几个月」只算这几个（外币也算）
+        {"ref": "cmb", "institution": "cmb", "last4": "0001", "tags": ["frequent", "salary", "emergency"]},
         # 开始记账以前就有、填了开户日期的：「各账户赚亏」写开了几年、年化；没填的从第一笔钱算，不到一年的不年化
-        {"ref": "ant", "institution": "alipay", "name": "蚂蚁基金", "opened_on": "2023-03-15"},
-        {"ref": "hsbc", "institution": "hsbc_hk", "name": "汇丰港币"},
-        {"ref": "futu", "institution": "futu"},
+        {"ref": "ant", "institution": "alipay", "name": "蚂蚁基金", "opened_on": "2023-03-15", "tags": ["frequent"]},
+        {"ref": "hsbc", "institution": "hsbc_hk", "name": "汇丰港币", "tags": ["frequent"]},
+        {"ref": "futu", "institution": "futu", "tags": ["frequent"]},
         {"ref": "dbs", "institution": "dbs"},
         {"ref": "misc", "name": "某某理财", "region": "cn", "kind": "wealth", "method": "balance"},
         {"ref": "nf", "institution": "southern"},
         # 下面几个是为了检查页面时什么样子都看得到：一个账户几种货币、很久没更新的、期货户、关掉的（名字长一点）
-        {"ref": "icbc", "institution": "icbc", "last4": "0002"},
+        {"ref": "icbc", "institution": "icbc", "last4": "0002", "tags": ["emergency"]},
         {"ref": "amp", "institution": "amp"},
-        {"ref": "boc", "institution": "boc"},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句
+        {"ref": "boc", "institution": "boc", "tags": ["to_close"]},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句；打算销的
+        # 每周扣定投、余额不够扣的：每周那张「要扣的不够」有一行，账户表上自动标「扣定投」
+        {"ref": "zx", "name": "中信借记卡", "region": "cn", "kind": "bank", "method": "balance", "last4": "0003"},
         # 照对账单从开户补了流水、第一次填的余额不勾期初：从第一笔流水起算，7 月起每月、报表就有这一格，10-25 填的比流水少 $35.50
         {"ref": "chase", "institution": "chase"},
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "opened_on": "2021-06-01", "closed_on": "2026-08-31"},
-        # 收起来的：只是中转用的、开了还没用的，和关掉的一起收在账户表最下面一行
-        {"ref": "bochk", "institution": "bochk", "tucked": True},
-        {"ref": "wise", "institution": "wise", "tucked": True},
-        # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，收起来
-        {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tucked": True,
+        # 打了中转、归档的：和关掉的一起收在账户表最下面一行。中银香港剩着 HK$300 没动，每周那张「中转账户剩着钱」列它
+        {"ref": "bochk", "institution": "bochk", "tags": ["transit"]},
+        {"ref": "wise", "institution": "wise", "tags": ["transit"]},
+        # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，归档
+        {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tags": ["archived"],
          "opened_on": "2019-05-01"},
     ],
     "loans": [
@@ -94,6 +97,7 @@ CHECKLIST = {
         {"account": "chase", "currency": "USD", "on_date": "2026-10-25", "amount": "3784.50"},
         {"account": "chase", "currency": "USD", "on_date": "2026-11-25", "amount": "3784.50"},
         {"account": "bochk", "currency": "HKD", "on_date": "2026-06-30", "amount": "300", "is_opening": True},
+        {"account": "zx", "currency": "CNY", "on_date": "2026-11-01", "amount": "300", "is_opening": True},
         # 关掉的香港券商：当初投了 HK$52,000，记的时候剩 HK$40,000，转走 HK$39,800 以后销户
         {"account": "gone", "currency": "HKD", "on_date": "2026-06-30", "amount": "40000", "is_opening": True, "opening_invested": "52000"},
         {"account": "old", "currency": "CNY", "on_date": "2026-10-01", "amount": "0", "is_opening": True, "opening_invested": "15000"},
@@ -117,6 +121,9 @@ CHECKLIST = {
          "freq": "daily", "skip_us_holidays": True, "start_on": "2026-10-12"},
         {"ref": "gold", "account": "ant", "name": "黄金ETF", "amount": "500", "currency": "CNY", "from_account": "cmb",
          "freq": "weekly", "day": 3, "start_on": "2026-09-02", "paused_on": "2026-09-15"},
+        # 每周二从中信扣 ¥500，中信只剩 ¥300：从造库那天开始，过去的不用确认
+        {"ref": "div", "account": "ant", "name": "红利低波", "amount": "500", "currency": "CNY", "from_account": "zx",
+         "freq": "weekly", "day": 2, "start_on": calc.today_bj().isoformat()},
     ],
     "moves": [
         {"on_date": "2026-07-03", "from_account": None, "from_currency": "USD", "from_amount": "3000",
@@ -221,6 +228,9 @@ def main(target: str = DEMO, journal: bool = True) -> None:
         conn.execute("INSERT INTO asset_tags (key, region) VALUES ('AMD', 'us')")
         # 目标配置（12-05）：现金放多了、股票少了，资产构成里标黄
         db.set_setting(conn, "targets", json.dumps({"classes": {"cash": 25, "stock": 40, "fund": 20, "wealth": 5, "option": 0, "futures": 10}, "band": 5}))
+    # 编的飞书：设置页上看得到提醒、每周的账户下次什么时候推。检查页面（TRADELEDGER_FAKE_MARKET）不连飞书，编的 App ID 发不出去
+    db.set_setting(conn, "feishu", json.dumps({"app_id": "cli_demo0000000000", "secret": "demo-not-a-real-secret-0000",
+                                               "user": "ou_demo0000000000"}))
     if not journal:
         return
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本

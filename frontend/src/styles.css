@@ -494,7 +494,7 @@ input:disabled { background-color: var(--surface-2); color: var(--text-3); }
 input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 /* 几个选项摊开成卡片（加账户的记法）：圆点和名字一行，下面一行说明；聚焦的框在卡片上，不在圆点上 */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.form .cards label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; padding: 10px 12px;
+.form .cards label { display: grid; grid-template-columns: auto 1fr; align-items: center; align-content: start; gap: 2px 8px; padding: 10px 12px;
   border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--field); color: var(--text); font-size: 13px; cursor: pointer; }
 .form .cards label:hover:not(.on) { border-color: var(--text-3); }
 .form .cards label.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }

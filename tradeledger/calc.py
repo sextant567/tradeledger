@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
+from . import tags as account_tags
 from .journal.account import flow_kind
 
 BJ = ZoneInfo("Asia/Shanghai")
@@ -469,8 +470,9 @@ class TradingDays:
     """
 
     def __init__(self, cn_off: dict[int, set[date]] | None = None, sse: list[date] = (), us: list[date] = (),
-                 cn_years: set[int] | None = None):
+                 cn_years: set[int] | None = None, cn_work: set[date] = frozenset()):
         self.cn_off = cn_off or {}
+        self.cn_work = set(cn_work)  # 调休上班的周末
         self.cn_years = set(self.cn_off) if cn_years is None else cn_years  # 取到了放假安排的年份
         self.sse, self.us = set(sse), set(us)
         self.sse_span = (min(sse), max(sse)) if sse else None
@@ -485,6 +487,13 @@ class TradingDays:
             return d in self.sse
         return d.weekday() < 5 and d not in self.cn_off.get(d.year, ())
 
+    def cn_rest(self, d: date) -> bool:
+        """内地哪天休息（每周维护账户，第 28 节）：周末、国务院放假的日子，调休上班的周末不算。不看交易所：
+        调休上班的周六交易所也不开，按交易日算会在要上班的周六推。还没取到那一年的放假安排就是周六周日。"""
+        if d in self.cn_off.get(d.year, ()):
+            return True
+        return d.weekday() >= 5 and d not in self.cn_work
+
     def us_open(self, d: date) -> bool:
         if self.us_span and self.us_span[0] <= d <= self.us_span[1]:
             return d in self.us
@@ -497,6 +506,7 @@ def trading_days(data: dict) -> TradingDays:
     """库里的放假安排（一年一行，days 是空的说明国务院还没发；放假的日子按日期归年，元旦的假可能从上一年放起）
     和两个指数的日线。"""
     off: dict[int, set[date]] = defaultdict(set)
+    work: set[date] = set()
     years = set()
     for r in data.get("cn_holidays", []):
         days = json.loads(r["days"])
@@ -505,11 +515,13 @@ def trading_days(data: dict) -> TradingDays:
             for x in days:
                 if x["off"]:
                     off[day(x["date"]).year].add(day(x["date"]))
+                else:
+                    work.add(day(x["date"]))
     bars = defaultdict(list)
     for p in data["prices"]:
         if p["symbol"] in (SSE_INDEX, US_INDEX):
             bars[p["symbol"]].append(day(p["on_date"]))
-    return TradingDays(dict(off), bars[SSE_INDEX], bars[US_INDEX], years)
+    return TradingDays(dict(off), bars[SSE_INDEX], bars[US_INDEX], years, work)
 
 
 # ---------- 定投（第 7 节） ----------
@@ -1384,11 +1396,14 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
 
     # 现金：只算内地的账户（10-28 定的，香港、美国这些地方的不算）：银行、券商的余额，和别的账户有持仓的现金那一块
     # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，期货户的权益是保证金（10-29），也不算
+    # 打了「应急金」标签的（第 28 节，12-05）只算这几个，在哪、什么类型都算它的现金那一块（余额宝这类也算）；一个都没打的照上面
     cash = ZERO
-    for a in data["accounts"]:
-        if a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix)):
+    emergency = [a for a in data["accounts"] if account_tags.has(a, "emergency") and not now_assets["states"][a["id"]].get("closed")]
+    for a in emergency or data["accounts"]:
+        if emergency or (a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix))):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
+    cash_name = "应急金" if emergency else "内地的现金"
 
     # 账户
     fx_avg = {c: (p["cost"] / p["qty"] if p["qty"] > 0 else None) for c, p in fx["pools"].items()}
@@ -1441,6 +1456,8 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         updated = max([d for d in [st["updated_on"], *(e["date"] for e in st["events"] if e["status"] == "counted")] if d],
                       default=None)
         accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled,
+                             "tags": account_tags.of(a), "auto_tags": [] if closed else account_tags.auto(a, data, today),
+                             "folded": account_tags.folded(a),
                              "closed": closed, "positions": st["positions"], "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": [] if closed else st["missing_prices"],
@@ -1485,7 +1502,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "by_currency": by_currency, "usd_hkd": usd_hkd, "by_region": by_region,
         # 每月要出去的：月供、定投；花销、合计和现金够付几个月要每月的账，在 monthly.add_to_summary 里补上
         "monthly_out": {"loans": regular, "dca": dca_regular},
-        "cash": {"amount": cash},
+        "cash": {"amount": cash, "word": cash_name},
         "fees_year": fees_year,
         "trend": trend, "future": future,
         "loans": [loan_view(x["loan"], x["s"], conv, today) for x in loans],
@@ -1542,7 +1559,7 @@ def xirr(flows: list[tuple[date, Decimal]]) -> Decimal | None:
 def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg: dict, today: date, states: dict) -> dict:
     """账户页「各账户赚亏」（12-05 加的）：每个投资账户从开户起赚亏多少。投进去 = 期初投入 + 转进来的（转出去的不减），
     拿回来 = 转出去的，赚亏 = 现在值 + 拿回来 − 投进去（和账户页的现值 − 投入一样）。
-    收起来的、销户的也算（销户的算到销户那天）：以前的盈亏在这里看，不进净资产。银行只算里面的股票（买的和第一次记的持仓
+    归档、中转的、销户的也算（销户的算到销户那天）：以前的盈亏在这里看，不进净资产。银行只算里面的股票（买的和第一次记的持仓
     成本算投进去，卖的算拿回来，算不出成本的不算）。外币按换汇的平均成本折（第 5 节），赚的拆成投资和汇率；没换过汇的、
     银行里的股票按现在的汇率，不拆。账户之间转的钱两边都算投进去、拿回来，赚亏不受影响。
     开了多久从开户日期（没填的从第一笔钱）算到今天或销户那天；年化按每笔钱的日期算（xirr），折算的汇率和赚亏一样，
@@ -1583,7 +1600,7 @@ def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg
                 parts[cur] = {"put_in": st["put_in"].get(cur, ZERO), "taken_out": st["taken_out"].get(cur, ZERO),
                               "value": st["values"].get(cur, ZERO)}
             dated = st["cashflows"]
-        row = {"account_id": a["id"], "name": a["name"], "kind": a["kind"], "tucked": bool(a.get("tucked")), "closed": closed,
+        row = {"account_id": a["id"], "name": a["name"], "kind": a["kind"], "tags": account_tags.of(a), "folded": account_tags.folded(a), "closed": closed,
                "put_in": ZERO, "taken_out": ZERO, "value": ZERO, "gain": ZERO, "investment_gain": ZERO, "fx_gain": ZERO,
                "since": None, "years": None, "annual_pct": None}
         k_of: dict[str, Decimal] = {}  # 投进去、拿回来按哪个汇率折

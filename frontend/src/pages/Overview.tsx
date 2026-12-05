@@ -340,7 +340,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       </div>
       {/* 多快能用上（12-05）；每月要付的是月供加花销，定投能停、钱还是自己的，不算进去 */}
       <div className="card side">
-        <h2><span className="t">钱多快能用上<Info>月供里先息后本只算利息；够付几个月只算随时能用的（内地的现金）</Info></span></h2>
+        <h2><span className="t">钱多快能用上<Info>{s.cash.word === '应急金' ? '月供里先息后本只算利息；够付几个月只算打了应急金标签的账户的现金' : '月供里先息后本只算利息；够付几个月只算随时能用的（内地的现金）'}</Info></span></h2>
         <ShareBar items={liquidity} currency={s.base} />
         <table>
           <tbody>
@@ -348,7 +348,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             <tr><td>花销<span className="muted">{mo.spend === null ? '（满 3 个整月再算）' : `（近 ${mo.spend_months} 个月的中位数）`}</span></td>
               <td className="num">{mo.spend === null ? '—' : B(mo.spend)}</td></tr>
             <tr className="total"><td>每月要付</td><td className="num">{B(mo.total)}</td></tr>
-            <tr><td>内地的现金够付</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
+            <tr><td>{s.cash.word}够付</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
             {mo.dca > 0 && <tr><td>定投<span className="muted">（能停，没算进去）</span></td><td className="num muted">{B(mo.dca)}</td></tr>}
           </tbody>
         </table>

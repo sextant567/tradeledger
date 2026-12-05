@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from . import archive, assets, calc, chat, db, dca, feishu, holidays, institutions, invest, market, monthly
+from . import tags as account_tags
 from .journal import api as journal_api, pipeline as journal_pipeline, review as journal_review, trade_context
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
@@ -52,7 +53,7 @@ class AccountIn(BaseModel):
     opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
     closed_on: date | None = None
     purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
-    tucked: bool = False  # 收起来（第 5 节）：账户页收在最下面，照样算进资产
+    tags: list[str] = []  # 标签（第 28 节）：常用、归档、中转……，代号在 tags.py；归档、中转的账户页折在最下面，照样算进资产
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
     @model_validator(mode="before")
@@ -72,6 +73,11 @@ class AccountIn(BaseModel):
     @classmethod
     def _one_method(cls, v):
         return "balance" if v in (None, "", "holdings") else v
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _tags(cls, v):
+        return account_tags.clean(v)
 
     @model_validator(mode="after")
     def _open_before_close(self):
@@ -376,7 +382,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     def wanted(c) -> str:
         """要取哪些：代码各从哪天起，要哪几年的放假安排（汇率总是那两个）。"""
         data, today = db.load_all(c), calc.today_bj()
-        return repr((calc.symbols_in_use(data, today), holidays.years_needed(data, today)))
+        return repr((calc.symbols_in_use(data, today), holidays.years_needed(data, today, feishu.pushing(c))))
 
     def do_refresh(force: bool = False) -> dict:
         """离上次取不到一小时的不再去取，用上次的结果；上次有没取到的 5 分钟以后再试。force 是点了汇率页签的「刷新」。
@@ -391,7 +397,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                         return {**prev, "cached": True}
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}),
                                    **({"fetch_rates": fetch_rates} if fetch_rates else {}))
-                h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}))
+                h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}),
+                                     weekly=feishu.pushing(c))
                 if not fetch_chart:  # 手记账户的代码也要类别和所在国（第 22 节）；取不到不影响别的，隔天再试
                     trade_context.symbol_profiles(c, assets.held_symbols(db.load_all(c)), calc.today_bj(), yahoo_codes=True)
                 now_wanted = wanted(c)

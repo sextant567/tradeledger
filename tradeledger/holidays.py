@@ -4,6 +4,7 @@ NateScarlet/holiday-cn 这个公开的项目把国务院的通知整理成一年
 取不到再去 GitHub。只下载这个公开的文件，不往外发东西。
 
 有每个交易日扣的定投才取：从最早那个计划开始的那年到明年，一年一天取一次（常驻的服务每小时问一次 refresh）。
+开了飞书的提醒也取今年和明年：每周维护账户按内地的休息日推（第 28 节），调休上班的周末要用它。
 明年的国务院一般 11 月前后才发，之前文件里是空的，空着存（页面上按周一到周五算）；取到过的不会被空的盖掉。
 """
 
@@ -44,8 +45,11 @@ def parse(payload: dict, year: int) -> list[dict]:
             for x in payload.get("days") or []]
 
 
-def years_needed(data: dict, today: date) -> list[int]:
+def years_needed(data: dict, today: date, weekly: bool = False) -> list[int]:
+    """weekly：开了飞书的提醒（每周维护账户要知道哪天休息）。"""
     starts = [calc.day(p["start_on"]).year for p in data["dca_plans"] if p["freq"] == "daily"]
+    if weekly:
+        starts.append(today.year)
     if not starts:
         return []
     return list(range(min(min(starts), today.year), today.year + 2))
@@ -54,7 +58,7 @@ def years_needed(data: dict, today: date) -> list[int]:
 Fetch = Callable[[int], list[dict]]
 
 
-def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch_year) -> dict:
+def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch_year, weekly: bool = False) -> dict:
     """把要用的几年补齐。返回取到了哪几年、哪几年没取到。"""
     today = today or calc.today_bj()
     data = db.load_all(conn)
@@ -62,7 +66,7 @@ def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch
     # 「今天取过没有」看 fetched_at 的日子，所以记的日子也用传进来的 today（线上传的就是北京时间的今天）
     stamp = datetime.combine(today, db.now_bj().timetz()).isoformat(timespec="seconds")
     ok, errors = [], []
-    for year in years_needed(data, today):
+    for year in years_needed(data, today, weekly):
         old = have.get(year)
         if old and old["fetched_at"][:10] == today.isoformat():
             continue

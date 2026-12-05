@@ -3,12 +3,12 @@ import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { GainBars } from '../investCharts'
 import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
-import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_NAME, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { CurrencySelect, DateInput, Dialog, FormDialog, Info, Institution, Names, Pick, Tag, useInstitutions } from '../ui'
 
-// 收在最下面一行里的：折叠的（不常用的、只是中转的）和销户的
-const tucked = (a: any) => a.closed || !!a.tucked
+// 收在最下面一行里的：打了归档、中转的和销户的（第 28 节，以前是「折叠」的勾）
+const tucked = (a: any) => a.closed || !!a.folded
 
 // 地址上的 #a3：打开 3 号账户（从总览的提醒点过来、刷新页面都还开着）
 const hashId = () => {
@@ -24,13 +24,13 @@ const clean = (x: string) => x.replace(/,/g, '').trim()
 // ⓘ 只写一句看数时会疑惑的，怎么算的细节在方案第 5 节
 function Gains({ g, base }: { g: any; base: string }) {
   const t = g.total
-  const tag = (r: any) => (r.closed ? '销户' : r.tucked ? '折叠' : undefined)
+  const tag = (r: any) => (r.closed ? '销户' : r.tags.includes('archived') ? '归档' : r.tags.includes('transit') ? '中转' : undefined)
   const sub = (r: any) => r.years == null ? undefined : (
     <>{held(r.years)}{r.annual_pct != null && <> · 年化 <span className={cls(r.annual_pct)}>{pct(r.annual_pct)}</span></>}</>
   )
   return (
     <div className="card" id="gains">
-      <h2><span className="t">各账户赚亏<Info>从开户起算，折叠、销户的也算</Info></span></h2>
+      <h2><span className="t">各账户赚亏<Info>从开户起算，归档、销户的也算</Info></span></h2>
       <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, tag: tag(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
         totalSub={Math.round(t.fx_gain) !== 0 ? <>其中汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></> : undefined}
@@ -101,7 +101,7 @@ export default function Accounts(props: PageProps) {
     let created: any = null
     const close = () => open(null)
     open(
-      <FormDialog title="加一个账户" fields={accountFields.filter((f) => f.key !== 'closed_on' && f.key !== 'tucked')}
+      <FormDialog title="加一个账户" fields={accountFields.filter((f) => f.key !== 'closed_on')}
         initial={{ region: 'cn', kind: 'bank' }}
         onSubmit={async (d) => { created = await save('accounts', null, d) }}
         onClose={close}
@@ -131,9 +131,11 @@ export default function Accounts(props: PageProps) {
     if (backOpen && back.some((a: any) => a.id === openId)) show(null)
     setShowBack(!backOpen)
   }
-  const nTucked = back.filter((a: any) => !a.closed).length
-  const nClosed = back.length - nTucked
-  const backLabel = [nTucked && `折叠 ${nTucked} 个`, nClosed && `销户 ${nClosed} 个`].filter(Boolean).join('，')
+  const count = (k: string) => back.filter((a: any) => !a.closed && a.tags.includes(k)).length
+  const nArchived = count('archived')
+  const nTransit = back.filter((a: any) => !a.closed && !a.tags.includes('archived')).length
+  const nClosed = back.filter((a: any) => a.closed).length
+  const backLabel = [nArchived && `归档 ${nArchived} 个`, nTransit && `中转 ${nTransit} 个`, nClosed && `销户 ${nClosed} 个`].filter(Boolean).join('，')
   // 一个账户：每种货币一行，点开是 AccountDetail
   function accountRows(a: any) {
     const rows = shownRows(a)
@@ -146,7 +148,7 @@ export default function Accounts(props: PageProps) {
     }
     const head = (
       <>
-        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed && <Tag>销户</Tag>}</td>
+        <td rowSpan={n} className={'acct' + (a.name.length > 10 ? ' long' : '')}><span className="chev" />{a.name}{a.last4 && <span className="muted nw"> ·{a.last4}</span>}{a.closed ? <Tag>销户</Tag> : a.tags.map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}</td>
         <td rowSpan={n}>{REGION[a.region]}{a.region === 'other' && inst?.place ? ` · ${inst.place}` : ''}</td>
         <td rowSpan={n}>{ACCOUNT_KIND[a.kind]}</td>
       </>
@@ -317,12 +319,14 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
   const trades = allTrades ? a.trades : a.trades.slice(0, FIRST)
   const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
-  // 收起来、放回来：改账户里的那个勾，一下改好；收起来的这一行收进最下面，点开的跟着合上
+  // 归档、取消归档：改账户里的那个标签，一下改好（归档和常用只能有一个）；归档的这一行收进最下面，点开的跟着合上
+  const archived = a.tags.includes('archived')
   async function tuck() {
     try {
       const row = Object.fromEntries(['method', ...accountFields.map((f) => f.key)].map((k) => [k, a[k]]))
-      await save('accounts', a, { ...row, tucked: !a.tucked })
-      if (!a.tucked) onTucked()
+      const tags = archived ? a.tags.filter((k: string) => k !== 'archived') : [...a.tags.filter((k: string) => k !== 'frequent'), 'archived']
+      await save('accounts', a, { ...row, tags })
+      if (!archived && !a.folded) onTucked()
       await reload()
     } catch (x: any) {
       setErr(x.message)
@@ -362,11 +366,13 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
         )}
         <button className="btn" onClick={() => a.method === 'journal' ? editSync(open, reload, a)
           : edit(open, reload, `改 ${a.name}`, 'accounts', accountFields, a)}>改账户</button>
-        {!a.closed && <button className="btn" onClick={tuck}>{a.tucked ? '取消折叠' : '折叠'}</button>}
+        {!a.closed && <button className="btn" onClick={tuck}>{archived ? '取消归档' : '归档'}</button>}
       </div>
       {err && <div className="error">{err}</div>}
-      {(inst || a.note || a.closed) && (
-        <div className="muted">{[inst && `${inst.name} · ${inst.en}`, a.note, a.closed && `${a.closed_on} 销户`].filter(Boolean).join(' · ')}</div>
+      {(inst || a.note || a.closed || a.auto_tags.length > 0) && (
+        <div className="muted">{[inst && `${inst.name} · ${inst.en}`, a.note, a.closed && `${a.closed_on} 销户`].filter(Boolean).join(' · ')}
+          {a.auto_tags.map((k: string) => <Tag key={k}>{TAG_NAME[k]}</Tag>)}
+        </div>
       )}
 
       {/* 净值从交易日志算的那条建库就有，删不了、记法改不了；换了账户点「改账户」换名称和机构（以前单独一张卡片，10-25 挪到这里）。还没有日志算的数就不写 */}

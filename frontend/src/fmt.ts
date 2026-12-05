@@ -69,6 +69,18 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 // 账户还没有余额时，填余额先给的币种（挑了机构的先用机构常用的）
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', futures: '期货', fund: '基金', wealth: '理财 / 保险', other: '其他' }
+// 账户的标签（方案第 28 节，代号和名字跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：常用、归档最多一个；
+// 扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改
+export const ACCOUNT_TAGS: [string, string, string][] = [
+  ['frequent', '常用', '每周维护时问余额（嘉信是问导入）；记流水、填余额挑账户时排在前面'],
+  ['archived', '归档', '不用了、还没销户的：账户表折到最下面一行，问数时不列，照样算进资产'],
+  ['transit', '中转', '钱只是路过（购汇的内地卡、Wise）：也折到最下面；每周看剩没剩着钱'],
+  ['salary', '工资卡', '记一笔收入默认进这个账户'],
+  ['emergency', '应急金', '现金够付几个月只算打了这个的账户；一个都没打的算内地全部的现金'],
+  ['to_close', '待销户', '打算销的：每周那张底下列一行，销了填销户日期'],
+]
+export const TAG_NAME: Record<string, string> = { ...Object.fromEntries(ACCOUNT_TAGS.map(([k, n]) => [k, n])), loan_debit: '扣还款', dca_debit: '扣定投' }
+export const TAG_STATUS = ['frequent', 'archived']
 // 净值从交易日志算的那条账户叫什么：现在是嘉信，换了账户在「改账户」里改了名称就跟着变
 export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'journal')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }

@@ -5,7 +5,7 @@ import { baseOption, blend, type ChartColors, EChart, tipBox, tipHtml } from './
 import { cls, money, pct, signed } from './fmt'
 import { Tag } from './ui'
 
-// note：名字后面括号里的小字（投资页写资产类别）；tag：名字后面的标签（账户页写折叠、销户）；sub：数下面再写一行小字（账户页写开了多久、年化）
+// note：名字后面括号里的小字（投资页写资产类别）；tag：名字后面的标签（账户页写归档、中转、销户）；sub：数下面再写一行小字（账户页写开了多久、年化）
 export type GainRow = { key: string; label: string; note?: string; tag?: string; value: number; sub?: React.ReactNode }
 
 // 一只一行，都从同一根 0 线出发；数写在最右边，红绿和表里的数一样

@@ -1,5 +1,6 @@
 """飞书上回的卡片（方案第 26 节）：对话的一轮（模型说的那句、草稿、问数）写成一张卡片（JSON 2.0），能存的草稿底下带「存」「不要」按钮；
-每天早上的提醒也是一张卡片；每月 1–7 号另一张上个月底按流水算的余额，带「都对上了」按钮（month_end_card）。
+每天早上的提醒也是一张卡片；休息日另一张「这周的账户」（weekly_card，第 28 节），常用账户按流水算的余额带「都对上了」按钮。
+12-05 以前每月 1–7 号推的上个月底的余额（month_end_card）不推了，留着给以前推过的那张点了重画。
 
 - 一轮一张卡片：最上面是模型说的那句；一张草稿一块（是什么，要点用大一号的字，下面一行灰的是日期、汇率、费用），块之间一条分割线；
   几张的标上 ①②③，按钮照着写「存①」，两张以上底下多一行「全存」「都不要」；按钮里带着草稿的编号，点了回到账本的服务
@@ -16,6 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from . import calc, monthly
+from . import tags as account_tags
 
 FREQ = {"monthly": "每月", "weekly": "每周", "biweekly": "每两周", "daily": "每个交易日"}
 WEEKDAY = "一二三四五六日"  # date.weekday() 0 是周一
@@ -315,8 +317,12 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         main = []
         if "name" in ch:
             main.append(f"改名 {before.get('name') or ''} → {ch['name']}")
-        if "tucked" in ch:
-            main.append("收起来（问数时不列，照样算进资产）" if ch["tucked"] else "放回来")
+        if "tags" in ch:
+            had, now = set(before.get("tags") or []), ch["tags"] or []
+            plus = [account_tags.NAMES.get(k, k) for k in now if k not in had]
+            minus = [account_tags.NAMES.get(k, k) for k in before.get("tags") or [] if k not in now]
+            main.append("；".join(([f"打上「{'」「'.join(plus)}」"] if plus else []) + ([f"去掉「{'」「'.join(minus)}」"] if minus else []))
+                        or "标签不变")
         if "last4" in ch:
             main.append(f"尾号改成 {ch['last4']}")
         if "note" in ch:
@@ -736,7 +742,7 @@ def _transit(p: dict, n: Names, base: str, t: _Tables):
 
 
 def _accounts(p: dict, n: Names, base: str, t: _Tables):
-    """账户有多少：按原来的币种列，一种货币一个合计；说了以哪种货币展示的才写净资产、每个账户折成多少。收起来的账本那边就没列。"""
+    """账户有多少：按原来的币种列，一种货币一个合计；说了以哪种货币展示的才写净资产、每个账户折成多少。归档、中转的账本那边就没列。"""
     rows, top, converted = p.get("rows") or [], p.get("top"), p.get("converted")
     if not top:  # 点名问的一个账户
         title = f"{rows[0]['name']}现在有多少" if len(rows) == 1 else "账户现在有多少"
@@ -1134,7 +1140,7 @@ def _remind_line(text: str, item: dict, today: date) -> dict:
 
 
 MONTH_END_OK = "month_end_ok"
-_DONE = {"saved": "✅ 记了", "filled": "填过了，没再记", "gone": "不用对了（收起来或者关掉了）"}
+_DONE = {"saved": "✅ 记了", "filled": "填过了，没再记", "gone": "不用对了（归档、中转或者销户了）"}
 
 
 IMPORT = "import"
@@ -1181,7 +1187,7 @@ def file_done(name: str, account: str, got: dict | None = None, error: str | Non
 
 
 def month_end_card(me: date, rows: list[dict]) -> dict:
-    """每月 1–7 号单独推的一张「11 月底的余额对一下」（monthly.month_end_check）：按流水算的数一行一个，跟 App 里的对；
+    """以前每月 1–7 号推的「11 月底的余额对一下」（12-05 起不推了，换成每周的 weekly_card）：推过的那几张点了照旧记成月底。
     「都对上了」把还等着对的按卡片上的数记成月底的余额（feishu.Bot.month_end_ok），点了按记了没有重画这张。
     row 的 status：没有的还等着对；saved 记了，filled 之前填过了，gone 不用对了；changed 是按流水算的变了、没记，
     写着新的数（was 是卡片上原来的），还等着对。"""
@@ -1199,11 +1205,91 @@ def month_end_card(me: date, rows: list[dict]) -> dict:
     elements = [md("\n".join(lines))]
     if waiting:
         elements.append(md(f"账本按流水算的 {me:%m-%d} 晚上的数，跟 App 里的对一下。对不上的先在这里说一句「{plain(waiting[0]['name'])} "
-                           f"{me.month} 月底是……」或者到网页的「每月」里填，剩下的点「都对上了」，按上面的数记成 {me:%m-%d} 的余额。"
-                           f"填过的不再推，推到 {monthly.CHECK_UNTIL_DAY} 号", size="notation", grey=True))
+                           f"{me.month} 月底是……」或者到网页的「每月」里填，剩下的点「都对上了」，按上面的数记成 {me:%m-%d} 的余额",
+                           size="notation", grey=True))
         value = {"act": MONTH_END_OK, "month_end": me.isoformat(),
                  "rows": [[r["account_id"], r["currency"], str(r["amount"])] for r in waiting]}
         elements.append(_button_row([("都对上了", value, "primary")]))
         return card(elements, f"{me.month} 月底的余额对一下", "blue")
     elements.append(md(f"记成了 {me:%m-%d} 的余额，要改到网页的「每月」里改", size="notation", grey=True))
     return card(elements, f"{me.month} 月底的余额 · 对完了", "green")
+
+
+# ---------- 每周维护账户（第 28 节） ----------
+
+WEEK_OK = "week_ok"
+_WEEK_DONE = {"saved": "✅ 记了", "filled": "✅ 填过了", "gone": "不用对了（不是常用的了，或者销户了）"}
+
+
+def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
+    """休息日推的「这周的账户」（weekly.collect 算好的几块）：嘉信导到哪天了；常用账户按流水算的现金，跟 App 里的对一下，
+    「都对上了」按卡片上的数记成点的那天的余额（feishu.Bot.week_ok）；下周要扣的不够的；中转账户剩着钱的；还没销户的。
+    spec 是这张管哪几块、按哪几天算（weekly.spec_for），rows 是推的时候列了哪几行（重画时这几行填了的打勾）；
+    status 是点了「都对上了」以后每行怎样（{(账户, 货币): {"status": saved / changed / gone, "was": 卡片上原来的}}）。"""
+    status = status or {}
+    today = date.fromisoformat(spec["day"])
+    n = Names([], today)
+    elements: list[dict] = []
+    s = parts.get("schwab")
+    if s:
+        if s["done"]:
+            line = f"✅ {plain(s['name'])}导入到 {n.day_week(s['through'] or s['target'])} 了"
+        else:
+            got = f"导入到 {n.day_week(s['through'])}" if s["through"] else "还没导入过"
+            line = (f"{plain(s['name'])}{got}，到 {n.day_week(s['target'])} 收盘的还没导：嘉信的网站上导出交易历史（JSON），"
+                    f"直接发给账房")
+        elements += [md(f"**{plain(s['name'])}**"), md(line)]
+    shown = {(a, c) for a, c in spec.get("rows") or []}
+    rows = [r for r in parts.get("rows") or [] if not r["filled"] or (r["account_id"], r["currency"]) in shown
+            or (r["account_id"], r["currency"]) in status]
+    waiting = []
+    if rows:
+        lines = []
+        for r in rows:
+            what = plain(r["name"]) + (f"的{r['cash_word']}（不含股票）" if r.get("cash_word") else "")
+            st = status.get((r["account_id"], r["currency"]), {})
+            line = f"- {what} {amt(r['amount'], r['currency'])}"
+            if st.get("status") == "changed":
+                line += f" · ⚠️ 按流水算的变了（刚才是 {amt(st['was'], r['currency'])}），没记，再对一下"
+                waiting.append(r)
+            elif st.get("status") in _WEEK_DONE:
+                line += f" · {_WEEK_DONE[st['status']]}"
+            elif r["filled"]:
+                line += f" · {_WEEK_DONE['filled']}"
+            else:
+                waiting.append(r)
+            lines.append(line)
+        if elements:
+            elements.append(HR)
+        elements += [md("**常用账户的余额**"), md("\n".join(lines))]
+        if waiting:
+            elements.append(md(f"账本按流水算的现在的数，跟 App 里的对一下。对不上的先在这里说一句「{plain(waiting[0]['name'])}是……」"
+                               f"或者到网页上填，剩下的点「都对上了」，按上面的数记成点的那天的余额", size="notation", grey=True))
+            value = {"act": WEEK_OK, "spec": spec,
+                     "rows": [[r["account_id"], r["currency"], str(r["amount"])] for r in waiting]}
+            elements.append(_button_row([("都对上了", value, "primary")]))
+    end = spec.get("cn", {}).get("end")
+    if parts.get("short"):
+        lines = []
+        for r in parts["short"]:
+            items = "、".join(f"{plain(label)} {amt(v, r['currency'])}" for label, v in r["items"])
+            lines.append(f"- {plain(r['name'])}到 {n.day_week(end)} 要扣 {amt(r['total'], r['currency'])}（{items}），"
+                         f"按流水算有 {amt(r['have'], r['currency'])}，差 {amt(r['gap'], r['currency'])}")
+        if elements:
+            elements.append(HR)
+        elements += [md("**要扣的不够**"), md("\n".join(lines))]
+    if parts.get("transit"):
+        lines = [f"- {plain(r['name'])} {amt(r['amount'], r['currency'])}"
+                 + (f"（{n.day(r['since'])} 以后没动）" if r["since"] else "") for r in parts["transit"]]
+        if elements:
+            elements.append(HR)
+        elements += [md("**中转账户剩着钱**"), md("\n".join(lines)),
+                     md("多半是漏记了一笔转出；就是放着的，填一下余额", size="notation", grey=True)]
+    if parts.get("to_close"):
+        names = "、".join(plain(r["name"]) + (f"（剩 {'、'.join(amt(v, c) for c, v in r['left'])}）" if r["left"] else "")
+                         for r in parts["to_close"])
+        elements.append(md(f"还没销户：{names}；销了在网页上填销户日期", size="notation", grey=True))
+    pending = bool((s and not s["done"]) or waiting)
+    color = "orange" if pending else "blue" if parts.get("short") or parts.get("transit") else "green"
+    title = f"这周的账户 · {n.day_week(today)}" + ("，今天最后一遍" if spec.get("last") and pending else "")
+    return card(elements, title, color)
