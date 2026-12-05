@@ -18,7 +18,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
-from . import transfers
+from . import tags as account_tags, transfers
 from .assets import BALANCE_CLASS, Tags, account_items
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
                    cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, month_end, month_key, move_kind,
@@ -28,7 +28,6 @@ from .journal.journal import parse_option
 
 FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_WAIT_UNTIL_DAY = 10  # 过完的月份，月底余额没填的等到下个月 10 号再存档（archive）
-CHECK_UNTIL_DAY = 7  # 每月 1–7 号飞书上每天推上个月底按流水算的余额，对一下（第 26 节，11-28 定的）
 FULL_SHARE = Decimal("0.05")  # 一个月新记的超过月底资产的 5% 算大笔新记的：那以前还有没记的账户（full_from）
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
 # 每个账户一年的账按月加起来的几样：记了的进出（加起来是应剩减年初）、没记的两块、折本位币的投资涨跌
@@ -44,12 +43,12 @@ INVEST_OF_WHICH = ["price_realized", "price_unrealized", "stock_realized", "stoc
 # ---------- 月底没填的（等着存档） ----------
 
 def missing_fills(ix: dict, me: date) -> list[dict]:
-    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；净值从交易日志算的、收起来的不算）；那个月才开始记的不算。
+    """月底前 FILL_WINDOW_DAYS 天里没填余额的账户（填过余额、现金的；净值从交易日志算的、归档和中转的不算）；那个月才开始记的不算。
     只用来等着存档（archive）；不提醒。月底没填、多久没填、上个月没记收入都不提醒（11-28 拿掉的：余额很少填，多是记流水）。"""
     out = []
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     for a in ix["accounts"].values():
-        if a["method"] == "polaris" or a["tucked"] or (a.get("closed_on") and day(a["closed_on"]) <= me):
+        if a["method"] == "polaris" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
             continue
         bals = ix["balances_by_account"].get(a["id"], [])
         first = min((day(b["on_date"]) for b in bals), default=None)
@@ -62,20 +61,20 @@ def missing_fills(ix: dict, me: date) -> list[dict]:
 
 def add_to_summary(s: dict, data: dict, today: date) -> dict:
     """calc.build_summary 以外的提醒：券商出入金没对上的（transfers）。总览、飞书每天推的提醒、对话里看总览都用这一份，三处的提醒一样。
-    上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（月底的余额改在飞书上推着对一下，month_end_check）。"""
+    上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（12-05 起常用账户的余额每周在飞书上推着对一下，weekly）。"""
     return transfers.add_to_summary(s, data)
 
 
 def month_end_rows(data: dict, today: date, me: date, base: str = "CNY") -> list[dict]:
     """me 那个月底按流水算的数，和「每月」里「填 X 月底的余额」那个对话框写的「按流水算」同一份（有股票的只算现金，到分）：
-    一个账户一种货币一行；嘉信（净值从交易日志算）、收起来的、关掉的、月底什么都没有的不列。
+    一个账户一种货币一行；嘉信（净值从交易日志算）、归档和中转的、销户的、月底什么都没有的不列。
     filled：月底前 FILL_WINDOW_DAYS 天到今天之间填过这种货币的余额。"""
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     book = _Book(data, today, base)
     rows = []
     for r in book.month(me.replace(day=1))["accounts"]:
         a = book.accounts[r["account_id"]]
-        if a["method"] == "polaris" or a["tucked"] or (a.get("closed_on") and day(a["closed_on"]) <= me):
+        if a["method"] == "polaris" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
             continue
         if r["cash_end"] == 0 and r["end"] == 0:
             continue
@@ -84,17 +83,6 @@ def month_end_rows(data: dict, today: date, me: date, base: str = "CNY") -> list
                      "cash_word": r["cash_word"] if r["has_holdings"] else None,
                      "filled": any(b["currency"] == r["currency"] and lo <= day(b["on_date"]) <= today for b in bals)})
     return rows
-
-
-def month_end_check(data: dict, today: date, base: str = "CNY") -> dict | None:
-    """每月 1–CHECK_UNTIL_DAY 号飞书每天推的「上个月底的余额对一下」（第 26 节，11-28 定的）：上个月底按流水算、还没填过的
-    （month_end_rows），都填过了回 None。卡片上点「都对上了」按这些数记成月底的余额（feishu.Bot.month_end_ok）。
-    只在飞书上推，总览上不写（月底没填的提醒 11-28 拿掉了）。"""
-    if today.day > CHECK_UNTIL_DAY:
-        return None
-    me = today.replace(day=1) - timedelta(days=1)
-    rows = [r for r in month_end_rows(data, today, me, base) if not r["filled"]]
-    return {"month_end": me, "rows": rows} if rows else None
 
 
 # ---------- 每月的账 ----------

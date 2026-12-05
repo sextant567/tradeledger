@@ -1085,7 +1085,7 @@ def test_overview_gives_total_gain(tmp_path):
     today = date(2026, 12, 5)
     look = lambda: chat.build(db.load_all(conn), today, call("get_overview"), check=lambda *_: {})["payload"]["data"]
     assert "total_gain" not in look()  # 银行里没有股票：不算赚亏
-    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tucked=True)
+    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tags=["archived"])
     add(conn, "balances", account_id=gone["id"], currency="CNY", on_date="2026-10-01", amount="0", is_opening=True,
         opening_invested="15000")
     fund = add(conn, "accounts", name="基金", region="cn", kind="fund", method="balance")

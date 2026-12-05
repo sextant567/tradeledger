@@ -2,7 +2,7 @@ import { Component, Fragment, ReactNode, useEffect, useId, useRef, useState } fr
 import { Autocomplete, Checkbox, Combobox, InputBase, Modal, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
 import { DateInput as MantineDateInput } from '@mantine/dates'
 import { api } from './api'
-import { ACCOUNT_KIND, CURRENCIES, curName, REGION } from './fmt'
+import { ACCOUNT_KIND, ACCOUNT_TAGS, CURRENCIES, curName, REGION, TAG_STATUS } from './fmt'
 import { IconClose, IconInfo } from './icons'
 
 // 里面画不出来时只在这一块写报错，外面的导航还能点，不白屏；resetKeys 里有一项变了（换了页签、数据到了）再试一次
@@ -55,7 +55,8 @@ export type Field = {
   key: string
   label: string
   // secret：key 这类，打的字显示成圆点（截图也看不到）
-  type?: 'text' | 'money' | 'int' | 'date' | 'select' | 'cards' | 'check' | 'note' | 'currency' | 'fees' | 'institution' | 'secret'
+  // tags：账户的标签，一个一张能勾的卡片，下面一行说明；常用、归档只能勾一个
+  type?: 'text' | 'money' | 'int' | 'date' | 'select' | 'cards' | 'check' | 'note' | 'currency' | 'fees' | 'institution' | 'secret' | 'tags'
   options?: [string | number, string][]
   // cards：几个选项摊开成卡片，每张下面一行说明（按选项的值找）
   notes?: Record<string, string>
@@ -77,6 +78,7 @@ const withUnits = (fields: Field[]) => fields.flatMap((f) => (f.unit ? [f, f.uni
 
 function toInput(f: Field, v: any): any {
   if (f.type === 'check') return !!v
+  if (f.type === 'tags') return Array.isArray(v) ? v : []
   if (f.type === 'fees') return Array.isArray(v) ? v.map((x) => ({ kind: x.kind, currency: x.currency, amount: String(x.amount) })) : []
   return v === null || v === undefined ? '' : String(v)
 }
@@ -85,6 +87,8 @@ function fromInput(f: Field, v: any): any {
   switch (f.type) {
     case 'check':
       return !!v
+    case 'tags':
+      return v
     case 'fees':
       return (v as any[]).filter((x) => String(x.amount).trim() !== '').map((x) => ({
         kind: x.kind || '其他', currency: (x.currency || 'CNY').toUpperCase(), amount: String(x.amount).replace(/,/g, '').trim(),
@@ -136,7 +140,7 @@ export function FormDialog(props: {
     const data: Vals = { ...props.fixed }
     for (const f of withUnits(props.fields)) {
       const shown = !f.show || f.show(vals)
-      data[f.key] = shown ? fromInput(f, vals[f.key]) : f.type === 'check' ? false : f.type === 'fees' ? [] : null
+      data[f.key] = shown ? fromInput(f, vals[f.key]) : f.type === 'check' ? false : f.type === 'fees' || f.type === 'tags' ? [] : null
     }
     setBusy(true)
     setErr(null)
@@ -215,6 +219,26 @@ function Input({ f, v, set, unit }: { f: Field; v: any; set: (v: any, picked?: a
           {f.hint && <span className="hint">{f.hint}</span>}
         </div>
       )
+    case 'tags': {
+      const on = (k: string) => (v as string[]).includes(k)
+      const flip = (k: string) => set(on(k) ? v.filter((x: string) => x !== k)
+        : [...v.filter((x: string) => !(TAG_STATUS.includes(k) && TAG_STATUS.includes(x))), k])
+      return (
+        <div className="field full" role="group" aria-label={f.label}>
+          <span>{f.label}</span>
+          <div className="cards">
+            {ACCOUNT_TAGS.map(([k, name, note]) => (
+              <label key={k} className={on(k) ? 'on' : ''}>
+                <input type="checkbox" checked={on(k)} onChange={() => flip(k)} />
+                <b>{name}</b>
+                <small>{note}</small>
+              </label>
+            ))}
+          </div>
+          {f.hint && <span className="hint">{f.hint}</span>}
+        </div>
+      )
+    }
     case 'check':
       return (
         <div className={'check' + (f.full ? ' full' : '')}>

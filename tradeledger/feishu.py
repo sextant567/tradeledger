@@ -9,8 +9,8 @@
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接。
   截图（11-28 加的）：从飞书取下来，看图的模型抄成字，再像一句话那样交给对话；文件不认是哪家的，问你是哪个账户的交易记录，
   点了照网页「导入交易记录」导入（不经过模型）
-- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补；每月 1–7 号另推一张上个月底按流水算的
-  余额，对一下（填过的不列），点「都对上了」按这些数记成月底的余额（Bot.month_end_ok）
+- Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补；休息日另推「这周的账户」（weekly，
+  第 28 节）：嘉信导没导这周的、常用账户按流水算的余额，点「都对上了」按这些数记成那天的余额（Bot.week_ok）
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 
-from . import calc, chat, db, dca, feishu_card, monthly
+from . import calc, chat, db, dca, feishu_card, monthly, weekly
 from .journal import pipeline
 
 log = logging.getLogger(__name__)
@@ -87,6 +87,12 @@ def config(c) -> dict:
     out["base"] = db.base(c)
     out["push"] = got.get("push") is not False
     return out
+
+
+def pushing(c) -> bool:
+    """推不推提醒：填了 App ID、App Secret，没关提醒（每周维护账户要取今年、明年的放假安排，第 28 节）。"""
+    conf = config(c)
+    return bool(conf["push"] and conf["app_id"] and conf["secret"])
 
 
 def save(c, **changes) -> dict:
@@ -557,9 +563,11 @@ class Bot:
     def click(self, d: dict) -> dict:
         """点了卡片上的按钮（{"act": "save" 或 "drop", "ids": [12, 13]}）：和页面上点「存」「不要了」一样，
         回按库里现在的样子重画的这张卡片（飞书要 3 秒内回）。卡片上看得出的（存了、不要了、已经存过、没填好）不再弹提示
-        （手机上是一块黑底的，和卡片说的一样），只有没存成的原因卡片上看不出来，弹一句。月初对余额那张的「都对上了」见 month_end_ok。"""
+        （手机上是一块黑底的，和卡片说的一样），只有没存成的原因卡片上看不出来，弹一句。每周那张的「都对上了」见 week_ok（以前月初那张的见 month_end_ok）。"""
         value = d.get("value") or {}
         act = value.get("act")
+        if act == feishu_card.WEEK_OK:
+            return self.week_ok(value)
         if act == feishu_card.MONTH_END_OK:
             return self.month_end_ok(value)
         if act == feishu_card.IMPORT:
@@ -593,8 +601,67 @@ class Bot:
             out["toast"] = {"type": "warning", "content": "；".join(failed)[:120]}
         return out
 
+    def week_ok(self, value: dict) -> dict:
+        """每周那张点了「都对上了」（{"spec": 这张管哪几块, "rows": [[账户, 货币, 卡片上的数], …]}，第 28 节）：重新按流水算一遍，
+        这周还没填过、数也没变的按这个数记成今天的余额，几行一起记或者都不记（和网页上填余额一样过字段检查、进修改记录）；
+        这周填过的不再记；按流水算的变了的（中间补记了流水）不记，卡片上写新的数再对一下。回重画的这张卡片，不弹提示。"""
+        today = self.today()
+        spec = value.get("spec")
+        try:
+            rows = [(int(a), str(cur), Decimal(str(v))) for a, cur, v in value.get("rows") or []]
+            weekly.check_spec(spec)
+        except (TypeError, ValueError, InvalidOperation):
+            rows = []
+        if not rows or not spec.get("cn"):
+            return {"toast": {"type": "error", "content": "看不懂这个按钮"}}
+        c = self.open_conn()
+        try:
+            data = db.load_all(c)
+            now = {(r["account_id"], r["currency"]): r for r in weekly.collect(c, data, today, {**spec, "us": None})["rows"]}
+            status, save = {}, []
+            for aid, cur, v in rows:
+                r = now.get((aid, cur))
+                if r is None:
+                    status[(aid, cur)] = {"status": "gone"}
+                elif r["filled"]:
+                    status[(aid, cur)] = {"status": "filled"}
+                elif r["amount"] != v:
+                    status[(aid, cur)] = {"status": "changed", "was": v}
+                else:
+                    status[(aid, cur)] = {"status": "saved"}
+                    save.append(self.check("balances", {"account_id": aid, "currency": cur, "on_date": today.isoformat(), "amount": str(v)}))
+            with c.transaction():
+                for row in save:
+                    db.insert_in_tx(c, "balances", row)
+            parts = weekly.collect(c, db.load_all(c), today, spec)
+        except Exception:  # noqa: BLE001
+            log.exception("飞书上每周那张的「都对上了」没处理成")
+            return {"toast": {"type": "error", "content": "账本这边出错了，没记成，再点一次试试"}}
+        finally:
+            c.close()
+        return {"card": {"type": "raw", "data": feishu_card.weekly_card(spec, parts, status)}}
+
+    def week_imported(self, account_id: int) -> None:
+        """飞书上导入了嘉信的记录：最近那张每周的卡片上有嘉信那块的，按现在的样子重画（导到了的打勾）。"""
+        c = self.open_conn()
+        try:
+            got = json.loads(db.setting(c, weekly.SETTING) or "null") or {}
+            spec, msg = got.get("spec"), got.get("msg")
+            if not (isinstance(spec, dict) and spec.get("us") and isinstance(msg, str) and self.patch is not None):
+                return
+            data = db.load_all(c)
+            if next((a["id"] for a in data["accounts"] if a["method"] == "polaris"), None) != account_id:
+                return
+            card = feishu_card.weekly_card(spec, weekly.collect(c, data, self.today(), spec))
+        finally:
+            c.close()
+        try:
+            self.patch(msg, card)
+        except Exception as e:  # noqa: BLE001  改不了（超过 14 天了这类）：不要紧，下次推的时候按现在的算
+            log.warning("飞书改每周那张没成：%r", e)
+
     def month_end_ok(self, value: dict) -> dict:
-        """月初对余额那张点了「都对上了」（{"month_end": "2026-11-30", "rows": [[账户, 货币, 卡片上的数], …]}）：重新按流水算一遍，
+        """以前月初对余额那张点了「都对上了」（{"month_end": "2026-11-30", "rows": [[账户, 货币, 卡片上的数], …]}）：重新按流水算一遍，
         还没填过、数也没变的按这个数记成月底的余额，几行一起记或者都不记（和「每月」里填月底的余额一样过字段检查、进修改记录）；
         之前填过的不再记；按流水算的变了的（中间补记了流水）不记，卡片上写新的数再对一下。回重画的这张卡片，不弹提示。"""
         today = self.today()
@@ -733,6 +800,7 @@ class Bot:
         if job["job"] == "import":
             try:
                 card = self.import_file(job)
+                self.week_imported(job["account"])
             except Exception:  # noqa: BLE001  账本这边出了岔子：卡片别一直停在「在导入」
                 log.exception("飞书上的文件没导成")
                 card = feishu_card.file_done(job["name"], "账户", error="账本这边出错了，再发一次文件试试")
@@ -898,14 +966,14 @@ REMINDER = "feishu_reminder"
 
 class Pusher:
     """每天早上 9 点以后，把今天要还要扣、过了日期还没确认的，和总览最上面要你做点什么的提醒（🔵 只是写出来的不推），
-    合成一张卡片推给你；每月 1–7 号另推一张上个月底按流水算的余额，对一下（monthly.month_end_check，填过的不列）。
-    没有要提醒的不推。
-    那会儿服务没在跑的，起来了当天补；推过的记在 settings 的 feishu_pushed，一天一次。"""
+    合成一张卡片推给你（tick）；没有要提醒的不推。那会儿服务没在跑的，起来了当天补；推过的记在 settings 的 feishu_pushed，一天一次。
+    休息日另推「这周的账户」（week_tick，第 28 节）：什么时候推、推什么在 weekly。"""
 
     def __init__(self, open_conn: Callable, send: Callable, now: Callable[[], datetime] = db.now_bj):
         self.open_conn, self.send, self.now = open_conn, send, now
         self.lock = threading.Lock()
         self.tried = 0.0
+        self.week_tried = 0.0
         self.last_error: str | None = None
 
     def view(self) -> dict:
@@ -926,13 +994,11 @@ class Pusher:
             if db.setting(c, "feishu_pushed") == today.isoformat():
                 return False
             self.tried = time.time()
-            due, alerts, check = collect(c, today, conf["base"])
+            due, alerts = collect(c, today, conf["base"])
             if due or alerts:
                 # 按钮点了以后照推的这张重画（办了的打勾）：记在 settings 的 feishu_reminder，一天一份
                 db.set_setting(c, REMINDER, json.dumps({"day": today.isoformat(), "due": due, "alerts": alerts}, ensure_ascii=False))
                 self.send(conf["user"], feishu_card.reminders(today, due, alerts))
-            if check:  # 单独一张：点了「都对上了」只换这张
-                self.send(conf["user"], feishu_card.month_end_card(check["month_end"], check["rows"]))
             db.set_setting(c, "feishu_pushed", today.isoformat())
         except Exception as e:  # noqa: BLE001  推不出去：设置页上写原因，半小时后再试
             log.warning("飞书推提醒没成：%r", e)
@@ -943,12 +1009,75 @@ class Pusher:
             c.close()
         with self.lock:
             self.last_error = None
-        return bool(due or alerts or check)
+        return bool(due or alerts)
+
+    def week_tick(self) -> bool:
+        """每周维护账户（第 28 节）：到了哪套的一个时间点、还没看过的看一次，有要弄的推一张（两套撞在一起的合成一张）；推了回 True。
+        这套的事弄完了不推；只剩看一眼的（要扣的不够、中转剩着钱）只在第一次推。看过哪几次记在 settings 的 feishu_weekly，
+        推的那张的消息编号和样子也记着（飞书上导入了嘉信的记录，照它重画）。推不出去的半小时后再试。"""
+        now = _bj(self.now())
+        if time.time() - self.week_tried < PUSH_RETRY:
+            return False
+        c = self.open_conn()
+        pushed = False
+        try:
+            conf = config(c)
+            if not (conf["push"] and conf["user"] and conf["app_id"] and conf["secret"]):
+                return False
+            cal = weekly.calendar(c)
+            due = {s: got for s in (weekly.CN, weekly.US) if (got := weekly.current(cal, s, now))}
+            seen = json.loads(db.setting(c, weekly.SETTING) or "null") or {}
+            fresh = {s: (br, slot) for s, (br, slot) in due.items() if f"{br.first}:{slot}" not in seen.get(s, [])}
+            if not fresh:
+                return False
+            self.week_tried = time.time()
+            today = now.date()
+            data = db.load_all(c)
+            spec = weekly.spec_for(cal, {s: br for s, (br, _) in fresh.items()}, today)
+            parts = weekly.collect(c, data, today, spec)
+            cn, us = fresh.get(weekly.CN), fresh.get(weekly.US)
+            show_cn = cn and (any(not r["filled"] for r in parts["rows"]) or (cn[1] == weekly.FIRST and weekly.look(parts)))
+            show_us = us and parts["schwab"] and not parts["schwab"]["done"]
+            if not show_cn:
+                spec.pop("cn", None)
+                parts.update(rows=[], short=[], transit=[], to_close=[])
+            if not show_us:
+                spec.pop("us", None)
+                parts["schwab"] = None
+            if show_cn or show_us:
+                shown = {weekly.CN: show_cn, weekly.US: show_us}
+                spec["last"] = any(slot == weekly.LAST_PM for s, (_, slot) in fresh.items() if shown[s])
+                spec["rows"] = [[r["account_id"], r["currency"]] for r in parts["rows"] if not r["filled"]]
+                msg = self.send(conf["user"], feishu_card.weekly_card(spec, parts))
+                seen.update(msg=msg, spec=spec)
+                pushed = True
+            for s, (br, slot) in fresh.items():
+                seen[s] = [*seen.get(s, []), f"{br.first}:{slot}"][-12:]
+            db.set_setting(c, weekly.SETTING, json.dumps(seen, ensure_ascii=False))
+        except Exception as e:  # noqa: BLE001  推不出去：设置页上写原因，半小时后再试
+            log.warning("飞书推每周的账户没成：%r", e)
+            with self.lock:
+                self.last_error = f"{now.strftime('%m-%d %H:%M')} 推每周的账户没成：{e}"
+            return False
+        finally:
+            c.close()
+        with self.lock:
+            self.last_error = None
+        return pushed
+
+    def next_week_push(self, c) -> str | None:
+        """下次什么时候看要不要推每周的账户（设置页上写「12-12 周六 9:00」）。"""
+        at = weekly.next_push(weekly.calendar(c), _bj(self.now()))
+        return f"{at:%m-%d} 周{feishu_card.WEEKDAY[at.weekday()]} {at.hour}:00" if at else None
 
 
-def collect(c, today: date, base: str) -> tuple[list[dict], list[dict], dict | None]:
-    """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，总览最上面的提醒（和打开总览算的一样），
-    每月 1–7 号上个月底按流水算、还没填过的余额。
+def _bj(now: datetime) -> datetime:
+    """没写时区的当北京时间（测试里编的）。"""
+    return now.replace(tzinfo=calc.BJ) if now.tzinfo is None else now.astimezone(calc.BJ)
+
+
+def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
+    """要推的：总览「这个月」那张表里今天要还要扣、过了日期还没确认的，总览最上面的提醒（和打开总览算的一样）。
     提醒里 info 级的不推（内地的现金不够付 3 个月、明年的放假安排还没发）：只是写出来、没什么要做的，天天一样，
     推到手机上只是每天一张一样的卡片（11-28 定的）；总览上照样写。"""
     dca.sync(c, today)  # 每个交易日扣的定投记到今天，和打开总览一样
@@ -974,7 +1103,7 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict], dict | N
             due.append({"due": r["due"].isoformat(), "act": {"k": "dca", "id": r["plan_id"], "due": r["due"].isoformat()},
                         "text": f"定投 {r['name']} 要扣 {feishu_card.amt(r['amount'], r['currency'])}"})
     due.sort(key=lambda r: r["due"])
-    return due, alerts, monthly.month_end_check(data, today, base)
+    return due, alerts
 
 
 def _remind_act(do: dict) -> bool:
@@ -1042,6 +1171,7 @@ class Service:
         while not self.stopping.is_set():
             try:
                 self.pusher.tick()
+                self.pusher.week_tick()  # 休息日早上两张：先推每天的，再推这张
             except Exception:  # noqa: BLE001
                 log.exception("飞书推提醒出错")
             self.stopping.wait(TICK)
@@ -1061,5 +1191,6 @@ class Service:
         s = conf["secret"]
         return {"app_id": conf["app_id"], "has_secret": s is not None, "secret_tail": s[-4:] if s and len(s) >= 16 else None,
                 "user": conf["user"][:8] if conf["user"] else None, "push": conf["push"],
-                "pushed": db.setting(c, "feishu_pushed"), "running": self.started, **self.link.status(),
+                "pushed": db.setting(c, "feishu_pushed"), "week_next": self.pusher.next_week_push(c),
+                "holidays_missing": not weekly.calendar(c).cn_known(calc.today_bj().year), "running": self.started, **self.link.status(),
                 **self.bot.view(), **self.pusher.view()}

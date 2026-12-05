@@ -220,13 +220,13 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         </div>
       )}
       <div className={'card side' + (months.length > 1 ? '' : ' wide')}>
-        <h2><span className="t">每月固定出去多少<Info>先息后本只算利息；现金只算内地的</Info></span></h2>
+        <h2><span className="t">每月固定出去多少<Info>{s.cash.word === '应急金' ? '先息后本只算利息；现金只算打了应急金标签的账户' : '先息后本只算利息；现金只算内地的'}</Info></span></h2>
         <table>
           <tbody>
             <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
             <tr><td>定投</td><td className="num">{B(s.monthly_out.dca)}</td></tr>
             <tr className="total"><td>合计</td><td className="num">{B(s.monthly_out.total)}</td></tr>
-            <tr><td>内地的现金</td><td className="num">{B(s.cash.amount)}</td></tr>
+            <tr><td>{s.cash.word}</td><td className="num">{B(s.cash.amount)}</td></tr>
             <tr><td>现金够付几个月</td><td className="num">{s.cash.months === null ? '—' : s.cash.months.toFixed(1) + ' 个月'}</td></tr>
           </tbody>
         </table>

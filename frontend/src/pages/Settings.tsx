@@ -10,7 +10,7 @@ import { ConfirmDialog, Dialog, Info } from '../ui'
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
   app_id: string | null; has_secret: boolean; secret_tail: string | null; user: string | null
-  push: boolean; pushed: string | null; push_error: string | null
+  push: boolean; pushed: string | null; push_error: string | null; week_next: string | null; holidays_missing: boolean
   running: boolean; state: 'off' | 'connecting' | 'on' | 'retrying' | 'stopped'; since: string | null; error: string | null
   last_error: string | null
 }
@@ -254,6 +254,13 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                   ? <span className="muted">推给最近给账房说话的人（{fs.user}…）{fs.pushed === ymd(s.today) && '，今天推过了'}</span>
                   : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
               </dd>
+              {fs.push && fs.user && <>
+                <dt>每周的账户<Info>内地休息的头一天早上、最后一天早上和晚上看一遍：常用账户的余额这周没填、嘉信没导入到美股休市前最后一个交易日的才推，填了、导了就不推</Info></dt>
+                <dd>
+                  {fs.week_next ? <>下次 {fs.week_next}</> : <span className="muted">还没排上</span>}
+                  {fs.holidays_missing && <span className="muted">（今年的放假安排还没取到，先按周六周日算）</span>}
+                </dd>
+              </>}
               {fs.last_error && <><dt>回消息</dt><dd className="neg">{fs.last_error}</dd></>}
               {fs.push_error && <><dt>推提醒</dt><dd className="neg">{fs.push_error}</dd></>}
             </dl>

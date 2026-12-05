@@ -425,11 +425,18 @@ WHERE key = 'feishu' AND CASE WHEN value IS JSON OBJECT THEN value::jsonb ? 'bas
 """),
     # 开户日期（12-05，方案第 5 节「各账户赚亏」）：可以不填；填了的，期初投入算那天投进去的，年化从那天算
     (6, "ALTER TABLE accounts ADD COLUMN opened_on text"),
+    # 账户的标签（12-05，方案第 28 节）：折叠（tucked）换成标签，折叠的打「归档」；嘉信那条打「常用」（每周提醒导入）
+    (7, """
+ALTER TABLE accounts ADD COLUMN tags jsonb NOT NULL DEFAULT '[]';
+UPDATE accounts SET tags = '["archived"]' WHERE tucked = 1;
+UPDATE accounts SET tags = '["frequent"]' WHERE method = 'polaris' AND tucked = 0;
+ALTER TABLE accounts DROP COLUMN tucked;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "opened_on", "closed_on", "purpose", "tucked"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "opened_on", "closed_on", "purpose", "tags"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],
@@ -745,14 +752,24 @@ def revert_in_tx(conn: psycopg.Connection, change_id: int, strict: bool = False)
         if current is None:
             raise Conflict("这一条已经删掉了，先放回删除那一条")
         # 加列以前记的修改没有新列，按空的放回去
-        update_in_tx(conn, table, pk, {k: before.get(k) for k in COLUMNS[table]}, current["version"])
+        update_in_tx(conn, table, pk, _old_row(table, before), current["version"])
     else:
         if current is not None:
             raise Conflict("这个编号已经有一条了")
-        cols = {"id": pk, **{k: before.get(k) for k in COLUMNS[table]}, "version": before["version"] + 1}
+        cols = {"id": pk, **_old_row(table, before), "version": before["version"] + 1}
         names = ", ".join(cols)
         conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('%s' for _ in cols)})", list(cols.values()))
         log_change(conn, table, str(pk), "insert", None, get(conn, table, pk))
+
+
+def _old_row(table: str, before: dict) -> dict:
+    """修改记录里存的那一行，按现在的列放回去：以前没有的列按空的；账户 12-05 以前的「折叠」（tucked）换成「归档」的标签。"""
+    row = {k: before.get(k) for k in COLUMNS[table]}
+    if table == "accounts" and row["tags"] is None:
+        row["tags"] = ["archived"] if before.get("tucked") else ["frequent"] if before.get("method") == "polaris" else []
+    if table == "accounts":
+        row["tags"] = _store(row["tags"])
+    return row
 
 
 # ---------- 小工具 ----------

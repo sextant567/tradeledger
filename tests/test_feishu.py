@@ -4,6 +4,7 @@
 飞书和模型都是本机编的，不联网；App ID、App Secret、open_id 都是编的。"""
 
 import json
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import calc, chat, db, feishu, feishu_card, monthly
+from tradeledger import calc, chat, db, feishu, feishu_card, monthly, weekly
 from tradeledger.journal import store
 from tradeledger.server import create_app
 from tests.pgtest import testdb
@@ -131,6 +132,16 @@ def test_settings_keep_secret_off_the_page(tmp_path):
         feishu.set_user(conn, ME)
     assert ok(c.get("/api/settings"))["feishu"]["user"] == ME[:8]
     assert ok(c.put("/api/settings/feishu", json={"app_id": "cli_0000000000000002"}))["feishu"]["user"] is None
+    # 每周的账户：下次什么时候看；今年的放假安排还没取到的，设置页上写一句（先按周六周日算）
+    s = ok(c.get("/api/settings"))["feishu"]
+    assert re.fullmatch(r"\d\d-\d\d 周[一二三四五六日] (9|20):00", s["week_next"]) and s["holidays_missing"] is True
+    year = calc.today_bj().year
+    with app.state.feishu.open_conn() as conn:  # 空的是国务院还没发，照样算没取到
+        conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (%s, '[]', '2026-01-01T00:00:00+08:00')", (year,))
+    assert ok(c.get("/api/settings"))["feishu"]["holidays_missing"] is True
+    with app.state.feishu.open_conn() as conn:
+        conn.execute("UPDATE cn_holidays SET days = %s WHERE year = %s", (json.dumps([{"date": f"{year}-01-01", "off": True}]), year))
+    assert ok(c.get("/api/settings"))["feishu"]["holidays_missing"] is False
 
 
 def test_qq_settings_are_removed_on_upgrade(tmp_path):
@@ -685,7 +696,7 @@ def test_info_alerts_alone_push_nothing(setup):
         data = db.load_all(conn)
         s = calc.build_summary(data, date(2026, 11, 27))
         assert any("不够付 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
-        due, alerts, _ = feishu.collect(conn, date(2026, 11, 27), "CNY")
+        due, alerts = feishu.collect(conn, date(2026, 11, 27), "CNY")
     assert due == [] and alerts == []
     pusher = c.app.state.feishu.pusher
     pushed = []
@@ -702,30 +713,207 @@ def test_info_alerts_alone_push_nothing(setup):
     assert "按计划还了、扣了的点一下" in text_of(card)
 
 
-def test_month_start_pushes_last_month_end_balances_until_filled(setup):
-    """每月 1–7 号另推一张上个月底按流水算的余额，跟 App 里的对一下（11-28 定的）；填过的不再列，都填过了不推。
-    每天的提醒和总览一样，没有要提醒的就只推这一张（上个月没记收入的 11-28 起不提醒）。"""
+def schwab_file(conn, uploaded_at: str, to: str | None = None, name: str | None = None):
+    """嘉信的一份导出（编的）：to 是 JSON 里写的截止日期（MM/DD/YYYY），没有的是 CSV。"""
+    schwab = db.polaris_account(conn)["id"]
+    if to:
+        content = json.dumps({"FromDate": "11/01/2026", "ToDate": to, "BrokerageTransactions": []})
+    else:
+        content = SCHWAB_CSV
+    conn.execute("INSERT INTO journal_files (account_id, name, sha256, content, uploaded_at) VALUES (%s, %s, %s, %s, %s)",
+                 (schwab, name or ("x.json" if to else "x.csv"), uploaded_at, content, uploaded_at))
+
+
+def week_buttons(card):
+    return [(e["text"]["content"], e["behaviors"][0]["value"]) for e in elements(card) if e["tag"] == "button"]
+
+
+def test_weekly_pushes_on_rest_days_until_done(setup):
+    """每周维护账户（第 28 节）：普通的周末周六 9:00、周日 9:00 和 20:00 各看一次，两套（嘉信按美股，余额按内地）合成一张；
+    弄完了的后面不推。周五、9 点以前不推；看过的那次不再推。"""
     c, model, bot, sent, ids = setup
+    ok(c.put(f"/api/accounts/{ids['cmb']}", json={"name": "招行", "region": "cn", "kind": "bank", "tags": ["frequent"], "version": 1}))
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "12345.67"}))
+    pusher = c.app.state.feishu.pusher
+    pushed = []
+    pusher.send = lambda open_id, card: pushed.append(card) or f"om_week{len(pushed)}"
+
+    def at(*when):
+        pusher.now, pusher.week_tried = (lambda: datetime(*when)), 0
+        return pusher.week_tick()
+
+    assert at(2026, 12, 5, 9, 1) is False  # 还没人给账房说过话
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    assert at(2026, 12, 4, 9, 1) is False and at(2026, 12, 5, 8, 59) is False and pushed == []
+    assert at(2026, 12, 5, 9, 1) is True
+    [card] = pushed
+    lines = texts(card)
+    assert lines[0] == "这周的账户 · 12-05 周六" and card["header"]["template"] == "orange"
+    assert "嘉信还没导入过，到 12-04 周五 收盘的还没导：嘉信的网站上导出交易历史（JSON），直接发给账房" in lines
+    assert "**常用账户的余额**" in lines and "- 招行 ¥12,345.67" in lines
+    [(label, value)] = week_buttons(card)
+    assert label == "都对上了" and value["act"] == "week_ok" and value["rows"] == [[ids["cmb"], "CNY", "12345.67"]]
+    assert value["spec"]["cn"] == {"since": "2026-11-29", "end": "2026-12-12"} and value["spec"]["us"] == {"target": "2026-12-04"}
+    # 同一次看过了不再推；中午服务重启也一样
+    assert at(2026, 12, 5, 12, 0) is False and len(pushed) == 1
+    # 周日早上：嘉信导了（JSON 写到 12-04），只剩招行
+    with pusher.open_conn() as conn:
+        schwab_file(conn, "2026-12-05T10:00:00+08:00", "12/04/2026")
+    assert at(2026, 12, 6, 9, 30) is True
+    lines = texts(pushed[-1])
+    assert not any("嘉信" in x for x in lines) and "- 招行 ¥12,345.67" in lines
+    # 招行填了：周日晚上不推
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-12-06", "amount": "12000"}))
+    assert at(2026, 12, 6, 20, 1) is False and len(pushed) == 2
+    # 下周六：上周日填的不算这周的
+    assert at(2026, 12, 12, 9, 1) is True
+    assert "- 招行 ¥12,000" in texts(pushed[-1]) and "嘉信导入到 12-04 周五，到 12-11 周五 收盘的还没导" in "\n".join(texts(pushed[-1]))
+    # 设置页上写下次什么时候看
+    pusher.now = lambda: datetime(2026, 12, 12, 9, 2)
+    assert ok(c.get("/api/settings"))["feishu"]["week_next"] == "12-13 周日 9:00"
+
+
+def test_weekly_last_call_and_late_start(setup):
+    """服务 9:00 没在跑的当天补；过了 20:00 才起来的只推最后一遍，标题写「今天最后一遍」；CSV 看是不是收盘以后传的。"""
+    c, model, bot, sent, ids = setup
     pusher = c.app.state.feishu.pusher
     pushed = []
     pusher.send = lambda open_id, card: pushed.append(card)
     with pusher.open_conn() as conn:
         feishu.set_user(conn, ME)
-    # 11 月 28 号：不推对余额的
-    pusher.now = lambda: datetime(2026, 11, 28, 9, 1)
-    assert pusher.tick() is False and pushed == []
-    pusher.now, pusher.tried = (lambda: datetime(2026, 12, 1, 9, 1)), 0
-    assert pusher.tick() is True
-    [check] = pushed  # 没有要提醒的：每天的提醒不推，只推对余额的
-    text = text_of(check)
-    assert check["header"]["title"]["content"] == "11 月底的余额对一下" and check["header"]["template"] == "blue"
-    assert "- 招行 ¥12,345.67\n" in text and "剩下的点「都对上了」，按上面的数记成 11-30 的余额" in text and "推到 7 号" in text
-    assert [b[:2] for b in month_end_buttons(check)] == [("都对上了", "month_end_ok")]
-    # 填了 11 月底的余额：第二天不再列，都填过了不推
-    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-30", "amount": "12000"}))
-    pusher.now, pusher.tried = (lambda: datetime(2026, 12, 2, 9, 1)), 0
-    assert pusher.tick() is False and len(pushed) == 1
+        schwab_file(conn, "2026-12-05T03:00:00+08:00")  # 周五收盘（北京时间周六 5 点）以前传的 CSV：不算
+    pusher.now = lambda: datetime(2026, 12, 6, 21, 0)
+    assert pusher.week_tick() is True
+    [card] = pushed
+    assert texts(card)[0] == "这周的账户 · 12-06 周日，今天最后一遍"
+    pusher.week_tried = 0
+    assert pusher.week_tick() is False  # 周日早上那次过了，不补
+    with pusher.open_conn() as conn:
+        schwab_file(conn, "2026-12-05T06:00:00+08:00", name="y.csv")
+        parts = weekly.collect(conn, db.load_all(conn), date(2026, 12, 6), {"day": "2026-12-06", "us": {"target": "2026-12-04"}})
+    assert parts["schwab"]["done"]
+
+
+def test_rest_days_follow_two_calendars(conn):
+    """内地按放假和调休（不按交易日：调休上班的周六交易所也不开）；嘉信按美股：周五、周一休市的连着周末算一段，周中单休的不算。"""
+    days = [{"date": f"2026-10-0{d}", "off": True} for d in range(1, 9)] + \
+           [{"date": "2026-09-27", "off": False}, {"date": "2026-10-10", "off": False}, {"date": "2026-12-12", "off": False}]
+    conn.execute("INSERT INTO cn_holidays (year, days, fetched_at) VALUES (2026, %s, '2026-11-01T00:00:00+08:00')", (json.dumps(days),))
+    cal = weekly.calendar(conn)
+    B = weekly.Break
+    # 国庆（编的）：10-01 到 10-08 一段；10-10 周六调休上班，那个周末只有 10-11
+    assert weekly.break_of(cal, "cn", date(2026, 10, 3)) == B(date(2026, 10, 1), date(2026, 10, 8))
+    assert weekly.break_of(cal, "cn", date(2026, 10, 10)) is None
+    assert weekly.break_of(cal, "cn", date(2026, 10, 11)) == B(date(2026, 10, 11), date(2026, 10, 11))
+    assert not cal.cn_open(date(2026, 10, 10))  # 交易所那天不开：按交易日算就错了
+    # 美股照常开，嘉信那套在国庆中间那个周末
+    assert weekly.break_of(cal, "us", date(2026, 10, 1)) is None
+    assert weekly.break_of(cal, "us", date(2026, 10, 3)) == B(date(2026, 10, 3), date(2026, 10, 4))
+    # 美股周一休市（2027-01-18）、周五休市（耶稣受难日 2027-03-26）；感恩节（2026-11-26 周四）周中单休不算
+    assert weekly.break_of(cal, "us", date(2027, 1, 16)) == B(date(2027, 1, 16), date(2027, 1, 18))
+    assert weekly.break_of(cal, "us", date(2027, 3, 26)) == B(date(2027, 3, 26), date(2027, 3, 28))
+    assert weekly.last_trading_day(cal, B(date(2027, 3, 26), date(2027, 3, 28))) == date(2027, 3, 25)
+    assert weekly.break_of(cal, "us", date(2026, 11, 26)) is None
+    # 推的时间点：只休一天的没有最后一天的 9:00
+    at = lambda *x: datetime(*x, tzinfo=calc.BJ)  # noqa: E731
+    assert [(n, t.strftime("%m-%d %H")) for n, t in weekly.slots(B(date(2026, 10, 11), date(2026, 10, 11)))] == \
+        [("first", "10-11 09"), ("last_pm", "10-11 20")]
+    assert weekly.current(cal, "cn", at(2026, 10, 11, 19, 59)) == (B(date(2026, 10, 11), date(2026, 10, 11)), "first")
+    assert weekly.current(cal, "cn", at(2026, 10, 3, 9, 0)) is None  # 国庆中间几天不推
+    assert weekly.current(cal, "cn", at(2026, 10, 8, 9, 0))[1] == "last_am"
+    # 调休上班的周六（编的 12-12）：只有嘉信；下次看是 12-12 9:00
+    assert weekly.current(cal, "cn", at(2026, 12, 12, 9, 1)) is None
+    assert weekly.current(cal, "us", at(2026, 12, 12, 9, 1))[1] == "first"
+    assert weekly.next_push(cal, at(2026, 12, 7, 10, 0)) == at(2026, 12, 12, 9, 0)
+    # 上一段休息结束以后填过的算这周填过；下周要扣的算到下一段休息的第一天
+    spec = weekly.spec_for(cal, {"cn": weekly.break_of(cal, "cn", date(2026, 10, 11))}, date(2026, 10, 11))
+    assert spec["cn"] == {"since": "2026-10-08", "end": "2026-10-17"}
+
+
+def test_weekly_card_blocks_and_all_match(setup):
+    """常用账户按流水算的数（有股票的只算现金），「都对上了」：没填过、数没变的记成今天的余额，填过的不再记，
+    补记了流水、数变了的写新的数再对一下；要扣的不够、中转剩着钱、还没销户的一起写。"""
+    c, model, bot, sent, ids = setup
+    ant = ok(c.post("/api/accounts", json={"name": "余额宝", "region": "cn", "kind": "fund", "tags": ["frequent", "emergency"]}))["id"]
+    wise = ok(c.post("/api/accounts", json={"name": "Wise", "region": "other", "kind": "other", "tags": ["transit"]}))["id"]
+    old = ok(c.post("/api/accounts", json={"name": "老银行", "region": "cn", "kind": "bank", "tags": ["to_close"]}))["id"]
+    for aid in (ids["cmb"], ids["hsbc"]):
+        a = ok(c.get("/api/summary"))["accounts"]
+        row = next(x for x in a if x["id"] == aid)
+        ok(c.put(f"/api/accounts/{aid}", json={**{k: row[k] for k in ("name", "region", "kind")}, "tags": ["frequent"], "version": row["version"]}))
+    for aid, cur, amount in ((ids["cmb"], "CNY", "5000"), (ids["hsbc"], "HKD", "800"), (ant, "CNY", "3000"),
+                             (wise, "USD", "120"), (old, "CNY", "200")):
+        ok(c.post("/api/balances", json={"account_id": aid, "currency": cur, "on_date": "2026-11-20", "amount": amount}))
+    ok(c.post("/api/loans", json={"name": "房贷", "currency": "CNY", "principal": "960000", "annual_rate_pct": "3.1",
+                                  "months": 360, "first_due": "2026-12-09", "method": "annuity", "account_id": ids["cmb"]}))
+    today = date(2026, 12, 5)
+    bot.today = lambda: today
+    with c.app.state.feishu.open_conn() as conn:
+        spec = {"day": "2026-12-05", "cn": {"since": "2026-11-29", "end": "2026-12-12"}}
+        parts = weekly.collect(conn, db.load_all(conn), today, spec)
+    spec["rows"] = [[r["account_id"], r["currency"]] for r in parts["rows"]]
+    card = feishu_card.weekly_card(spec, parts)
+    text = text_of(card)
+    assert "- 招行 ¥5,000\n- 汇丰 HK$800\n- 余额宝 ¥3,000" in text
+    assert "- 招行到 12-12 周六 要扣 ¥4,099.36（房贷 12-09 ¥4,099.36），按流水算有 ¥5,000" not in text  # 够的不写
+    assert "- Wise $120（11-20 以后没动）" in text and "还没销户：老银行（剩 ¥200）" in text
+    # 点以前：汇丰的港币在网页上填过了；余额宝补记了一笔流水
+    ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-12-05", "amount": "790"}))
+    ok(c.post("/api/moves", json={"on_date": "2026-12-04", "from_account": ant, "from_currency": "CNY", "from_amount": "100",
+                                  "to_currency": "CNY", "to_amount": "100"}))
+    [(_, value)] = week_buttons(card)
+    r = bot.click({"open_id": ME, "value": json.loads(json.dumps(value)), "message_id": "om_week"})
+    assert "toast" not in r
+    redrawn = r["card"]["data"]
+    text = text_of(redrawn)
+    assert "- 招行 ¥5,000 · ✅ 记了" in text and "- 汇丰 HK$790 · ✅ 填过了" in text
+    assert "- 余额宝 ¥2,900 · ⚠️ 按流水算的变了（刚才是 ¥3,000），没记，再对一下" in text
+    [(_, value2)] = week_buttons(redrawn)
+    assert value2["rows"] == [[ant, "CNY", "2900.00"]]
+    with c.app.state.feishu.open_conn() as conn:
+        got = {(x["account_id"], x["currency"]): d(x["amount"]) for x in db.rows(conn, "SELECT * FROM balances WHERE on_date = '2026-12-05'")}
+    assert got == {(ids["cmb"], "CNY"): d("5000"), (ids["hsbc"], "HKD"): d("790")}
+    r = bot.click({"open_id": ME, "value": json.loads(json.dumps(value2)), "message_id": "om_week"})
+    done = r["card"]["data"]
+    assert week_buttons(done) == [] and done["header"]["template"] == "blue"  # 只剩看一眼的（Wise）
+    # 要扣的不够：招行只剩 ¥3,000
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-12-05", "amount": "3000"}))
+    with c.app.state.feishu.open_conn() as conn:
+        parts = weekly.collect(conn, db.load_all(conn), today, spec)
+    [short] = parts["short"]
+    assert "- 招行到 12-12 周六 要扣 ¥4,099.36（房贷 12-09 ¥4,099.36），按流水算有 ¥3,000，差 ¥1,099.36" in \
+        text_of(feishu_card.weekly_card(spec, parts))
+    # 应急金：现金够付几个月只算打了它的
+    s = ok(c.get("/api/summary"))
+    assert s["cash"]["word"] == "应急金" and d(s["cash"]["amount"]) == d("2900")
+    # 看不懂的按钮
+    for bad in ({"act": "week_ok"}, {"act": "week_ok", "spec": {"day": "x", "cn": {}}, "rows": [[ids["cmb"], "CNY", "1"]]},
+                {"act": "week_ok", "spec": {"day": "2026-12-05"}, "rows": [[ids["cmb"], "CNY", "1"]]},
+                {"act": "week_ok", "spec": spec, "rows": [["x", "CNY", "1"]]}):
+        assert bot.click({"open_id": ME, "value": bad, "message_id": "om_x"})["toast"]["type"] == "error"
+
+
+def test_importing_schwab_redraws_the_weekly_card(setup):
+    """飞书上导入了嘉信的记录：最近那张每周的卡片上嘉信那块改成导到了。"""
+    c, model, bot, sent, ids = setup
+    pusher = c.app.state.feishu.pusher
+    pusher.send = lambda open_id, card: "om_week1"
+    pusher.now = lambda: datetime(2026, 12, 5, 9, 1)
+    with pusher.open_conn() as conn:
+        feishu.set_user(conn, ME)
+    assert pusher.week_tick() is True
+    patched = []
+    bot.patch = lambda mid, card: patched.append((mid, card))
+    bot.today = lambda: date(2026, 12, 5)
+    with pusher.open_conn() as conn:
+        schwab_file(conn, "2026-12-05T10:00:00+08:00", "12/04/2026")
+        schwab = db.polaris_account(conn)["id"]
+    bot.week_imported(ids["cmb"])
+    assert patched == []  # 不是嘉信
+    bot.week_imported(schwab)
+    [(mid, card)] = patched
+    assert mid == "om_week1" and "✅ 嘉信导入到 12-04 周五 了" in texts(card) and card["header"]["template"] == "green"
 
 
 def month_end_buttons(card):
@@ -739,7 +927,7 @@ def press(bot, card):
 
 
 def test_all_match_records_month_end_balances(setup):
-    """点「都对上了」：还没填过、按流水算的数没变的记成 11-30 的余额；填过的不再记；中间补记了流水、数变了的不记，
+    """以前推过的月初那张点「都对上了」（12-05 起不推了）：还没填过、按流水算的数没变的记成 11-30 的余额；填过的不再记；中间补记了流水、数变了的不记，
     卡片上写新的数，按钮只带它再对一下。记了的第二天不再推。"""
     c, model, bot, sent, ids = setup
     bot.today = lambda: date(2026, 12, 1)
@@ -747,8 +935,8 @@ def test_all_match_records_month_end_balances(setup):
     for aid, cur, amount in ((ids["cmb"], "CNY", "12345.67"), (ids["hsbc"], "HKD", "800"), (ids["hsbc"], "USD", "50"), (ant, "CNY", "3000")):
         ok(c.post("/api/balances", json={"account_id": aid, "currency": cur, "on_date": "2026-11-10", "amount": amount}))
     with c.app.state.feishu.open_conn() as conn:
-        check = monthly.month_end_check(db.load_all(conn), date(2026, 12, 1))
-    card = feishu_card.month_end_card(check["month_end"], check["rows"])
+        rows = monthly.month_end_rows(db.load_all(conn), date(2026, 12, 1), date(2026, 11, 30))
+    card = feishu_card.month_end_card(date(2026, 11, 30), [r for r in rows if not r["filled"]])  # 以前推过的那几张
     assert "- 汇丰 HK$800\n- 汇丰 $50\n- 余额宝 ¥3,000" in text_of(card)
     # 点以前：汇丰的港币在网页上填过了；余额宝补记了一笔 11-25 的流水
     ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-11-30", "amount": "790"}))
@@ -777,7 +965,7 @@ def test_all_match_records_month_end_balances(setup):
     r = press(bot, card)
     assert "toast" not in r and "填过了，没再记" in text_of(r["card"]["data"])
     with c.app.state.feishu.open_conn() as conn:
-        assert monthly.month_end_check(db.load_all(conn), date(2026, 12, 2)) is None
+        assert all(r["filled"] for r in monthly.month_end_rows(db.load_all(conn), date(2026, 12, 2), date(2026, 11, 30)))
         assert len(db.rows(conn, "SELECT id FROM balances WHERE on_date = '2026-11-30'")) == 4
     # 看不懂的按钮
     for value in ({"act": "month_end_ok"}, {"act": "month_end_ok", "month_end": "2026-11-29", "rows": [[ids["cmb"], "CNY", "1"]]},
@@ -927,8 +1115,8 @@ def run(model, bot, sent, text, call_, times=1):
     return last(sent)
 
 
-def test_original_currencies_tucked_accounts_and_account_tools(setup):
-    """问数按原来的币种列，说了「以人民币展示」才折；收起来的账户点了名才列；能加账户、收起来（点「存」才改）。"""
+def test_original_currencies_archived_accounts_and_account_tools(setup):
+    """问数按原来的币种列，说了「以人民币展示」才折；归档的账户点了名才列；能加账户、打标签（点「存」才改）。"""
     c, model, bot, sent, ids = setup
 
     def ask(text, **args):
@@ -945,15 +1133,18 @@ def test_original_currencies_tucked_accounts_and_account_tools(setup):
     lines = ask("以人民币展示", topic="accounts", show_in="CNY")
     assert lines[0] == "净资产 ¥59,000" and "汇丰 → ¥9,000" in lines
 
-    card = run(model, bot, sent, "把汇丰收起来", call("edit_account", "e1", account=ids["hsbc"], tucked=True))
-    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**收起来（问数时不列，照样算进资产）**"]
+    card = run(model, bot, sent, "把汇丰收起来", call("edit_account", "e1", account=ids["hsbc"], add_tags=["archived"]))
+    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**打上「归档」**"]
     says(bot, "存")
-    assert text_of(last(sent)) == "✅ 存了：改账户 · 汇丰 收起来（问数时不列，照样算进资产）"
+    assert text_of(last(sent)) == "✅ 存了：改账户 · 汇丰 打上「归档」"
     lines = ask("现在有多少钱", topic="accounts")
     assert not any("汇丰" in x for x in lines) and "招行 | ¥50,000" in lines
-    assert f"{ids['hsbc']}：汇丰｜—｜香港银行，收起来的" in model.sent[-1][0]["content"]  # 模型知道它收起来了
+    assert f"{ids['hsbc']}：汇丰｜—｜香港银行，标签：归档" in model.sent[-1][0]["content"]  # 模型知道它归档了
     assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == ["汇丰现在有多少", "账户 | 有多少", "汇丰 | HK$10,000"]
-    assert ask("净资产多少，人民币", topic="accounts", show_in="CNY")[0] == "净资产 ¥59,000"  # 照样算上收起来的
+    assert ask("净资产多少，人民币", topic="accounts", show_in="CNY")[0] == "净资产 ¥59,000"  # 照样算上归档的
+    # 设成常用：归档自动去掉
+    card = run(model, bot, sent, "汇丰常用", call("edit_account", "e2", account=ids["hsbc"], add_tags=["frequent"]))
+    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**打上「常用」；去掉「归档」**"]
 
     card = run(model, bot, sent, "新开了一张招行卡，尾号 6789",
                fn("add_account", "n1", institution="招商银行", name="招行储蓄卡", last4="6222 6789"))

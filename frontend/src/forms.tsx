@@ -1,16 +1,19 @@
 // 各张表的对话框。加、改都用这里的字段，存的时候带版本，同一条在别处改过了不覆盖
 import { ReactNode, useState } from 'react'
 import { api, Row, save, Summary, remove } from './api'
-import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, money, REGION, todayBJ, weekdayOf } from './fmt'
+import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, money, REGION, REGION_CURRENCY, todayBJ, weekdayOf } from './fmt'
 import { ConfirmDialog, Dialog, Field, FormDialog, institution, Tag, Vals } from './ui'
 
 type Open = (el: ReactNode | null) => void
 
 const opts = (o: Record<string, string>): [string, string][] => Object.entries(o)
 
+// 常用的排前面（第 28 节）
 export function accountOptions(s: Summary, withOutside = false): [string | number, string][] {
+  const frequent = (a: Row) => (a.tags?.includes('frequent') ? 0 : 1)
   const list: [string | number, string][] = s.accounts
     .filter((a: Row) => !a.closed)
+    .sort((x: Row, y: Row) => frequent(x) - frequent(y))
     .map((a: Row) => [a.id, a.name + (a.last4 ? ` ·${a.last4}` : '')])
   return withOutside ? [['', '外面'], ...list] : list
 }
@@ -30,7 +33,7 @@ export const accountFields: Field[] = [
     hint: '按机构定：香港的银行里也买股票的，还是银行' },
   { key: 'last4', label: '账号后四位', hint: '可以不填，只用来区分同一家的两个账户；不存完整账号' },
   { key: 'purpose', label: '用途', type: 'select', options: [['dca', '长期定投'], ['active', '主动交易']], hint: '「投资」页里分开比定投和主动；空着的按有没有定投计划定' },
-  { key: 'tucked', label: '折叠', type: 'check', full: true, hint: '不常用的、只是中转的：账户表里折叠到最下面一行；照样算进资产' },
+  { key: 'tags', label: '标签', type: 'tags', hint: '常用和归档只能挑一个；扣还款、扣定投看贷款和定投的扣款账户，自动标' },
   { key: 'opened_on', label: '开户日期', type: 'date', hint: '可以不填：开始记账以前就有的账户填了，赚亏的年化从这天算' },
   { key: 'closed_on', label: '销户日期', type: 'date', hint: '那天以后不算进资产，账户表里照样写销户那天的数' },
   { key: 'note', label: '备注', type: 'note' },
@@ -285,8 +288,11 @@ export function incomeDialog(open: Open, reload: () => Promise<void>, s: Summary
   const named: Row[] = s.moves.filter((m: Row) => m.kind === 'deposit' && m.income_name)
   const count = (n: string) => named.filter((m) => m.income_name === n).length
   const last = named.reduce((best: Row | undefined, m) => (!best || count(m.income_name) > count(best.income_name) ? m : best), undefined)
+  // 打了「工资卡」的账户先给（第 28 节）
+  const salary = s.accounts.find((a: Row) => !a.closed && a.tags?.includes('salary'))
   const initial = row ?? { on_date: onDate ?? todayBJ(), income_name: last?.income_name ?? '工资',
-    to_account: last?.to_account, to_currency: last?.to_currency ?? 'CNY' }
+    to_account: salary?.id ?? last?.to_account,
+    to_currency: (salary && last?.to_account !== salary.id ? REGION_CURRENCY[salary.region] : last?.to_currency) ?? 'CNY' }
   open(
     <FormDialog title={row ? '改一笔收入' : '记一笔收入'} initial={initial}
       fields={[

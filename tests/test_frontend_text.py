@@ -31,3 +31,17 @@ def test_alert_levels_are_not_global_css_classes():
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     bad = [level for level in ("red", "warn", "info") if re.search(rf"(^|[\s,}}])\.{level}\b(?!-)", css, flags=re.M)]
     assert not bad, f"这些提醒级别在样式里是全局类：{bad}"
+
+
+def test_account_tags_match_the_backend():
+    """账户的标签写了两份：tradeledger/tags.py 和 fmt.ts 的 ACCOUNT_TAGS、TAG_NAME（页面上挑、显示用）。代号、名称、说明、先后要一样。"""
+    from tradeledger import tags
+
+    fmt = (SRC / "fmt.ts").read_text(encoding="utf-8")
+    block = re.search(r"export const ACCOUNT_TAGS[^=]*= \[(.*?)\n\]", fmt, flags=re.S).group(1)
+    front = re.findall(r"\['(\w+)', '([^']+)', '([^']+)'\]", block)
+    assert front == [(t["key"], t["name"], t["hint"]) for t in tags.TAGS]
+    auto = dict(re.findall(r"(\w+): '([^']+)'", re.search(r"export const TAG_NAME.*", fmt).group(0)))
+    assert auto == {t["key"]: t["name"] for t in tags.AUTO}
+    status = re.findall(r"'(\w+)'", re.search(r"export const TAG_STATUS.*", fmt).group(0))
+    assert set(status) == tags.STATUS

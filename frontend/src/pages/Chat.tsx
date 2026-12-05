@@ -3,7 +3,7 @@ import type { PageProps } from '../App'
 import { api, Row } from '../api'
 import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
-import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
+import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, TAG_NAME, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
 import { ShownCard } from '../shownCard'
 
@@ -314,9 +314,16 @@ function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
   )
 }
 
-// 还没说话：几句例子（点了放进输入框，改一改再发），账户名用自己常用的（收起来的不用）
+// 改账户的标签：打上哪几个、去掉哪几个
+function tagChange(before: string[], after: string[]): string {
+  const plus = after.filter((k) => !before.includes(k)).map((k) => `「${TAG_NAME[k] ?? k}」`)
+  const minus = before.filter((k) => !after.includes(k)).map((k) => `「${TAG_NAME[k] ?? k}」`)
+  return [plus.length ? `打上${plus.join('')}` : '', minus.length ? `去掉${minus.join('')}` : ''].filter(Boolean).join('；') || '不变'
+}
+
+// 还没说话：几句例子（点了放进输入框，改一改再发），账户名用自己的（归档、中转的不用）
 function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
-  const live = s.accounts.filter((a: Row) => !a.closed && !a.tucked && a.method !== 'polaris')
+  const live = s.accounts.filter((a: Row) => !a.closed && !a.folded && a.method !== 'polaris')
   const bank = live.find((a: Row) => a.region === 'cn' && a.kind === 'bank')?.name ?? '招行'
   const hk = live.find((a: Row) => a.region === 'hk')?.name ?? '汇丰'
   const sync = s.accounts.find((a: Row) => a.method === 'polaris')?.name ?? '嘉信'
@@ -632,7 +639,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         title: '改账户', sub: d.info.name,
         lines: [
           ...('name' in ch ? line('改名', <span className="nw">{before.name} → {ch.name}</span>) : []),
-          ...('tucked' in ch ? line(ch.tucked ? '折叠' : '取消折叠', ch.tucked ? '问数时不列，照样算进资产' : '账户表里照常列') : []),
+          ...('tags' in ch ? line('标签', tagChange(before.tags ?? [], ch.tags ?? [])) : []),
           ...('last4' in ch ? line('尾号', ch.last4) : []),
           ...('note' in ch ? line('备注', ch.note) : []),
           ...('purpose' in ch ? line('用途', ch.purpose === 'dca' ? '长期定投' : ch.purpose === 'active' ? '主动交易' : '不写') : []),
@@ -1251,7 +1258,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     }
     case 'account_new':
       // 和账户页「加一个账户」一样的几项
-      fields = accountFields.filter((f) => !['closed_on', 'tucked', 'purpose'].includes(f.key))
+      fields = accountFields.filter((f) => !['closed_on', 'tags', 'purpose'].includes(f.key))
       initial = p.row ?? {}
       toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
       break

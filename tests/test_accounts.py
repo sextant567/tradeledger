@@ -4,11 +4,13 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 
 from tradeledger import calc, db, importer, monthly, transfers
 from tradeledger.server import to_row
 
 from .conftest import add, price, rate, summary
+from . import pgtest
 
 
 def acct(conn, name, region, kind, method):
@@ -259,16 +261,16 @@ def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
     assert any("招行的人民币余额" in a["text"] and "负数" in a["text"] for a in s["alerts"])
 
 
-def test_tucked_account_still_counts_but_is_not_nagged(conn):
-    """收起来的（第 5 节，11-27）：照样算进资产；月底没填不挡着存档。改账户时一起存、能改回来。"""
+def test_folded_account_still_counts_but_is_not_nagged(conn):
+    """打了中转、归档的（第 28 节，以前叫折叠）：照样算进资产；月底没填不挡着存档。改账户时一起存、能改回来。"""
     cmb = add(conn, "accounts", name="招行", region="cn", kind="bank")
-    boc = add(conn, "accounts", name="中转用的卡", region="cn", kind="bank", tucked=True)
-    assert (cmb["tucked"], boc["tucked"]) == (0, 1)
+    boc = add(conn, "accounts", name="中转用的卡", region="cn", kind="bank", tags=["transit"])
+    assert (cmb["tags"], boc["tags"]) == ([], ["transit"])
     for a in (cmb, boc):
         add(conn, "balances", account_id=a["id"], currency="CNY", on_date="2026-08-01", amount="1000", is_opening=True)
     s = summary(conn, date(2026, 10, 24))
     got = {a["id"]: a for a in s["accounts"]}
-    assert got[boc["id"]]["tucked"] == 1 and got[boc["id"]]["value_base"] == 1000
+    assert got[boc["id"]]["folded"] and not got[cmb["id"]]["folded"] and got[boc["id"]]["value_base"] == 1000
     assert s["top"]["assets"] == 2000
     assert not any("中转用的卡" in x["text"] for x in s["alerts"])
     ix = calc.index(db.load_all(conn))
@@ -276,8 +278,8 @@ def test_tucked_account_still_counts_but_is_not_nagged(conn):
 
     # 放回来：别的列照旧，又开始提醒
     cols = {c: boc[c] for c in db.COLUMNS["accounts"]}
-    back = db.update(conn, "accounts", boc["id"], to_row("accounts", {**cols, "tucked": False}), boc["version"])
-    assert (back["tucked"], back["name"]) == (0, "中转用的卡")
+    back = db.update(conn, "accounts", boc["id"], to_row("accounts", {**cols, "tags": ["frequent"]}), boc["version"])
+    assert (back["tags"], back["name"]) == (["frequent"], "中转用的卡")
     ix = calc.index(db.load_all(conn))
     assert [m["name"] for m in monthly.missing_fills(ix, date(2026, 9, 30))] == ["招行", "中转用的卡"]
 
@@ -294,7 +296,7 @@ def test_lifetime_gains_count_closed_and_archived_accounts(conn):
     add(conn, "balances", account_id=old, currency="HKD", on_date="2026-10-10", amount="80000")
     add(conn, "moves", on_date="2026-10-12", from_account=old, from_currency="HKD", from_amount="79800",
         to_account=cmb, to_currency="HKD", to_amount="79800", arrived_on="2026-10-13")
-    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tucked=True)["id"]
+    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tags=["archived"])["id"]
     add(conn, "balances", account_id=gone, currency="CNY", on_date="2026-10-01", amount="0", is_opening=True,
         opening_invested="15000")
     hsbc = acct(conn, "汇丰", "hk", "bank", "balance")
@@ -318,7 +320,7 @@ def test_lifetime_gains_count_closed_and_archived_accounts(conn):
     assert r["closed"] and (r["put_in"], r["taken_out"], r["value"]) == (84900, Decimal("67750.2"), Decimal("169.8"))
     assert r["gain"] == -16980 and r["gain_pct"] == -20 and r["fx_gain"] == 0
     r = rows[gone]
-    assert r["tucked"] and (r["put_in"], r["value"], r["gain"], r["gain_pct"]) == (15000, 0, -15000, -100)
+    assert r["folded"] and (r["put_in"], r["value"], r["gain"], r["gain_pct"]) == (15000, 0, -15000, -100)
     # 0005.HK：买 HK$6,000，卖一半拿回 HK$3,500，剩 50 股按 70 值 HK$3,500，赚 HK$1,000
     r = rows[hsbc]
     assert (r["put_in"], r["taken_out"], r["value"], r["gain"]) == (Decimal("5094"), Decimal("2971.5"), Decimal("2971.5"), Decimal("849"))
@@ -402,3 +404,36 @@ def test_put_in_and_taken_out_add_up_to_invested(conn):
     assert (rows[futu]["put_in"], rows[futu]["taken_out"]) == (12000 * 7, 3000 * 7) and invested[futu] == 9000
     assert (rows[schwab]["put_in"], rows[schwab]["taken_out"]) == (40000 * 7, 5000 * 7) and invested[schwab] == 35000
     assert rows[schwab]["gain"] == 1000 * 7
+
+
+def test_tags_upgrade_from_tucked_and_old_changes_revert(tmp_path, monkeypatch):
+    """第 7 版升级（12-05，第 28 节）：折叠的打「归档」，嘉信打「常用」，tucked 删掉；以前记的修改（有 tucked、没有 tags）照样放得回去。"""
+    name = "t_upgrade_tags"  # 空库：模板是升级到最新的
+    with pgtest.CLUSTER._admin() as admin:
+        admin.execute(f"CREATE DATABASE {name} TEMPLATE template0")
+    pgtest.CLUSTER.made.append(name)
+    dsn = pgtest.CLUSTER.dsn(name)
+    monkeypatch.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] < 7])
+    old = db.connect(dsn)
+    old.execute("INSERT INTO accounts (name, region, kind, method, tucked) VALUES ('中转用的卡', 'cn', 'bank', 'balance', 1), "
+                "('招行', 'cn', 'bank', 'balance', 0)")
+    box = db.rows(old, "SELECT * FROM accounts WHERE name = '中转用的卡'")[0]
+    db.log_change(old, "accounts", str(box["id"]), "update", {**box, "tucked": 0}, box)  # 以前点过「折叠」
+    old.close()
+    monkeypatch.undo()
+    conn = db.connect(dsn, upgrade=False)
+    db.migrate(conn)
+    got = {r["name"]: r["tags"] for r in db.rows(conn, "SELECT name, tags FROM accounts")}
+    assert got == {"嘉信": ["frequent"], "中转用的卡": ["archived"], "招行": []}
+    assert "tucked" not in db.rows(conn, "SELECT * FROM accounts LIMIT 1")[0]
+    [change] = db.rows(conn, "SELECT id FROM changes WHERE tbl = 'accounts'")
+    db.revert(conn, change["id"])  # 放回「没折叠」：没有标签
+    assert db.get(conn, "accounts", box["id"])["tags"] == []
+    # 标签要认得、常用和归档只能有一个
+    for bad, msg in ((["frequent", "archived"], "常用和归档只能挑一个"), (["vip"], "没有这些标签：vip")):
+        with pytest.raises(HTTPException) as e:
+            to_row("accounts", {"name": "x", "region": "cn", "kind": "bank", "tags": bad})
+        assert msg in e.value.detail
+    assert to_row("accounts", {"name": "x", "region": "cn", "kind": "bank", "tags": ["salary", "frequent", "salary"]})["tags"] == \
+        ["frequent", "salary"]
+    conn.close()
