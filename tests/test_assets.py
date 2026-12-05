@@ -117,7 +117,7 @@ def test_monthly_end_by_class_adds_up_to_assets_end(conn):
 
 
 def adds_up_over_time(months):
-    """累计图：最初记的 + 攒的 + 投资 + 汇率 + 利息和路费，每个月都等于净资产。"""
+    """累计图：最初记的 + 收入 + 花销 + 投资 + 汇率 + 利息和路费，每个月都等于净资产。"""
     started = months[0]["net_prev"]
     totals = {k: 0 for k in months[0]["components"]}
     for m in months:
