@@ -5,8 +5,8 @@
 ## 规矩
 
 - 分析、总结、对话都用简体中文
-- **和 Polaris 隔离**（`~/projects/polaris`）：不读写那个文件夹，不 import 它的代码。交易日志 11-03 从 Polaris 搬过来了（方案第 21 节），成交、持仓、账户、净值都只在这里；
-  以后可以单向读 Polaris 的研究结论（`GET http://127.0.0.1:8000/api/research/{symbol}/model/as-of?day=`，第一版还没用），持仓、账户、成交不往 Polaris 写，也不写进它的代码、库、文档、记忆
+- **和 Polaris 没有关系**（`~/projects/polaris`，12-05 定的）：不读写那个文件夹，不 import 它的代码，不读它的研究结论，什么都不往它那边写。
+  交易日志 11-03 从 Polaris 搬过来了（方案第 21 节），成交、持仓、账户、净值都只在这里；代码里嘉信那条的记法 `polaris`、表 `polaris_reads` 是历史留下的名字
 - **记忆里不记金额、账户明细、贷款条款**：只记做法、偏好和没定的事。真实数据只在库里
 - 数据、原始文件不进 git：`data/`、`inbox/` 永远不进 git。代码推到 GitHub 私有仓库，里面只有代码、
   方案和编的例子（10-24 定的）。临时文件用完就删。数据目录放哪、备份拷到哪不设规矩（11-13 定的）
@@ -40,7 +40,7 @@
 - 检查页面别用真库：`uv run python scripts/demo_data.py`（删掉重建 5432 上的 `tradeledger_demo`，归 `tradeledger_demo` 角色，它连不了真库；交易页要看哪个账户都没传过的样子，加 `--no-journal`），再用 `.claude/launch.json` 的 `tradeledger-demo`
   （`TRADELEDGER_DB="dbname=tradeledger_demo user=tradeledger_demo" TRADELEDGER_FAKE_MARKET=1`，交易日志的行情也是编的、不联网，在 8101 端口，r76s 的 8100 是常驻服务的真库），用完 `uv run python scripts/demo_data.py --drop`
 - 交易日志（方案第 21 节，口径见 `docs/journal.md`）：页面「设置」页签「导入交易记录」传券商的导出，第一次要从开户起连续导出，嘉信的净值才换成日志算的。真实数据不写进代码、提交和文档；
-  Polaris 文档和研究里有真实盈亏，要参考时别抄进来。AMP 的导出还没人看过，解析没做
+  AMP 的导出还没人看过，解析没做
 - 第一次导入：清单写成 JSON 放 `inbox/`，先 `uv run python -m tradeledger.importer inbox/清单.json --dry-run`（连真库，要设 `TRADELEDGER_DB`），用户确认后再去掉 `--dry-run`
 - 配置都在页面的「设置」页签（10-28 晚上定的，改了 10-26「页面上不做填 key 的地方」）：对话用的一个接口地址和 key（兼容 OpenAI
   的都行，不分是哪家的）、默认模型、思考（少想、多想发 OpenAI 的 `reasoning_effort`），存在库里 settings 的

@@ -1,4 +1,4 @@
-"""和 TradeZella 对数（docs/tradezella-replace.md 第 7 节）。结果里有真实成交，在 TradeLedger 里开的会话跑，别在记在 Polaris 名下的会话里跑。
+"""和 TradeZella 对数（docs/tradezella-replace.md 第 7 节）。结果里有真实成交，在 TradeLedger 里开的会话跑。
 
 只给文件：只写列名，不碰下面的数据
   uv run python scripts/compare_tradezella.py inbox/tradezella.csv

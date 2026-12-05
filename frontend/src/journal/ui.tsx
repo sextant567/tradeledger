@@ -1,4 +1,4 @@
-// 交易日志页用的几个小零件。样式跟着 TradeLedger 的（styles.css、journal.css），不带 Polaris 的组件库。
+// 交易日志页用的几个小零件。样式跟着 TradeLedger 的（styles.css、journal.css）。
 
 import type { ReactNode } from 'react'
 import { direction, signed } from './lib/numbers'

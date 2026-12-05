@@ -1248,7 +1248,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
     accounts = ix["accounts"]
-    polaris_ids = {a["id"] for a in data["accounts"] if a["method"] == "polaris"}
 
     # 贷款
     loans = []
@@ -1266,6 +1265,10 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     assets_base = now_assets["total"]
     debt_base = sum((conv(v, c, today) for c, v in debt_by_currency.items()), ZERO)
     transit_base = now_assets["by_region"].get("transit", ZERO)
+    # 借钱的成本：平均年利率按剩余本金折本位币加权，一年利息按现在的剩余本金估（不管以后还掉多少）
+    debt_interest_year = sum((conv(x["s"]["remaining"], x["loan"]["currency"], today) * D(x["loan"]["annual_rate_pct"]) / 100
+                              for x in loans if x["s"]["remaining"] > 0), ZERO)
+    debt_rate = debt_interest_year / debt_base * 100 if debt_base > 0 else None
 
     # 流水、外币成本
     fx = fx_pools(data["moves"], conv)
@@ -1328,7 +1331,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     by_region = [{"region": k, "name": REGION_NAMES.get(k, "在途"), "assets_base": v,
                   "pct": v / assets_base * 100 if assets_base else None}
                  for k, v in sorted(now_assets["by_region"].items(), key=lambda kv: [*REGION_NAMES, "transit"].index(kv[0]))]
-    schwab_base = sum((conv(v, c, today) for aid in polaris_ids for c, v in now_assets["states"][aid]["values"].items()), ZERO)
 
     # 这个月、每月固定出去多少
     ms, me = today.replace(day=1), month_end(today)
@@ -1377,7 +1379,6 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         plans_out.append({**plan, "active": active, "monthly_amount": monthly_amount,
                           "done_count": len(done),
                           "next_due": next((d for d in dca_dues(plan, today, today + timedelta(days=400))), None)})
-    monthly_out = regular + dca_regular
 
     # 现金：只算内地的账户（10-28 定的，香港、美国这些地方的不算）：银行、券商的余额，和别的账户有持仓的现金那一块
     # （都是最近填的数加之后的流水和买卖）；持仓不算，基金、理财没持仓的余额是投资，期货户的权益是保证金（10-29），也不算
@@ -1451,8 +1452,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     trend, future = build_trend(ix, loans, market, today, now_assets, debt_base, base)
 
     # 提醒
-    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out,
-                          monthly_out, cash, conv, cal)
+    alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out, cal)
 
     # 汇率页签：最上面是美元、港币对人民币现在的，图是这两个每天的（不跟着本位币变）；再下面是外汇交易中心报的全部现在的，
     # 照它的先后和写法（日元按 100 日元），从它那取到过的才写
@@ -1473,6 +1473,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "market_error": data["settings"].get("market_error"),
         "polaris": polaris_latest,
         "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
+                "debt_rate": debt_rate, "debt_interest_year": debt_interest_year,
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
         "alerts": alerts,
@@ -1480,9 +1481,9 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "this_month": {"loans": sorted(month_loans, key=lambda r: r["due"]),
                        "dca": sorted(month_dca, key=lambda r: r["due"] or date.min)},
         "by_currency": by_currency, "usd_hkd": usd_hkd, "by_region": by_region,
-        "schwab_share": schwab_base / assets_base * 100 if assets_base and polaris_ids else None,
-        "monthly_out": {"loans": regular, "dca": dca_regular, "total": monthly_out},
-        "cash": {"amount": cash, "months": cash / monthly_out if monthly_out else None},
+        # 每月要出去的：月供、定投；花销、合计和现金够付几个月要每月的账，在 monthly.add_to_summary 里补上
+        "monthly_out": {"loans": regular, "dca": dca_regular},
+        "cash": {"amount": cash},
         "fees_year": fees_year,
         "trend": trend, "future": future,
         "loans": [loan_view(x["loan"], x["s"], conv, today) for x in loans],
@@ -1684,11 +1685,12 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
 
 
 def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out,
-                 monthly_out, cash, conv, cal: TradingDays | None = None) -> list[dict]:
+                 cal: TradingDays | None = None) -> list[dict]:
     """总览最上面的提醒。「这个月」那张表里已经有的（这个月要还、要扣的，以前过了日期没确认的）不再写一遍，
     在表里点「已还」「已扣」；这里只写表里没有的：下个月头几天要还的、一次好几期没确认的、别的事。
     每个交易日扣的定投自动记，不提醒哪天要扣；放假安排没取到的写一句（今年的没取到；12 月起明年的还没发）。
     缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
+    内地的现金不够付 3 个月的要每个月的花销，在 monthly.add_to_summary 里加（12-05）。
     tab、account_id：页面上点了去哪个页签、打开哪个账户；loan_id：好几期没确认的那笔贷款。"""
     out = []
     soon = today + timedelta(days=3)
@@ -1740,8 +1742,6 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         if a["missing_prices"]:
             out.append({"level": "warn", "account_id": a["id"],
                         "text": f"{a['name']}有代码取不到价格：{'、'.join(a['missing_prices'])}"})
-    if monthly_out > 0 and cash < monthly_out * 3:
-        out.append({"level": "info", "text": f"内地的现金 {money(cash, conv.base)} 不够付 3 个月固定支出（每月 {money(monthly_out, conv.base)}）"})
     return out
 
 

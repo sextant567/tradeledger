@@ -201,7 +201,6 @@ def test_usd_hkd_pegged_group(conn):
     assert round(g["per_5pct"]) == 20988
     cny = next(x for x in s["by_currency"] if x["currency"] == "CNY")
     assert cny["liabilities"] == 100000  # 人民币的贷款不跟着变
-    assert s["schwab_share"] == Decimal("333000") / Decimal("419767.8") * 100
 
 
 def test_balance_follows_moves_between_fills(conn):

@@ -311,6 +311,9 @@ a:hover { text-decoration: underline; }
 :is(.grid2.even, .split) > .card { display: flex; flex-direction: column; }
 :is(.grid2.even, .split) > .card > :is(table, .scroll) { flex: 1 1 auto; }
 :is(.grid2.even, .split) > .card > .scroll > table { height: 100%; }
+/* 并排的是一行一项的列表（总览的按币种）：不撑行距，比旁边矮的下面空着 */
+:is(.grid2.even, .split) > .card > .scroll.keep-rows { flex: 0 0 auto; }
+:is(.grid2.even, .split) > .card > .scroll.keep-rows > table { height: auto; }
 :is(.grid2.even, .split) > .card > table td, :is(.grid2.even, .split) > .card > .scroll > table td, .share-wrap > table td { vertical-align: middle; }
 
 /* 一排数字块：一排几个按个数定，放不下换行，换行以后这一排撑满，不留洞；数字不折、不出框，比格子长的那块自己变宽 */
@@ -342,10 +345,6 @@ a:hover { text-decoration: underline; }
 .tile.hero .value { margin-top: 2px; font-size: 34px; line-height: 1.25; }
 /* 一排放不下时主角自己占一排，别的排在下面，不留一个落单 */
 @media (max-width: 900px) { .tiles > .tile.hero { flex-basis: 100%; } }
-/* 主角 + 5 个（总览加了总盈亏）：一排放不下时主角自己一排、另外 5 个一排；再窄每排 3 个；手机上每排 2 个，最后一个撑满 */
-@media (max-width: 1240px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile.hero { flex-basis: 100%; } }
-@media (max-width: 900px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile:not(.hero) { flex-basis: calc((100% - 28px) / 3); } }
-@media (max-width: 560px) { .tiles:has(> .hero):has(> :nth-child(6):last-child) > .tile:not(.hero) { flex-basis: calc((100% - 14px) / 2); } }
 
 /* ---------- 标签、提醒 ---------- */
 .tag {
