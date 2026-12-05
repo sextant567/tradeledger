@@ -3,15 +3,15 @@
 from datetime import date
 from decimal import Decimal
 
-from tradeledger import calc, db
+from tradeledger import calc, db, monthly
 
-from .conftest import add, price, rate, summary
+from .conftest import add, page_summary, price, rate, summary
 
 LOAN = {"currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12}
 
 
 def test_empty_book():
-    data = {k: [] for k in db.COLUMNS} | {"rates": [], "prices": [], "polaris_reads": [], "settings": {}}
+    data = {k: [] for k in db.COLUMNS} | {"rates": [], "prices": [], "journal_reads": [], "settings": {}}
     s = calc.build_summary(data, date(2026, 10, 24))
     assert s["top"]["net_worth"] == 0 and s["alerts"] == []
     assert calc.plain(s)  # 能转成 JSON
@@ -22,16 +22,17 @@ def test_alerts(conn):
     add(conn, "loans", name="经营贷", first_due="2025-12-01", method="interest_only", **LOAN)
     bank = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
     add(conn, "balances", account_id=bank["id"], currency="CNY", on_date="2026-09-01", amount="20000")
-    s = summary(conn)
+    s = page_summary(conn)
     texts = [a["text"] for a in s["alerts"]]
     # 车贷 1–10 期都过了日期没确认：合成一行
     assert any(t.startswith("车贷 第 1–10 期共 10 期过了还款日还没确认") for t in texts)
     # 先息后本 6 个月内到期要一次还的本金
     assert any(t == "2026-11 经营贷到期，要一次还 ¥100,000.00" for t in texts)
     assert not any("没更新" in t for t in texts)  # 很久没填余额不提醒（11-28 拿掉的）
-    # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300
+    # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300；记全以后只有 9 月一个整月，花销不算
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
-    assert any(t.startswith("内地的现金 ¥20,000.00 不够付 3 个月") for t in texts)
+    assert (s["monthly_out"]["spend"], s["monthly_out"]["spend_months"]) == (None, 1)
+    assert "内地的现金 ¥20,000.00 不够付 3 个月的月供（每月 ¥8,796.73）" in texts
     # 这个月：过了日期没确认的也列出来，能直接点「已还」
     rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
     assert [r["period"] for r in rows] == list(range(1, 11))
@@ -59,10 +60,59 @@ def test_cash_only_mainland(conn):
         amount="4000", currency="CNY")
     price(conn, "2026-10-08", "510300.SS", "CNY", "4")
     add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
-    s = summary(conn)
+    s = page_summary(conn)
     assert s["cash"]["amount"] == 29000 + 1000  # 内地银行 ¥30,000 − 花掉的 ¥1,000，券商 ¥5,000 − 买股票的 ¥4,000
     texts = [a["text"] for a in s["alerts"]]
     assert not any("不够付 3 个月" in t for t in texts)  # 月供 ¥8,496.73，¥30,000 够付 3 个月
+    # 多快能用上（12-05）：随时能用的就是上面「内地的现金」；境外的现金几天能到；股票、基金要卖；期货权益锁住
+    tiers = {r["key"]: r["value"] for r in s["assets"]["liquidity"]}
+    assert tiers["now"] == s["cash"]["amount"]
+    assert tiers["days"] == 10000 * Decimal("0.9") + 2000 * Decimal("7.1") + 1000 * Decimal("7.1")
+    assert tiers["sell"] == 20000 + 1000 * 4  # 基金平台的余额、内地券商的股票
+    assert tiers["locked"] == 40000
+    assert sum(tiers.values()) == s["top"]["assets"]
+    assert s["assets"]["risk"] == 20000 + 4000 + 40000
+
+
+def test_debt_cost(conn):
+    """负债的平均年利率按剩余本金加权，一年利息按现在的剩余本金估（12-05）。"""
+    add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
+    add(conn, "loans", name="装修贷", first_due="2026-11-20", method="annuity", **(LOAN | {"principal": "50000", "annual_rate_pct": "4.8"}))
+    top = summary(conn)["top"]
+    assert top["debt"] == 150000
+    assert top["debt_interest_year"] == 100000 * Decimal("0.036") + 50000 * Decimal("0.048")
+    assert top["debt_rate"] == top["debt_interest_year"] / 150000 * 100 == 4
+    for x in db.load_all(conn)["loans"]:
+        conn.execute("DELETE FROM loans WHERE id = %s", (x["id"],))
+    assert summary(conn)["top"]["debt_rate"] is None  # 没欠钱的不写
+
+
+def test_cash_months_count_spending_not_dca(conn):
+    """现金够付几个月（12-05 改的）：每月要付的是月供加花销，花销取记全以后最近 6 个整月的中位数（买了大件的那个月不拉高），
+    不到 3 个整月的不算；定投能停、钱还是自己的，不算进去。"""
+    bank = add(conn, "accounts", name="招行", region="cn", kind="bank")["id"]
+    broker = add(conn, "accounts", name="某内地券商", region="cn", kind="broker")["id"]
+    add(conn, "balances", account_id=bank, currency="CNY", on_date="2026-06-01", amount="100000")
+    for on, amount in (("2026-07-10", "5000"), ("2026-08-10", "50000"), ("2026-09-10", "6000")):
+        add(conn, "moves", on_date=on, from_account=bank, from_currency="CNY", from_amount=amount,
+            to_account=None, to_currency="CNY", to_amount=amount)
+    add(conn, "dca_plans", name="沪深300", account_id=broker, from_account=bank, currency="CNY", amount="2000",
+        freq="monthly", day=5, start_on="2026-11-05")
+    s = page_summary(conn)
+    out = s["monthly_out"]
+    assert out["dca"] == 2000
+    # 6、7、8、9 月花了 0、5,000、50,000、6,000：中位数 5,500
+    assert (out["spend"], out["spend_months"]) == (5500, 4)
+    assert out["loans"] == 0 and out["total"] == 5500
+    assert s["cash"]["amount"] == 100000 - 61000
+    assert s["cash"]["months"] == Decimal(39000) / 5500  # 以前按定投算是 19.5 个月
+    # 借的钱进了没记的地方，10 月新记了一大块负债：记全从 10 月起，还没有整月，花销不算
+    add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
+    s = page_summary(conn)
+    assert (s["monthly_out"]["spend"], s["monthly_out"]["spend_months"]) == (None, 0)
+    assert monthly.usual_spend({"full_from": "2026-06", "months": [
+        {"month": m, "partial": False, "components": {"spend": -x}} for m, x in (("2026-07", 5000), ("2026-08", 50000))]}) == (None, 2)
+    assert s["monthly_out"]["total"] == Decimal("8496.73")  # 只有月供
 
 
 def test_alerts_leave_this_month_rows_to_the_table(conn):

@@ -5,7 +5,7 @@ import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
-import { ConfirmDialog, Dialog, Info } from '../ui'
+import { ConfirmDialog, Dialog, Info, Loading } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -102,7 +102,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">模型<Info>对话和 AI 复盘的内容会发给这个接口</Info></span>
       </h2>
-      {!llm ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
+      {!llm ? (err ? <div className="error">{err}</div> : <Loading />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -215,7 +215,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">飞书<Info>你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
       </h2>
-      {!fs ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
+      {!fs ? (err ? <div className="error">{err}</div> : <Loading />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -283,7 +283,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
     <div className="card import-card" ref={card}>
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
-        : !accounts ? <div className="muted">读数中…</div>
+        : !accounts ? <Loading />
         : !accounts.length ? <div className="muted">账户里还没有能导入交易记录的券商</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>

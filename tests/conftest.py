@@ -1,5 +1,6 @@
 """测试里的数都是编的。每个测试一个临时库（tests/pgtest.py 起的临时 PG 上），不碰真库。"""
 
+import json
 import os
 from datetime import date, datetime
 from decimal import Decimal
@@ -8,7 +9,7 @@ import pytest
 
 from tests import pgtest
 from tests.pgtest import testdb
-from tradeledger import calc, db
+from tradeledger import calc, db, monthly
 from tradeledger.server import to_row
 
 
@@ -35,6 +36,16 @@ def conn(tmp_path):
     c = db.connect(testdb(tmp_path / "test.db"))
     yield c
     c.close()
+
+
+def journal_read(conn, day, equity, deposits, cash=None, positions=()):
+    """嘉信那条某个交易日的净值和累计入金：账本直接读交易日志存的快照（account_snapshots）。没给持仓的全是现金。"""
+    aid = db.journal_account(conn)["id"]
+    conn.execute("INSERT INTO account_snapshots (account_id, day, equity, cash, net_deposits, positions, updated_at) "
+                 "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                 (aid, day, float(equity), float(equity if cash is None else cash), float(deposits), json.dumps(list(positions)),
+                  day + "T09:00:00+08:00"))
+    conn.commit()
 
 
 def add(conn, table, **fields):
@@ -69,6 +80,12 @@ def price(conn, on_date, symbol, currency, close):
 
 def summary(conn, today=date(2026, 10, 24)):
     return calc.build_summary(db.load_all(conn), today)
+
+
+def page_summary(conn, today=date(2026, 10, 24), base="CNY"):
+    """和 /api/summary 一样：calc.build_summary 加上 monthly.add_to_summary（资产构成、目标配置、花销、现金够付几个月）。"""
+    data = db.load_all(conn)
+    return monthly.add_to_summary(calc.build_summary(data, today, base=base), data, today)
 
 
 def d(x) -> Decimal:

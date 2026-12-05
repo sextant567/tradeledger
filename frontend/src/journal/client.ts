@@ -6,7 +6,7 @@ import { api as call } from '../api'
 import type { AccountView, Diary, JournalHead, JournalTrades, Review, TradeStats, TrendData } from './types'
 
 export type JournalAccount = { id: number; name: string; broker: string; can_import: boolean; files: number; built_at: string | null }
-export type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; earliest?: string; negative?: string } } } | null }
+export type Job = { running: string | null; last: { kind: string; ok: boolean; error?: string; finished_at: string; result?: { sync?: { synced: boolean; first?: string; negative?: string } } } | null }
 
 const withAccount = (path: string, account: number, query: Record<string, string> = {}) =>
   `${path}?${new URLSearchParams({ ...query, account: String(account) })}`
@@ -116,16 +116,14 @@ export function useJob(account: number | null, onFinished: () => void): [Job | n
   return [job, poke]
 }
 
-/** 上次跑的结果里要告诉人的：没跑成；导出没从开户导起，净值没换 */
+/** 上次跑的结果里要告诉人的：没跑成；导出没从开户导起，净值算成过负数 */
 export function jobNotice(job: Job | null): { tone: 'bad' | 'warn'; text: string } | null {
   const last = job?.last
   if (!last) return null
   if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}没成：${last.error}` }
   const sync = last.result?.sync
   if (sync?.synced === false) {
-    return { tone: 'warn', text: sync.earliest
-      ? `这些导出从 ${sync.first} 才开始，账本里这个账户 ${sync.earliest} 就有数了，净值没换：要从开户起导出`
-      : `这些导出算出来 ${sync.negative} 的净值是负的，多半没从开户导起，净值没记进账本：要从开户起导出` }
+    return { tone: 'warn', text: `这些导出算出来 ${sync.negative} 的净值是负的，多半没从开户导起：要从开户起导出，账本里这个账户的数才对` }
   }
   return null
 }

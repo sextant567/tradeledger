@@ -19,10 +19,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from . import tags as account_tags, transfers
-from .assets import BALANCE_CLASS, Tags, account_items
+from .assets import BALANCE_CLASS, Tags, account_items, allocation, breakdown, targets_of
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
-                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, month_end, month_key, move_kind,
-                   polaris_as_of, remaining_as_of, start_day)
+                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, money, month_end, month_key, move_kind,
+                   read_as_of, remaining_as_of, start_day)
 
 from .journal.journal import parse_option
 
@@ -30,6 +30,8 @@ FILL_WINDOW_DAYS = 7  # 月底前 7 天里填的余额算月底的数
 FILL_WAIT_UNTIL_DAY = 10  # 过完的月份，月底余额没填的等到下个月 10 号再存档（archive）
 FULL_SHARE = Decimal("0.05")  # 一个月新记的超过月底资产的 5% 算大笔新记的：那以前还有没记的账户（full_from）
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
+SPEND_MONTHS = 6  # 现金够付几个月：每月的花销按记全以后最近几个整月算
+SPEND_MIN_MONTHS = 3  # 不到 3 个整月不算花销：一两个月里买了大件，中位数就是它
 # 每个账户一年的账按月加起来的几样：记了的进出（加起来是应剩减年初）、没记的两块、折本位币的投资涨跌
 YEAR_FLOWS = ["income", "other_in", "internal", "opening", "loans", "spent"]
 YEAR_SUMS = [*YEAR_FLOWS, "residual_spend", "residual_invest", "invest_base"]
@@ -48,7 +50,7 @@ def missing_fills(ix: dict, me: date) -> list[dict]:
     out = []
     lo = me - timedelta(days=FILL_WINDOW_DAYS - 1)
     for a in ix["accounts"].values():
-        if a["method"] == "polaris" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
+        if a["method"] == "journal" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
             continue
         bals = ix["balances_by_account"].get(a["id"], [])
         first = min((day(b["on_date"]) for b in bals), default=None)
@@ -59,9 +61,38 @@ def missing_fills(ix: dict, me: date) -> list[dict]:
     return out
 
 
+def usual_spend(report: dict) -> tuple[Decimal | None, int]:
+    """每月的花销按多少算（现金够付几个月用，12-05）：记全以后最近 SPEND_MONTHS 个整月的花销（倒算的，第 10 节）取中位数，
+    哪个月买了大件不把它拉高；钱少了才算花销，多出来的月份算 0。第二个数是用了几个月；
+    记全以后的整月不到 SPEND_MIN_MONTHS 个的不算（回 None 和有几个整月）。"""
+    ff = report["full_from"]
+    done = [m for m in report["months"] if not m["partial"] and (ff is None or m["month"] >= ff)][-SPEND_MONTHS:]
+    if len(done) < SPEND_MIN_MONTHS:
+        return None, len(done)
+    xs = sorted(max(ZERO, -m["components"]["spend"]) for m in done)
+    n = len(xs)
+    return (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2), n
+
+
 def add_to_summary(s: dict, data: dict, today: date) -> dict:
-    """calc.build_summary 以外的提醒：券商出入金没对上的（transfers）。总览、飞书每天推的提醒、对话里看总览都用这一份，三处的提醒一样。
+    """calc.build_summary 以外、要别的几份数的。总览、飞书每天推的提醒、对话里看总览都用这一份，三处一样：
+    - 资产构成、多快能用上（assets.breakdown），和目标配置比差多少（assets.allocation，没定目标的是 None）
+    - 每月要付的：月供加花销（每月的账倒算的，usual_spend），内地的现金（打了应急金标签的只算那几个，calc 里算好，
+      s["cash"]["word"] 是叫什么）够付几个月，不够付 3 个月的提醒。
+      12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算
+    - 券商出入金没对上的（transfers）
     上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（12-05 起常用账户的余额每周在飞书上推着对一下，weekly）。"""
+    base = s["base"]
+    s["assets"] = breakdown(data, today, base)
+    s["allocation"] = allocation(s["assets"], targets_of(data["settings"]))
+    out = s["monthly_out"]
+    out["spend"], out["spend_months"] = usual_spend(build_monthly(data, today, base))
+    out["total"] = out["loans"] + (out["spend"] or ZERO)
+    cash = s["cash"]["amount"]
+    s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
+    if out["total"] > 0 and cash < out["total"] * 3:
+        what = "月供和花销" if out["spend"] else "月供"
+        s["alerts"].append({"level": "info", "text": f"{s['cash']['word']} {money(cash, base)} 不够付 3 个月的{what}（每月 {money(out['total'], base)}）"})
     return transfers.add_to_summary(s, data)
 
 
@@ -74,7 +105,7 @@ def month_end_rows(data: dict, today: date, me: date, base: str = "CNY") -> list
     rows = []
     for r in book.month(me.replace(day=1))["accounts"]:
         a = book.accounts[r["account_id"]]
-        if a["method"] == "polaris" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
+        if a["method"] == "journal" or account_tags.folded(a) or (a.get("closed_on") and day(a["closed_on"]) <= me):
             continue
         if r["cash_end"] == 0 and r["end"] == 0:
             continue
@@ -174,7 +205,7 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
                 what = ("从 " if e["role"] == "in" else "到 ") + names.get(other, "")
             src = source("moves", mv)
         out.append({"date": e["date"], "what": what, "amount": e["amount"], "source": src})
-    if acct["method"] == "polaris":
+    if acct["method"] == "journal":
         total: dict[str, Decimal] = defaultdict(lambda: ZERO)
         extra: dict[str, Decimal] = defaultdict(lambda: ZERO)
         last = None
@@ -291,11 +322,9 @@ class _Book:
         return out
 
     def imported_items(self, aid: int, lo: date, hi: date) -> dict[str, Decimal] | None:
-        """导入账户 (lo, hi] 这段的收入、手续费、落袋（原币）。没有明细（上线后还没重算过）、那段的净值不是交易日志算的
-        （没从开户导全，sync_reads 没换）的拆不了，是 None。"""
+        """导入账户 (lo, hi] 这段的收入、手续费、落袋（原币）。没有明细（上线后还没重算过）、那天还没有净值的拆不了，是 None。"""
         days = self.ledger.get(aid)
-        read = polaris_as_of(self.ix["polaris_reads"], hi)
-        if not days or not read or read.get("source") not in ("journal", "history"):
+        if not days or not read_as_of(self.ix["journal_reads"], hi):
             return None
         out = {k: ZERO for k in (*INVEST_FLOWS, "realized")}
         for d in days:
@@ -318,7 +347,7 @@ class _Book:
                 got["value"] += value * r1
                 got["accounts"].add(acct["name"])
 
-        if acct["method"] == "polaris":
+        if acct["method"] == "journal":
             left = invest_res
             if items is not None and cur == "USD":
                 total: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -417,18 +446,18 @@ class _Book:
                                                                         "amount": ZERO, "base": ZERO})
                     it["amount"] += e["amount"]
                     it["base"] += e["amount"] * self.rate(e["currency"], end)
-            if acct["method"] == "polaris":
+            if acct["method"] == "journal":
                 # 嘉信的进出以交易日志的累计入金为准：入金变了、流水里没记的那部分（券商之间来回转的）算新记的，
                 # 不然会当成投资涨跌；券商记录还没到的转账已经算进入金（calc.synced_pending），这里正好对消
                 usd = flows["USD"]
                 usd["opening"] += st1["invested"].get("USD", ZERO) - st0["invested"].get("USD", ZERO) - sum(usd.values(), ZERO)
             # 没记的分两块：现金（余额）那一块，银行的是花销、利息这些，别的账户（券商、基金、理财）是投资涨跌；
             # 持仓那一块（市值的变化 − 买的花的 + 卖的收的）不管在哪都是投资涨跌。嘉信全是投资涨跌
-            bank = acct["kind"] == "bank" and acct["method"] != "polaris"
-            holds = acct["method"] != "polaris" and has_holdings(aid, ix)
+            bank = acct["kind"] == "bank" and acct["method"] != "journal"
+            holds = acct["method"] != "journal" and has_holdings(aid, ix)
             c0, c1 = st0["cash"], st1["cash"]
             bals = ix["balances_by_account"].get(aid, [])
-            items = self.imported_items(aid, ws, end) if acct["method"] == "polaris" else None
+            items = self.imported_items(aid, ws, end) if acct["method"] == "journal" else None
             stock_gain = self.stock_realized(aid, st1, ws, end) if holds else {}
             for cur in sorted(set(v0) | set(v1) | set(flows)):
                 q0, q1 = v0.get(cur, ZERO), v1.get(cur, ZERO)
@@ -436,7 +465,7 @@ class _Book:
                 trade = f.pop("trade", ZERO)
                 known = sum(f.values(), ZERO)
                 residual = q1 - q0 - known
-                cash_res = residual if acct["method"] == "polaris" else c1.get(cur, ZERO) - c0.get(cur, ZERO) - known - trade
+                cash_res = residual if acct["method"] == "journal" else c1.get(cur, ZERO) - c0.get(cur, ZERO) - known - trade
                 hold_res = residual - cash_res
                 spend_res, invest_res = (cash_res, hold_res) if bank else (ZERO, residual)
                 r0, r1 = self.rate(cur, ws), self.rate(cur, end)
@@ -453,7 +482,7 @@ class _Book:
                     detail["price"] += price * r1
                     detail["price_realized"] += items["realized"] * r1
                     detail["price_unrealized"] += (price - items["realized"]) * r1
-                elif acct["method"] == "polaris":
+                elif acct["method"] == "journal":
                     detail["unrecorded"] += invest_res * r1
                 else:  # 手记的：买卖金额含佣金、股息不单独记，股票那块拆不开，只分得出落袋和浮盈；余额那块是没记的
                     gain = stock_gain.get(cur, ZERO)

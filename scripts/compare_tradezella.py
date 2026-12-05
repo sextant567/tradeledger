@@ -1,4 +1,4 @@
-"""和 TradeZella 对数（docs/tradezella-replace.md 第 7 节）。结果里有真实成交，在 TradeLedger 里开的会话跑，别在记在 Polaris 名下的会话里跑。
+"""和 TradeZella 对数（docs/tradezella-replace.md 第 7 节）。结果里有真实成交，在 TradeLedger 里开的会话跑。
 
 只给文件：只写列名，不碰下面的数据
   uv run python scripts/compare_tradezella.py inbox/tradezella.csv
@@ -31,7 +31,7 @@ def main() -> int:
         print("\n".join(tz_compare.columns(text)))
         return 0
     conn = db.connect(args.db, readonly=True)
-    account = args.account or conn.execute("SELECT id FROM accounts WHERE method = 'polaris'").fetchone()[0]
+    account = args.account or conn.execute("SELECT id FROM accounts WHERE method = 'journal'").fetchone()[0]
     data = store.load_journal(conn, account)
     if data is None:
         print(f"账户 {account} 还没有交易日志的数据，先导入、重算", file=sys.stderr)

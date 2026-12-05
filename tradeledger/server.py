@@ -46,8 +46,8 @@ class AccountIn(BaseModel):
     region: Literal["cn", "hk", "us", "sg", "other"]
     kind: Literal["bank", "broker", "futures", "fund", "wealth", "other"]
     # 记法 10-28 起不分了：任何账户都能填余额、记持仓，都存成 balance（以前的 holdings 也认，存成 balance）；
-    # polaris 是净值从交易日志算的那条（名字是历史留下的），加不了、改不成（db.insert、db.update 里拦）
-    method: Literal["polaris", "holdings", "balance"] = "balance"
+    # journal 是净值从交易日志算的那条（嘉信），加不了、改不成（db.insert、db.update 里拦）
+    method: Literal["journal", "holdings", "balance"] = "balance"
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
     opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
@@ -343,6 +343,18 @@ class BaseSettingIn(BaseModel):
     base: Literal["CNY", "USD", "HKD"]  # 本位币：网页的汇总、折算和飞书都按它
 
 
+class TargetsIn(BaseModel):
+    """总览资产构成里定的目标配置：每类占资产合计的百分之几（整数，空着算 0，加起来要是 100；都空着是不定了），
+    band 是差几个百分点算离得远（空着是 5）。加起来、范围在 assets.clean_targets 里查，说中文。"""
+    cash: int | None = None
+    stock: int | None = None
+    fund: int | None = None
+    wealth: int | None = None
+    option: int | None = None
+    futures: int | None = None
+    band: int | None = None
+
+
 # ---------- app ----------
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
@@ -475,7 +487,6 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             dca.sync(c, today)  # 每个交易日扣的定投记到今天
             data = db.load_all(c)
             s = calc.build_summary(data, today, db.now_bj(), base=base)
-            s["assets"] = assets.breakdown(data, today, base)
             return calc.plain(monthly.add_to_summary(s, data, today))
         finally:
             c.close()
@@ -741,6 +752,20 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
+    # 目标配置（12-05）：总览资产构成里点「定目标」填，存在 settings 的 targets；都空着是清掉
+    @app.put("/api/settings/targets")
+    def settings_targets(body: TargetsIn):
+        c = conn()
+        try:
+            t = assets.clean_targets(body.model_dump())
+            if t is None:
+                c.execute("DELETE FROM settings WHERE key = 'targets'")
+            else:
+                db.set_setting(c, "targets", json.dumps(t))
+            return {"targets": t}
+        finally:
+            c.close()
+
     # 改接口地址、key：带了哪项改哪项，带空的是清掉；整个 key 不回给页面。改完页面接着点「试一下」
     @app.put("/api/settings/llm")
     def settings_llm(body: LlmSettingIn):
@@ -957,7 +982,7 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
     a = db.get(c, "accounts", row["account_id"])
     if a is None:
         raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
-    if a["method"] == "polaris":
+    if a["method"] == "journal":
         raise db.Refused(f"{a['name']}的净值从交易日志算，不记持仓、买卖")
     if a["kind"] == "futures":
         raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")

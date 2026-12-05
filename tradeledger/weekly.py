@@ -182,7 +182,7 @@ def collect(conn, data: dict, today: date, spec: dict) -> dict:
         ix = calc.index(data)
         market = calc.Market(data["rates"], data["prices"])
         states = {a["id"]: calc.account_state(a, ix, market, today) for a in data["accounts"]
-                  if a["method"] != "polaris" and not _closed(a, today)}
+                  if a["method"] != "journal" and not _closed(a, today)}
         out["rows"] = balance_rows(data, ix, states, today, since)
         out["short"] = short(data, states, today, end)
         out["transit"] = transit(data, states, today, since)
@@ -212,7 +212,7 @@ def _ranked(d: dict) -> list:
 def schwab(conn, data: dict, target: date) -> dict | None:
     """嘉信（净值从交易日志算的那条，打了常用的）导入到 target 那个美股交易日没有：JSON 的导出看文件里写的截止日期；
     CSV 没有日期，看是不是那天收盘以后传的。through 是导到哪天（JSON 的截止日期，没有的看记录里最晚的一天）。"""
-    acct = next((a for a in data["accounts"] if a["method"] == "polaris"), None)
+    acct = next((a for a in data["accounts"] if a["method"] == "journal"), None)
     if acct is None or not account_tags.has(acct, "frequent") or _closed(acct, target):
         return None
     close = datetime.combine(target, US_CLOSE, tzinfo=NEW_YORK)

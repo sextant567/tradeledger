@@ -15,4 +15,4 @@ def db(tmp_path):
 @pytest.fixture
 def account(db):
     """建库就有的嘉信那条。"""
-    return ledger_db.polaris_account(db)["id"]
+    return ledger_db.journal_account(db)["id"]

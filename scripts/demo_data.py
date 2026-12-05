@@ -159,9 +159,9 @@ CHECKLIST = {
          "fees": [{"kind": "汇出行", "currency": "CNY", "amount": "150"}]},
         {"on_date": "2026-10-21", "from_account": "hsbc", "from_currency": "HKD", "from_amount": "10000",
          "to_account": "schwab", "to_currency": "USD", "to_amount": "1270"},
-        # 贷的钱花出去了：内地的现金不够付 3 个月，有一条 info 的提醒
-        {"on_date": "2026-10-25", "from_account": "cmb", "from_currency": "CNY", "from_amount": "95000",
-         "to_account": None, "to_currency": "CNY", "to_amount": "95000", "note": "装修款"},
+        # 贷的钱花出去了：内地的现金不够付 3 个月的月供（12-05 起定投不算进去），有一条 info 的提醒
+        {"on_date": "2026-10-25", "from_account": "cmb", "from_currency": "CNY", "from_amount": "102000",
+         "to_account": None, "to_currency": "CNY", "to_amount": "102000", "note": "装修款"},
         # 没填过美元余额的账户转出去美元：按流水算成负数，有一条提醒
         {"on_date": "2026-10-26", "from_account": "dbs", "from_currency": "USD", "from_amount": "500",
          "to_account": None, "to_currency": "USD", "to_amount": "500"},
@@ -224,6 +224,10 @@ def main(target: str = DEMO, journal: bool = True) -> None:
         conn.execute("INSERT INTO balances (account_id, currency, on_date, amount, is_opening) VALUES (%s, 'USD', '2026-09-01', '5000', 1)", (hsbc,))
         conn.execute("INSERT INTO trades (account_id, on_date, symbol, side, quantity, amount, currency) VALUES (%s, %s, 'AMD', 'buy', '10', %s, 'USD')",
                      (hsbc, bought.isoformat(), str(cost)))
+        # 汇丰港币里的美股标成资产在美国：总览的资产构成按地区看，才有「按账户开在哪」那一行
+        conn.execute("INSERT INTO asset_tags (key, region) VALUES ('AMD', 'us')")
+        # 目标配置（12-05）：现金放多了、股票少了，资产构成里标黄
+        db.set_setting(conn, "targets", json.dumps({"classes": {"cash": 25, "stock": 40, "fund": 20, "wealth": 5, "option": 0, "futures": 10}, "band": 5}))
     # 编的飞书：设置页上看得到提醒、每周的账户下次什么时候推。检查页面（TRADELEDGER_FAKE_MARKET）不连飞书，编的 App ID 发不出去
     db.set_setting(conn, "feishu", json.dumps({"app_id": "cli_demo0000000000", "secret": "demo-not-a-real-secret-0000",
                                                "user": "ou_demo0000000000"}))
@@ -231,7 +235,7 @@ def main(target: str = DEMO, journal: bool = True) -> None:
         return
     # 嘉信的交易日志：编的导出、编的行情，不联网。净值和累计入金从这里写进账本
     fake_market.install()
-    schwab = db.polaris_account(conn)["id"]
+    schwab = db.journal_account(conn)["id"]
     db.set_setting(conn, pipeline.CHECK_FROM, "2026-10-01")  # 从这天起对汇款（10-21 那笔券商记录里没有，有一条没对上）
     export = json.loads(fake_market.schwab_export())
     # 还拿着的期权：单笔页要看这种样子

@@ -8,7 +8,7 @@
 
 - **目标**：真库从 `data/tradeledger.db` 换成本机的 PG，SQLite 不再用。页面、接口、算出来的数一个字不变。
 - **照搬，不顺手改**：表、列、列的先后、金额按字符串存、修改记录、版本列都不动。列换成 PG 自己的类型是以后的事（第 9 节）。
-- **原来的规矩不变**：和 Polaris 隔离（各用各的角色，各看各的库）；测试和检查页面不碰真库。
+- **原来的规矩不变**：自己的角色、自己的库，别的系统连不进来；测试和检查页面不碰真库。
 - **不加新的一层**：不上 ORM、不改成 async，还是手写 SQL，驱动换成 psycopg 3。
 
 换了能得到的、要付的：
@@ -114,7 +114,7 @@ PG 和 SQLite 不一样、但不报错的，要知道：
    5. 对接口：`sqlite-final` 的代码对快照、新代码对 PG，`--now` 给同一个时刻各跑一次 `dump_api.py`，两个文件比，只写哪个接口、哪个位置不一样。GET 里也会写库（每个交易日的定投记到今天），所以两边都对一份拷贝跑：SQLite 拷文件，PG 用 `CREATE DATABASE … TEMPLATE tradeledger`（`tradeledger` 不能建库，`--admin` 给 Postgres.app 的超级用户），比完删掉。
    6. 都一样了，装新的常驻，打开页面看。第 4、5 小步对不上就不往下走，装回 `sqlite-final` 的常驻，什么都没丢。
 5. **留一段时间**：SQLite 快照只读留着。出问题先修 PG 这边；实在不行退回 `sqlite-final` 加快照，切过去以后在页面上改的要重记（PG 的修改记录里看得到是哪几条）。
-6. **清理**：删搬家脚本、`dump_api.py`、建表对照测试和 SQLite 快照；design.md 第 13、14、15 节，CLAUDE.md 的「数据在哪」「怎么跑」改成 PG。
+6. **清理**：删搬家脚本、`dump_api.py`、建表对照测试和 SQLite 快照（12-05 删了搬家脚本、建表对照测试和 SQLite 的建表：PG 第 7 版删了 `polaris_reads`，搬不进去了；`dump_api.py` 留着）；design.md 第 13、14、15 节，CLAUDE.md 的「数据在哪」「怎么跑」改成 PG。
 
 第 2、3 步在一个分支上做，合进 main 和第 4 步同一天：不然 main 上谁跑一次 `install-launchd.sh`，常驻就连到一个空的库。`install-launchd.sh` 也加一道：PG 里还没有数据、`data/tradeledger.db` 还在的，不装，说先搬家。
 

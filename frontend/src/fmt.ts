@@ -82,7 +82,7 @@ export const ACCOUNT_TAGS: [string, string, string][] = [
 export const TAG_NAME: Record<string, string> = { ...Object.fromEntries(ACCOUNT_TAGS.map(([k, n]) => [k, n])), loan_debit: '扣还款', dca_debit: '扣定投' }
 export const TAG_STATUS = ['frequent', 'archived']
 // 净值从交易日志算的那条账户叫什么：现在是嘉信，换了账户在「改账户」里改了名称就跟着变
-export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'polaris')?.name ?? '嘉信'
+export const syncName = (s: any): string => s.accounts.find((a: any) => a.method === 'journal')?.name ?? '嘉信'
 export const LOAN_METHOD: Record<string, string> = { annuity: '等额本息', linear: '等额本金', interest_only: '先息后本' }
 export const INTEREST_BASIS: Record<string, string> = { monthly: '按月计息', daily: '按天计息' }
 export const FREQ: Record<string, string> = { monthly: '每月', weekly: '每周', biweekly: '每两周', daily: '每个交易日' }

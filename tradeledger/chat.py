@@ -66,6 +66,8 @@ _CURRENCY_WORDS = {"人民币": "CNY", "元": "CNY", "块": "CNY", "rmb": "CNY",
 
 Ask = Callable[[list[dict], list[dict]], dict]
 Check = Callable[[str, dict], dict]
+# 一句话问到哪了（飞书上回好之前那张「在想」的卡片用，第 26 节）：（刚做完的一步或 None，这会儿在做的）
+Progress = Callable[[str | None, str], None]
 
 # 像完整卡号、账号、身份证号的：连着 12 位以上的数字、四位一组空格或横线隔开的三组以上、18 位带 X 结尾的
 # （和 db.check_sensitive 一样不存，这里还不发出去；两个金额中间隔个空格「100000 200000」不算）
@@ -535,9 +537,9 @@ def _account_line(a: dict, data: dict, today: date) -> str:
     kind = calc.REGION_NAMES[a["region"]] + KIND_NAMES[a["kind"]] + (f"，标签：{words}" if words else "")
     bits = [f"{a['id']}：{a['name']}" + (f"（尾号 {a['last4']}）" if a["last4"] else ""),
             inst["name"] if inst else "—",
-            kind + ("，" + SYNC_NOTE if a["method"] == "polaris" else ""),
+            kind + ("，" + SYNC_NOTE if a["method"] == "journal" else ""),
             "、".join(sorted(curs, key=_currency_rank)) or "—"]
-    if a["method"] != "polaris":
+    if a["method"] != "journal":
         bits.append("、".join(s for s, q in _holdings(a["id"], data, today).items() if q > 0) or "没有")
     return "｜".join(bits)
 
@@ -836,12 +838,13 @@ TOOLS = [
         "draft": _id("草稿编号（历史里工具结果写的「草稿 12」就写 12）"),
     }, ["draft"]),
     # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
-    _fn("get_overview", "看总览：净资产、资产、负债、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
-        "各币种、各地区有多少；现金够花几个月；近两年每月底的净资产；总盈亏（total_gain：各账户从开户起一共赚亏多少，"
+    _fn("get_overview", "看总览：净资产、资产、负债（平均年利率、一年利息）、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
+        "各币种、各地区有多少；资产按类别分、多快能用上（随时能用、几天能到、要卖才有、锁住的），和定的目标配置差多少；"
+        "每月要付多少（月供加花销）、内地的现金够付几个月；近两年每月底的净资产；总盈亏（total_gain：各账户从开户起一共赚亏多少，"
         "销户的也算，比投资收益的「全部」早，那个从开始记账起）。", {"base": _BASE}, []),
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
-        "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 polaris）updated_on 是日志算到哪天。"
+        "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 journal）updated_on 是日志算到哪天。"
         "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。归档、中转的账户点了名才给；tags 是账户的标签。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
@@ -1143,7 +1146,7 @@ def _balances(x: _Fill, a: dict):
         before = len(x.problems)
         aid, cur = x.account(it.get("account"), "账户"), x.currency(it.get("currency"), "币种")
         acc = x.accounts.get(aid)
-        if acc and acc["method"] == "polaris":
+        if acc and acc["method"] == "journal":
             x.bad(f"{acc['name']}的净值从交易日志算，不用填余额")
         if (aid, cur) in seen:
             x.bad(f"{acc['name'] if acc else aid}的{calc.CURRENCY_NAMES.get(cur, cur)}填了两次")
@@ -1278,7 +1281,7 @@ def _holding_account(x: _Fill, v) -> int | None:
     """记持仓、买卖的账户：任何账户都行，净值从交易日志算的那条除外。"""
     aid = x.account(v, "账户")
     acc = x.accounts.get(aid)
-    if acc and acc["method"] == "polaris":
+    if acc and acc["method"] == "journal":
         x.bad(f"{acc['name']}的净值从交易日志算，不记持仓、买卖")
     return aid
 
@@ -1431,7 +1434,7 @@ def _close(x: _Fill, a: dict):
     acc = x.accounts.get(aid)
     if acc is None:
         return "close_account", {}, {}
-    if acc["method"] == "polaris":
+    if acc["method"] == "journal":
         x.bad(f"{acc['name']}的净值从交易日志算，不用关")
     on = x.day(a.get("on_date"), "哪天关的", x.today)
     # 关掉以后这个账户的钱不再算进资产：还有钱的在卡片上写出来（只给用户看）
@@ -2134,13 +2137,15 @@ TREND_MONTHS = 24  # 总览给近几个月的净资产
 
 
 def _look_overview(x: _Fill, a: dict) -> dict:
-    """总览最上面那些（和总览页同一份）：净资产、资产、负债、在路上的，提醒，这个月要还要扣的，各币种、各地区，现金够花几个月；
+    """总览最上面那些（和总览页同一份）：净资产、资产、负债、在路上的，提醒，这个月要还要扣的，各币种、各地区，
+    资产构成和多快能用上、目标配置差多少（allocation，没定的是空的），每月要付多少、现金够付几个月；
     近两年每月底的净资产（不要以后按计划推的；从记全的那个月起，那以前的不给，note 里写）。
     总盈亏（12-05 加的）：账户页各账户赚亏的合计，拆成投资和汇率；投进去、拿回来的合计不给（账户之间转的两边都算，不是一共投了多少），
     没有一个账户有赚亏的不给，和总览页一样。"""
     s = x.summary()
-    keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "fees_year", "rates_now")
+    keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "allocation", "fees_year", "rates_now")
     out = {k: s.get(k) for k in keys}
+    out["assets"] = {k: s["assets"][k] for k in ("by_class", "liquidity", "risk", "transit")}
     if s["gains"]["rows"]:
         t = s["gains"]["total"]
         out["total_gain"] = {"gain": t["gain"], "investment_gain": t["investment_gain"], "fx_gain": t["fx_gain"],
@@ -2470,12 +2475,13 @@ def build(data: dict, today: date, call: dict, check: Check, said: str = "", dra
 # ---------- 说一句 ----------
 
 def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date | None = None,
-          base: str = "CNY", model: str | None = None, convert: bool = True) -> dict:
+          base: str = "CNY", model: str | None = None, convert: bool = True, progress: Progress | None = None) -> dict:
     """说一句：连同这个会话以前的话发给模型，模型回一句话或者填几张草稿，都存进这个会话（没有会话就新开一个）。
     问了账本里的数的，把算好的数回给模型，它看了再说（_converse）。
     模型那边出了岔子（LLMError）什么都不存，页面上那句话还在输入框里，再发一次就行。base 是页面上的本位币（问数折算用）。
     model：新开的对话发第一句以前在输入框里换过的模型，记在这个对话上（没换过的空着，用默认模型）。
-    convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。"""
+    convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。
+    progress：每次问模型以前告诉它问到哪了（飞书上那张「在想」的卡片，_converse 里调）。"""
     text = text.strip()
     if not text:
         raise db.Refused("先说一句")
@@ -2494,7 +2500,8 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     mine = chat_drafts(c, chat_id) if chat_id is not None else {}
     content, calls, drafts = _converse(
         msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base,
-                                      journal=lambda account_id: _load_journal(c, account_id), convert=convert, conn=c))
+                                      journal=lambda account_id: _load_journal(c, account_id), convert=convert, conn=c),
+        progress)
 
     now = db.now_bj().isoformat(timespec="seconds")
     with c.transaction():
@@ -2515,15 +2522,19 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     return {"chat": get_chat_row(c, chat_id), "messages": [msgs_out[i] for i in ids]}
 
 
-def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
+def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict], progress: Progress | None = None):
     """问模型，一句话最多问 STEPS 次：
     - 看了数（get_ 开头的）的，把账本算好的数回给它，看了再说、再看，或者用 show 排卡片；
     - 填的对不上（没有这个账户、缺了金额）的，把问题告诉它，让它改或者问用户，最多 RETRIES 次；
     - 只填了草稿、都没问题的不再问：草稿给用户看，等用户点「存」。
-    填对了的、算好的先留着，后面只让它改填错的、接着查。make 把模型调的一次工具整理成草稿。返回（最后说的话、工具调用、草稿）。"""
+    填对了的、算好的先留着，后面只让它改填错的、接着查。make 把模型调的一次工具整理成草稿。返回（最后说的话、工具调用、草稿）。
+    progress：每次问模型以前调一下，写上一轮做了什么（看了哪几块数、哪里没填对）、这会儿在做什么。"""
     kept: list[tuple[dict, dict]] = []
     retries = 0
+    done, doing = None, "在想"
     for step in range(STEPS):
+        if progress:
+            progress(done, doing)
         m = ask(msgs, TOOLS)
         content = (m.get("content") or "").strip()
         used = {call["id"] for call, _ in kept}
@@ -2554,7 +2565,17 @@ def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
         for call, d in built:
             msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _tool_note(d)})
         kept += [(call, d) for call, d in fresh if not d["problems"]]
+        done, doing = _did(fresh), "在改没填对的" if bad and not looked else "在想"
     raise AssertionError("走不到这里")
+
+
+def _did(fresh: list[tuple[dict, dict]]) -> str | None:
+    """这一轮做了什么（飞书上「在想」的卡片写一行）：看了哪几块数，有没有没填对的。"""
+    names = list(dict.fromkeys(d["payload"]["name"] for _, d in fresh if d["kind"] == "look" and not d["problems"]))
+    parts = [f"看了{'、'.join(names)}"] if names else []
+    if any(d["problems"] for _, d in fresh):
+        parts.append("有没填对的")
+    return "，".join(parts) or None
 
 
 def _tool_note(d: dict | None) -> str:

@@ -156,7 +156,7 @@ def test_trade_checks(tmp_path):
     conn.close()
     r = c.post("/api/trades", json={**buy, "currency": "USD"})
     assert r.status_code == 422 and r.json()["detail"] == "2800.HK是用港币买卖的，金额写港币"
-    sync = next(a for a in ok(c.get("/api/summary"))["accounts"] if a["method"] == "polaris")["id"]
+    sync = next(a for a in ok(c.get("/api/summary"))["accounts"] if a["method"] == "journal")["id"]
     for table, body in (("positions", {"account_id": sync, "on_date": "2026-10-08", "symbol": "AAPL", "quantity": "1"}),
                         ("trades", {**buy, "account_id": sync})):
         r = c.post(f"/api/{table}", json=body)

@@ -116,7 +116,7 @@ def test_importer_writes_checklist(tmp_path):
     conn = db.connect(testdb(tmp_path / "i.db"))
     counts = importer.run(conn, importer.load(path), dry_run=True)
     assert counts["accounts"] == 2
-    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []  # 只检查，不写
+    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'journal'") == []  # 只检查，不写
     counts = importer.run(conn, importer.load(path))
     assert counts == {"accounts": 2, "loans": 1, "loan_payments": 1, "balances": 1, "positions": 1, "trades": 0,
                       "dca_plans": 1, "moves": 1}
@@ -131,7 +131,7 @@ def test_importer_all_or_nothing_and_refuses_ids(tmp_path):
     bad = {"accounts": [CHECKLIST["accounts"][0], {**CHECKLIST["accounts"][1], "note": "身份证 11010519491231002X"}]}
     with pytest.raises(importer.ImportError_, match="accounts 第 2 条"):
         importer.run(conn, bad)
-    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'polaris'") == []
+    assert db.rows(conn, "SELECT * FROM accounts WHERE method != 'journal'") == []
     with pytest.raises(importer.ImportError_, match="在清单里没有"):
         importer.run(conn, {"balances": [{"account": "nope", "currency": "CNY", "on_date": "2026-10-24", "amount": "1"}]})
 
@@ -201,3 +201,29 @@ def test_payment_principal(client):
     assert p["principal"] == "8200"
     row = ok(client.get("/api/summary"))["loans"][0]["schedule"][0]
     assert (row["payment"], row["interest"], row["principal"]) == (8400.0, 200.0, 8200.0)
+
+
+def test_target_allocation(client):
+    """目标配置（12-05）：每类占资产合计的百分之几，加起来要是 100、空着算 0；差 5 个百分点以上的标出来；都空着是不定了。"""
+    bank = ok(client.post("/api/accounts", json=ACCOUNT))["id"]
+    fund = ok(client.post("/api/accounts", json={"name": "某基金平台", "region": "cn", "kind": "fund", "method": "balance"}))["id"]
+    ok(client.post("/api/balances", json={"account_id": bank, "currency": "CNY", "on_date": "2026-10-01", "amount": "60000"}))
+    ok(client.post("/api/balances", json={"account_id": fund, "currency": "CNY", "on_date": "2026-10-01", "amount": "40000"}))
+    assert ok(client.get("/api/summary"))["allocation"] is None  # 没定目标
+    r = client.put("/api/settings/targets", json={"cash": 30, "fund": 60})
+    assert r.status_code == 422 and "加起来要是 100，现在是 90" in r.json()["detail"]
+    assert client.put("/api/settings/targets", json={"cash": 130, "fund": -30}).status_code == 422
+    assert client.put("/api/settings/targets", json={"cash": 30, "fund": 70, "band": 0}).status_code == 422
+    assert ok(client.put("/api/settings/targets", json={"cash": 30, "fund": 50, "stock": 20}))["targets"] == {
+        "classes": {"cash": 30, "stock": 20, "fund": 50, "wealth": 0, "option": 0, "futures": 0}, "band": 5}
+    a = ok(client.get("/api/summary"))["allocation"]
+    rows = {r["key"]: r for r in a["rows"]}
+    assert set(rows) == {"cash", "stock", "fund"}  # 没有、也没定目标的不列
+    assert (rows["cash"]["pct"], rows["cash"]["target"], rows["cash"]["drift"], rows["cash"]["far"]) == (60, 30, 30, True)
+    assert (rows["fund"]["drift"], rows["fund"]["far"]) == (-10, True)
+    assert (rows["stock"]["pct"], rows["stock"]["drift"], rows["stock"]["far"]) == (0, -20, True)
+    ok(client.put("/api/settings/targets", json={"cash": 58, "fund": 42, "band": 3}))
+    rows = {r["key"]: r for r in ok(client.get("/api/summary"))["allocation"]["rows"]}
+    assert not rows["cash"]["far"] and not rows["fund"]["far"]  # 差 2 个百分点，没到 3
+    assert ok(client.put("/api/settings/targets", json={}))["targets"] is None  # 都空着：清掉
+    assert ok(client.get("/api/summary"))["allocation"] is None

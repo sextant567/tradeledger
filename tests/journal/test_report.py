@@ -109,7 +109,7 @@ def test_status_filter_and_options():
 
 def test_stats_endpoint_takes_several_parts_and_checks_the_filters(tmp_path):
     conn = ledger_db.connect(testdb(tmp_path / "t.db"))
-    account = ledger_db.polaris_account(conn)["id"]
+    account = ledger_db.journal_account(conn)["id"]
     store.save_journal(conn, account, js.attach(journal()))
     client = TestClient(create_app(testdb(tmp_path / "t.db"), static_dir=None), base_url="http://127.0.0.1:8100")
     got = client.get("/api/journal/stats", params={"account": account, "tab": "report,behavior"}).json()

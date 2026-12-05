@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from . import assets, monthly
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools,
-                   has_holdings, index, polaris_as_of, start_day, synced_pending)
+                   has_holdings, index, read_as_of, start_day, synced_pending)
 from .journal.journal import parse_option
 
 PERIODS = {"ytd": "今年", "12m": "近 12 个月", "all": "全部"}
@@ -57,7 +57,7 @@ def holdings(data: dict, today: date, base: str, account_id: int | None = None) 
             if it["place"] not in r["places"]:  # 没标的跟账户走：同一只放在几个地区的账户里就有几个
                 r["places"].append(it["place"])
             held = opened.get(aid, {}).get(it["symbol"])
-            cost = it.get("cost") if acct["method"] != "polaris" else (D(held[2]) if held else None)
+            cost = it.get("cost") if acct["method"] != "journal" else (D(held[2]) if held else None)
             if option:
                 r["options"].append({"symbol": it["symbol"], "quantity": it["quantity"], "value_base": v, "account": acct["name"]})
             else:
@@ -244,14 +244,14 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
         key = _purpose(acct, data)
         g = out.setdefault(key, {"key": key, "label": {"dca": "定投", "active": "主动"}[key], "accounts": [], "invested": ZERO, "value": ZERO, "units": ZERO})
         g["accounts"].append(acct["name"])
-        if acct["method"] == "polaris":
+        if acct["method"] == "journal":
             prev = ZERO
-            for r in sorted(ix["polaris_reads"], key=lambda r: (r["day"], r["id"])):
+            for r in ix["journal_reads"]:
                 delta = D(r["deposits"]) - prev
                 prev = D(r["deposits"])
                 if delta:
                     flow(g, delta, "USD", day(r["day"]))
-            read = polaris_as_of(ix["polaris_reads"], today)
+            read = read_as_of(ix["journal_reads"], today)
             for leg in synced_pending(aid, ix, read, today) if read else []:  # 券商记录还没到的转账：现值算了，投入也要算
                 flow(g, leg["amount"], "USD", leg["date"])
             g["value"] += conv(st["values"].get("USD", ZERO), "USD", today)

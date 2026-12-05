@@ -4,7 +4,7 @@ import { api, Row } from '../api'
 import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
 import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, TAG_NAME, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
-import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
+import { ConfirmDialog, Field, FormDialog, Loading, Names, Tag, Vals } from '../ui'
 import { ShownCard } from '../shownCard'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
@@ -217,9 +217,9 @@ export default function Chat({ s, reload, open, go }: PageProps) {
           <b>{title ?? '新对话'}</b>
           <button className="btn" onClick={() => pick(null)}>新对话</button>
         </div>
-        {!home ? (err ? <div className="error">{err}</div> : <div className="muted">读数中…</div>) : (
+        {!home ? (err ? <div className="error">{err}</div> : <Loading page />) : (
           <>
-            {msgs.length === 0 ? (loading ? <div className="msgs muted">读数中…</div> : <Welcome s={s} pick={example} />) : (
+            {msgs.length === 0 ? (loading ? <Loading page /> : <Welcome s={s} pick={example} />) : (
               <div className="msgs">
                 {msgs.map((m) => (m.role === 'user' ? (
                   <div key={m.id} className="msg user"><div className="bubble">{m.content}</div></div>
@@ -323,10 +323,10 @@ function tagChange(before: string[], after: string[]): string {
 
 // 还没说话：几句例子（点了放进输入框，改一改再发），账户名用自己的（归档、中转的不用）
 function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
-  const live = s.accounts.filter((a: Row) => !a.closed && !a.folded && a.method !== 'polaris')
+  const live = s.accounts.filter((a: Row) => !a.closed && !a.folded && a.method !== 'journal')
   const bank = live.find((a: Row) => a.region === 'cn' && a.kind === 'bank')?.name ?? '招行'
   const hk = live.find((a: Row) => a.region === 'hk')?.name ?? '汇丰'
-  const sync = s.accounts.find((a: Row) => a.method === 'polaris')?.name ?? '嘉信'
+  const sync = s.accounts.find((a: Row) => a.method === 'journal')?.name ?? '嘉信'
   const other = live.find((a: Row) => a.name !== bank)?.name ?? '蚂蚁基金'
   const stock = live.find((a: Row) => a.has_holdings || a.kind === 'broker')?.name ?? hk
   const examples = [

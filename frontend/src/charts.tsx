@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml, vertical } from './echart'
 import { compact, money, rate } from './fmt'
 
@@ -44,13 +44,15 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
 
 export type Share = { key: string; label: string; value: number; color: string }
 
-// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 的不写，负数的（卖出的期权）只写金额，不画
-export function ShareBar({ items, currency }: { items: Share[]; currency: string }) {
+// 占比：一根横条按金额切开（各块之间留 2px 缝），下面一项一行写金额和占百分之几；是 0 的不写，负数的（卖出的期权）只写金额，不画。
+// marks：每项后面再加一格（资产构成的目标配置）；有 mark 的项是 0 也列出来（定了目标、现在一点没有的）
+export function ShareBar({ items, currency, marks }: { items: Share[]; currency: string; marks?: Record<string, ReactNode> }) {
   const shown = items.filter((x) => x.value > 0.5)
-  const negative = items.filter((x) => x.value < -0.5)
+  const negative = items.filter((x) => x.value < -0.5 || (Math.abs(x.value) <= 0.5 && marks?.[x.key] !== undefined))
   const total = shown.reduce((a, x) => a + x.value, 0)
   if (!total) return <div className="muted">还没有资产</div>
   const pctOf = (v: number) => (v / total) * 100
+  const mark = (x: Share) => marks && <td className="num">{marks[x.key]}</td>
   return (
     <div className="share-wrap">
       <div className="sharebar" role="img" aria-label={shown.map((x) => `${x.label} ${pctOf(x.value).toFixed(0)}%`).join('，')}>
@@ -63,13 +65,15 @@ export function ShareBar({ items, currency }: { items: Share[]; currency: string
               <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
               <td className="num">{money(x.value, currency, 0)}</td>
               <td className="num muted">{pctOf(x.value) < 0.1 ? '<0.1' : pctOf(x.value).toFixed(1)}%</td>
+              {mark(x)}
             </tr>
           ))}
           {negative.map((x) => (
             <tr key={x.key}>
               <td><span className="sq" style={{ background: x.color }} />{x.label}</td>
               <td className="num">{money(x.value, currency, 0)}</td>
-              <td className="num muted">—</td>
+              <td className="num muted">{x.value < 0 ? '—' : '0%'}</td>
+              {mark(x)}
             </tr>
           ))}
         </tbody>

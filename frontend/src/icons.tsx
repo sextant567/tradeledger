@@ -1,5 +1,5 @@
 // 导航用的图标：一套线稿，线宽一样，颜色跟着文字走
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
 function Icon({ size = 20, children }: { size?: number; children: ReactNode }) {
   return (
@@ -43,6 +43,27 @@ export function Logo() {
         <rect x="15.25" y="8.5" width="1.5" height="13.5" rx="0.75" />
         <rect x="21" y="7" width="4" height="10" rx="1" />
         <rect x="22.25" y="5" width="1.5" height="14" rx="0.75" />
+      </g>
+    </svg>
+  )
+}
+
+// 等数的时候放的标（ui.tsx 的 Loading）：还是那个紫色方块，三根 K 线站在一条底上轮流长高，动画在 styles.css 的 .wait-mark
+export function WaitMark({ size }: { size: number }) {
+  const fill = 'wait-' + useId().replace(/[^\w-]/g, '') // 一页上可能有几个，渐变的 id 不能撞
+  return (
+    <svg className="wait-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <defs>
+        <linearGradient id={fill} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="var(--logo-1)" />
+          <stop offset="1" stopColor="var(--logo-2)" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="8" fill={`url(#${fill})`} />
+      <g fill="#ffffff">
+        <rect x="7" y="11" width="4" height="12" rx="1" />
+        <rect x="14" y="8" width="4" height="15" rx="1" />
+        <rect x="21" y="5" width="4" height="18" rx="1" />
       </g>
     </svg>
   )

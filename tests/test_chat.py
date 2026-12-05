@@ -271,9 +271,9 @@ def test_balances_save_together_or_not_at_all(setup):
 def test_balances_refuses_auto_synced_account(setup):
     c, model, ids = setup
     s = ok(c.get("/api/summary"))
-    polaris = next(a for a in s["accounts"] if a["method"] == "polaris")
+    schwab = next(a for a in s["accounts"] if a["method"] == "journal")
     model.replies += [tools(call("fill_balances", on_date="2026-09-30",
-                                 items=[{"account": polaris["id"], "currency": "USD", "amount": 50000}]))] * 3
+                                 items=[{"account": schwab["id"], "currency": "USD", "amount": 50000}]))] * 3
     [d] = send(c, "嘉信 5 万美元")["messages"][1]["drafts"]
     assert any("交易日志" in p for p in d["problems"])
 
@@ -387,7 +387,7 @@ def test_positions_change_adds_to_what_is_held(tmp_path):
     # 记法不分了（10-28）：银行里也能有股票；只有净值从交易日志算的那条不记
     assert draft(conn, today, "set_positions", account=ids["bank"], on_date="2026-10-20",
                  items=[{"symbol": "AAPL", "quantity": 1}])["problems"] == []
-    sync = db.polaris_account(conn)["id"]
+    sync = db.journal_account(conn)["id"]
     assert "交易日志" in draft(conn, today, "set_positions", account=sync, on_date="2026-10-20",
                               items=[{"symbol": "AAPL", "quantity": 1}])["problems"][0]
 
