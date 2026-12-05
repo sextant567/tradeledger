@@ -413,6 +413,16 @@ INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信',
     (3, "DELETE FROM journal_cache WHERE part IN ('bars', 'running')"),
     # QQ 机器人换成飞书（11-27，方案第 25、26 节）：QQ 的 AppID、AppSecret、当前对话删掉，不留在库里
     (4, "DELETE FROM settings WHERE key IN ('qq', 'qq_chat')"),
+    # 本位币挪进设置页（12-05，方案第 9 节）：网页、飞书一个本位币，存在 settings 的 base；以前飞书那份（settings 的 feishu 里的
+    # base）带过来，网页侧栏那份只在浏览器里、不进库
+    (5, """
+INSERT INTO settings (key, value)
+SELECT 'base', b FROM (SELECT CASE WHEN value IS JSON OBJECT THEN value::jsonb ->> 'base' END AS b FROM settings WHERE key = 'feishu') f
+WHERE b IN ('CNY', 'USD', 'HKD')
+ON CONFLICT (key) DO NOTHING;
+UPDATE settings SET value = (value::jsonb - 'base')::text
+WHERE key = 'feishu' AND CASE WHEN value IS JSON OBJECT THEN value::jsonb ? 'base' ELSE false END;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -587,6 +597,21 @@ def setting(conn: psycopg.Connection, key: str) -> str | None:
 def set_setting(conn: psycopg.Connection, key: str, value: str | None) -> None:
     conn.execute("INSERT INTO settings (key, value) VALUES (%s, %s) "
                  "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+BASES = ("CNY", "USD", "HKD")  # 和 calc.BASES 一样（db 不引 calc）
+
+
+def base(conn: psycopg.Connection) -> str:
+    """设置页上挑的本位币（settings 的 base）：网页的汇总、折算和飞书都按它，没挑过的是人民币。"""
+    got = setting(conn, "base")
+    return got if got in BASES else "CNY"
+
+
+def set_base(conn: psycopg.Connection, value: str) -> None:
+    if value not in BASES:
+        raise Refused(f"本位币只能是 {'、'.join(BASES)}")
+    set_setting(conn, "base", value)
 
 
 # ---------- 改，每改一行记一条 ----------

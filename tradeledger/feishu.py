@@ -2,7 +2,8 @@
 你在手机飞书上给它说一句，走对话页同一个 chat.reply 填成草稿，回一张卡片，点「存」才记进账本；每天早上把提醒推一张卡片给你。
 
 - 设置（settings 的 feishu）：App ID、App Secret（页面上只给最后 4 位）、你的 open_id（最近给账房说话的人，提醒推给他）、
-  问数按哪种本位币折、推不推提醒。不认人：飞书上只有应用「可用范围」里的人找得到账房，可用范围只放你
+  推不推提醒。问数、提醒折成设置页上挑的本位币（settings 的 base，和网页一个）。
+  不认人：飞书上只有应用「可用范围」里的人找得到账房，可用范围只放你
 - 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接。
@@ -75,20 +76,21 @@ def need_scope(msg: str) -> str:
 # ---------- 设置 ----------
 
 def config(c) -> dict:
-    """设置页上填的：app_id、secret、user（最近给账房说话的人的 open_id）、base（问数、提醒按哪种本位币折）、push（推不推提醒）。"""
+    """设置页上填的：app_id、secret、user（最近给账房说话的人的 open_id）、push（推不推提醒）；base 是设置页上挑的本位币
+    （问数、提醒按它折，和网页一个，存在 settings 的 base，不在飞书这份里）。"""
     try:
         got = json.loads(db.setting(c, "feishu") or "null")
     except ValueError:
         got = None
     got = got if isinstance(got, dict) else {}
     out = {k: v if isinstance(v := got.get(k), str) and v else None for k in ("app_id", "secret", "user")}
-    out["base"] = got.get("base") if got.get("base") in calc.BASES else "CNY"
+    out["base"] = db.base(c)
     out["push"] = got.get("push") is not False
     return out
 
 
 def save(c, **changes) -> dict:
-    """设置页上改 App ID、App Secret、本位币、推不推提醒，带了哪项改哪项，空着是清掉。换了 App ID，记的 open_id 也清掉
+    """设置页上改 App ID、App Secret、推不推提醒，带了哪项改哪项，空着是清掉。换了 App ID，记的 open_id 也清掉
     （open_id 每个应用不一样）。"""
     now = config(c)
     if "app_id" in changes:
@@ -103,10 +105,6 @@ def save(c, **changes) -> dict:
         if secret and (len(secret) > 100 or not secret.isascii() or not secret.isprintable() or re.search(r"\s", secret)):
             raise db.Refused("App Secret 里有空格、中文或者别的字，看看是不是多复制了")
         now["secret"] = secret
-    if "base" in changes:
-        if changes["base"] not in calc.BASES:
-            raise db.Refused(f"本位币只能是 {'、'.join(calc.BASES)}")
-        now["base"] = changes["base"]
     if "push" in changes:
         now["push"] = bool(changes["push"])
     _write(c, now)
@@ -120,7 +118,7 @@ def set_user(c, open_id: str | None) -> None:
 
 
 def _write(c, conf: dict) -> None:
-    out = {k: v for k, v in conf.items() if v and k != "push"}
+    out = {k: v for k, v in conf.items() if v and k not in ("push", "base")}
     if not conf["push"]:
         out["push"] = False
     db.set_setting(c, "feishu", json.dumps(out, ensure_ascii=False))
@@ -1057,11 +1055,11 @@ class Service:
         self.link.reconnect()
 
     def view(self, c) -> dict:
-        """设置页上的飞书那一块：App ID、填没填 App Secret（只给最后 4 位）、提醒推给谁（open_id 的前 8 位）、本位币、
+        """设置页上的飞书那一块：App ID、填没填 App Secret（只给最后 4 位）、提醒推给谁（open_id 的前 8 位）、
         推不推提醒、今天推过没有、连着没有、上次回消息、推提醒没成的原因。"""
         conf = config(c)
         s = conf["secret"]
         return {"app_id": conf["app_id"], "has_secret": s is not None, "secret_tail": s[-4:] if s and len(s) >= 16 else None,
-                "user": conf["user"][:8] if conf["user"] else None, "base": conf["base"], "push": conf["push"],
+                "user": conf["user"][:8] if conf["user"] else None, "push": conf["push"],
                 "pushed": db.setting(c, "feishu_pushed"), "running": self.started, **self.link.status(),
                 **self.bot.view(), **self.pusher.view()}

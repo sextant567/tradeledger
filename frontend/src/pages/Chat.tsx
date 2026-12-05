@@ -117,7 +117,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
     setMsgs((m) => [...m, mine])
     try {
       const r = await api<{ chat: ChatRow; messages: Msg[] }>('POST', '/api/chat/send',
-        { chat_id: cur, text: body, base: s.base, ...(cur === null && newModel ? { model: newModel } : {}) })
+        { chat_id: cur, text: body, ...(cur === null && newModel ? { model: newModel } : {}) })
       setMsgs((m) => [...m.filter((x) => x !== mine), ...r.messages])
       if (cur !== r.chat.id) {
         shown.current = r.chat.id
