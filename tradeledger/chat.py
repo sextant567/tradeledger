@@ -1915,10 +1915,18 @@ def _ask_month(x: _Fill, a: dict) -> dict:
     if row is None:
         x.bad(f"没有 {key} 的账" + (f"（从 {months[0]['month']} 开始记的）" if months else "（还没开始记）"))
         return {}
-    return {"month": key, "partial": row["partial"], "to": row["to"], "components": row["components"],
-            "change": row["change"], "net_end": row["net_end"],
-            "income_items": [{"name": i["name"], "base": i["base"]} for i in row["income_items"]],
-            "missing": report["missing_rates"]}
+    out = {"month": key, "partial": row["partial"], "to": row["to"], "components": row["components"],
+           "change": row["change"], "net_end": row["net_end"],
+           "income_items": [{"name": i["name"], "base": i["base"]} for i in row["income_items"]],
+           "missing": report["missing_rates"]}
+    if key < report["full_from"]:
+        out["note"] = _not_full(report["full_from"])
+    return out
+
+
+def _not_full(full_from: str) -> str:
+    """记全以前的月份（monthly.full_from）：还有没记的账户，月底净资产不全。"""
+    return f"{full_from} 以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商这类），那以前的月底净资产（net_end）不全，别拿来比"
 
 
 def _ask_months(x: _Fill, a: dict) -> dict:
@@ -1945,6 +1953,8 @@ def _ask_months(x: _Fill, a: dict) -> dict:
         out["note"] = f"一次最多给 {MAX_MONTHS} 个月，给的是最后 {MAX_MONTHS} 个月"
     if rows[0]["month"] > lo:
         out["note"] = (out.get("note", "") + f"；{rows[0]['month']} 以前还没开始记").lstrip("；")
+    if rows[0]["month"] < report["full_from"]:
+        out["note"] = (out.get("note", "") + "；" + _not_full(report["full_from"])).lstrip("；")
     return out
 
 

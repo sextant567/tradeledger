@@ -40,7 +40,7 @@ export function StackBars(props: {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
       tooltip: {
-        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
+        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex
           return tipHtml(keys[i], [

@@ -110,7 +110,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <div className="note">{head.income_items.length ? <Names items={head.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
           <div className="tile"><div className="label">{when}花销</div><div className="value">{b(-head.components.spend)}</div>
             <div className="note">{head.partial ? '月底填了余额才算得全' : '从银行余额倒算，含没记的利息'}</div></div>
-          <div className="tile"><div className="label">{when}投资涨跌</div>
+          <div className="tile"><div className="label">{when}投资涨跌<Info>投资账户市值的变化：卖掉落袋的 + 还拿着的浮盈涨跌 + 股息利息 − 费用，不含汇率。交易页的盈亏按平仓算，只有落袋的那块，所以和这里不一样；点下面一个月看拆开的</Info></div>
             <div className={'value ' + cls(head.components.invest)}>{signed(head.components.invest, base, 0)}</div>
             <div className="note">汇率 {signed(head.components.fx, base, 0)}</div></div>
         </div>

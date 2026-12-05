@@ -1043,6 +1043,19 @@ def test_a_few_months_and_more_kinds_of_charts(setup):
     assert "total 要大于 0" in notes(model.sent[-1])["s2"] and "柱子：series 写" in notes(model.sent[-1])["s2"]
 
 
+def test_months_before_the_books_were_full_say_so(setup):
+    """汇丰 10-18 才开始记（大笔新记的）：看 10 月以前的账告诉模型那时候还有没记的账户，月底净资产不全；10 月以后的不说。"""
+    c, model, ids = setup
+    ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-06-30", "amount": "15000"}))
+    ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "CNY", "on_date": "2026-10-18", "amount": "90000"}))
+    model.replies += [tools(call("get_month", "q1", from_month="2026-07", to_month="2026-11"), call("get_month", "q2", month="2026-08"),
+                            call("get_month", "q3", month="2026-11"), call("get_month", "q4", from_month="2026-10")), say("好")]
+    send(c, "这几个月净资产怎么变的")
+    got = notes(model.sent[-1])
+    assert "2026-10 以前还有没开始记的账户" in got["q1"] and "2026-10 以前还有没开始记的账户" in got["q2"]
+    assert "没开始记的账户" not in got["q3"] and "没开始记的账户" not in got["q4"]
+
+
 def test_several_loan_periods_paid_as_planned_at_once(setup):
     """「到上个月都按计划还了」：一次填成一张，列的是到那天为止还没确认的几期，存了按应还日、计划的金额记；能撤销；
     账本的情况里写着过了应还日还没确认的有几期；和金额一起说的、到那天没有没确认的退回去。"""

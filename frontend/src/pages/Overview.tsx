@@ -12,7 +12,8 @@ const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
 // 提醒点了去哪个页签
 const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
 
-// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、攒的、投资、汇率、利息和路费累加，几块加起来正好是净资产
+// 累计图（第 22 节）：净资产是怎么来的，每个月从最初记的、攒的、投资、汇率、利息和路费累加，几块加起来正好是净资产。
+// 从记全的那个月（full_from，最后一次大笔新记的）起累加：那以前还有没记的账户，净资产不全，不画（12-05 改的）
 const flow = (n: number) => ({ color: `var(--up-${n})`, down: `var(--down-${n})` })
 const SOURCES: BarSeries[] = [
   { key: 'started', label: '最初记的', color: 'var(--text-3)' },
@@ -77,10 +78,12 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
   // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）
   const [months, setMonths] = useState<any[]>([])
+  const [fullFrom, setFullFrom] = useState<string | null>(null)
   useEffect(() => {
-    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => setMonths(r.months), () => setMonths([]))
+    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => { setMonths(r.months); setFullFrom(r.full_from) }, () => setMonths([]))
   }, [s])
   const month = months.find((m: any) => m.partial) ?? null
+  const full = months.slice(Math.max(0, months.findIndex((m: any) => m.month === fullFrom)))  // 记全以后的月份
   // 资产构成：按资产类别、币种、钱放在哪、资产在哪四种分法，合计都是资产合计（含在途）
   const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--line-strong)' }] : []
   const shares: Record<typeof by, Share[]> = {
@@ -191,9 +194,14 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       )}
       {months.length > 1 && (
         <div className="card main">
-          <h2><span className="t">净资产从哪来<Info>从开始记账累加到每个月底，几块加起来正好是净资产。攒的 = 收入 + 其他进来的 − 花销；利息和路费是贷款利息、换汇和汇款的费用、点差</Info></span></h2>
-          <MonthBars months={months.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(months)} legendRows={SOURCES_LEGEND}
-            net={months.map((m: any) => m.net_end)} netLabel="净资产" netPlain currency={s.base} partialLast={months[months.length - 1].partial}
+          <h2><span className="t">净资产从哪来<Info>
+            {full.length < months.length
+              ? `从 ${full[0].month} 起累加到每个月底。这是最后一次大笔新记的月份（超过资产的 5%），在那以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商），净资产不全，不画。`
+              : '从开始记账累加到每个月底。'}
+            柱子是累计的，几块加起来正好是净资产；指到一个月写这个月多少（和「每月」页的数一样）和累计多少。最初记的 = 开始那时的净资产，加上之后新记的账户第一次记的数；攒的 = 收入 + 其他进来的 − 花销；利息和路费是贷款利息、换汇和汇款的费用、点差
+          </Info></span></h2>
+          <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
+            net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
             label="每月底的净资产拆成最初记的、攒的、投资、汇率、利息和路费" />
         </div>
       )}
