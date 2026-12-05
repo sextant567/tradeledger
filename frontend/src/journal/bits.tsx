@@ -27,11 +27,11 @@ export const fmtR = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${num(x)}R` 
 
 /** 交易标签 v2 的面（tradeledger/journal/trade_tags.py 的 FACETS，改那边要跟着改）：A 为什么做、B 下单时就知道的、C 纪律、D 平仓后 */
 export const FACET_GROUPS: [string, [string, string][]][] = [
-  ["为什么做", [["setup", "打法"]]],
-  ["下单时就知道的", [["instrument", "品种和方向"], ["scaling", "加仓方式"],
-    ["size", "仓位（最大持仓占净值）"], ["risk", "开仓风险（到止损亏净值）"], ["drawdown", "账户回撤（开仓前一天）"], ["recent", "近况"]]],
+  ["开仓依据", [["setup", "策略"]]],
+  ["下单时已知", [["instrument", "品种和方向"], ["scaling", "加仓方式"],
+    ["size", "仓位（最大持仓占净值）"], ["risk", "开仓风险（止损亏损占净值）"], ["drawdown", "账户回撤（开仓前一天）"], ["recent", "近况"]]],
   ["纪律（不看结果）", [["discipline", "违规项数"]]],
-  ["平仓后（看结果，只用来复盘）", [["horizon", "持有周期"], ["outcome", "结果（占开仓时净值）"]]],
+  ["平仓后（仅供复盘）", [["horizon", "持有周期"], ["outcome", "结果（占开仓时净值）"]]],
 ];
 /** 做对的事（页面标绿）：各面的好值 */
 export const GOOD_VALUES = new Set(["一次建仓", "顺势加仓", "合规"]);
@@ -52,7 +52,7 @@ export const pctTick = (v: number, step: number) => `${trimZeros(num(v, step < 0
 
 export function streakLabel(t: Trade): string {
   const n = t.streak || 0;
-  return n <= -3 ? "之前连亏 3 笔以上" : n < 0 ? "之前连亏 1–2 笔" : n === 0 ? "之前没有交易或持平" : n < 3 ? "之前连赚 1–2 笔" : "之前连赚 3 笔以上";
+  return n <= -3 ? "之前连亏 3 笔以上" : n < 0 ? "之前连亏 1–2 笔" : n === 0 ? "之前没有交易或持平" : n < 3 ? "之前连胜 1–2 笔" : "之前连胜 3 笔以上";
 }
 
 /** 带涨跌色的盈亏：+$1,234.56 */
@@ -200,7 +200,7 @@ export function BreakdownTable({ rows, unit = "笔" }: { rows: GroupRow[]; unit?
         <thead><tr>{heads.map((h, i) => <th key={i} className={i && i !== 4 ? "r" : ""}>{h}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.name} {...(r.count < (days ? 5 : MIN_SAMPLE) ? { className: "thin", title: "不到 30 笔：差异多半只是碰巧" } : {})}>
+            <tr key={r.name} {...(r.count < (days ? 5 : MIN_SAMPLE) ? { className: "thin", title: days ? "样本不足 5 天，差异可能是偶然" : "样本不足 30 笔，差异可能是偶然" } : {})}>
               <td className={r.name.length > 10 ? "long-name" : undefined}>{r.name}</td>
               <td className="r num">{r.count}</td>
               <td className="r num">{rate(r.win_rate)}</td>
@@ -241,7 +241,7 @@ export function Breakdown({ title, rows, unit = "笔" }: { title: string; rows: 
   return (
     <div className="card">
       <h3>{title}</h3>
-      {rows.length ? <BreakdownTable rows={rows} unit={unit} /> : <p className="muted">没有数据</p>}
+      {rows.length ? <BreakdownTable rows={rows} unit={unit} /> : <p className="muted">暂无数据</p>}
     </div>
   );
 }

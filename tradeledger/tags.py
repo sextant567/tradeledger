@@ -10,22 +10,22 @@ import json
 
 TAGS: list[dict] = [
     {"key": "frequent", "name": "常用", "group": "status",
-     "hint": "每周维护时问余额（嘉信是问导入）；记流水、填余额挑账户时排在前面"},
+     "hint": "每周维护时核对余额（嘉信为导入交易记录）；新增流水、更新余额时排在前面"},
     {"key": "archived", "name": "归档", "group": "status",
-     "hint": "不用了、还没销户的：账户表折到最下面一行，问数时不列，照样算进资产"},
+     "hint": "停用、未销户：账户表收进最后一行，问数时不列出，仍计入资产"},
     {"key": "transit", "name": "中转", "group": "use",
-     "hint": "钱只是路过（购汇的内地卡、Wise）：也折到最下面；每周看剩没剩着钱"},
+     "hint": "资金过路（购汇用的内地卡、Wise）：收进最后一行；每周检查留存的余额"},
     {"key": "salary", "name": "工资卡", "group": "use",
-     "hint": "记一笔收入默认进这个账户"},
+     "hint": "记录收入时的默认入账账户"},
     {"key": "emergency", "name": "应急金", "group": "use",
-     "hint": "现金够付几个月只算打了这个的账户；一个都没打的算内地全部的现金"},
+     "hint": "现金覆盖月数只计这些账户；都未标记时计内地全部现金"},
     {"key": "to_close", "name": "待销户", "group": "use",
-     "hint": "打算销的：每周那张底下列一行，销了填销户日期"},
+     "hint": "计划销户：列在「本周账户核对」底部，销户后填写销户日期"},
 ]
 # 自动的：不存，页面上标出来（看 auto）
 AUTO: list[dict] = [
-    {"key": "loan_debit", "name": "扣还款", "group": "auto", "hint": "贷款的扣款账户：每周看下周要扣的够不够"},
-    {"key": "dca_debit", "name": "扣定投", "group": "auto", "hint": "定投的扣款账户：每周看下周要扣的够不够"},
+    {"key": "loan_debit", "name": "扣还款", "group": "auto", "hint": "贷款的扣款账户：每周检查下周扣款是否足额"},
+    {"key": "dca_debit", "name": "扣定投", "group": "auto", "hint": "定投的扣款账户：每周检查下周扣款是否足额"},
 ]
 KEYS = [t["key"] for t in TAGS]
 NAMES = {t["key"]: t["name"] for t in TAGS + AUTO}

@@ -24,8 +24,8 @@ function metrics(unit: Unit): Metric[] {
     { key: "net", name: "净盈亏", get: value, show: showUnit(unit), tick: tickUnit(unit), signed: true },
     { key: "count", name: "笔数", get: (r) => r.count, show: (x) => num(x, 0), tick: (x) => num(x, 0) },
     { key: "win_rate", name: "胜率", get: (r) => (r.count ? r.win_rate : null), show: (x) => rate(x), tick: (x) => `${num(x, 0)}%`, color: "up" },
-    { key: "avg_win", name: "平均赚", get: (r) => r.avg_win, show: (x) => money(x), tick: (x) => compact(x), color: "up" },
-    { key: "avg_loss", name: "平均亏", get: (r) => r.avg_loss, show: (x) => money(x), tick: (x) => compact(x), signed: true },
+    { key: "avg_win", name: "平均盈利", get: (r) => r.avg_win, show: (x) => money(x), tick: (x) => compact(x), color: "up" },
+    { key: "avg_loss", name: "平均亏损", get: (r) => r.avg_loss, show: (x) => money(x), tick: (x) => compact(x), signed: true },
     { key: "profit_factor", name: "利润因子", get: (r) => r.profit_factor, show: (x) => num(x), tick: (x) => num(x, 1) },
     { key: "avg_quantity", name: "平均数量", get: (r) => r.avg_quantity, show: (x) => num(x, 0), tick: (x) => num(x, 0) },
   ];
@@ -67,8 +67,8 @@ function MetricChart({ rows, name, unit, first, second, onFirst, onSecond }: {
   return (
     <div className="card">
       <div className="j-metric">
-        <Select size="xs" allowDeselect={false} data={options} value={a.key} onChange={(v) => v && onFirst(v)} aria-label="图上的指标" comboboxProps={{ withinPortal: true }} />
-        <Select size="xs" clearable placeholder="+ 加指标" data={options.filter((m) => m.value !== a.key)} value={b?.key ?? null} onChange={onSecond} aria-label="再加一个指标" comboboxProps={{ withinPortal: true }} />
+        <Select size="xs" allowDeselect={false} data={options} value={a.key} onChange={(v) => v && onFirst(v)} aria-label="指标" comboboxProps={{ withinPortal: true }} />
+        <Select size="xs" clearable placeholder="+ 添加指标" data={options.filter((m) => m.value !== a.key)} value={b?.key ?? null} onChange={onSecond} aria-label="第二个指标" comboboxProps={{ withinPortal: true }} />
       </div>
       <EChart build={build} height={260} label={`${name}：${a.name}${b ? `、${b.name}` : ""}`} />
     </div>
@@ -97,8 +97,8 @@ function SummaryTable({ rows, name, unit }: { rows: ReportRow[]; name: string; u
       number("net", "净盈亏", (r) => r[unit], (x) => (unit === "pnl" ? <Pnl value={x} /> : show(x))),
       number("count", "笔数", (r) => r.count, (x) => num(x, 0)),
       number("avg_quantity", "平均数量", (r) => r.avg_quantity, (x) => num(x, 0)),
-      number("avg_win", "平均赚", (r) => r.avg_win, (x) => money(x)),
-      number("avg_loss", "平均亏", (r) => r.avg_loss, (x) => money(x)),
+      number("avg_win", "平均盈利", (r) => r.avg_win, (x) => money(x)),
+      number("avg_loss", "平均亏损", (r) => r.avg_loss, (x) => money(x)),
       number("pf", "利润因子", (r) => r.profit_factor, (x) => num(x)),
     ];
   }, [name, unit]);
@@ -157,7 +157,7 @@ function CrossMatrix({ dim, name, unit }: { dim: ReportDim; name: string; unit: 
     <div className="card">
       <div className="j-card-head">
         <h3>{`${name} × 前 ${symbols.length} 个标的`}</h3>
-        <div className="seg" role="group" aria-label="矩阵看什么">
+        <div className="seg" role="group" aria-label="矩阵指标">
           {([["net", "盈亏"], ["win", "胜率"], ["count", "笔数"]] as const).map(([key, text]) => <button key={key} type="button" aria-pressed={show === key} onClick={() => setShow(key)}>{text}</button>)}
         </div>
       </div>
@@ -186,9 +186,9 @@ function ReportCards({ dim, name, unit }: { dim: ReportDim; name: string; unit: 
   const active = row(dim.cards.active), win = row(dim.cards.win);
   return (
     <div className="tiles quad">
-      <Tile label={`最好的${name}`} value={best ?? "—"} note={note(row(best))} />
-      <Tile label={`最差的${name}`} value={worst ?? "—"} note={note(row(worst))} />
-      <Tile label={`最活跃的${name}`} value={active?.name ?? "—"} note={active ? `${active.count} 笔` : undefined} />
+      <Tile label={`最佳${name}`} value={best ?? "—"} note={note(row(best))} />
+      <Tile label={`最差${name}`} value={worst ?? "—"} note={note(row(worst))} />
+      <Tile label={`最活跃${name}`} value={active?.name ?? "—"} note={active ? `${active.count} 笔` : undefined} />
       <Tile label="胜率最高" value={win?.name ?? "—"} note={win ? `${rate(win.win_rate)} · ${win.count} 笔` : undefined} />
     </div>
   );
@@ -212,17 +212,17 @@ export function ReportPage({ part, tab, unit }: { part: ReportPart; tab: string;
     <div>
       <div className="j-dims">
         {meta.dims.length > 1 ? (
-          <div className="seg" role="group" aria-label="看哪个维度">
+          <div className="seg" role="group" aria-label="维度">
             {meta.dims.map((d) => <button key={d.key} type="button" aria-pressed={d.key === key} onClick={() => setPicked(d.key)}>{d.name}</button>)}
           </div>
         ) : <span />}
         {limited ? (
-          <div className="seg" role="group" aria-label="看前几个">
+          <div className="seg" role="group" aria-label="显示数量">
             {[10, 20, 1000].map((n) => <button key={n} type="button" aria-pressed={top === n} onClick={() => setTop(n)}>{n === 1000 ? "全部" : `前 ${n}`}</button>)}
           </div>
         ) : null}
       </div>
-      {!hasData ? <div className="card"><p className="muted">{key === "r" ? "写了止损的单子才有 R，这段时间没有" : key === "dte" ? "这段时间没有期权交易" : `这段时间没有${name}的数`}</p></div> : <>
+      {!hasData ? <div className="card"><p className="muted">{key === "r" ? "区间内无已设止损的交易，无 R" : key === "dte" ? "区间内无期权交易" : `区间内无${name}数据`}</p></div> : <>
         <section><ReportCards dim={dim} name={name} unit={unit} /></section>
         <section className="grid-2">
           <MetricChart rows={shown} name={name} unit={unit} first={left[0]} second={left[1]} onFirst={(k) => setLeft([k, left[1] === k ? null : left[1]])} onSecond={(k) => setLeft([left[0], k])} />
@@ -241,7 +241,7 @@ function WinLossColumn({ title, side, tone }: { title: string; side: WinLossSide
   return (
     <div className="card">
       <h3>{`${title}（${side.count} 笔）`}</h3>
-      <Kv rows={[["净盈亏", <Pnl value={side.net} />], ["合计占净值", signed(side.nav, 2)], ["平均每笔", <Pnl value={side.avg} />], ["最大一笔", money(side.largest)],
+      <Kv rows={[["净盈亏", <Pnl value={side.net} />], ["合计占净值", signed(side.nav, 2)], ["平均每笔", <Pnl value={side.avg} />], ["最大单笔", money(side.largest)],
         ["平均持仓天数", num(side.hold, 1)], ["平均数量", num(side.avg_quantity, 0)], ["最长连续", `${side.streak} 笔`], ["手续费", money(side.fees)]]} />
       {side.curve.length > 1 ? <div className="timechart" style={{ marginTop: 12 }}><TimeChart options={chart} /></div> : null}
     </div>
@@ -257,8 +257,8 @@ export function WinLossPage({ part }: { part: WinLossPart }) {
         <WinLossColumn title="亏损单" side={part.losses} tone="down" />
       </section>
       <section className="grid-2">
-        <div className="card"><h3>盈利单和亏损单有什么不同</h3><ContrastTable data={part.trade_contrast} /></div>
-        <div className="card"><h3>盈利日和亏损日有什么不同</h3><ContrastTable data={part.day_contrast} /></div>
+        <div className="card"><h3>盈利单与亏损单对比</h3><ContrastTable data={part.trade_contrast} /></div>
+        <div className="card"><h3>盈利日与亏损日对比</h3><ContrastTable data={part.day_contrast} /></div>
       </section>
     </div>
   );

@@ -48,7 +48,7 @@ export function ModelPick({ models, current, problem, reload, pick, done, down, 
       <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
     </svg>
   )
-  const notes = models.error ? [models.error + (models.fetched_at ? '，列的是上次取到的' : '')] : []
+  const notes = models.error ? [models.error + (models.fetched_at ? '，显示的是上次获取的列表' : '')] : []
   if (problem) notes.push(problem)
   const combobox = useCombobox({
     onDropdownOpen: () => {
@@ -74,16 +74,16 @@ export function ModelPick({ models, current, problem, reload, pick, done, down, 
           done?.()
         }}>
         <Combobox.Target targetType="button">
-          <button type="button" className="model-pick" title="换模型" aria-expanded={combobox.dropdownOpened} onClick={() => combobox.toggleDropdown()}>
-            <span>{current ?? none ?? '挑一个模型'}</span>
+          <button type="button" className="model-pick" title="切换模型" aria-expanded={combobox.dropdownOpened} onClick={() => combobox.toggleDropdown()}>
+            <span>{current ?? none ?? '选择模型'}</span>
             <svg width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M1 1l4 4 4-4" />
             </svg>
           </button>
         </Combobox.Target>
         <Combobox.Dropdown>
-          {many && <Combobox.Search value={q} placeholder="搜模型" aria-label="搜模型" autoComplete="off" spellCheck={false} onChange={(e) => setQ(e.currentTarget.value)} />}
-          <Combobox.Options className="model-list" aria-label="用哪个模型">
+          {many && <Combobox.Search value={q} placeholder="搜索模型" aria-label="搜索模型" autoComplete="off" spellCheck={false} onChange={(e) => setQ(e.currentTarget.value)} />}
+          <Combobox.Options className="model-list" aria-label="模型列表">
             {none && !q.trim() && (
               <Combobox.Option value={NONE} active={current === null} className="model-item">
                 <span className="name">{none}</span>
@@ -98,7 +98,7 @@ export function ModelPick({ models, current, problem, reload, pick, done, down, 
               </Combobox.Option>
             ))}
           </Combobox.Options>
-          {hits.length === 0 && (q.trim() || !none) && <div className="model-none">{all.length ? '没有叫这个的模型' : '还没取到模型列表'}</div>}
+          {hits.length === 0 && (q.trim() || !none) && <div className="model-none">{all.length ? '无匹配模型' : '未获取到模型列表'}</div>}
           {notes.length > 0 && <div className="model-note">{notes.join('；')}</div>}
         </Combobox.Dropdown>
       </Combobox>

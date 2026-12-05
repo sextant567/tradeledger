@@ -59,7 +59,7 @@ def add_file(conn, account_id: int, name: str, text: str) -> dict:
     acct = account_of(conn, account_id)
     broker = brokers.of(acct)
     if broker is None or broker.parse is None:
-        raise db.Refused(f"{acct['name']}的导出还不能导入")
+        raise db.Refused(f"{acct['name']}的导出暂不支持导入")
     name = Path(name).name[:120] or "导出"
     try:
         content = broker.clean(name, text) if broker.clean else text
@@ -412,14 +412,14 @@ def trade_review(conn, account_id: int, ask, model: str | None, start: date | No
     不给日期时复盘截至最新数据日的 days 天。只用存好的数据，不重算、不取行情。返回存下的复盘。"""
     data = store.load_journal(conn, account_id)
     if data is None:
-        raise db.Refused("这个账户还没有交易日志的数据，先导入")
+        raise db.Refused("该账户暂无交易日志数据，请先导入交易记录")
     end = end or date.fromisoformat(data["as_of"])
     start = start or end - timedelta(days=days - 1)
     if start > end:
-        raise db.Refused("开始的日子比结束的晚")
+        raise db.Refused("开始日期晚于结束日期")
     payload = review.review_input(data, start, end)
     if not payload["stats"]["count"]:
-        raise db.Refused(f"{start} 到 {end} 没有平仓的交易，没有可复盘的")
+        raise db.Refused(f"{start} 至 {end} 无已平仓交易，无法复盘")
     result = ask(payload)
     doc = {"period": payload["period"], "generated_at": datetime.now(NEW_YORK).isoformat(timespec="seconds"), "model": model,
            "stats": payload["stats"], "review": review.drop_unknown_impacts(result, payload), "input": payload}

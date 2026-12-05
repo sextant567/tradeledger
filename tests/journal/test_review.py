@@ -48,7 +48,7 @@ def test_review_input_summarizes_the_period():
     assert {r["name"]: r["net"] for r in payload["groups"]["B2 加仓方式"]} == {"摊低成本": -100.0, "一次建仓": 130.0}
     assert [(m["name"], m["source"], m["count"]) for m in payload["mistakes"]] == [("摊低成本", "违规清单", 1)]
     assert payload["without_mistakes"]["net"] == 130.0 and payload["stats"]["avg_r"] == 1.75  # B、C 写了止损：R 2.0、1.5
-    assert {r["name"] for r in payload["groups"]["A1 打法"]} == {"突破", "没写打法", "上线前"}
+    assert {r["name"] for r in payload["groups"]["A1 策略"]} == {"突破", "未写策略", "上线前"}
     assert payload["days"] == [{"date": "2026-10-07", "trades": 1, "net": -100.0}, {"date": "2026-10-09", "trades": 1, "net": 100.0},
                                {"date": "2026-10-14", "trades": 1, "net": 30.0}]
     # 逐笔按盈亏绝对值排（A、B 一样大），笔记带上
@@ -94,7 +94,7 @@ def test_ask_review_tries_once_more_when_the_format_is_wrong():
     assert ask_review(payload, LLM, transport)["headline"] == REVIEW.headline
     assert "格式不对" in requests[1]["messages"][-1]["content"]
     transport, _ = answer(called("不是 JSON"), called("还不是"))
-    with pytest.raises(chat.LLMError, match="格式不对"):
+    with pytest.raises(chat.LLMError, match="格式有误"):
         ask_review(payload, LLM, transport)
 
 

@@ -147,7 +147,7 @@ def test_trade_checks(tmp_path):
     assert t["symbol"] == "2800.HK"
     sell = {**buy, "side": "sell", "quantity": "150", "on_date": "2026-10-09"}
     r = c.post("/api/trades", json=sell)
-    assert r.status_code == 422 and r.json()["detail"] == "卖的比 2026-10-09 那天有的多：那天2800.HK有 100 股"
+    assert r.status_code == 422 and r.json()["detail"] == "卖出数量超过 2026-10-09 的持仓：当日2800.HK持有 100 股"
     ok(c.put(f"/api/trades/{t['id']}", json={**buy, "quantity": "150", "amount": "3750", "version": t["version"]}))
     s = ok(c.post("/api/trades", json=sell))
     ok(c.put(f"/api/trades/{s['id']}", json={**sell, "amount": "3800", "version": s["version"]}))
@@ -155,7 +155,7 @@ def test_trade_checks(tmp_path):
     price(conn, "2026-10-08", "2800.HK", "HKD", "25")
     conn.close()
     r = c.post("/api/trades", json={**buy, "currency": "USD"})
-    assert r.status_code == 422 and r.json()["detail"] == "2800.HK是用港币买卖的，金额写港币"
+    assert r.status_code == 422 and r.json()["detail"] == "2800.HK以港币计价，金额请填港币"
     sync = next(a for a in ok(c.get("/api/summary"))["accounts"] if a["method"] == "journal")["id"]
     for table, body in (("positions", {"account_id": sync, "on_date": "2026-10-08", "symbol": "AAPL", "quantity": "1"}),
                         ("trades", {**buy, "account_id": sync})):

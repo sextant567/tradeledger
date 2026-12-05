@@ -37,7 +37,7 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # 接口地址只有本机的�
 TIMEOUT = 90
 MAX_TOKENS = 8192  # 一句最多回多少 token（想的也算在里面），草稿用不了这么多
 # 想多想少：设置页上挑的，发 OpenAI 的 reasoning_effort；没挑的（按模型自己的）不发。完全不想 OpenAI 的写法里没有统一的开关
-REASONING = {"low": "少想", "high": "多想"}
+REASONING = {"low": "低", "high": "高"}
 LIST_TIMEOUT = 15
 LIST_EVERY, LIST_RETRY = timedelta(days=1), timedelta(hours=1)  # 模型列表一天取一次，没取到的一小时以后再试
 HISTORY = 40  # 最近多少条话发给模型
@@ -54,7 +54,7 @@ LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_o
 PLAN_FREQS = {"monthly": "每月", "weekly": "每周", "biweekly": "每两周", "daily": "每个交易日"}
 RECORDS = {"move": ("moves", "流水"), "balance": ("balances", "余额"), "trade": ("trades", "买卖")}  # 能改、删以前记的哪几种
 REGION_CURRENCY = {"cn": "CNY", "hk": "HKD", "us": "USD", "sg": "SGD"}
-TOPICS = {"loans": "贷款", "upcoming": "要还要扣的", "transit": "在路上的汇款", "accounts": "账户", "month": "每月的账",
+TOPICS = {"loans": "贷款", "upcoming": "待还款和待扣款", "transit": "在途汇款", "accounts": "账户", "month": "月度账目",
           "trades": "交易", "invest": "投资", "moves": "流水", "rates": "汇率"}
 # 问流水时能只看哪一种（income 是带名目的进账，dca 是定投扣的；不说的不列定投和期初）
 MOVE_TOPICS = {"exchange": "换汇", "transfer": "转账", "remit": "跨境汇款", "deposit": "存入", "withdraw": "取出",
@@ -160,7 +160,7 @@ def reasoning(c) -> str | None:
 def set_reasoning(c, value: str | None) -> None:
     """设置页上挑想多想少：low、high，None 是按模型自己的。每句都按库里现在的发。"""
     if value is not None and value not in REASONING:
-        raise db.Refused("想多想少只有按模型自己的、少想、多想")
+        raise db.Refused("思考强度只有模型默认、低、高")
     db.set_setting(c, "chat_reasoning", value)
 
 
@@ -414,7 +414,7 @@ def _explain(r: httpx.Response, llm: LLM) -> str:
 
 # ---------- 发给模型的规矩、账本的情况、工具 ----------
 
-RULES = """你是一个个人账本里的记账助手。用户用大白话说发生了什么（换汇、汇款、转账、工资到账、还款、定投、月底的余额、买卖股票），你调工具把它填成账本里的记录。填好的是草稿，用户在页面上看一眼、点「存」才记进账本。
+RULES = """你是一个个人账本里的记账助手。用户用大白话说发生了什么（换汇、汇款、转账、工资到账、还款、定投、月底的余额、买卖股票），你调工具把它填成账本里的记录。填好的是草稿，用户在页面上看一眼、点「保存」才记进账本。
 
 - 账户、贷款、定投计划只用下面列出来的编号，不要编。说的对不上、或者有两个都像的，先问是哪个，不要猜
 - 金额照用户说的写成数字：「2 万 3」是 23000，「1.5w」是 15000，「三千二」是 3200，「6 万 8」是 68000。不要自己算汇率、利息、手续费；没说的费用不写
@@ -463,7 +463,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 改、撤销（历史里每张草稿的结果都写着编号，比如「草稿 12」）：
 - 用户说刚才哪一张不对（金额、日期、账户，或者记错了种类）：照改过的重新调一次工具、填完整，replaces 写那张的编号；
   存过的那张会一起改掉，不会多出一条
-- 用户要撤销、删掉刚才存的那张：调 undo_saved；还没存的不用撤销，让用户点「不要了」
+- 用户要撤销、删掉刚才存的那张：调 undo_saved；还没存的不用撤销，让用户点「放弃」
 - 只能改、撤销这个会话里的；以前别处记的让用户去页面上改
 
 流水（record_move）：
@@ -587,7 +587,7 @@ def _plan_line(p: dict, data: dict, today: date) -> str | None:
         when += "，没确认的：" + ("、".join(d.isoformat() for d in todo) if todo else "没有")
     if p["paused_on"] and calc.day(p["paused_on"]) <= today:
         when += f"（{p['paused_on']} 起暂停了）"
-    src = f"{p['from_account']} {names.get(p['from_account'], '')}" if p["from_account"] else "外面"
+    src = f"{p['from_account']} {names.get(p['from_account'], '')}" if p["from_account"] else "外部"
     sym = f"（代码 {p['symbol']}）" if p["symbol"] else ""
     return (f"{p['id']}：{p['name']}{sym}｜{p['account_id']} {names.get(p['account_id'], '')}｜{src}｜"
             f"{_amount_text(p['amount'])} {calc.CURRENCY_NAMES.get(p['currency'], p['currency'])}｜{when}")
@@ -665,7 +665,7 @@ TOOLS = [
             "required": ["account", "currency", "amount"]}},
         "replaces": _REPLACES,
     }, ["on_date", "items"]),
-    _fn("pay_loan", "贷款按期还了一期（「已还」）。没说第几期的不写，按最早一期没确认的算；金额和计划一样的不写；没说哪天还的不写日期（到了应还日的算应还日，还没到的算今天）。", {
+    _fn("pay_loan", "贷款按期还了一期（「确认还款」）。没说第几期的不写，按最早一期没确认的算；金额和计划一样的不写；没说哪天还的不写日期（到了应还日的算应还日，还没到的算今天）。", {
         "loan": _id("贷款编号"),
         "period": _id("第几期"),
         "paid_on": _date("实际还款那天"),
@@ -687,7 +687,7 @@ TOOLS = [
         "note": _NOTE,
         "replaces": _REPLACES,
     }, ["loan"]),
-    _fn("confirm_dca", "按月、按周扣的定投扣了一期（「已扣」）。每个交易日扣的自动记，不用这个。", {
+    _fn("confirm_dca", "按月、按周扣的定投扣了一期（「确认扣款」）。每个交易日扣的自动记，不用这个。", {
         "plan": _id("定投计划编号"),
         "due": _date("哪一期（应扣的那天）；没说的不写，按最近一期没确认的算"),
         "amount": _num("实际扣了多少（和计划不一样才写）"),
@@ -838,15 +838,15 @@ TOOLS = [
     }, ["draft"]),
     # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
     _fn("get_overview", "看总览：净资产、资产、负债（平均年利率、一年利息）、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
-        "各币种、各地区有多少；资产按类别分、多快能用上（随时能用、几天能到、要卖才有、锁住的），和定的目标配置差多少；"
-        "每月要付多少（月供加花销）、内地的现金够付几个月；近两年每月底的净资产；总盈亏（total_gain：各账户从开户起一共赚亏多少，"
+        "各币种、各地区有多少；资产按类别分、流动性（即时可用、数日到账、需变现、锁定），和定的目标配置差多少；"
+        "每月刚性支出（月供加月均支出）、现金覆盖月数；近两年每月末的净资产；总盈亏（total_gain：各账户从开户起的盈亏合计，"
         "销户的也算，比投资收益的「全部」早，那个从开始记账起）。", {"base": _BASE}, []),
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
         "记的流水和买卖里最晚的一天），filled_on 是上次填余额那天；净值从交易日志算的（method 是 journal）updated_on 是日志算到哪天。"
         "写了 account 的只看这个账户，再给它的持仓、填过的余额、最近的流水。归档、中转的账户点了名才给；tags 是账户的标签。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
-    _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、赚了多少、占多少"
+    _fn("get_holdings", "看持仓：现在持有的股票、基金、期权，同一只各账户合起来：多少股、市值、成本、浮动盈亏、占多少"
         "（期权挂在标的下面）；券商的现金、基金、理财另列在 balances。", {
             "account": _id("只看某个账户的写编号"), "base": _BASE}, []),
     _fn("get_loans", "看贷款：每笔借了多少（principal）、还欠多少（remaining）、本金已还多少（paid_principal）、下一期哪天还多少、"
@@ -865,14 +865,14 @@ TOOLS = [
                  "dca 定投；没说的不写（不列定投）"},
         "base": _BASE}, []),
     _fn("get_month", "看每月的账（折成一种货币算的）：净资产这个月涨跌了多少（change）、从哪来（components：income 收入、"
-        "other_in 其他进来的、spend 花销、invest 投资涨跌、fx 汇率涨跌、interest 利息、costs 费用，往下的是负数，加起来是 change）、"
-        "月底净资产（net_end）。看一个月写 month，再给收入是哪几笔；看几个月一起比（近半年每月花了多少、净资产怎么变的）"
+        "other_in 其他流入、spend 支出（轧差）、invest 投资盈亏、fx 汇兑盈亏、interest 利息、costs 费用，往下的是负数，加起来是 change）、"
+        "月末净资产（net_end）。看一个月写 month，再给收入是哪几笔；看几个月一起比（近半年每月花了多少、净资产怎么变的）"
         "写 from_month、to_month，一个月一行。", {
         "month": {"type": "string", "description": "看一个月：哪个月，写成 2026-09；没说的不写，按这个月"},
         "from_month": {"type": "string", "description": "看几个月：从哪个月起，写成 2026-06；只写了 to_month 的按它往前 6 个月"},
         "to_month": {"type": "string", "description": "看几个月：到哪个月，写成 2026-11；没写的按这个月"},
         "base": _BASE}, []),
-    _fn("get_invest", "看投资收益：今年、近 12 个月、全部的投资涨跌、收益率、最大回撤，和基准比；按账户、按类别拆；"
+    _fn("get_invest", "看投资盈亏：今年、近 12 个月、全部的投资盈亏、时间加权收益率、最大回撤，和基准比；按账户、按类别拆；"
         "按月的收益率走势。", {
             "period": {"type": "string", "enum": ["ytd", "12m", "all"], "description":
                        "只看今年（ytd）、近 12 个月（12m）、全部（all）；没说的不写，三个都给"},
@@ -886,7 +886,7 @@ TOOLS = [
         "on_date": _date("问哪天的；没说的不写，按今天")}, []),
     _fn("show", "给用户看一张卡片（页面上和飞书上都画）：几块，从上往下。数写成 {\"value\": 数, \"unit\": 单位}，"
         "单位是币种（CNY、USD、HKD……）、%、股，或者空着；代码照单位写成 ¥12,000、12.3%。数要照看到的结果抄。", {
-            "title": {"type": "string", "description": "卡片的标题，短一点（「持仓」「这个月要还的」）"},
+            "title": {"type": "string", "description": "卡片的标题，短一点，用页面上的叫法（「持仓」「本月待还款」）"},
             "blocks": {"type": "array", "description":
                        "几块：{type: text, text}一段话；{type: table, columns: [列名], rows: [[格]]}一张表，格是字或者 {value, unit}；"
                        "{type: bar, title, unit, items: [{label, value}]}横条（比多少）；"
@@ -1167,7 +1167,7 @@ def _balances(x: _Fill, a: dict):
         aid, cur = x.account(it.get("account"), "账户"), x.currency(it.get("currency"), "币种")
         acc = x.accounts.get(aid)
         if acc and acc["method"] == "journal":
-            x.bad(f"{acc['name']}的净值从交易日志算，不用填余额")
+            x.bad(f"{acc['name']}的净值从交易日志算，不用更新余额")
         if (aid, cur) in seen:
             x.bad(f"{acc['name'] if acc else aid}的{calc.CURRENCY_NAMES.get(cur, cur)}填了两次")
         seen.add((aid, cur))
@@ -1217,7 +1217,7 @@ def _pay_through(x: _Fill, a: dict, loan: dict):
     s = _schedule(loan, x.data, x.today)
     todo = [p for p in s["periods"] if not p["confirmed"] and p["due"].isoformat() <= until]
     if not todo:
-        x.bad(f"{loan['name']}到 {until} 为止没有还没确认的")
+        x.bad(f"{loan['name']}截至 {until} 没有待确认的期")
     periods = [{"period": p["period"], "due": p["due"].isoformat(), "payment": _plain_number(p["payment"])} for p in todo]
     for p in periods:
         x.row("loan_payments", {"loan_id": loan["id"], "period": p["period"], "paid_on": p["due"], "amount": p["payment"],
@@ -1238,7 +1238,7 @@ def _prepay(x: _Fill, a: dict):
         s = _schedule(loan, x.data, x.today)
         left = calc.projected_remaining(loan, s, calc.day(paid_on))
         if left <= 0:
-            x.bad(f"{loan['name']}已经还清了")
+            x.bad(f"{loan['name']}已经结清了")
         else:
             principal = _plain_number(left)
             if amount is None:
@@ -1259,7 +1259,7 @@ def _dca(x: _Fill, a: dict):
     info = {"name": plan["name"], "currency": plan["currency"], "account_id": plan["account_id"],
             "from_account": plan["from_account"]}
     if plan["freq"] == "daily":
-        x.bad(f"{plan['name']}每个交易日自动记，不用确认；哪天没扣成说一声")
+        x.bad(f"{plan['name']}每个交易日自动入账，不用确认；哪天没扣成说一声")
         return "dca", {"plan_id": plan["id"]}, info
     done = {m["dca_due"] for m in x.data["moves"] if m["dca_plan_id"] == plan["id"]}
     due = x.day(a.get("due"), "哪一期", None)
@@ -1285,7 +1285,7 @@ def _dca_skip(x: _Fill, a: dict):
         return "dca_skip", {}, {}
     due = x.day(a.get("day"), "哪天", None)
     if plan["freq"] != "daily":
-        x.bad(f"{plan['name']}不是每个交易日扣的：那一期没扣就别点「已扣」，不用标")
+        x.bad(f"{plan['name']}不是每个交易日扣的：那一期没扣就别点「确认扣款」，不用标")
     elif due is None:
         x.bad("没说哪天没扣")
     else:
@@ -1293,7 +1293,7 @@ def _dca_skip(x: _Fill, a: dict):
         if d not in calc.dca_dues(plan, d, d, calc.trading_days(x.data)):
             x.bad(f"{due} {plan['name']}本来就不扣（不是交易日，或者不在计划的日子里）")
         elif any(s["plan_id"] == plan["id"] and s["due"] == due for s in x.data["dca_skips"]):
-            x.bad(f"{due} 已经标过没扣了")
+            x.bad(f"{due} 已经标过未扣款了")
     return "dca_skip", {"plan_id": plan["id"], "due": due}, {"name": plan["name"]}
 
 
@@ -1382,9 +1382,9 @@ def _arrive(x: _Fill, a: dict):
                  and (sent is None or m["on_date"] == sent) and (amt is None or _same_remit(Decimal(amt), m))]
     if len(found) != 1:
         if not found:
-            x.bad("没有在路上的汇款，都到了" if pool == 0 else f"在路上的 {pool} 笔里没有对得上的，问用户是哪一笔")
+            x.bad("没有在途汇款，都到账了" if pool == 0 else f"在途的 {pool} 笔里没有对得上的，问用户是哪一笔")
         else:
-            x.bad(f"在路上的有 {len(found)} 笔都对得上，问用户是哪天汇的、汇了多少")
+            x.bad(f"在途的有 {len(found)} 笔都对得上，问用户是哪天汇的、汇了多少")
         return "arrive", {}, {}
     m = found[0]
     arrived = x.day(a.get("arrived_on"), "到账日期", x.today)
@@ -1421,7 +1421,7 @@ def _dca_change(x: _Fill, a: dict):
     plan = x.plan(a.get("plan"))
     act = a.get("action")
     if act not in DCA_ACTIONS:
-        x.bad("没说是暂停、恢复、停掉还是改金额")
+        x.bad("没说是暂停、恢复、终止还是修改金额")
     if plan is None or act not in DCA_ACTIONS:
         return "dca_change", {}, {}
     name = plan["name"]
@@ -1455,7 +1455,7 @@ def _close(x: _Fill, a: dict):
     if acc is None:
         return "close_account", {}, {}
     if acc["method"] == "journal":
-        x.bad(f"{acc['name']}的净值从交易日志算，不用关")
+        x.bad(f"{acc['name']}的净值从交易日志算，不用销户")
     on = x.day(a.get("on_date"), "哪天关的", x.today)
     # 关掉以后这个账户的钱不再算进资产：还有钱的在卡片上写出来（只给用户看）
     left = []
@@ -1668,7 +1668,7 @@ def _review(x: _Fill, a: dict):
         return "review", {}, {}
     count = journal_stats.trade_stats(data, journal_stats.Filters(range="custom", start=start, end=end), ())["summary"]["count"]
     if not count:
-        x.bad(f"{start} 到 {end} 没有平掉的交易，没有可复盘的")
+        x.bad(f"{start} 到 {end} 没有已平仓的交易，没有可复盘的")
     return "review", {"account_id": acc["id"], "start": start, "end": end}, {"name": acc["name"], "count": count}
 
 
@@ -1770,7 +1770,7 @@ def _accept_month(x: _Fill, a: dict):
         x.bad("读不到每月的存档")
         return "month_accept", {}, {}
     if not x.conn.execute("SELECT 1 FROM monthly_archive WHERE month = %s", (key,)).fetchone():
-        x.bad(f"{key} 还没存档：过完的月份月底余额都填了、或者过了下个月 10 号才存，用不着确认")
+        x.bad(f"{key} 还没存档：过完的月份月末余额都更新了、或者过了下个月 10 号才存档，用不着确认")
         return "month_accept", {}, {}
     report = archive.attach(x.conn, x.monthly())
     row = next((r for r in report["months"] if r["month"] == key), None)
@@ -1794,7 +1794,7 @@ def _undo(x: _Fill, a: dict):
     if t["kind"] not in REPLACEABLE and t["kind"] != "dca_skip":
         x.bad(f"草稿 {n} 不是记进账本的那种，不用撤销")
     elif t["status"] == "pending":
-        x.bad(f"草稿 {n} 还没存，让用户点「不要了」就行")
+        x.bad(f"草稿 {n} 还没保存，让用户点「放弃」就行")
     elif t["status"] == "dropped":
         x.bad(f"草稿 {n} 没存，不用撤销")
     elif t.get("undone_by"):
@@ -2222,8 +2222,8 @@ def _look_plans(x: _Fill, a: dict) -> dict:
 # 工具名 → （算的函数，叫什么）；名字写在对话历史里（「看过持仓的数」）
 LOOKS = {"get_overview": (_look_overview, "总览"), "get_accounts": (_look_accounts, "账户"),
          "get_holdings": (_look_holdings, "持仓"), "get_loans": (_look_loans, "贷款"), "get_plans": (_look_plans, "定投计划"),
-         "get_upcoming": (_ask_upcoming, "要还要扣的"), "get_transit": (_ask_transit, "在路上的汇款"),
-         "get_moves": (_ask_moves, "流水"), "get_month": (_ask_month, "每月的账"), "get_invest": (_ask_invest, "投资收益"),
+         "get_upcoming": (_ask_upcoming, "待还款和待扣款"), "get_transit": (_ask_transit, "在途汇款"),
+         "get_moves": (_ask_moves, "流水"), "get_month": (_ask_month, "月度账目"), "get_invest": (_ask_invest, "投资盈亏"),
          "get_trades": (_ask_trades, "交易"), "get_rates": (_ask_rates, "汇率")}
 
 
@@ -2682,15 +2682,15 @@ def _status_for_model(d: dict | None) -> str:
         if d["kind"] == "undo":
             return head + f"用户点了「撤销」，草稿 {data['payload'].get('draft_id')} 记进账本的已经撤掉了"
         if data.get("final"):
-            return head + "用户改了以后点了「存」，记进账本的是：" + _dumps(data["final"])
-        return head + "用户点了「存」，已经记进账本"
+            return head + "用户改了以后点了「保存」，记进账本的是：" + _dumps(data["final"])
+        return head + "用户点了「保存」，已经记进账本"
     if d["status"] == "dropped":
         if data.get("replaced_by"):
             return head + f"没存，换成了草稿 {data['replaced_by']}"
-        return head + "用户点了「不要了」，没记"
+        return head + "用户点了「放弃」，没记"
     if data.get("problems"):
         return head + "没填成：" + "；".join(data["problems"])
-    return head + "做成草稿给用户看了，用户还没点「存」"
+    return head + "做成草稿给用户看了，用户还没点「保存」"
 
 
 # ---------- 会话、草稿 ----------

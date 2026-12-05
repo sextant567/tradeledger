@@ -306,7 +306,7 @@ def test_upload_is_refused_for_other_formats_and_amp(client, conn, schwab):
     amp = ledger_db.insert(conn, "accounts", {"name": "AMP", "institution": "amp", "region": "us", "kind": "futures",
                                               "method": "balance"})["id"]
     r = client.post("/api/journal/files", json={"account": amp, "name": "a.csv", "text": "a,b\n"})
-    assert r.status_code == 422 and "还不能导入" in r.json()["detail"]
+    assert r.status_code == 422 and "暂不支持导入" in r.json()["detail"]
 
 
 def test_an_account_without_equity_says_so_in_the_head(client, conn, monkeypatch):
@@ -395,7 +395,7 @@ def test_ai_review_only_goes_out_when_asked_and_is_stored(tmp_path, conn, schwab
     # 这段时间没有平仓的：说一声，不发
     client.post("/api/journal/reviews", json={**q, "start": "2020-01-01", "end": "2020-01-31"})
     last = client.get("/api/journal/job", params=q).json()["last"]
-    assert not last["ok"] and "没有平仓" in last["error"] and len(asked) == 1
+    assert not last["ok"] and "无已平仓交易" in last["error"] and len(asked) == 1
 
 
 def test_ai_review_needs_the_model_set_up(client, schwab):
@@ -454,8 +454,8 @@ def test_filters_for_reviewed_rating_and_marks(client, conn, schwab):
     assert ids(reviewed="no") == [b, c]
     assert ids(rating_min="1") == [a, b] and ids(rating_max="2") == [b]  # 没打过分的不算
     assert client.get("/api/journal/stats", params=q).json()["options"]["marks"] == ["大仓位"]
-    assert ids(marks="大仓位|分批进") == [c]
-    assert ids(marks="分批进") == []
+    assert ids(marks="大仓位|分批建仓") == [c]
+    assert ids(marks="分批建仓") == []
     assert client.get("/api/journal/stats", params={**q, "reviewed": "也许"}).status_code == 422
 
 

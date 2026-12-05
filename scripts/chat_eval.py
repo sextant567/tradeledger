@@ -111,7 +111,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", help="没写就是设置页上的默认模型")
     ap.add_argument("--reasoning", choices=["model", *chat.REASONING],
-                    help="想多想少：model 是按模型自己的；没写就是设置页上挑的")
+                    help="思考强度：model 是模型默认；没写就是设置页上挑的")
     ap.add_argument("--only", help="只跑句子里有这几个字的")
     ap.add_argument("--db", help="接口地址、key 从哪个库的设置里读（连接串，没给用 TRADELEDGER_DB；只读，不升级、不改）")
     a = ap.parse_args()
@@ -128,7 +128,7 @@ def main() -> None:
         raise SystemExit(f"{a.db} 里没有接口地址和 key：在页面的「设置」页签里填")
     if llm.model is None:
         raise SystemExit("没挑模型：加 --model，或者在页面的「设置」页签挑默认模型")
-    print(f"{llm.model}（{llm.base}，{chat.REASONING.get(llm.reasoning or '', '想多想少按模型自己的')}），今天当 {TODAY}")
+    print(f"{llm.model}（{llm.base}，{chat.REASONING.get(llm.reasoning or '', '思考强度按模型默认')}），今天当 {TODAY}")
 
     fake = make_conninfo(demo_data.DEMO, dbname=f"tradeledger_eval_{os.getpid()}")  # 编的库：用完删
     try:

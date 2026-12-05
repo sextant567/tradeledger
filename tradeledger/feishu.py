@@ -547,7 +547,7 @@ class Bot:
         except Exception as e:  # noqa: BLE001  回不出去：设置页上写原因
             log.warning("飞书回消息没成：%r", e)
             with self.lock:
-                self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e}"
+                self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 消息回复失败：{e}"
 
     def take(self, c, conf: dict, d: dict, progress: chat.Progress = _quiet) -> dict:
         """收到的一条：字交给 answer；图（也可以带着字）先抄成字再交给 answer；文件问是哪个账户的交易记录。
@@ -611,7 +611,7 @@ class Bot:
             if not ids:
                 ids = self._latest_pending(c)
                 if not ids:
-                    return feishu_card.text_card("没有等着存的草稿；要记什么直接说")
+                    return feishu_card.text_card("没有待保存的草稿；要记什么直接说")
             lines, rich, _ = self.act(c, cmd.group(1), ids, today, progress)
             # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
             return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
@@ -668,7 +668,7 @@ class Bot:
             card = self._turn(c, got[0]["chat_id"], got[0]["message_id"], today) if got else None
         except Exception:  # noqa: BLE001
             log.exception("飞书上的按钮没处理成")
-            return {"toast": {"type": "error", "content": "账本这边出错了，没存成，再点一次试试"}}
+            return {"toast": {"type": "error", "content": "账本这边出错了，没保存成，再点一次试试"}}
         finally:
             c.close()
         if not card:  # 找不到是哪一轮的：只能说一句
@@ -823,7 +823,7 @@ class Bot:
             return feishu_card.text_card(f"{name} 认不了：文件只认券商网站导出的交易历史（JSON、CSV）；截图直接发图片")
         accounts = pipeline.journal_accounts(c)
         if not any(a["can_import"] for a in accounts):
-            return feishu_card.text_card("账户里还没有能导入交易记录的券商：先在网页上加一个")
+            return feishu_card.text_card("暂无支持导入交易记录的券商账户：先在网页上新增账户")
         return feishu_card.file_ask(name, accounts, {"msg": message_id, "file": key, "name": name})
 
     def import_click(self, d: dict) -> dict:
@@ -891,7 +891,7 @@ class Bot:
                     self.send(job["open_id"], card)
                 except Exception as e2:  # noqa: BLE001
                     with self.lock:
-                        self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
+                        self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 消息回复失败：{e2}"
             return
         today = self.today()
         c = self.open_conn()
@@ -914,7 +914,7 @@ class Bot:
                 self.send(job["open_id"], card or feishu_card.card([feishu_card.md("\n".join(lines))]))
             except Exception as e2:  # noqa: BLE001
                 with self.lock:
-                    self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
+                    self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 消息回复失败：{e2}"
 
     def act(self, c, verb: str, ids: list[int], today: date, progress: chat.Progress = _quiet) -> tuple[list[str], bool, list[str]]:
         """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果；AI 复盘是点了才跑，结论接在后面
@@ -931,14 +931,14 @@ class Bot:
                 continue
             what = feishu_card.view(d, names).line()
             if d["kind"] in chat.NO_SAVE:
-                lines.append(f"{what}：是账本算给你看的数，不用存")
+                lines.append(f"{what}：是账本算给你看的数，不用保存")
             elif d["status"] != "pending":
-                lines.append(f"{'已经存过了' if d['status'] == 'saved' else '已经说了不要'}：{what}")
+                lines.append(f"{'已保存过' if d['status'] == 'saved' else '已放弃'}：{what}")
             elif verb == "不要":
                 chat.mark_draft(c, i, "dropped")
-                lines.append(f"不要了：{what}")
+                lines.append(f"已放弃：{what}")
             elif d["problems"]:
-                lines.append(f"⚠️ 还没填好：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者去页面上改一下")
+                lines.append(f"⚠️ 未填完整：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者到网页上编辑")
             else:
                 if d["kind"] == "review":
                     progress(None, "在复盘")
@@ -948,15 +948,15 @@ class Bot:
                         lines += feishu_card.review_result(done["result"])
                         rich = True
                     else:
-                        lines.append(f"✅ 存了：{what}")
+                        lines.append(f"✅ 已保存：{what}")
                 except (db.Refused, db.Conflict, db.NotFound) as e:
-                    lines.append(f"没存成：{what}，{e}")
+                    lines.append(f"保存失败：{what}，{e}")
                     failed.append(lines[-1])
                 except HTTPException as e:
-                    lines.append(f"没存成：{what}，{e.detail}")
+                    lines.append(f"保存失败：{what}，{e.detail}")
                     failed.append(lines[-1])
                 except chat.LLMError as e:
-                    lines.append(f"没复盘成：{e}")
+                    lines.append(f"复盘失败：{e}")
                     failed.append(lines[-1])
         return lines, rich, failed
 
@@ -1082,7 +1082,7 @@ class Pusher:
         except Exception as e:  # noqa: BLE001  推不出去：设置页上写原因，半小时后再试
             log.warning("飞书推提醒没成：%r", e)
             with self.lock:
-                self.last_error = f"{now.strftime('%m-%d %H:%M')} 推提醒没成：{e}"
+                self.last_error = f"{now.strftime('%m-%d %H:%M')} 提醒推送失败：{e}"
             return False
         finally:
             c.close()
@@ -1136,7 +1136,7 @@ class Pusher:
         except Exception as e:  # noqa: BLE001  推不出去：设置页上写原因，半小时后再试
             log.warning("飞书推每周的账户没成：%r", e)
             with self.lock:
-                self.last_error = f"{now.strftime('%m-%d %H:%M')} 推每周的账户没成：{e}"
+                self.last_error = f"{now.strftime('%m-%d %H:%M')} 本周账户核对推送失败：{e}"
             return False
         finally:
             c.close()
@@ -1179,11 +1179,11 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     for r in s["this_month"]["loans"]:
         if r["due"] <= today and not r["confirmed"] and not (r["loan_id"] in through and r["due"].isoformat() <= until):
             due.append({"due": r["due"].isoformat(), "act": {"k": "loan", "id": r["loan_id"], "p": r["period"]},
-                        "text": f"{r['name']} 第 {r['period']} 期要还 {feishu_card.amt(r['payment'], r['currency'])}"})
+                        "text": f"{r['name']} 第 {r['period']} 期应还 {feishu_card.amt(r['payment'], r['currency'])}"})
     for r in s["this_month"]["dca"]:
         if r.get("due") and r["due"] <= today and not r.get("confirmed") and not r.get("skipped"):
             due.append({"due": r["due"].isoformat(), "act": {"k": "dca", "id": r["plan_id"], "due": r["due"].isoformat()},
-                        "text": f"定投 {r['name']} 要扣 {feishu_card.amt(r['amount'], r['currency'])}"})
+                        "text": f"定投 {r['name']} 待扣款 {feishu_card.amt(r['amount'], r['currency'])}"})
     due.sort(key=lambda r: r["due"])
     return due, alerts
 

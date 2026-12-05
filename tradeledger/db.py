@@ -888,7 +888,7 @@ _LONG_DIGITS = re.compile(r"\d{12,}|\d{17}[Xx]")
 def check_sensitive(data: dict) -> None:
     for k, v in data.items():
         if k not in ("flow_id", "other_flow_id") and isinstance(v, str) and _LONG_DIGITS.search(re.sub(r"[\s-]", "", v)):  # 这两个是算出来的指纹
-            raise Refused(f"「{k}」里有一串像完整卡号、账号或身份证号的数字，不存；账户只存名称和后四位")
+            raise Refused(f"「{k}」含疑似完整卡号、账号或身份证号的数字，不予保存；账户只存名称和后四位")
     last4 = data.get("last4")
     if last4 is not None and len(str(last4)) > 4:
         raise Refused("账号只存后四位")
@@ -915,7 +915,7 @@ def insert_in_tx(conn: psycopg.Connection, table: str, data: dict) -> dict:
     cols = _clean(table, data)
     check_sensitive(cols)
     if table == "accounts" and cols.get("method") == "journal":
-        raise Refused("净值从交易日志算的账户只有一条，建库时就有了")
+        raise Refused("净值取自交易日志的账户只能有一个，建库时已创建")
     names = ", ".join(cols)
     marks = ", ".join("%s" for _ in cols)
     new_id = conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks}) RETURNING id", list(cols.values())).fetchone()[0]
@@ -937,9 +937,9 @@ def update_in_tx(conn: psycopg.Connection, table: str, id: int, data: dict, vers
     if before is None:
         raise NotFound(f"{table} 没有编号 {id}")
     if before["version"] != version:
-        raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再改")
+        raise Conflict(f"该记录已在别处修改（当前第 {before['version']} 版），请刷新后再编辑")
     if table == "accounts" and (before["method"] == "journal") != (cols.get("method", before["method"]) == "journal"):
-        raise Refused("净值从交易日志算的那条记法改不了；别的账户也改不成这种记法")
+        raise Refused("净值取自交易日志的账户不能更改记法，其他账户也不能改为这种记法")
     sets = ", ".join(f"{c} = %s" for c in cols)
     conn.execute(f"UPDATE {table} SET {sets}, version = version + 1 WHERE id = %s", [*cols.values(), id])
     after = get(conn, table, id)
@@ -958,9 +958,9 @@ def delete_in_tx(conn: psycopg.Connection, table: str, id: int, version: int | N
     if before is None:
         raise NotFound(f"{table} 没有编号 {id}")
     if version is not None and before["version"] != version:
-        raise Conflict(f"这一条在别处改过了（现在是第 {before['version']} 版），刷新以后再删")
+        raise Conflict(f"该记录已在别处修改（当前第 {before['version']} 版），请刷新后再删除")
     if table == "accounts" and before["method"] == "journal":
-        raise Refused("净值从交易日志算的那条删不了；不用了可以填「关掉的日期」")
+        raise Refused("净值取自交易日志的账户不能删除；停用请填「销户日期」")
     for child, fk in CHILDREN.get(table, []):
         for c in rows(conn, f"SELECT * FROM {child} WHERE {fk} = %s ORDER BY id", (id,)):
             conn.execute(f"DELETE FROM {child} WHERE id = %s", (c["id"],))
@@ -969,7 +969,7 @@ def delete_in_tx(conn: psycopg.Connection, table: str, id: int, version: int | N
         with conn.transaction():  # 保存点：删不了只退回这一句，外面的事务还能接着用
             conn.execute(f"DELETE FROM {table} WHERE id = %s", (id,))
     except IntegrityError:
-        raise Refused("还有别的记录用着这一条（比如账户下面的余额、流水），删不了；账户可以填「关掉的日期」")
+        raise Refused("仍有其他记录引用（如账户下的余额、流水），不能删除；账户停用请填「销户日期」")
     log_change(conn, table, str(id), "delete", before, None)
 
 
@@ -1002,16 +1002,16 @@ def revert_in_tx(conn: psycopg.Connection, change_id: int, strict: bool = False)
         raise Conflict("这一条存了以后在页面上又改过，在这里撤销不了，去页面上改")
     if op == "insert":
         if current is None:
-            raise Conflict("这一条已经不在了")
+            raise Conflict("该记录已不存在")
         delete_in_tx(conn, table, pk)
     elif op == "update":
         if current is None:
-            raise Conflict("这一条已经删掉了，先放回删除那一条")
+            raise Conflict("该记录已删除，请先还原对应的删除记录")
         # 加列以前记的修改没有新列，按空的放回去
         update_in_tx(conn, table, pk, _old_row(table, before), current["version"])
     else:
         if current is not None:
-            raise Conflict("这个编号已经有一条了")
+            raise Conflict("该编号已有记录")
         cols = {"id": pk, **_old_row(table, before), "version": before["version"] + 1}
         names = ", ".join(cols)
         conn.execute(f"INSERT INTO {table} ({names}) VALUES ({', '.join('%s' for _ in cols)})", list(cols.values()))

@@ -40,20 +40,21 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
   const series = active.map((l, i) => ({ key: String(l.id), label: l.name, color: debtColor(i) }))
   const names = keys.map((k, i) => (byYear ? k : i === 0 ? '本月' : k.slice(2)))
   const unit = byYear ? '年' : '月'
+  const title = show === 'pay' ? (byYear ? '未来每年还款额' : '未来月供') : `${unit}末剩余本金`
   return (
     <div className="card">
       <h2>
-        <span className="t">{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}</span>
+        <span className="t">{title}</span>
         <span className="tools">
-          <span className="seg" role="group" aria-label="看什么">
-            <button className={show === 'pay' ? 'on' : ''} aria-pressed={show === 'pay'} onClick={() => setShow('pay')}>要还多少</button>
-            <button className={show === 'left' ? 'on' : ''} aria-pressed={show === 'left'} onClick={() => setShow('left')}>还剩多少</button>
+          <span className="seg" role="group" aria-label="指标">
+            <button className={show === 'pay' ? 'on' : ''} aria-pressed={show === 'pay'} onClick={() => setShow('pay')}>{byYear ? '还款额' : '月供'}</button>
+            <button className={show === 'left' ? 'on' : ''} aria-pressed={show === 'left'} onClick={() => setShow('left')}>剩余本金</button>
           </span>
         </span>
       </h2>
       <StackBars keys={keys} names={names} series={series} values={show === 'pay' ? pay : left} currency={s.base}
-        totalLabel={show === 'pay' ? `这个${unit}一共还` : '还剩合计'} clip={show === 'pay'}
-        label={show === 'pay' ? `以后每个${unit}各笔贷款要还多少` : `每${unit}底各笔贷款还剩多少本金`} />
+        totalLabel={show === 'pay' ? `当${unit}还款合计` : '剩余本金合计'} clip={show === 'pay'}
+        label={show === 'pay' ? `各笔贷款未来每${unit}还款额` : `各笔贷款${unit}末剩余本金`} />
     </div>
   )
 }
@@ -74,16 +75,16 @@ export default function Loans({ s, reload, open }: PageProps) {
       {active.length > 0 && <LoanPlan s={s} active={active} />}
       <div className="card">
         <h2>贷款
-          <span className="tools"><button className="btn primary" onClick={() => edit(open, reload, '加一笔贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>加一笔贷款</button></span>
+          <span className="tools"><button className="btn primary" onClick={() => edit(open, reload, '新增贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>新增贷款</button></span>
         </h2>
         {err && <div className="error">{err}</div>}
-        {s.loans.length === 0 && <div className="muted">还没有贷款</div>}
+        {s.loans.length === 0 && <div className="muted">暂无贷款</div>}
         {s.loans.length > 0 && (
           <div className="scroll">
             <table>
               <thead>
                 <tr><th>名称</th><th className="num">剩余本金</th>{foreign && <th className="num">折{curName(s.base)}</th>}<th className="num">年利率</th>
-                  <th>方式</th><th className="num">下一期要还</th><th className="num">已还 / 共几期</th><th>哪个月还清</th></tr>
+                  <th>还款方式</th><th className="num">下期应还</th><th className="num">已还期数</th><th>结清月份</th></tr>
               </thead>
               <tbody>
                 {list.map((l: any) => {
@@ -93,9 +94,9 @@ export default function Loans({ s, reload, open }: PageProps) {
                   return (
                     <Fragment key={l.id}>
                       <tr className={'click' + (openId === l.id ? ' open' : '') + (l.settled ? ' dim' : '')} onClick={() => setOpenId(openId === l.id ? null : l.id)}>
-                        <td><span className="chev" />{l.name}{l.settled && <Tag kind="good">已还清</Tag>}
-                          {!l.settled && late > 0 && <Tag kind="red">{late} 期没确认</Tag>}
-                          {!l.settled && short > 0 && <Tag kind="warn">{short} 期少还</Tag>}</td>
+                        <td><span className="chev" />{l.name}{l.settled && <Tag kind="good">已结清</Tag>}
+                          {!l.settled && late > 0 && <Tag kind="red">{late} 期待确认</Tag>}
+                          {!l.settled && short > 0 && <Tag kind="warn">{short} 期部分还款</Tag>}</td>
                         <td className="num">{money(l.remaining, l.currency)}</td>
                         {foreign && <td className="num">{B(l.remaining_base)}</td>}
                         <td className="num">{Number(l.annual_rate_pct)}%</td>
@@ -134,31 +135,31 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
   return (
     <div className="detail-body">
       <div className="tools">
-        <button className="btn" onClick={() => prepayDialog(open, reload, l)}>记提前还款</button>
+        <button className="btn" onClick={() => prepayDialog(open, reload, l)}>提前还款</button>
         {late.length > 0 && (
           <button className="btn" onClick={() => open(
-            <ConfirmDialog title="到上个月都按计划还了" okLabel="确认"
-              text={`把第 ${late[0].period}–${late[late.length - 1].period} 期（${late.length} 期）都按计划的金额和日期记成已还？`}
+            <ConfirmDialog title="批量确认至上月" okLabel="确认"
+              text={`将第 ${late[0].period}–${late[late.length - 1].period} 期（共 ${late.length} 期）按计划金额和应还日确认为已还？`}
               onOk={() => api('POST', `/api/loans/${l.id}/confirm-through`, { until: lastMonthEnd })} onDone={reload} onClose={() => open(null)} />,
-          )}>到上个月都按计划还了</button>
+          )}>批量确认至上月</button>
         )}
         {/* 计息空着的是加这一项以前的贷款，按月 */}
-        <button className="btn" onClick={() => edit(open, reload, `改 ${l.name}`, 'loans', loanFields(s), { ...l, interest_basis: l.interest_basis || 'monthly' })}>改这笔贷款</button>
+        <button className="btn" onClick={() => edit(open, reload, `编辑贷款：${l.name}`, 'loans', loanFields(s), { ...l, interest_basis: l.interest_basis || 'monthly' })}>编辑贷款</button>
       </div>
       <div className="hint">
         {/* 一项一项不折断，窄的时候在两项之间换行 */}
-        {[`借 ${money(Number(l.principal), l.currency)}`, l.disbursed_on && `${l.disbursed_on} 放款`, `${l.months} 期`,
-          `第一期 ${l.first_due}`, l.matures_on && `${l.matures_on} 到期`, INTEREST_BASIS[l.interest_basis || 'monthly'],
-          l.account_id && `从${acc[l.account_id]}扣`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
+        {[`贷款金额 ${money(Number(l.principal), l.currency)}`, l.disbursed_on && `${l.disbursed_on} 放款`, `${l.months} 期`,
+          `首期还款日 ${l.first_due}`, l.matures_on && `${l.matures_on} 到期`, INTEREST_BASIS[l.interest_basis || 'monthly'],
+          l.account_id && `扣款账户 ${acc[l.account_id]}`, l.contract_payment && `合同月供 ${money(Number(l.contract_payment), l.currency)}`,
           `利息合计 ${money(l.interest_total, l.currency)}`]
           .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
         {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
-          <div>要是每期都按时还，现在该剩 {money(l.planned_remaining, l.currency)}；差在第 {l.behind.map((b: any) => b.period).join('、')} 期</div>
+          <div>按计划应剩本金 {money(l.planned_remaining, l.currency)}；差异在第 {l.behind.map((b: any) => b.period).join('、')} 期</div>
         )}
       </div>
       {l.prepays.length > 0 && (
         <div className="scroll"><table>
-          <thead><tr><th>提前还款</th><th className="num">金额</th><th>之后怎么算</th><th className="num">之后剩</th><th /></tr></thead>
+          <thead><tr><th>提前还款</th><th className="num">金额</th><th>调整方式</th><th className="num">剩余本金</th><th /></tr></thead>
           <tbody>
             {l.prepays.map((p: any) => (
               <tr key={p.id}>
@@ -169,7 +170,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
                 </td>
                 <td>{p.recalc === 'reduce' ? '减少月供' : '缩短期限'}</td>
                 <td className="num">{money(p.remaining, l.currency)}</td>
-                <td className="num"><button className="btn small" onClick={() => del(open, reload, 'loan_payments', p)}>删</button></td>
+                <td className="num"><button className="btn small" onClick={() => del(open, reload, 'loan_payments', p)}>删除</button></td>
               </tr>
             ))}
           </tbody>
@@ -177,7 +178,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
       )}
       <div className="scroll">
         <table>
-          <thead><tr><th>期</th><th>应还日</th><th className="num">月供</th><th className="num">利息</th><th className="num">本金</th><th className="num">剩余</th><th>确认了没有</th><th /></tr></thead>
+          <thead><tr><th>期</th><th>应还日</th><th className="num">月供</th><th className="num">利息</th><th className="num">本金</th><th className="num">剩余本金</th><th>状态</th><th /></tr></thead>
           <tbody>
             {l.schedule.map((p: any) => (
               <tr key={p.period} className={p.confirmed ? '' : p.due < s.today ? '' : 'dim'}>
@@ -189,21 +190,21 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
                 <td className="num">{money(p.remaining, l.currency)}</td>
                 <td>
                   {p.confirmed ? <>已还 {money(p.paid, l.currency)} <span className="muted">{md(p.paid_on)}</span></> :
-                    p.due < s.today ? <Tag kind="red" solo>过了还没确认</Tag> : <span className="muted">—</span>}
-                  {p.short > 0 && <Tag kind="warn">少还 {money(p.short, l.currency)}</Tag>}
-                  {p.extra > 0 && <Tag>多还 {money(p.extra, l.currency)}，算提前还本</Tag>}
+                    p.due < s.today ? <Tag kind="red" solo>逾期</Tag> : <span className="muted">—</span>}
+                  {p.short > 0 && <Tag kind="warn">部分还款，未还 {money(p.short, l.currency)}</Tag>}
+                  {p.extra > 0 && <Tag>超额还款 {money(p.extra, l.currency)}，计入提前还款</Tag>}
                 </td>
                 {/* 到期了没确认的「已还」是蓝的，一直在；还没到期的（点了问真正哪天还的）、确认过的「删」指到那一行才出来 */}
                 <td className={'num' + (!p.confirmed && p.due <= s.today ? '' : ' on-hover')}>
                   {p.confirmed ? (
-                    <button className="btn small" onClick={() => del(open, reload, 'loan_payments', { id: p.payment_id, version: p.payment_version })}>删</button>
+                    <button className="btn small" onClick={() => del(open, reload, 'loan_payments', { id: p.payment_id, version: p.payment_version })}>删除</button>
                   ) : p.due <= s.today ? (
                     <>
-                      <button className="btn small primary" onClick={() => act(() => quickPay(l.id, p.period, reload))}>已还</button>{' '}
-                      <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>金额不一样</button>
+                      <button className="btn small primary" onClick={() => act(() => quickPay(l.id, p.period, reload))}>确认还款</button>{' '}
+                      <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>按实际金额</button>
                     </>
                   ) : (
-                    <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>已还</button>
+                    <button className="btn small" onClick={() => payDialog(open, reload, l, p)}>确认还款</button>
                   )}
                 </td>
               </tr>

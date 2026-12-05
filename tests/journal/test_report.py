@@ -11,7 +11,7 @@ from tests.pgtest import testdb
 def t(id_, exit_date, pnl, entry=None, days=0, underlying="AAA", asset="stock", symbol=None, direction="long", quantity=10, cost=1000.0, avg_entry=100.0, avg_exit=101.0,
       r=None, nav=None, setup=None, mistakes=None, emotion=None, **kw):
     entry = entry or exit_date
-    facets = {"setup": setup or "没写打法", "instrument": "个股", "scaling": "一次建仓", "size": "轻仓 ≤10%", "recent": "正常"}
+    facets = {"setup": setup or "未写策略", "instrument": "个股", "scaling": "一次建仓", "size": "轻仓 ≤10%", "recent": "正常"}
     return {"id": id_, "symbol": symbol or underlying, "label": underlying, "underlying": underlying, "asset": asset, "direction": direction, "strategy": "做多",
             "entry_date": entry, "exit_date": exit_date, "days": days, "pnl": pnl, "cost": cost, "fees": 0.0, "fills": [], "quantity": quantity,
             "avg_entry": avg_entry, "avg_exit": avg_exit, "r": r, "nav_pct": nav if nav is not None else pnl / 100, "facets": facets, "violations": [],
@@ -48,7 +48,7 @@ def test_every_dimension_has_rows_cards_and_a_cross_matrix():
 
 def test_buckets():
     d = dims()
-    assert [r["name"] for r in d["hold"]["rows"]] == ["当天平", "1 天", "2–5 天", "6–20 天", "20 天以上"]
+    assert [r["name"] for r in d["hold"]["rows"]] == ["日内平仓", "1 天", "2–5 天", "6–20 天", "20 天以上"]
     assert [r["count"] for r in d["hold"]["rows"]] == [1, 1, 2, 0, 1]
     assert len(d["month"]["rows"]) == 12 and d["month"]["rows"][9]["count"] == 4  # 没有交易的月份也列
     assert [r["name"] for r in d["price"]["rows"]] == ["$100–200", "$200–500"]  # 只有股票
@@ -61,7 +61,7 @@ def test_buckets():
 def test_a_trade_can_fall_into_several_mistakes_and_the_symbol_dimension_has_no_matrix():
     d = dims()
     assert {r["name"]: r["count"] for r in d["mistake"]["rows"]} == {"追高": 2, "太急": 1}
-    assert {r["name"]: r["count"] for r in d["setup"]["rows"]} == {"没写打法": 2, "突破": 2, "回踩": 1}
+    assert {r["name"]: r["count"] for r in d["setup"]["rows"]} == {"未写策略": 2, "突破": 2, "回踩": 1}
     assert d["emotion"]["rows"][0]["name"] == "急"
     assert d["symbol"]["cross"]["symbols"] == [] and d["symbol"]["rows"][0]["name"] == "AAA"  # 按笔数
 
@@ -90,7 +90,7 @@ def test_filters_pick_trades():
     assert set(ids(hold_min="3", hold_max="5")) == {"B-1", "O-1"}
     assert ids(entry_min="200") == ["B-1"] and ids(amount_min="20000") == ["B-1"] and ids(qty_max="1") == ["O-1"]
     assert ids(r_min="0") == ["A-1"]  # 没写止损的没有 R，设了 R 就不看它们
-    assert set(ids(setups="突破|回踩")) == {"A-1", "B-1", "B-2"} and set(ids(setups="没写打法")) == {"A-2", "O-1"}
+    assert set(ids(setups="突破|回踩")) == {"A-1", "B-1", "B-2"} and set(ids(setups="未写策略")) == {"A-2", "O-1"}
     assert set(ids(mistakes="太急|没有这个")) == {"A-1"} and ids(emotions="急") == ["A-1"]
     assert ids(status="open") == []
 
@@ -104,7 +104,7 @@ def test_status_filter_and_options():
     assert js.trade_stats(journal(opens=[held]), js.Filters(status="closed"), parts=())["open_ids"] == []
     assert js.trade_stats(journal(opens=[held]), js.Filters(outcome="loss"), parts=())["open_ids"] == ["H-1"]  # 持仓中按已实现加浮动
     options = js.trade_stats(journal(), parts=())["options"]
-    assert options == {"setups": ["回踩", "没写打法", "突破"], "mistakes": ["太急", "追高"], "emotions": ["急"], "marks": []}
+    assert options == {"setups": ["回踩", "未写策略", "突破"], "mistakes": ["太急", "追高"], "emotions": ["急"], "marks": []}
 
 
 def test_stats_endpoint_takes_several_parts_and_checks_the_filters(tmp_path):

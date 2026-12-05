@@ -13,7 +13,7 @@ export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: R
     if (this.state.error && this.props.resetKeys.some((key, i) => key !== prev.resetKeys[i])) this.setState({ error: null })
   }
   render() {
-    return this.state.error ? <div className="error">这里显示不出来：{this.state.error.message}</div> : this.props.children
+    return this.state.error ? <div className="error">无法显示：{this.state.error.message}</div> : this.props.children
   }
 }
 
@@ -21,7 +21,7 @@ export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: R
 // page：整页、整个页签还没数，放在内容区当中；不写是卡片里、展开的行里这种小地方。height：等的是一张图，先把图的高度占上
 export function Loading({ page, height }: { page?: boolean; height?: number }) {
   return (
-    <div className={page ? 'wait-page' : 'wait-card'} role="status" aria-label="读数中" style={height ? { minHeight: height } : undefined}>
+    <div className={page ? 'wait-page' : 'wait-card'} role="status" aria-label="加载中" style={height ? { minHeight: height } : undefined}>
       <WaitMark size={page ? 44 : 28} />
     </div>
   )
@@ -31,7 +31,7 @@ export function Loading({ page, height }: { page?: boolean; height?: number }) {
 export function Info({ children }: { children: ReactNode }) {
   return (
     <Tooltip label={children} multiline offset={8} position="bottom-start" events={{ hover: true, focus: true, touch: true }} classNames={{ tooltip: 'info-pop' }}>
-      <button type="button" className="info-btn" aria-label="怎么算的" onClick={(e) => e.stopPropagation()}><IconInfo /></button>
+      <button type="button" className="info-btn" aria-label="说明" onClick={(e) => e.stopPropagation()}><IconInfo /></button>
     </Tooltip>
   )
 }
@@ -53,7 +53,7 @@ function Autofocus() {
 export function Dialog(props: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   return (
     <Modal opened onClose={props.onClose} title={props.title} size={props.wide ? 880 : 560} yOffset="7vh" xOffset={16} transitionProps={{ duration: 0 }} zIndex={200}
-      classNames={{ content: 'dialog' }} closeButtonProps={{ 'aria-label': '关' }} overlayProps={{ backgroundOpacity: 1, color: 'var(--overlay)', blur: 3 }}>
+      classNames={{ content: 'dialog' }} closeButtonProps={{ 'aria-label': '关闭' }} overlayProps={{ backgroundOpacity: 1, color: 'var(--overlay)', blur: 3 }}>
       <Autofocus />
       {props.children}
     </Modal>
@@ -144,7 +144,7 @@ export function FormDialog(props: {
     const missing = withUnits(props.fields).find((f) => f.required && (f.type === 'select' || f.type === 'currency') && (!f.show || f.show(vals)) && vals[f.key] === ''
       && !f.options?.some(([value]) => String(value) === ''))
     if (missing) {
-      setErr(`「${missing.label}」要挑一个`)
+      setErr(`请选择「${missing.label}」`)
       return
     }
     const data: Vals = { ...props.fixed }
@@ -177,7 +177,7 @@ export function FormDialog(props: {
         <div className="actions full">
           {props.side && <span className="left">{props.side}</span>}
           <button type="button" className="btn" onClick={props.onClose}>取消</button>
-          <button type="submit" className="btn primary" disabled={busy}>{props.submitLabel ?? '存'}</button>
+          <button type="submit" className="btn primary" disabled={busy}>{props.submitLabel ?? '保存'}</button>
         </div>
       </form>
     </Dialog>
@@ -290,15 +290,15 @@ function Fees({ v, set }: { v: any[]; set: (v: any[]) => void }) {
     <div className="fees">
       {v.map((r, i) => (
         <div className="row" key={i}>
-          <Pick value={r.kind} options={FEE_KINDS.map((k): [string, string] => [k, k])} onChange={(k) => upd(i, 'kind', k)} required label="费用是哪种" />
+          <Pick value={r.kind} options={FEE_KINDS.map((k): [string, string] => [k, k])} onChange={(k) => upd(i, 'kind', k)} required label="费用类型" />
           <CurrencySelect v={r.currency} set={(c) => upd(i, 'currency', c)} required />
           <TextInput inputMode="decimal" className="number-in" value={r.amount} onChange={(e) => upd(i, 'amount', e.currentTarget.value)} placeholder="金额" aria-label="费用金额" />
-          <button type="button" className="btn small" onClick={() => set(v.filter((_, j) => j !== i))}>去掉</button>
+          <button type="button" className="btn small" onClick={() => set(v.filter((_, j) => j !== i))}>移除</button>
         </div>
       ))}
       <div>
-        <button type="button" className="btn small" onClick={() => set([...v, { kind: '汇出行', currency: 'CNY', amount: '' }])}>加一项费用</button>
-        <span className="hint"> 另外付的才填；从金额里直接扣掉的不用填，付出和到账同币种时差额自己算出来</span>
+        <button type="button" className="btn small" onClick={() => set([...v, { kind: '汇出行', currency: 'CNY', amount: '' }])}>新增费用</button>
+        <span className="hint"> 只填另付的费用；从金额中直接扣除的不填，同币种时按付出与到账的差额计算</span>
       </div>
     </div>
   )
@@ -418,13 +418,13 @@ function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: a
         input.current?.blur()
       }}>
         <Combobox.Target>
-          <InputBase id={id} ref={input} value={q ?? label} placeholder={label || '搜：招行、HSBC、nanfang、zsyh……中文、英文、拼音、首字母都行'} autoComplete="off"
+          <InputBase id={id} ref={input} value={q ?? label} placeholder={label || '搜索：招行、HSBC、nanfang、zsyh……支持中文、英文、拼音、首字母'} autoComplete="off"
             onFocus={() => search('')} onClick={() => { if (!combobox.dropdownOpened) search(q ?? '') }} onChange={(e) => search(e.currentTarget.value)}
             onBlur={() => { setQ(null); combobox.closeDropdown() }} />
         </Combobox.Target>
         <Combobox.Dropdown>
           <Combobox.Options className="picker-list">
-            {hits.length === 0 ? <Combobox.Empty>清单里没有，不挑，自己填名称</Combobox.Empty> : hits.map((i) => (
+            {hits.length === 0 ? <Combobox.Empty>清单中没有，直接填写名称</Combobox.Empty> : hits.map((i) => (
               <Combobox.Option key={i.id} value={i.id}>
                 <span>{i.name}</span>
                 <span className="muted">{i.en !== i.name ? i.en : ''}</span>
@@ -434,7 +434,7 @@ function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: a
           </Combobox.Options>
         </Combobox.Dropdown>
       </Combobox>
-      {cur && <button type="button" className="btn" onClick={() => set('')}>不挑</button>}
+      {cur && <button type="button" className="btn" onClick={() => set('')}>清除</button>}
     </div>
   )
 }

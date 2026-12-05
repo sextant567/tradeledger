@@ -176,13 +176,13 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   function rename(c: ChatRow) {
     open(
-      <FormDialog title="改名" initial={{ title: c.title }} fields={[{ key: 'title', label: '名字', required: true }]}
+      <FormDialog title="重命名" initial={{ title: c.title }} fields={[{ key: 'title', label: '名称', required: true }]}
         onSubmit={(v) => api('PUT', `/api/chat/${c.id}`, v)} onDone={loadHome} onClose={() => open(null)} />,
     )
   }
   function remove(c: ChatRow) {
     open(
-      <ConfirmDialog title="删掉这个对话" okLabel="删" text={`删掉「${c.title}」？里面已经存进账本的不受影响。`}
+      <ConfirmDialog title="删除对话" okLabel="删除" text={`删除「${c.title}」？已保存到账本的记录不受影响。`}
         onOk={() => api('DELETE', `/api/chat/${c.id}`)} onDone={() => { if (c.id === cur) pick(null); loadHome() }}
         onClose={() => open(null)} />,
     )
@@ -200,14 +200,14 @@ export default function Chat({ s, reload, open, go }: PageProps) {
               <div key={c.id} className={'chat-item' + (c.id === cur ? ' on' : '')}>
                 <button className="title" title={c.title} onClick={() => pick(c.id)}>{c.title}</button>
                 <span className="ops">
-                  <button className="icon-btn" title="改名" aria-label="改名" onClick={() => rename(c)}><PencilIcon /></button>
-                  <button className="icon-btn" title="删掉" aria-label="删掉" onClick={() => remove(c)}><TrashIcon /></button>
+                  <button className="icon-btn" title="重命名" aria-label="重命名" onClick={() => rename(c)}><PencilIcon /></button>
+                  <button className="icon-btn" title="删除" aria-label="删除" onClick={() => remove(c)}><TrashIcon /></button>
                 </span>
               </div>
             ))}
           </section>
         ))}
-        {home && home.chats.length === 0 && <div className="hint chat-none">说过的话会留在这里</div>}
+        {home && home.chats.length === 0 && <div className="hint chat-none">暂无历史对话</div>}
       </aside>
       {side && <div className="chat-scrim" onClick={() => setSide(false)} />}
 
@@ -304,7 +304,7 @@ function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
         }} />
       <div className="composer-bar">
         {pickModel}
-        <button type="submit" className="send" disabled={!can} title="发出去（回车）" aria-label="发出去">
+        <button type="submit" className="send" disabled={!can} title="发送（回车）" aria-label="发送">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
           </svg>
@@ -318,7 +318,7 @@ function Composer({ value, set, send, busy, inputRef: ta, pickModel }: {
 function tagChange(before: string[], after: string[]): string {
   const plus = after.filter((k) => !before.includes(k)).map((k) => `「${TAG_NAME[k] ?? k}」`)
   const minus = before.filter((k) => !after.includes(k)).map((k) => `「${TAG_NAME[k] ?? k}」`)
-  return [plus.length ? `打上${plus.join('')}` : '', minus.length ? `去掉${minus.join('')}` : ''].filter(Boolean).join('；') || '不变'
+  return [plus.length ? `添加${plus.join('')}` : '', minus.length ? `移除${minus.join('')}` : ''].filter(Boolean).join('；') || '不变'
 }
 
 // 还没说话：几句例子（点了放进输入框，改一改再发），账户名用自己的（归档、中转的不用）
@@ -339,7 +339,7 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
   return (
     <div className="welcome">
       <h2>说一句，帮你填好</h2>
-      <p className="muted"><Names items={['换汇', '汇款', '工资', '还款', '定投', '月底的余额', '买卖股票都行']} /></p>
+      <p className="muted"><Names items={['换汇', '汇款', '工资', '还款', '定投', '月末余额', '买卖股票都行']} /></p>
       <div className="chips">
         {examples.map((t) => <button key={t} className="chip" onClick={() => pick(t)}>{t}</button>)}
       </div>
@@ -350,7 +350,7 @@ function Welcome({ s, pick }: { s: S; pick: (t: string) => void }) {
 // ---------- 草稿卡片 ----------
 
 const accOf = (s: S, id: number | null | undefined) => (id == null ? null : s.accounts.find((a: Row) => a.id === id) ?? null)
-const accName = (s: S, id: number | null | undefined) => (id == null ? '外面' : accOf(s, id)?.name ?? `账户 ${id}`)
+const accName = (s: S, id: number | null | undefined) => (id == null ? '外部' : accOf(s, id)?.name ?? `账户 ${id}`)
 const day = (d: string | null | undefined) => (!d ? '—' : d.slice(0, 4) === todayBJ().slice(0, 4) ? md(d) : ymd(d))
 const amt = (x: any, cur: string) => money(Number(x), cur)
 
@@ -376,10 +376,10 @@ type View = { title: string; sub?: string; lines: [string, ReactNode][]; table?:
 type Find = (id: number) => Draft | undefined
 
 const line = (k: string, v: ReactNode): [string, ReactNode][] => [[k, v]]
-const DCA_ACTION: Record<string, string> = { pause: '暂停', resume: '恢复', stop: '停掉', amount: '改金额' }
+const DCA_ACTION: Record<string, string> = { pause: '暂停', resume: '恢复', stop: '终止', amount: '修改金额' }
 const RECORD: Record<string, string> = { move: '流水', balance: '余额', trade: '买卖' }
-const RECORD_FIELD: Record<string, string> = { on_date: '日期', from_amount: '付出', to_amount: '到账', amount: '金额', quantity: '股数', arrived_on: '到账日期', note: '备注' }
-const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他进来的', spend: '花销', invest: '投资涨跌', fx: '汇率涨跌', interest: '利息', costs: '费用' }
+const RECORD_FIELD: Record<string, string> = { on_date: '日期', from_amount: '转出金额', to_amount: '到账金额', amount: '金额', quantity: '股数', arrived_on: '到账日期', note: '备注' }
+const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他流入', spend: '支出（轧差）', invest: '投资盈亏', fx: '汇兑盈亏', interest: '利息', costs: '费用' }
 // 草稿上「存」按钮写什么；能「改一下」的几种（和 editDraft 里的一样）
 const SAVE_LABEL: Record<string, string> = { review: '开始复盘', month_accept: '确认' }
 const EDITABLE = new Set(['move', 'income', 'balances', 'positions', 'pay_loan', 'prepay', 'dca', 'dca_skip', 'trade', 'arrive', 'dca_change',
@@ -388,7 +388,7 @@ const EDITABLE = new Set(['move', 'income', 'balances', 'positions', 'pay_loan',
 // 以前记的一条（改、删的那一条，对上的几条）写成一行
 function recordLine(s: S, r: Row): string {
   if (r.what === 'balance') return `${day(r.on_date)} ${accName(s, r.account_id)} 余额 ${amt(r.amount, r.currency)}`
-  if (r.what === 'trade') return `${day(r.on_date)} ${accName(s, r.account_id)} ${r.side === 'sell' ? '卖了' : '买了'} ${r.symbol} ${Number(r.quantity).toLocaleString('en-US')} 股 ${amt(r.amount, r.currency)}`
+  if (r.what === 'trade') return `${day(r.on_date)} ${accName(s, r.account_id)} ${r.side === 'sell' ? '卖出' : '买入'} ${r.symbol} ${Number(r.quantity).toLocaleString('en-US')} 股 ${amt(r.amount, r.currency)}`
   if (r.income_name) return `${day(r.on_date)} ${r.income_name} ${accName(s, r.to_account)} ${amt(r.to_amount, r.to_currency)}`
   if (r.from_account == null) return `${day(r.on_date)} 存入 ${accName(s, r.to_account)} ${amt(r.to_amount, r.to_currency)}`
   if (r.to_account == null) return `${day(r.on_date)} 取出 ${accName(s, r.from_account)} ${amt(r.from_amount, r.from_currency)}`
@@ -417,11 +417,11 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         title: moveKind({ kind, with_fx: r.from_currency !== r.to_currency }),
         lines: [
           ['日期', day(r.on_date)],
-          ['从', <span className="nw">{accName(s, r.from_account)} {amt(r.from_amount, r.from_currency)}</span>],
-          ['到', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>],
+          ['转出方', <span className="nw">{accName(s, r.from_account)} {amt(r.from_amount, r.from_currency)}</span>],
+          ['转入方', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>],
           ...(dealRate(r) ? [['成交汇率', dealRate(r)] as [string, ReactNode]] : []),
           ...(fees.length ? [['费用', <Names items={fees.map((f) => `${f.kind} ${amt(f.amount, f.currency)}`)} />] as [string, ReactNode]] : []),
-          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag kind="warn" solo>在路上</Tag>] as [string, ReactNode]] : []),
+          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag kind="warn" solo>在途</Tag>] as [string, ReactNode]] : []),
           ...note(r.note),
         ],
         go: ['moves', '流水'],
@@ -431,14 +431,14 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const r = p.row ?? {}
       return {
         title: '收入', sub: r.income_name ?? undefined,
-        lines: [['日期', day(r.on_date)], ['进', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>], ...note(r.note)],
+        lines: [['日期', day(r.on_date)], ['入账', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>], ...note(r.note)],
         go: ['moves', '流水'],
       }
     }
     case 'balances': {
       const rows: Row[] = p.rows ?? []
       return {
-        title: '填余额',
+        title: '更新余额',
         lines: [['日期', day(rows[0]?.on_date)]],
         table: (
           <table className="mini">
@@ -461,8 +461,8 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return {
         title: '还款', sub: d.info.name,
         lines: p.period ? [
-          ['哪一期', <span className="nw">第 {p.period} 期，{day(d.info.due)} 应还</span>],
-          ['还了', <>{amt(p.amount, cur)}<span className="muted">{same ? '（按计划）' : `（计划 ${amt(d.info.planned, cur)}）`}</span></>],
+          ['期数', <span className="nw">第 {p.period} 期，{day(d.info.due)} 应还</span>],
+          ['还款金额', <>{amt(p.amount, cur)}<span className="muted">{same ? '（按计划）' : `（计划 ${amt(d.info.planned, cur)}）`}</span></>],
           ['还款日', day(p.paid_on)],
           ...(p.principal != null ? [['其中本金', amt(p.principal, cur)] as [string, ReactNode]] : []),
           ...note(p.note),
@@ -479,10 +479,10 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return {
         title: '还款', sub: d.info.name,
         lines: periods.length ? [
-          ['哪几期', <span className="nw">{which}，共 {periods.length} 期</span>],
-          ['到哪天为止', day(p.until)],
-          ['按计划', amt(total, cur)],
-          ['还款日', '按应还日记'],
+          ['期数', <span className="nw">{which}，共 {periods.length} 期</span>],
+          ['截止日期', day(p.until)],
+          ['计划金额', amt(total, cur)],
+          ['还款日', '按应还日记录'],
         ] : [],
         go: ['loans', '贷款'],
       }
@@ -494,17 +494,17 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         const interest = Number(r.amount) - Number(r.principal)
         const assumed: number[] = d.info.assumed ?? []
         return {
-          title: '全部还清', sub: d.info.name,
+          title: '提前结清', sub: d.info.name,
           lines: [
             ['日期', day(r.paid_on)],
-            ['剩的本金', amt(r.principal, cur)],
-            ['一共扣了', amt(r.amount, cur)],
+            ['剩余本金', amt(r.principal, cur)],
+            ['扣款金额', amt(r.amount, cur)],
             ...(interest > 0 ? line('其中利息', amt(interest, cur)) : []),
             ...note(r.note),
           ],
           warn: d.status !== 'pending' ? undefined : assumed.length
-            ? `第 ${assumed.join('、')} 期还没确认，先按已经按计划还了算；存完去「贷款」把${assumed.length > 1 ? '那几期' : '那一期'}确认了`
-            : interest <= 0 ? '扣了多少没说，先按剩的本金写；银行连利息一起扣的，点「改一下」填上实际扣的' : undefined,
+            ? `第 ${assumed.join('、')} 期待确认，暂按已按计划还款计算；保存后到「贷款」确认${assumed.length > 1 ? '这几期' : '这一期'}`
+            : interest <= 0 ? '未提供扣款金额，暂按剩余本金记录；银行连同利息扣款的，点「编辑」填写实际扣款金额' : undefined,
           go: ['loans', '贷款'],
         }
       }
@@ -514,7 +514,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ['日期', day(r.paid_on)],
           ['金额', amt(r.amount, cur)],
           ...(r.principal != null ? [['其中本金', amt(r.principal, cur)] as [string, ReactNode]] : []),
-          ['之后', r.recalc === 'reduce' ? '减少月供：剩下的期数不变' : '缩短期限：月供不变，还清为止'],
+          ['提前还款后', r.recalc === 'reduce' ? '减少月供：剩余期数不变' : '缩短期限：月供不变'],
           ...note(r.note),
         ],
         go: ['loans', '贷款'],
@@ -522,34 +522,34 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
     }
     case 'dca':
       return {
-        title: '定投扣了', sub: d.info.name,
+        title: '定投扣款', sub: d.info.name,
         lines: p.due ? [
-          ['哪一期', day(p.due)],
-          ['扣了', amt(p.amount, d.info.currency ?? 'CNY')],
-          ['从哪到哪', <span className="nw">{accName(s, d.info.from_account)} → {accName(s, d.info.account_id)}</span>],
+          ['扣款日', day(p.due)],
+          ['扣款金额', amt(p.amount, d.info.currency ?? 'CNY')],
+          ['账户', <span className="nw">{accName(s, d.info.from_account)} → {accName(s, d.info.account_id)}</span>],
         ] : [],
         go: d.info.account_id ? [`accounts#a${d.info.account_id}`, '账户'] : undefined,
       }
     case 'dca_skip':
       return {
-        title: '定投没扣', sub: d.info.name,
-        lines: p.due ? [['哪天', <span className="nw">{day(p.due)} {weekdayOf(p.due)}</span>]] : [],
+        title: '定投未扣款', sub: d.info.name,
+        lines: p.due ? [['日期', <span className="nw">{day(p.due)} {weekdayOf(p.due)}</span>]] : [],
       }
     case 'positions': {
       const rows: Row[] = p.rows ?? []
       const before: Row = d.info.before ?? {}
       const avg = rows.some((r) => r.avg_cost != null)
       return {
-        title: '改持仓', sub: rows[0] ? accName(s, rows[0].account_id) : undefined,
+        title: '调整持仓', sub: rows[0] ? accName(s, rows[0].account_id) : undefined,
         lines: [['日期', day(rows[0]?.on_date)]],
         table: (
           <table className="mini">
-            <thead><tr><th>代码</th><th className="num">原来</th><th className="num">改成</th>{avg && <th className="num">平均成本</th>}</tr></thead>
+            <thead><tr><th>代码</th><th className="num">调整前</th><th className="num">调整后</th>{avg && <th className="num">平均成本</th>}</tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.symbol}>
                   <td>{r.symbol}</td>
-                  <td className="num">{before[r.symbol] == null ? <span className="muted">没有</span> : `${Number(before[r.symbol]).toLocaleString('en-US')} 股`}</td>
+                  <td className="num">{before[r.symbol] == null ? <span className="muted">无</span> : `${Number(before[r.symbol]).toLocaleString('en-US')} 股`}</td>
                   <td className="num">{Number(r.quantity).toLocaleString('en-US')} 股</td>
                   {avg && <td className="num">{r.avg_cost == null ? '' : Number(r.avg_cost).toLocaleString('en-US')}</td>}
                 </tr>
@@ -565,12 +565,12 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const sell = r.side === 'sell'
       const est = d.info.estimate
       return {
-        title: sell ? '卖了' : '买了', sub: r.account_id ? accName(s, r.account_id) : undefined,
+        title: sell ? '卖出' : '买入', sub: r.account_id ? accName(s, r.account_id) : undefined,
         lines: [
           ['日期', day(r.on_date)],
-          ['哪只', <span className="nw">{r.symbol} {r.quantity != null && `${Number(r.quantity).toLocaleString('en-US')} 股`}</span>],
-          [sell ? '到手' : '付了', r.amount == null ? '—' : <>{amt(r.amount, r.currency)}{est && <Tag kind="warn">按 {day(est.date)} 收盘价估的，照成交记录改一下</Tag>}</>],
-          ...(d.info.held != null ? [['原来', `${Number(d.info.held).toLocaleString('en-US')} 股`] as [string, ReactNode]] : []),
+          ['标的', <span className="nw">{r.symbol} {r.quantity != null && `${Number(r.quantity).toLocaleString('en-US')} 股`}</span>],
+          [sell ? '卖出所得' : '买入金额', r.amount == null ? '—' : <>{amt(r.amount, r.currency)}{est && <Tag kind="warn">按 {day(est.date)} 收盘价估算，请按成交记录编辑</Tag>}</>],
+          ...(d.info.held != null ? [['原持仓', `${Number(d.info.held).toLocaleString('en-US')} 股`] as [string, ReactNode]] : []),
           ...note(r.note),
         ],
         go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
@@ -578,16 +578,16 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
     }
     case 'arrive': {
       const i = d.info
-      if (!p.move_id) return { title: '汇款到了', lines: [] }
+      if (!p.move_id) return { title: '汇款到账', lines: [] }
       const fees: Row[] = p.fees ?? []
       const changed = p.to_amount != null && Number(p.to_amount) !== Number(i.to_amount)
       return {
-        title: '汇款到了',
+        title: '汇款到账',
         lines: [
           ['汇出', <span className="nw">{day(i.on_date)} {accName(s, i.from_account)} {amt(i.from_amount, i.from_currency)}</span>],
           ['到账', <span className="nw">{day(p.arrived_on)} {accName(s, i.to_account)} {amt(changed ? p.to_amount : i.to_amount, i.to_currency)}</span>],
-          ...(changed ? line('原来记的', amt(i.to_amount, i.to_currency)) : []),
-          ...(fees.length ? line('收款行扣了', <Names items={fees.map((f) => amt(f.amount, f.currency))} />) : []),
+          ...(changed ? line('原记录', amt(i.to_amount, i.to_currency)) : []),
+          ...(fees.length ? line('收款行扣费', <Names items={fees.map((f) => amt(f.amount, f.currency))} />) : []),
         ],
         go: ['moves', '流水'],
       }
@@ -596,14 +596,14 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const i = d.info
       if (!p.action) return { title: '定投', lines: [] }
       const cur = i.currency ?? 'CNY'
-      const lines: [string, ReactNode][] = [['原来', <span className="nw">{dcaWhen(i)} {amt(i.amount, cur)}</span>]]
-      if (p.action === 'pause') lines.push(['从哪天起不扣', dayWeek(p.from_date)])
-      if (p.action === 'stop') lines.push(['从哪天起不再扣', dayWeek(p.from_date)])
-      if (p.action === 'resume') lines.push(['暂停的', <span className="nw">{day(i.paused_on)} 起</span>], ['接着扣', dayWeek(p.from_date)])
-      if (p.action === 'amount') lines.push(['改成', <span className="nw">每期 {amt(p.amount, cur)}，下一次扣起</span>])
+      const lines: [string, ReactNode][] = [['原计划', <span className="nw">{dcaWhen(i)} {amt(i.amount, cur)}</span>]]
+      if (p.action === 'pause') lines.push(['暂停日期', dayWeek(p.from_date)])
+      if (p.action === 'stop') lines.push(['终止日期', dayWeek(p.from_date)])
+      if (p.action === 'resume') lines.push(['暂停日期', day(i.paused_on)], ['恢复日期', dayWeek(p.from_date)])
+      if (p.action === 'amount') lines.push(['修改为', <span className="nw">每期 {amt(p.amount, cur)}，下一期起生效</span>])
       return {
         title: `定投${DCA_ACTION[p.action] ?? ''}`, sub: i.name, lines,
-        warn: p.action === 'resume' && d.status === 'pending' ? '暂停的那几天不补记，也不算没扣' : undefined,
+        warn: p.action === 'resume' && d.status === 'pending' ? '暂停期间不补记，也不计为未扣款' : undefined,
         go: i.account_id ? [`accounts#a${i.account_id}`, '账户'] : undefined,
       }
     }
@@ -613,19 +613,19 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         title: '销户', sub: d.info.name,
         lines: p.account_id ? [
           ['销户日期', day(p.closed_on)],
-          ...(left.length ? line('里面还有', <Names items={left.map((r) => amt(r.value, r.currency))} />) : []),
+          ...(left.length ? line('剩余资产', <Names items={left.map((r) => amt(r.value, r.currency))} />) : []),
         ] : [],
-        warn: left.length && d.status === 'pending' ? '销户以后这些钱不再算进资产：还在的先转走、记一笔，再销户' : undefined,
+        warn: left.length && d.status === 'pending' ? '销户后不再计入资产：请先转出并新增流水，再销户' : undefined,
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
     }
     case 'account_new': {
       const r = p.row ?? {}
       return {
-        title: '新账户', sub: r.name,
+        title: '新增账户', sub: r.name,
         lines: [
           ...(d.info.institution ? line('机构', d.info.institution) : []),
-          ['地区和类型', `${REGION[r.region] ?? ''}${ACCOUNT_KIND[r.kind] ?? ''}`],
+          ['地区与类型', `${REGION[r.region] ?? ''}${ACCOUNT_KIND[r.kind] ?? ''}`],
           ...(r.last4 ? line('尾号', r.last4) : []),
           ...note(r.note),
         ],
@@ -636,13 +636,13 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const ch: Row = p.changes ?? {}
       const before: Row = d.info.before ?? {}
       return {
-        title: '改账户', sub: d.info.name,
+        title: '编辑账户', sub: d.info.name,
         lines: [
-          ...('name' in ch ? line('改名', <span className="nw">{before.name} → {ch.name}</span>) : []),
+          ...('name' in ch ? line('名称', <span className="nw">{before.name} → {ch.name}</span>) : []),
           ...('tags' in ch ? line('标签', tagChange(before.tags ?? [], ch.tags ?? [])) : []),
           ...('last4' in ch ? line('尾号', ch.last4) : []),
           ...('note' in ch ? line('备注', ch.note) : []),
-          ...('closed_on' in ch ? line('重新打开', '销户的账户重新算进资产') : []),
+          ...('closed_on' in ch ? line('恢复账户', '重新计入资产') : []),
         ],
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
       }
@@ -652,12 +652,12 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const cur = r.currency ?? 'CNY'
       const i = d.info
       return {
-        title: '新贷款', sub: r.name,
+        title: '新增贷款', sub: r.name,
         lines: [
-          ['借了', <span className="nw">{amt(r.principal, cur)}，{r.months} 期，年利率 {r.annual_rate_pct}%</span>],
-          ['还款方式', <>{LOAN_METHOD[r.method] ?? r.method}{!i.method_said && <span className="muted">（没说，先按这个算）</span>}{r.interest_basis === 'daily' && <span className="muted">，按天计息</span>}</>],
-          ...(i.first_payment != null ? line('第一期', <span className="nw">{day(i.first_due)} 还 {amt(i.first_payment, cur)}</span>) : []),
-          ...(i.interest_total != null ? line('一共利息', <>{amt(i.interest_total, cur)}{i.last_due && <span className="muted">，{day(i.last_due)} 还完</span>}</>) : []),
+          ['贷款金额', <span className="nw">{amt(r.principal, cur)}，{r.months} 期，年利率 {r.annual_rate_pct}%</span>],
+          ['还款方式', <>{LOAN_METHOD[r.method] ?? r.method}{!i.method_said && <span className="muted">（未指定，默认此方式）</span>}{r.interest_basis === 'daily' && <span className="muted">，按天计息</span>}</>],
+          ...(i.first_payment != null ? line('首期', <span className="nw">{day(i.first_due)} 应还 {amt(i.first_payment, cur)}</span>) : []),
+          ...(i.interest_total != null ? line('利息合计', <>{amt(i.interest_total, cur)}{i.last_due && <span className="muted">，{day(i.last_due)} 结清</span>}</>) : []),
           ...(r.account_id ? line('扣款账户', accName(s, r.account_id)) : []),
           ...note(r.note),
         ],
@@ -667,13 +667,13 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
     case 'plan_new': {
       const r = p.row ?? {}
       return {
-        title: '新定投', sub: r.name,
+        title: '新增定投计划', sub: r.name,
         lines: [
           ['每期', <span className="nw">{dcaWhen(r)} {amt(r.amount, r.currency ?? 'CNY')}</span>],
-          ['从哪到哪', <span className="nw">{r.from_account ? `${accName(s, r.from_account)} → ` : ''}{accName(s, r.account_id)}</span>],
+          ['账户', <span className="nw">{r.from_account ? `${accName(s, r.from_account)} → ` : ''}{accName(s, r.account_id)}</span>],
           ...(r.symbol && r.symbol !== r.name ? line('代码', r.symbol) : []),
-          ['从哪天起', day(r.start_on)],
-          ...(r.skip_us_holidays ? line('美股休市', '那天也不扣') : []),
+          ['开始日期', day(r.start_on)],
+          ...(r.skip_us_holidays ? line('美股休市', '当日不扣款') : []),
           ...note(r.note),
         ],
         go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
@@ -681,8 +681,8 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
     }
     case 'diary':
       return {
-        title: '记日记', sub: p.day && p.day !== todayBJ() ? day(p.day) : undefined,
-        lines: [['写', <span className="draft-text">{p.text}</span>], ...(d.info.exists ? line('', <span className="muted">接在那天的日记后面</span>) : [])],
+        title: '日记', sub: p.day && p.day !== todayBJ() ? day(p.day) : undefined,
+        lines: [['内容', <span className="draft-text">{p.text}</span>], ...(d.info.exists ? line('', <span className="muted">追加到当日日记</span>) : [])],
         go: ['journal', '交易'],
       }
     case 'trade_note': {
@@ -691,10 +691,10 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return {
         title: '交易笔记', sub: i.label ?? i.symbol,
         lines: [
-          ...(i.entry_date ? line('哪一笔', <span className="nw">{day(i.entry_date)} 开{i.exit_date ? `，${day(i.exit_date)} 平` : '，还拿着'}{i.account_name ? ` · ${i.account_name}` : ''}</span>) : []),
+          ...(i.entry_date ? line('交易', <span className="nw">{day(i.entry_date)} 开仓{i.exit_date ? `，${day(i.exit_date)} 平仓` : '，持仓中'}{i.account_name ? ` · ${i.account_name}` : ''}</span>) : []),
           ...(add.note ? line('笔记', <span className="draft-text">{add.note}</span>) : []),
-          ...(add.setup ? line('打法', add.setup) : []),
-          ...(add.mistakes?.length ? line('犯的错', <Names items={add.mistakes} />) : []),
+          ...(add.setup ? line('策略', add.setup) : []),
+          ...(add.mistakes?.length ? line('错误', <Names items={add.mistakes} />) : []),
           ...(add.emotion ? line('情绪', add.emotion) : []),
           ...(add.stop ? line('止损', add.stop) : []),
           ...(add.target ? line('目标价', add.target) : []),
@@ -706,17 +706,17 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const r: Row | null | undefined = d.result
       return {
         title: 'AI 复盘', sub: d.info.name,
-        lines: p.start ? [['哪段', <span className="nw">{day(p.start)} 到 {day(p.end)}，平掉的 {r?.count ?? d.info.count} 笔</span>]] : [],
+        lines: p.start ? [['区间', <span className="nw">{day(p.start)} 到 {day(p.end)}，已平仓 {r?.count ?? d.info.count} 笔</span>]] : [],
         table: r ? (
           <div className="draft-result">
             {r.headline && <b>{r.headline}</b>}
             {r.summary && <p>{r.summary}</p>}
-            {([['问题', r.problems], ['做得好的', r.went_well], ['下一段可以试的', r.rules]] as [string, string[]][]).filter(([, xs]) => xs?.length).map(([t, xs]) => (
+            {([['问题', r.problems], ['做得好的', r.went_well], ['下期规则', r.rules]] as [string, string[]][]).filter(([, xs]) => xs?.length).map(([t, xs]) => (
               <Fragment key={t}><div className="muted">{t}</div><ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul></Fragment>
             ))}
           </div>
         ) : undefined,
-        warn: !r && d.status === 'pending' && p.start ? '点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型' : undefined,
+        warn: !r && d.status === 'pending' && p.start ? '点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型' : undefined,
         go: ['journal', '交易'],
       }
     }
@@ -725,21 +725,21 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const i = d.info
       const r: Row | undefined = i.row
       const label = RECORD[r?.what ?? i.candidates?.[0]?.what] ?? '记录'
-      const title = (d.kind === 'record_edit' ? '改' : '删掉') + label
+      const title = (d.kind === 'record_edit' ? '编辑' : '删除') + label
       if (!r) {
         const cands: Row[] = i.candidates ?? []
         return {
           title,
-          lines: cands.length ? [['对上的', <div>{cands.map((x, k) => <div key={k} className="nw">{recordLine(s, x)}</div>)}{i.more > 0 && <div className="muted">还有 {i.more} 条</div>}</div>]] : [],
+          lines: cands.length ? [['匹配到的', <div>{cands.map((x, k) => <div key={k} className="nw">{recordLine(s, x)}</div>)}{i.more > 0 && <div className="muted">还有 {i.more} 条</div>}</div>]] : [],
         }
       }
       const ch: Row = p.changes ?? {}
       const cur = (k: string) => (k === 'from_amount' ? r.from_currency : k === 'to_amount' ? r.to_currency : r.currency)
-      const show = (k: string, x: any) => (x == null || x === '' ? '没有' : ['from_amount', 'to_amount', 'amount'].includes(k) ? amt(x, cur(k))
+      const show = (k: string, x: any) => (x == null || x === '' ? '无' : ['from_amount', 'to_amount', 'amount'].includes(k) ? amt(x, cur(k))
         : ['on_date', 'arrived_on'].includes(k) ? day(x) : String(x))
       return {
         title,
-        lines: [['哪一条', <span className="nw">{recordLine(s, r)}</span>],
+        lines: [['原记录', <span className="nw">{recordLine(s, r)}</span>],
           ...Object.entries(ch).map(([k, x]) => [RECORD_FIELD[k] ?? k, <span className="nw">{show(k, r[k])} → {show(k, x)}</span>] as [string, ReactNode])],
         go: r.what === 'move' ? ['moves', '流水'] : r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
       }
@@ -749,13 +749,13 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       const base = i.base ?? s.base
       const comps = Object.entries(i.components ?? {}) as [string, any][]
       return {
-        title: '确认这个月的账', sub: p.month ? monthName(p.month) : undefined,
+        title: '确认月度账目', sub: p.month ? monthName(p.month) : undefined,
         lines: p.month ? [
-          ['月底净资产', <>按现在算的变了 {signed(Number(i.net_end), base, 0)}</>],
+          ['月末净资产', <>重算后变动 {signed(Number(i.net_end), base, 0)}</>],
           ...comps.map(([k, x]) => [COMPONENT[k] ?? k, signed(Number(x), base, 0)] as [string, ReactNode]),
-          ...(i.records_total ? line('为什么', `那以后改过 ${i.records_total} 条记录${i.imported ? '，导入过交易记录' : ''}`) : []),
+          ...(i.records_total ? line('原因', `存档后修改了 ${i.records_total} 条记录${i.imported ? '，并导入了交易记录' : ''}`) : []),
         ] : [],
-        warn: p.month && d.status === 'pending' ? '点「确认」按现在算的重新存这个月' : undefined,
+        warn: p.month && d.status === 'pending' ? '点「确认」按重算结果更新该月存档' : undefined,
         go: ['monthly', '每月'],
       }
     }
@@ -765,21 +765,21 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return { title: '撤销', sub: v ? v.title + (v.sub ? ` ${v.sub}` : '') : undefined, lines: v?.lines ?? [], table: v?.table }
     }
     default:
-      return { title: '看不懂的一张', lines: [] }
+      return { title: '无法识别的草稿', lines: [] }
   }
 }
 
 // 草稿现在怎么样了：存了、改过以后存了、不要了；改、撤销以后上面那张写「改成了下面那张」「撤销了」
 function statusTag(d: Draft): ReactNode {
-  if (d.status === 'dropped') return <Tag>{d.replaced_by != null ? '换成了下面那张' : '不要了'}</Tag>
+  if (d.status === 'dropped') return <Tag>{d.replaced_by != null ? '已被下方草稿替换' : '已放弃'}</Tag>
   if (d.status !== 'saved') return null
-  if (d.undone_by != null) return <Tag>撤销了</Tag>
-  if (d.replaced_by != null) return <Tag>改成了下面那张</Tag>
-  if (d.kind === 'undo') return <Tag kind="good">撤销了</Tag>
-  if (d.kind === 'review') return <Tag kind="good">复盘好了</Tag>
-  if (d.kind === 'month_accept') return <Tag kind="good">确认了</Tag>
-  if (d.payload.replaces != null) return <Tag kind="good">改好了</Tag>
-  return <Tag kind="good">{d.edited ? '改过以后存了' : '存了'}</Tag>
+  if (d.undone_by != null) return <Tag>已撤销</Tag>
+  if (d.replaced_by != null) return <Tag>已被下方草稿修改</Tag>
+  if (d.kind === 'undo') return <Tag kind="good">已撤销</Tag>
+  if (d.kind === 'review') return <Tag kind="good">复盘完成</Tag>
+  if (d.kind === 'month_accept') return <Tag kind="good">已确认</Tag>
+  if (d.payload.replaces != null) return <Tag kind="good">已修改</Tag>
+  return <Tag kind="good">{d.edited ? '编辑后已保存' : '已保存'}</Tag>
 }
 
 function DraftCard({ d, s, go, find, save, drop, edit }: {
@@ -808,7 +808,7 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
       <div className="draft-head">
         <b>{v.title}</b>
         {v.sub && <span className="nw">{v.sub}</span>}
-        {d.payload.replaces != null && d.status === 'pending' && <span className="muted nw">改上面那张</span>}
+        {d.payload.replaces != null && d.status === 'pending' && <span className="muted nw">修改上方草稿</span>}
         {statusTag(d)}
       </div>
       {v.lines.length > 0 && (
@@ -823,15 +823,15 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
       {d.status === 'pending' && (
         <div className="draft-actions">
           <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>
-            {undo ? '撤销' : busy && d.kind === 'review' ? '复盘中…' : SAVE_LABEL[d.kind] ?? '存'}
+            {undo ? '撤销' : busy && d.kind === 'review' ? '复盘中…' : SAVE_LABEL[d.kind] ?? '保存'}
           </button>
-          {EDITABLE.has(d.kind) && <button className="btn" disabled={busy} onClick={edit}>改一下</button>}
-          <button className="btn link" disabled={busy} onClick={() => run(drop)}>不要了</button>
-          {d.problems.length > 0 && <span className="hint">改好了才能存；也可以直接跟它说哪里不对</span>}
+          {EDITABLE.has(d.kind) && <button className="btn" disabled={busy} onClick={edit}>编辑</button>}
+          <button className="btn link" disabled={busy} onClick={() => run(drop)}>放弃</button>
+          {d.problems.length > 0 && <span className="hint">修正后才能保存，也可以直接在对话里说明哪里不对</span>}
         </div>
       )}
       {d.status === 'saved' && !gone && v.go && (
-        <div className="draft-actions"><button className="btn link" onClick={() => go(v.go![0])}>去{v.go[1]}看</button></div>
+        <div className="draft-actions"><button className="btn link" onClick={() => go(v.go![0])}>前往{v.go[1]}</button></div>
       )}
     </div>
   )
@@ -859,7 +859,7 @@ const monthName = (m: string) => (m.slice(0, 4) === todayBJ().slice(0, 4) ? '' :
 // 模型这一句看了账本里哪几块数（看数的工具，方案第 19 节）：数只给模型回答用，这里只写一行看了什么
 function Looked({ drafts }: { drafts: Draft[] }) {
   const names = [...new Set(drafts.filter((d) => d.kind === 'look' && d.problems.length === 0).map((d) => d.payload.name as string))]
-  return names.length > 0 ? <div className="hint looked">看了账本里的：{names.join('、')}</div> : null
+  return names.length > 0 ? <div className="hint looked">已查看账本：{names.join('、')}</div> : null
 }
 
 function AnswerCard({ d, s, go }: { d: Draft; s: S; go: (path: string) => void }) {
@@ -873,14 +873,14 @@ function AnswerCard({ d, s, go }: { d: Draft; s: S; go: (path: string) => void }
     <div className="draft answer">
       <div className="draft-head">
         <b>{title}</b>
-        {at && <span className="muted nw">{day(at)} {at.slice(11, 16)} 算的</span>}
+        {at && <span className="muted nw">{day(at)} {at.slice(11, 16)} 计算</span>}
       </div>
       {d.problems.length > 0 ? d.problems.map((x) => <div key={x} className="draft-problem">{x}</div>) : body}
       {d.problems.length === 0 && (p.missing ?? []).length > 0 && (
-        <div className="draft-warn">缺{(p.missing as string[]).map(curName).join('、')}的汇率，折成{curName(base)}的数不全</div>
+        <div className="draft-warn">缺少{(p.missing as string[]).map(curName).join('、')}汇率，折算为{curName(base)}的金额不完整</div>
       )}
       {d.problems.length === 0 && to && (
-        <div className="draft-actions"><button className="btn link" onClick={() => go(to[0])}>去{to[1]}看</button></div>
+        <div className="draft-actions"><button className="btn link" onClick={() => go(to[0])}>前往{to[1]}</button></div>
       )}
     </div>
   )
@@ -891,7 +891,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
   switch (p.topic) {
     case 'loans': {
       const rows: Row[] = p.rows ?? []
-      return [rows.length === 1 ? `${rows[0].name}还欠多少` : '贷款还欠多少', rows.length === 0 ? empty('没有没还完的贷款') : (
+      return [rows.length === 1 ? `${rows[0].name}剩余本金` : '贷款剩余本金', rows.length === 0 ? empty('暂无未结清贷款') : (
         <table className="mini">
           <tbody>
             {rows.map((r) => (
@@ -901,8 +901,8 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                   <div className="muted">
                     {r.next ? (
                       <><span className="nw">下一期 {day(r.next.due)}</span> <span className="nw">应还 {amt(r.next.payment, r.currency)}</span>
-                        {r.next.due < todayBJ() && <span className="nw">，还没确认</span>}</>
-                    ) : '还清了'}
+                        {r.next.due < todayBJ() && <span className="nw">，逾期</span>}</>
+                    ) : '已结清'}
                     {' · '}<span className="nw">已还 {r.done}/{r.periods} 期</span>
                   </div>
                 </td>
@@ -910,15 +910,15 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
               </tr>
             ))}
           </tbody>
-          {rows.length > 1 && <tfoot><tr className="total"><td>一共还欠</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
+          {rows.length > 1 && <tfoot><tr className="total"><td>剩余本金合计</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
         </table>
       )]
     }
     case 'upcoming': {
       const items: Row[] = p.items ?? []
-      const status = (r: Row) => (r.kind === 'dca_daily' ? `扣了 ${r.done_days}/${r.days} 天`
-        : r.done ? (r.kind === 'loan' ? '还了' : '扣了') : r.due < todayBJ() ? '还没确认' : '')
-      return [`${day(p.from)} 到 ${day(p.to)} 要还、要扣的`, items.length === 0 ? empty('这几天没有要还的贷款、要扣的定投') : (
+      const status = (r: Row) => (r.kind === 'dca_daily' ? `已扣款 ${r.done_days}/${r.days} 天`
+        : r.done ? (r.kind === 'loan' ? '已还' : '已扣款') : r.due < todayBJ() ? '逾期' : '')
+      return [`${day(p.from)} 到 ${day(p.to)} 待还款、待扣款`, items.length === 0 ? empty('期间无待还款、待扣款') : (
         <table className="mini">
           <tbody>
             {items.map((r, i) => (
@@ -933,13 +933,13 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
               </tr>
             ))}
           </tbody>
-          <tfoot><tr className="total"><td colSpan={2} className="wrap">一共 {b(p.total_base)}，还没还、没扣的</td><td className="num">{b(p.left_base)}</td></tr></tfoot>
+          <tfoot><tr className="total"><td colSpan={2} className="wrap">合计 {b(p.total_base)}，其中未还款、未扣款</td><td className="num">{b(p.left_base)}</td></tr></tfoot>
         </table>
       )]
     }
     case 'transit': {
       const rows: Row[] = p.rows ?? []
-      return ['在路上的汇款', rows.length === 0 ? empty('没有在路上的汇款，都到了') : (
+      return ['在途汇款', rows.length === 0 ? empty('暂无在途汇款') : (
         <table className="mini">
           <tbody>
             {rows.map((r) => (
@@ -953,7 +953,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
               </tr>
             ))}
           </tbody>
-          {rows.length > 1 && <tfoot><tr className="total"><td colSpan={2}>一共</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
+          {rows.length > 1 && <tfoot><tr className="total"><td colSpan={2}>合计</td><td className="num">{b(p.total_base)}</td></tr></tfoot>}
         </table>
       )]
     }
@@ -961,16 +961,16 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
       const rows: Row[] = p.rows ?? []
       const one = rows.length === 1 && !p.top
       const top = p.top
-      return [one ? `${rows[0].name}现在有多少` : '账户现在有多少', (
+      return [one ? `${rows[0].name}净值` : '账户净值', (
         <>
           {top && (
             <dl className="draft-lines">
               <dt>净资产</dt><dd>{b(top.net_worth)}</dd>
-              <dt>资产</dt><dd>{b(top.assets)}{Number(top.in_transit) ? <span className="muted">（含在路上的 {b(top.in_transit)}）</span> : null}</dd>
-              <dt>负债</dt><dd>{b(top.debt)}</dd>
+              <dt>资产合计</dt><dd>{b(top.assets)}{Number(top.in_transit) ? <span className="muted">（含在途 {b(top.in_transit)}）</span> : null}</dd>
+              <dt>负债合计</dt><dd>{b(top.debt)}</dd>
             </dl>
           )}
-          {rows.length === 0 ? empty('这个账户里没有钱') : (
+          {rows.length === 0 ? empty('账户无余额') : (
             <table className="mini">
               <tbody>
                 {rows.map((r) => (
@@ -979,7 +979,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                       <span className="nw">{r.name}</span>
                       {/* 11-28 以前存的没有 filled_on，那时的 updated_on 就是填的那天；以后的 updated_on 算上了之后的流水 */}
                       {('filled_on' in r ? r.filled_on : r.updated_on) && r.method === 'balance'
-                        && <div className="muted">{day('filled_on' in r ? r.filled_on : r.updated_on)} 填的加之后的流水</div>}
+                        && <div className="muted">{day('filled_on' in r ? r.filled_on : r.updated_on)} 实际余额加之后的流水</div>}
                     </td>
                     <td className="num">
                       {(r.rows as Row[]).map((x) => <div key={x.currency} className="nw">{amt(x.value, x.currency)}</div>)}
@@ -997,36 +997,36 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
       const c: Row = p.components ?? {}
       const n = (k: string) => Number(c[k] ?? 0)
       const items: Row[] = p.income_items ?? []
-      return [`${monthName(p.month)}的账${p.partial ? `（到 ${day(p.to)}）` : ''}`, (
+      return [`${monthName(p.month)}账目${p.partial ? `（到 ${day(p.to)}）` : ''}`, (
         <dl className="draft-lines">
           <dt>收入</dt><dd>{b(n('income'))}{items.length > 0 && <span className="muted">（<Names items={items.map((i) => i.name)} />）</span>}</dd>
-          {n('other_in') !== 0 && <><dt>其他进来的</dt><dd>{b(n('other_in'))}</dd></>}
-          <dt>花销</dt><dd>{b(-n('spend'))}</dd>
-          <dt>投资涨跌</dt><dd>{signed(n('invest'), base, 0)}</dd>
-          <dt>汇率涨跌</dt><dd>{signed(n('fx'), base, 0)}</dd>
-          <dt>利息和费用</dt><dd>{signed(n('interest') + n('costs'), base, 0)}</dd>
-          <dt>净资产</dt><dd>{signed(Number(p.change), base, 0)}<span className="muted">，{p.partial ? '现在' : '月底'} {b(p.net_end)}</span></dd>
+          {n('other_in') !== 0 && <><dt>其他流入</dt><dd>{b(n('other_in'))}</dd></>}
+          <dt>支出（轧差）</dt><dd>{b(-n('spend'))}</dd>
+          <dt>投资盈亏</dt><dd>{signed(n('invest'), base, 0)}</dd>
+          <dt>汇兑盈亏</dt><dd>{signed(n('fx'), base, 0)}</dd>
+          <dt>利息与费用</dt><dd>{signed(n('interest') + n('costs'), base, 0)}</dd>
+          <dt>净资产</dt><dd>{signed(Number(p.change), base, 0)}<span className="muted">，{p.partial ? '当前' : '月末'} {b(p.net_end)}</span></dd>
         </dl>
       )]
     }
     case 'trades': {
       const rows: Row[] = p.rows ?? []
-      return [`${day(p.from)} 到 ${day(p.to)} 平掉的交易${p.symbol ? `（只看 ${p.symbol}）` : ''}`, (
+      return [`${day(p.from)} 到 ${day(p.to)} 已平仓交易${p.symbol ? `（仅 ${p.symbol}）` : ''}`, (
         <>
-          {rows.map((r) => r.empty ? <div key={r.account_id} className="muted">{r.name}：还没有交易日志，先在「设置」页签导入</div> : (
+          {rows.map((r) => r.empty ? <div key={r.account_id} className="muted">{r.name}：暂无交易日志，请在「设置」页签导入</div> : (
             <Fragment key={r.account_id}>
               {rows.length > 1 && <div><b>{r.name}</b></div>}
-              {!r.count ? <div className="muted">这段日子没有平掉的交易{r.open ? `，还拿着 ${r.open} 笔` : ''}</div> : (
+              {!r.count ? <div className="muted">期间无已平仓交易{r.open ? `，持仓中 ${r.open} 笔` : ''}</div> : (
                 <dl className="draft-lines">
-                  <dt>平了</dt><dd>{r.count} 笔：赚 {r.wins} 笔、亏 {r.losses} 笔，胜率 {pctOf(r.win_rate)}</dd>
-                  <dt>净盈亏</dt><dd>{usd(r.net, true)}{Number(r.fees) > 0 && <span className="muted">（手续费 {usd(r.fees)}）</span>}</dd>
+                  <dt>已平仓</dt><dd>{r.count} 笔：盈利 {r.wins} 笔、亏损 {r.losses} 笔，胜率 {pctOf(r.win_rate)}</dd>
+                  <dt>净盈亏</dt><dd>{usd(r.net, true)}{Number(r.fees) > 0 && <span className="muted">（交易费 {usd(r.fees)}）</span>}</dd>
                   <dt>盈亏比</dt><dd>{ratio(r.payoff)}<span className="muted">，利润因子 {ratio(r.profit_factor)}</span></dd>
-                  {r.largest_win && <><dt>最大的一笔赚</dt><dd><span className="nw">{r.largest_win.label} {usd(r.largest_win.pnl, true)}</span> <span className="muted nw">{day(r.largest_win.exit_date)}</span></dd></>}
-                  {r.largest_loss && <><dt>最大的一笔亏</dt><dd><span className="nw">{r.largest_loss.label} {usd(r.largest_loss.pnl, true)}</span> <span className="muted nw">{day(r.largest_loss.exit_date)}</span></dd></>}
-                  {r.open > 0 && <><dt>还拿着</dt><dd>{r.open} 笔</dd></>}
+                  {r.largest_win && <><dt>最大单笔盈利</dt><dd><span className="nw">{r.largest_win.label} {usd(r.largest_win.pnl, true)}</span> <span className="muted nw">{day(r.largest_win.exit_date)}</span></dd></>}
+                  {r.largest_loss && <><dt>最大单笔亏损</dt><dd><span className="nw">{r.largest_loss.label} {usd(r.largest_loss.pnl, true)}</span> <span className="muted nw">{day(r.largest_loss.exit_date)}</span></dd></>}
+                  {r.open > 0 && <><dt>持仓中</dt><dd>{r.open} 笔</dd></>}
                 </dl>
               )}
-              <div className="muted">交易日志到 {day(r.as_of)}</div>
+              <div className="muted">交易日志截至 {day(r.as_of)}</div>
             </Fragment>
           ))}
         </>
@@ -1034,9 +1034,9 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
     }
     case 'invest': {
       const rows: Row[] = p.rows ?? []
-      return ['投资收益', (
+      return ['投资盈亏', (
         <table className="mini">
-          <thead><tr><th></th><th className="num">投资涨跌</th><th className="num">收益率</th><th className="num">最大回撤</th></tr></thead>
+          <thead><tr><th></th><th className="num">投资盈亏</th><th className="num">时间加权收益率</th><th className="num">最大回撤</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.key}>
@@ -1057,7 +1057,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
       const rows: Row[] = p.rows ?? []
       const what = (r: Row) => (r.kind === 'income' ? `收入${r.income_name ? ` · ${r.income_name}` : ''}`
         : r.kind === 'dca' ? '定投' : moveKind({ kind: r.kind, with_fx: r.with_fx }))
-      return [`${day(p.from)} 到 ${day(p.to)} ${p.account ? `${accName(s, p.account)}的` : ''}${MOVE_TOPIC[p.kind] ?? ''}流水`, rows.length === 0 ? empty(`这段日子没有${MOVE_TOPIC[p.kind] ?? '流水'}`) : (
+      return [`${day(p.from)} 到 ${day(p.to)} ${p.account ? `${accName(s, p.account)}的` : ''}${MOVE_TOPIC[p.kind] ?? ''}流水`, rows.length === 0 ? empty(`期间无${MOVE_TOPIC[p.kind] ?? '流水'}`) : (
         <>
           <table className="mini">
             <tbody>
@@ -1065,7 +1065,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                 <tr key={r.id}>
                   <td className="nw">{md(r.on_date)}</td>
                   <td className="wrap">
-                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag kind="warn">在路上</Tag></>}
+                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag kind="warn">在途</Tag></>}
                     <div className="muted">
                       {r.from_account != null && <span className="nw">{accName(s, r.from_account)}</span>}
                       {r.from_account != null && r.to_account != null && ' → '}
@@ -1082,7 +1082,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
               ))}
             </tbody>
           </table>
-          {p.more > 0 && <div className="muted">还有 {p.more} 条，去流水页签看</div>}
+          {p.more > 0 && <div className="muted">还有 {p.more} 条，前往流水页签查看</div>}
         </>
       )]
     }
@@ -1093,14 +1093,14 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
           {rows.map((r) => (
             <Fragment key={r.currency}>
               <dt>1 {curName(r.currency)}</dt>
-              <dd>{r.rate == null ? <span className="muted">还没取到</span> : <>{rate(Number(r.rate))} 人民币{r.date && r.date.slice(0, 10) !== String(p.on_date).slice(0, 10) && <span className="muted">（用的 {day(r.date)} 的）</span>}</>}</dd>
+              <dd>{r.rate == null ? <span className="muted">未获取</span> : <>{rate(Number(r.rate))} 人民币{r.date && r.date.slice(0, 10) !== String(p.on_date).slice(0, 10) && <span className="muted">（{day(r.date)} 的汇率）</span>}</>}</dd>
             </Fragment>
           ))}
         </dl>
       )]
     }
     default:
-      return ['账本里的数', null]
+      return ['账本数据', null]
   }
 }
 
@@ -1118,10 +1118,10 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       break
     case 'income':
       fields = [
-        { key: 'income_name', label: '名目', required: true, suggest: incomeNames(s), placeholder: '工资、奖金、房租收入……' },
+        { key: 'income_name', label: '收入类别', required: true, suggest: incomeNames(s), placeholder: '工资、奖金、房租收入……' },
         { key: 'on_date', label: '到账日期', type: 'date', required: true },
-        { key: 'to_account', label: '进哪个账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
-        { key: 'to_amount', label: '到手多少', type: 'money', required: true, hint: '税后，到账户里的数',
+        { key: 'to_account', label: '入账账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
+        { key: 'to_amount', label: '到账金额', type: 'money', required: true, hint: '税后实际到账金额',
           unit: { key: 'to_currency', label: '币种', type: 'currency', required: true } },
         { key: 'note', label: '备注', type: 'note' },
       ]
@@ -1135,7 +1135,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'on_date', label: '日期', type: 'date', required: true },
         ...rows.map((r, i): Field => ({
-          key: `x${i}`, type: 'money', hint: qty ? undefined : '空着的这次不记',
+          key: `x${i}`, type: 'money', hint: qty ? undefined : '留空则不记录',
           label: qty ? `${r.symbol}（股）` : `${accName(s, r.account_id)} · ${curName(r.currency)}`,
         })),
       ]
@@ -1150,9 +1150,9 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     case 'pay_loan':
       fields = [
         { key: 'paid_on', label: '实际还款日', type: 'date', required: true },
-        { key: 'amount', label: '实际金额', type: 'money', required: true,
-          hint: d.info.planned ? `计划 ${amt(d.info.planned, d.info.currency ?? 'CNY')}。少还的先抵利息；多还的算提前还本` : undefined },
-        { key: 'principal', label: '其中本金', type: 'money', hint: '银行写了这一期还了多少本金就填上' },
+        { key: 'amount', label: '实际还款金额', type: 'money', required: true,
+          hint: d.info.planned ? `计划 ${amt(d.info.planned, d.info.currency ?? 'CNY')}。少于计划的先抵利息，多于计划的计为提前还本` : undefined },
+        { key: 'principal', label: '其中本金', type: 'money', hint: '银行列明本期本金时填写' },
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p
@@ -1161,22 +1161,22 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     case 'prepay':
       fields = [
         { key: 'paid_on', label: '日期', type: 'date', required: true },
-        { key: 'amount', label: '金额', type: 'money', required: true, hint: '扣了多少；下面没填本金的，全部算本金' },
-        { key: 'principal', label: '其中本金', type: 'money', hint: '连利息一起付的，填其中本金多少，剩下的算利息' },
-        { key: 'recalc', label: '之后怎么算', type: 'select', required: true,
-          options: [['shorten', '缩短期限：月供不变，还清为止'], ['reduce', '减少月供：剩下的期数不变']] },
+        { key: 'amount', label: '金额', type: 'money', required: true, hint: '扣款金额；未填本金的全部计为本金' },
+        { key: 'principal', label: '其中本金', type: 'money', hint: '含利息的填其中本金，其余计为利息' },
+        { key: 'recalc', label: '提前还款后', type: 'select', required: true,
+          options: [['shorten', '缩短期限：月供不变'], ['reduce', '减少月供：剩余期数不变']] },
         { key: 'note', label: '备注', type: 'note' },
       ]
       initial = p.row
       toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
       break
     case 'dca':
-      fields = [{ key: 'amount', label: '扣了多少', type: 'money', required: true }]
+      fields = [{ key: 'amount', label: '扣款金额', type: 'money', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
     case 'dca_skip':
-      fields = [{ key: 'due', label: '哪天没扣', type: 'date', required: true }]
+      fields = [{ key: 'due', label: '未扣款日期', type: 'date', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
@@ -1184,11 +1184,11 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'account_id', label: '账户', type: 'select', numeric: true, options: accountOptions(s), required: true },
         { key: 'on_date', label: '日期', type: 'date', required: true },
-        { key: 'side', label: '买还是卖', type: 'select', options: [['buy', '买了'], ['sell', '卖了']], required: true },
+        { key: 'side', label: '方向', type: 'select', options: [['buy', '买入'], ['sell', '卖出']], required: true },
         { key: 'symbol', label: '代码', required: true, placeholder: '00700.HK' },
-        { key: 'quantity', label: '几股', type: 'money', required: true },
+        { key: 'quantity', label: '股数', type: 'money', required: true },
         { key: 'amount', label: '金额', type: 'money', required: true,
-          hint: '买的写一共付了多少（含佣金、印花税这些），卖的写扣完费用到手多少，照成交记录填',
+          hint: '买入填总付款（含佣金、印花税等），卖出填扣除费用后的所得，以成交记录为准',
           unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
         { key: 'note', label: '备注', type: 'note' },
       ]
@@ -1202,8 +1202,8 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = [
         { key: 'arrived_on', label: '到账日期', type: 'date', required: true },
         { key: 'to_amount', label: `实际到账（${curName(i.to_currency)}）`, type: 'money', required: true,
-          hint: `原来记的 ${amt(i.to_amount, i.to_currency)}；中转行扣掉的直接少写` },
-        { key: 'fee', label: '收款行扣了', type: 'money', hint: '到了以后收款行另外扣的；没有就空着',
+          hint: `原记录 ${amt(i.to_amount, i.to_currency)}；中转行扣费直接从到账金额中减去` },
+        { key: 'fee', label: '收款行扣费', type: 'money', hint: '到账后收款行另行扣除的费用，没有则留空',
           unit: { key: 'fee_currency', label: '币种', type: 'currency', required: true } },
       ]
       initial = { arrived_on: p.arrived_on, to_amount: p.to_amount ?? i.to_amount, fee: fee.amount, fee_currency: fee.currency ?? i.to_currency }
@@ -1216,13 +1216,13 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     }
     case 'dca_change':
       fields = p.action === 'amount'
-        ? [{ key: 'amount', label: '每期改成', type: 'money', required: true }]
-        : [{ key: 'from_date', label: p.action === 'resume' ? '从哪天起接着扣' : '从哪天起不扣', type: 'date', required: true }]
+        ? [{ key: 'amount', label: '每期金额', type: 'money', required: true }]
+        : [{ key: 'from_date', label: p.action === 'resume' ? '恢复日期' : p.action === 'stop' ? '终止日期' : '暂停日期', type: 'date', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
     case 'close_account':
-      fields = [{ key: 'closed_on', label: '哪天关的', type: 'date', required: true, hint: '从这天起不再算进资产，以前的记录还在' }]
+      fields = [{ key: 'closed_on', label: '销户日期', type: 'date', required: true, hint: '自该日起不计入资产，历史记录保留' }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
@@ -1237,12 +1237,12 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
       break
     case 'diary':
-      fields = [{ key: 'text', label: '日记', type: 'note', required: true, full: true }, { key: 'day', label: '哪天的', type: 'date', required: true }]
+      fields = [{ key: 'text', label: '日记', type: 'note', required: true, full: true }, { key: 'day', label: '日期', type: 'date', required: true }]
       initial = p
       toPayload = (v) => ({ ...p, ...v })
       break
     case 'trade_note':
-      fields = [{ key: 'note', label: '笔记', type: 'note', full: true }, { key: 'setup', label: '打法' }, { key: 'emotion', label: '情绪' },
+      fields = [{ key: 'note', label: '笔记', type: 'note', full: true }, { key: 'setup', label: '策略' }, { key: 'emotion', label: '情绪' },
         { key: 'stop', label: '止损价', type: 'money' }, { key: 'target', label: '目标价', type: 'money' }]
       initial = p.add ?? {}
       toPayload = (v) => ({ ...p, add: { ...p.add, ...v } })
@@ -1274,7 +1274,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
   }
   const v = view(s, d)
   open(
-    <FormDialog title={`改一下：${v.title}${v.sub ? ' ' + v.sub : ''}`} fields={fields} initial={initial} submitLabel="存"
+    <FormDialog title={`编辑：${v.title}${v.sub ? ' ' + v.sub : ''}`} fields={fields} initial={initial} submitLabel="保存"
       onSubmit={(vals) => save(toPayload(vals))} onClose={() => open(null)} />,
   )
 }

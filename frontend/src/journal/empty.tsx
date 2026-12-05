@@ -6,9 +6,9 @@ import { ICONS } from '../icons'
 import type { JournalAccount } from './client'
 
 const STEPS: [string, string][] = [
-  ['导出', '在账户的网站上导出交易历史，JSON 或 CSV 都行。第一次要从开户起连续导出'],
-  ['导入', '传到对应的账户下，一次可以传几份，时间重叠也没关系'],
-  ['复盘', '自动配成一笔笔交易，看盈亏、日记和各种报表'],
+  ['导出', '在券商网站导出交易历史（JSON 或 CSV）。首次需从开户起连续导出'],
+  ['导入', '上传到对应账户，可一次上传多份，时间范围可重叠'],
+  ['复盘', '自动配对成交易，查看盈亏、日记和报表'],
 ]
 
 export function JournalGuide({ go }: { go: (path: string) => void }) {
@@ -16,8 +16,8 @@ export function JournalGuide({ go }: { go: (path: string) => void }) {
     <div className="report journal">
       <div className="card j-guide">
         <span className="j-guide-icon">{ICONS.journal}</span>
-        <h2>还没有交易记录</h2>
-        <p className="muted">每个账户分开导入、分开统计，导入后在这里切换账户</p>
+        <h2>暂无交易记录</h2>
+        <p className="muted">各账户分别导入、分别统计，导入后在此切换账户</p>
         <ol className="j-steps">
           {STEPS.map(([title, text], i) => (
             <li key={title}>
@@ -28,7 +28,7 @@ export function JournalGuide({ go }: { go: (path: string) => void }) {
         </ol>
         <div className="tools">
           <button className="btn primary" onClick={() => go('settings#import')}>导入交易记录</button>
-          <button className="btn" onClick={() => go('accounts#new')}>加一个账户</button>
+          <button className="btn" onClick={() => go('accounts#new')}>新增账户</button>
         </div>
       </div>
     </div>
@@ -45,8 +45,8 @@ export function AccountEmpty({ account, running, rebuild, go }: {
       {action}
     </div>
   )
-  if (running) return shown(`${account.name}正在算…`)
-  if (account.files) return shown(`${account.name}还没算出来`, <button className="btn primary" onClick={rebuild}>重算</button>)
-  if (!account.can_import) return shown(`${account.name}的导出还不能导入`)
-  return shown(`${account.name}还没有交易记录`, <button className="btn primary" onClick={() => go('settings#import')}>导入交易记录</button>)
+  if (running) return shown(`${account.name}计算中…`)
+  if (account.files) return shown(`${account.name}尚未计算`, <button className="btn primary" onClick={rebuild}>重算</button>)
+  if (!account.can_import) return shown(`${account.name}的导出暂不支持导入`)
+  return shown(`${account.name}暂无交易记录`, <button className="btn primary" onClick={() => go('settings#import')}>导入交易记录</button>)
 }

@@ -147,10 +147,10 @@ def test_month_detail_says_where_each_number_came_from(conn):
     add(conn, "balances", account_id=fund, currency="CNY", on_date="2026-10-31", amount="5300")
     r = monthly.account_detail(db.load_all(conn), TODAY, "2026-10", fund, "CNY", "CNY", {("moves", typed["id"])})
     got = {x["what"]: (x["amount"], x["source"]) for x in r["rows"]}
-    assert got["工资"] == (100, "手填")
+    assert got["工资"] == (100, "手动录入")
     assert got["朋友还的钱"] == (50, "对话")
-    assert got["其他进来的"] == (10, "自动记") and auto
-    assert got["没记的（月底的数减应剩）"] == (140, "倒算")
+    assert got["其他流入"] == (10, "自动入账") and auto
+    assert got["轧差（月末 − 账面余额）"] == (140, "倒算")
 
 
 def test_month_detail_of_an_imported_account_comes_from_the_broker(conn):
@@ -161,7 +161,7 @@ def test_month_detail_of_an_imported_account_comes_from_the_broker(conn):
     conn.commit()
     r = monthly.account_detail(db.load_all(conn), TODAY, "2026-10", schwab, "USD")
     got = {x["what"]: (x["amount"], x["source"]) for x in r["rows"]}
-    assert got["NVDA 的盈亏（含手续费）"] == (990, "券商导出")
+    assert got["NVDA 盈亏（含交易费）"] == (990, "券商导出")
     assert got["股息"] == (11, "券商导出") and got["预扣税"] == (-1, "券商导出")
 
 
