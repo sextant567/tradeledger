@@ -33,6 +33,9 @@ FULL_SHARE = Decimal("0.05")  # 一个月新记的超过月底资产的 5% 算�
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
 SPEND_MONTHS = 6  # 现金够付几个月：每月的花销按记全以后最近几个整月算
 SPEND_MIN_MONTHS = 3  # 不到 3 个整月不算花销：一两个月里买了大件，中位数就是它
+# 每个账户一年的账按月加起来的几样：记了的进出（加起来是应剩减年初）、没记的两块、折本位币的投资涨跌
+YEAR_FLOWS = ["income", "other_in", "internal", "opening", "loans", "spent"]
+YEAR_SUMS = [*YEAR_FLOWS, "residual_spend", "residual_invest", "invest_base"]
 # 投资涨跌拆开（第 22 节）：导入账户的几项（价格涨跌是减出来的）、手记账户的股票、没记的，加起来正好是投资涨跌。
 # price_* 是价格涨跌里的落袋和浮盈的变化，stock_* 是手记股票里的，是「其中」，不再加一次
 INVEST_FLOWS = ["dividend", "interest", "other", "fees", "margin_interest", "tax"]  # fees、margin_interest、tax 是负的
@@ -260,14 +263,24 @@ def build_years(months: list[dict]) -> list[dict]:
             got = y["income_items"].setdefault((it["name"], it["currency"]), {**it, "amount": ZERO, "base": ZERO})
             got["amount"] += it["amount"]
             got["base"] += it["base"]
+        # 每个账户的账（12-05 从删掉的「报表」页挪过来）：年初是那年第一个月的月初（那年才开始记的是开始那天的数），
+        # 进出、没记的是每个月的合计，年底是最后一个月的；和每个月的一样，年初 + 进出 = 应剩，应剩 + 没记的 = 年底
         for r in m["accounts"]:
-            got = y["accounts"].setdefault((r["account_id"], r["currency"]), {k: r[k] for k in ("account_id", "name", "currency")}
-                                           | {"residual_invest": ZERO, "invest_base": ZERO})
-            got["residual_invest"] += r["residual_invest"]
-            got["invest_base"] += r["invest_base"]
+            got = y["accounts"].get((r["account_id"], r["currency"]))
+            if got is None:
+                got = y["accounts"][(r["account_id"], r["currency"])] = (
+                    {k: r[k] for k in ("account_id", "name", "currency", "new", "from_day", "start")} | {k: ZERO for k in YEAR_SUMS})
+            for k in YEAR_SUMS:
+                got[k] += r[k]
+            got["end"] = r["end"]
+        y["last_rows"] = [(r["account_id"], r["currency"]) for r in m["accounts"]]
     for y in out.values():
         y["income_items"] = sorted(y["income_items"].values(), key=lambda x: -x["base"])
-        y["accounts"] = list(y["accounts"].values())
+        # 和每个月的账一样的先后；年中关掉、最后一个月没有的放最后
+        order = {k: i for i, k in enumerate(y.pop("last_rows"))}
+        y["accounts"] = sorted(y["accounts"].values(), key=lambda a: order.get((a["account_id"], a["currency"]), len(order)))
+        for a in y["accounts"]:
+            a["expected"] = a["start"] + sum((a[k] for k in YEAR_FLOWS), ZERO)
     return list(out.values())
 
 
@@ -519,7 +532,7 @@ class _Book:
                              "loans": f["loans"], "opening": f["opening"], "trade": trade, "expected": q0 + known, "end": q1,
                              "cash_end": c1.get(cur, ZERO), "residual": residual,
                              "residual_spend": spend_res, "residual_invest": invest_res,
-                             "end_base": q1 * r1, "rate_start": r0, "rate_end": r1, "filled_on": max(fills, default=None),
+                             "end_base": q1 * r1, "filled_on": max(fills, default=None),
                              "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
             for it in account_items(acct, st1, ix, self.tags, end):
                 by_class[it["class"]] += it["value"] * self.rate(it["currency"], end)
@@ -545,12 +558,10 @@ class _Book:
 
         # 负债：借的让负债多，还的本金让负债少，利息算「贷款利息」；放款进、还款出扣款账户的那一笔在上面的还贷里
         debt_prev = debt_end = ZERO
-        loans_end = []  # 每笔贷款月底剩多少本金（报表用，report.py）；放款以前是 0
         for loan, s in self.loans:
             cur = loan["currency"]
             r0, r1 = self.rate(cur, pe), self.rate(cur, end)
             R0, R1 = remaining_as_of(loan, s, pe), remaining_as_of(loan, s, end)
-            loans_end.append({"loan_id": loan["id"], "name": loan["name"], "currency": cur, "end": R1, "end_base": R1 * r1})
             paid = sum((amt for when, amt in s["events"] if pe < when <= end), ZERO)
             borrowed = R1 - R0 + paid  # 这个月新借的（放款以前剩余本金算 0）
             comps["fx"] -= R0 * (r1 - r0)
@@ -587,7 +598,6 @@ class _Book:
             "unexplained": net_end - net_prev - opening - change,
             "by_region_end": dict(by_region), "by_account_end": dict(by_account), "by_class_end": dict(by_class),
             "income_items": sorted(income_items.values(), key=lambda x: -x["base"]),
-            "accounts": rows, "loans_end": loans_end,
-            "transit_end": {cur: x for cur, x in t1.items() if x},  # 月底还在路上的，按币种（原币）
+            "accounts": rows,
             "missing_fills": [] if end < me else missing_fills(ix, me),
         }

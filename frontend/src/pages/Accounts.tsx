@@ -29,7 +29,7 @@ function Gains({ g, base }: { g: any; base: string }) {
     <>{held(r.years)}{r.annual_pct != null && <> · 年化 <span className={cls(r.annual_pct)}>{pct(r.annual_pct)}</span></>}</>
   )
   return (
-    <div className="card">
+    <div className="card" id="gains">
       <h2><span className="t">各账户赚亏<Info>从开户起算，折叠、销户的也算</Info></span></h2>
       <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, tag: tag(r), value: r.gain, sub: sub(r) }))}
         total={t.gain} totalLabel="合计" currency={base}
@@ -89,6 +89,8 @@ export default function Accounts(props: PageProps) {
       addAccount()
     }
     if (openId) document.getElementById(`a${openId}`)?.scrollIntoView({ block: 'start' })
+    // 地址上的 #gains：总览的总盈亏点过来，滚到最下面的各账户赚亏
+    if (window.location.hash === '#gains') document.getElementById('gains')?.scrollIntoView({ block: 'start' })
     const onHash = () => setOpenId(hashId())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -577,6 +579,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
           <label><span>日期</span><DateInput value={day} onChange={setDay} required /></label>
           <div className="check" style={{ alignSelf: 'end' }}>
             <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初（这个账户第一次记）" />
+            {a.balances.length === 0 && <span className="hint">以前的流水没记全才勾；照对账单从开户记全了的不勾，填的数只用来对一下</span>}
           </div>
         </div>
         <div className="scroll"><table className="fill">

@@ -1177,14 +1177,18 @@ def account_first_date(aid: int, ix: dict) -> date | None:
 
 def start_day(acct: dict, ix: dict) -> date | None:
     """账户从哪天起算：第一次填余额或持仓那天（那天的数当期初，那天和以前的流水在填的数里）；嘉信是净值记录的
-    第一天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。「每月」和走势过去的月底都只算这天以后的。"""
+    第一天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。「每月」和走势过去的月底都只算这天以后的。
+    第一次填的没勾期初、那以前又有流水的（照对账单从开户记起的，12-05 加的）：流水就是全的，也从第一笔流水的前一天起，
+    填的数只是对一下（fill_checks 本来就拿它和以前的流水比）；那天改了持仓的还是从那天起（以前的买了多少股票算不清）。"""
     if acct["method"] == "polaris":
         ds = [day(r["day"]) for r in ix["polaris_reads"]]
         return min(ds) if ds else None
-    floor = first_record_day(acct["id"], ix)
-    if floor:
+    aid = acct["id"]
+    floor = first_record_day(aid, ix)
+    first = account_first_date(aid, ix)
+    if floor and (first >= floor or any(day(b["on_date"]) == floor and b["is_opening"] for b in ix["balances_by_account"].get(aid, []))
+                  or any(day(p["on_date"]) == floor for p in ix["positions_by_account"].get(aid, []))):
         return floor
-    first = account_first_date(acct["id"], ix)
     return first - timedelta(days=1) if first else None
 
 
