@@ -123,7 +123,7 @@ export function jobNotice(job: Job | null): { tone: 'bad' | 'warn'; text: string
   if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}失败：${last.error}` }
   const sync = last.result?.sync
   if (sync?.synced === false) {
-    return { tone: 'warn', text: `按这些导出计算，${sync.negative} 净值为负，可能未从开户起导出：需从开户起导出，账本中该账户的数据才准确` }
+    return { tone: 'warn', text: `${sync.negative} 净值为负：需从开户起导出` }
   }
   return null
 }

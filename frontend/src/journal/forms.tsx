@@ -22,7 +22,7 @@ export function NoteDialog({ tradeId }: { tradeId: string }) {
   const fields: Field[] = [
     { key: 'setup', label: '交易策略', type: 'text', suggest: form.setups.map((s) => s.name) },
     { key: 'emotion', label: '情绪', type: 'text' },
-    { key: 'stop', label: '计划止损（每股；期权为每股权利金）', type: 'money' },
+    { key: 'stop', label: '计划止损（每股）', type: 'money' },
     { key: 'target', label: '计划目标价', type: 'money' },
     { key: 'mistakes', label: '错误（多条用顿号分隔）', type: 'text', full: true },
     { key: 'note', label: '笔记', type: 'note', full: true },

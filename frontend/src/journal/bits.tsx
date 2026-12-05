@@ -200,7 +200,7 @@ export function BreakdownTable({ rows, unit = "笔" }: { rows: GroupRow[]; unit?
         <thead><tr>{heads.map((h, i) => <th key={i} className={i && i !== 4 ? "r" : ""}>{h}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.name} {...(r.count < (days ? 5 : MIN_SAMPLE) ? { className: "thin", title: days ? "样本不足 5 天，差异可能是偶然" : "样本不足 30 笔，差异可能是偶然" } : {})}>
+            <tr key={r.name} {...(r.count < (days ? 5 : MIN_SAMPLE) ? { className: "thin", title: days ? "样本不足 5 天" : "样本不足 30 笔" } : {})}>
               <td className={r.name.length > 10 ? "long-name" : undefined}>{r.name}</td>
               <td className="r num">{r.count}</td>
               <td className="r num">{rate(r.win_rate)}</td>
@@ -216,7 +216,7 @@ export function BreakdownTable({ rows, unit = "笔" }: { rows: GroupRow[]; unit?
                 <td className="r num">{signed(r.nav, 2)}</td>
                 <td className="r"><Pnl value={r.pnl} digits={0} /></td>
                 <td className="r num" style={{ whiteSpace: "nowrap" }}
-                  title={isNum(r.q) ? `按开仓那一周聚类的 t 检验，同一张表一起按 Benjamini–Hochberg 校正：q = ${num(r.q, 3)}` : undefined}>
+                  title={isNum(r.q) ? `q = ${num(r.q, 3)}` : undefined}>
                   {isNum(r.diff) ? <span className={isNum(r.q) && r.q < 0.05 ? direction(r.diff, 3) : "muted"}>{signed(r.diff, 3)}</span> : "—"}
                   {isNum(r.q) && r.q < 0.05 ? <span className="small"> 显著</span> : null}
                 </td>
