@@ -280,3 +280,60 @@ def test_tucked_account_still_counts_but_is_not_nagged(conn):
     assert (back["tucked"], back["name"]) == (0, "中转用的卡")
     ix = calc.index(db.load_all(conn))
     assert [m["name"] for m in monthly.missing_fills(ix, date(2026, 9, 30))] == ["招行", "中转用的卡"]
+
+
+def test_lifetime_gains_count_closed_and_archived_accounts(conn):
+    """账户页「各账户赚亏」：销户的算到销户那天，收益率按投进去的算（钱转走了不是 −100%）；以前亏掉的记成现值 0、
+    期初投入是当初投进去多少的账户，收起来照样算；银行只算里面的股票（买的算投进去，卖的算拿回来）。"""
+    rate(conn, "2026-10-01", "HKD", "0.849")
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    old = add(conn, "accounts", name="老券商", region="hk", kind="broker", method="balance", closed_on="2026-10-15")["id"]
+    # 换 HK$100,000 转进去（平均成本 0.849），亏到 HK$80,000，转回 HK$79,800，剩 HK$200 销户
+    add(conn, "moves", on_date="2026-10-02", from_account=cmb, from_currency="CNY", from_amount="84900",
+        to_account=old, to_currency="HKD", to_amount="100000", arrived_on="2026-10-03")
+    add(conn, "balances", account_id=old, currency="HKD", on_date="2026-10-10", amount="80000")
+    add(conn, "moves", on_date="2026-10-12", from_account=old, from_currency="HKD", from_amount="79800",
+        to_account=cmb, to_currency="HKD", to_amount="79800", arrived_on="2026-10-13")
+    gone = add(conn, "accounts", name="以前亏掉的", region="cn", kind="other", method="balance", tucked=True)["id"]
+    add(conn, "balances", account_id=gone, currency="CNY", on_date="2026-10-01", amount="0", is_opening=True,
+        opening_invested="15000")
+    hsbc = acct(conn, "汇丰", "hk", "bank", "balance")
+    add(conn, "trades", account_id=hsbc, on_date="2026-10-05", symbol="0005.HK", side="buy", quantity="100",
+        amount="6000", currency="HKD")
+    add(conn, "trades", account_id=hsbc, on_date="2026-10-20", symbol="0005.HK", side="sell", quantity="50",
+        amount="3500", currency="HKD")
+    price(conn, "2026-10-23", "0005.HK", "HKD", "70")
+    g = summary(conn)["gains"]
+    rows = {r["account_id"]: r for r in g["rows"]}
+    assert [r["account_id"] for r in g["rows"]] == [old, gone, hsbc]  # 招行没有股票，不列；按赚亏从亏到赚排
+    r = rows[old]
+    assert r["closed"] and (r["put_in"], r["taken_out"], r["value"]) == (84900, Decimal("67750.2"), Decimal("169.8"))
+    assert r["gain"] == -16980 and r["gain_pct"] == -20 and r["fx_gain"] == 0
+    r = rows[gone]
+    assert r["tucked"] and (r["put_in"], r["value"], r["gain"], r["gain_pct"]) == (15000, 0, -15000, -100)
+    # 0005.HK：买 HK$6,000，卖一半拿回 HK$3,500，剩 50 股按 70 值 HK$3,500，赚 HK$1,000
+    r = rows[hsbc]
+    assert (r["put_in"], r["taken_out"], r["value"], r["gain"]) == (Decimal("5094"), Decimal("2971.5"), Decimal("2971.5"), Decimal("849"))
+    t = g["total"]
+    assert t["gain"] == -16980 - 15000 + 849 and (t["won"], t["lost"]) == (1, 2)
+    assert (t["won_sum"], t["lost_sum"]) == (849, -31980)
+
+
+def test_put_in_and_taken_out_add_up_to_invested(conn):
+    """投进去 − 拿回来 = 账户页的投入；嘉信按交易日志的累计入金，入金少了算拿回来。"""
+    rate(conn, "2026-10-01", "USD", "7")
+    cmb = acct(conn, "招行", "cn", "bank", "balance")
+    futu = acct(conn, "富途", "hk", "broker", "balance")
+    add(conn, "balances", account_id=futu, currency="USD", on_date="2026-10-01", amount="10000", is_opening=True,
+        opening_invested="12000")
+    add(conn, "moves", on_date="2026-10-05", from_account=futu, from_currency="USD", from_amount="3000",
+        to_account=cmb, to_currency="USD", to_amount="3000")
+    schwab = db.polaris_account(conn)["id"]
+    polaris_read(conn, "2026-10-10", "41000", "40000")
+    polaris_read(conn, "2026-10-20", "36000", "35000")
+    s = summary(conn)
+    rows = {r["account_id"]: r for r in s["gains"]["rows"]}
+    invested = {a["id"]: a["rows"][0]["invested"] for a in s["accounts"] if a["id"] in (futu, schwab)}
+    assert (rows[futu]["put_in"], rows[futu]["taken_out"]) == (12000 * 7, 3000 * 7) and invested[futu] == 9000
+    assert (rows[schwab]["put_in"], rows[schwab]["taken_out"]) == (40000 * 7, 5000 * 7) and invested[schwab] == 35000
+    assert rows[schwab]["gain"] == 1000 * 7

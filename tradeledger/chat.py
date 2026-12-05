@@ -900,7 +900,7 @@ class _Fill:
                  base: str = "CNY", journal: Callable[[int], dict | None] | None = None, convert: bool = True, conn=None):
         self.data, self.today, self.check, self.said = data, today, check, said
         self.conn = conn  # 记日记、笔记、认某个月的账时要读库里那天的日记、那笔的笔记、那个月的存档
-        self.convert = convert  # 问数时折不折成本位币：页面上折（侧栏挑的），飞书上说了「以人民币展示」才折
+        self.convert = convert  # 问数时折不折成本位币：页面上折（设置页上挑的），飞书上说了「以人民币展示」才折
         self.journal = journal or (lambda _account_id: None)  # 问交易时读一个账户的交易日志
         self.accounts = {a["id"]: a for a in data["accounts"]}
         self.drafts, self.base = drafts or {}, base
@@ -1767,7 +1767,7 @@ def _ask(x: _Fill, a: dict):
     topic = a.get("topic")
     if a.get("show_in") in calc.BASES:  # 说了以哪种货币展示：按它折
         x.base, x.convert, x._summary = a["show_in"], True, None
-    elif a.get("show_in") == "default":  # 说了换算、没说成哪种：按设置里挑的（页面上是侧栏的本位币）
+    elif a.get("show_in") == "default":  # 说了换算、没说成哪种：按设置页上挑的本位币
         x.convert = True
     if topic not in TOPICS:
         x.bad("没说问什么：" + "、".join(TOPICS.values()))
