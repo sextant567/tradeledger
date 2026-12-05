@@ -1056,6 +1056,26 @@ def test_months_before_the_books_were_full_say_so(setup):
     assert "没开始记的账户" not in got["q3"] and "没开始记的账户" not in got["q4"]
 
 
+def test_overview_trend_starts_when_the_books_are_full(tmp_path):
+    """看总览、问账户（飞书画近 12 个月的净资产）的走势和总览页一样从记全的那个月起：汇丰 10-18 才开始记（大笔新记的），
+    以前的月份不给，看总览时 note 写为什么；一直是全的不截、不写。"""
+    conn = db.connect(testdb(tmp_path / "t.db"))
+    cmb = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
+    hsbc = add(conn, "accounts", name="汇丰", region="hk", kind="bank", method="balance")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="15000", is_opening=True)
+    today = date(2026, 12, 5)
+    look = lambda: chat.build(db.load_all(conn), today, call("get_overview"), check=lambda *_: {})["payload"]["data"]
+    ask = lambda: chat.build(db.load_all(conn), today, call("ask_ledger", topic="accounts"), check=lambda *_: {})["payload"]
+    got = look()
+    assert [r["month"] for r in got["trend"]][:2] == ["2026-06", "2026-07"] and "note" not in got
+    add(conn, "balances", account_id=hsbc["id"], currency="CNY", on_date="2026-10-18", amount="90000", is_opening=True)
+    got = look()
+    assert [r["month"] for r in got["trend"]] == ["2026-10", "2026-11", "2026-12"]
+    assert got["note"].startswith("trend 从 2026-10 起：那以前还有没开始记的账户")
+    assert [r["month"] for r in ask()["trend"]] == ["2026-10", "2026-11", "2026-12"]
+    conn.close()
+
+
 def test_several_loan_periods_paid_as_planned_at_once(setup):
     """「到上个月都按计划还了」：一次填成一张，列的是到那天为止还没确认的几期，存了按应还日、计划的金额记；能撤销；
     账本的情况里写着过了应还日还没确认的有几期；和金额一起说的、到那天没有没确认的退回去。"""

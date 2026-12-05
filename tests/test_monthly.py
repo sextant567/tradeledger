@@ -4,7 +4,7 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-from tradeledger import db, monthly
+from tradeledger import calc, db, monthly
 from tradeledger.server import create_app
 
 from .conftest import add, d, rate
@@ -207,6 +207,31 @@ def test_full_from_is_the_last_month_with_a_big_opening(conn):
     assert month(r, "2026-11")["opening"] == 700 and month(r, "2026-11")["new_accounts"] == ["美国银行"]
     assert r["full_from"] == "2026-10"
     assert monthly.full_from([]) is None
+
+
+def test_trend_counts_only_started_accounts(conn):
+    """总览走势过去的月底只算那时已经开始记的账户：中信 10-18 才开始记，以前借的钱放进去、从它付的装修款不加在一个没有底数的余额上
+    （以前 9 月底资产算成 ¥10,000 + 80,000 − 120,000 = −¥30,000）；每个月底的资产、负债、净资产和「每月」的一样。"""
+    cmb = bank(conn)
+    citic = bank(conn, "中信")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="10000", is_opening=True)
+    add(conn, "loans", name="装修贷", currency="CNY", principal="80000", annual_rate_pct="3.6", months=24,
+        disbursed_on="2026-08-10", first_due="2026-09-10", method="linear", account_id=citic["id"])
+    add(conn, "moves", on_date="2026-09-05", from_account=citic["id"], from_currency="CNY", from_amount="120000",
+        to_account=None, to_currency="CNY", to_amount="120000")
+    add(conn, "balances", account_id=citic["id"], currency="CNY", on_date="2026-10-18", amount="5000", is_opening=True)
+    today = date(2026, 11, 3)
+    data = db.load_all(conn)
+    trend = {p["month"]: p for p in calc.build_summary(data, today)["trend"] if p["kind"] != "future"}
+    r = monthly.build_monthly(data, today)
+    assert trend["2026-08"]["assets"] == 10000 and trend["2026-09"]["assets"] == 10000
+    assert trend["2026-10"]["assets"] == 15000 and trend["2026-11"]["kind"] == "now"
+    assert all(p["assets"] >= 0 for p in trend.values())
+    for m in r["months"]:
+        p = trend[m["month"]]
+        assert (p["assets"], p["debt"], p["net"]) == (m["assets_end"], m["debt_end"], m["net_end"])
+    # 8 月借的钱进了没开始记的中信、10 月中信开始记，都是大笔新记的：走势和净资产从哪来都从 10 月起画（页面上截）
+    assert r["full_from"] == "2026-10"
 
 
 def test_new_account_transit_and_fx(conn):

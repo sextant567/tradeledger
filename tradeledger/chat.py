@@ -907,6 +907,7 @@ class _Fill:
         self.target: dict | None = None  # 改的是哪一张
         self.problems: list[str] = []
         self._summary = None
+        self._full_from: dict[str, str | None] = {}
 
     def bad(self, text: str) -> None:
         if text not in self.problems:
@@ -919,6 +920,15 @@ class _Fill:
             self._summary = monthly.add_to_summary(calc.build_summary(self.data, self.today, db.now_bj(), base=self.base),
                                                    self.data, self.today)
         return self._summary
+
+    def full_from(self) -> str | None:
+        """记全的那个月（monthly.full_from）：比开始记的第一个月晚的时候，那以前还有没开始记的账户，净资产不全；
+        一直是全的回 None。走势从这个月起用，和总览页一样。一种本位币算一次。"""
+        if self.base not in self._full_from:
+            report = monthly.build_monthly(self.data, self.today, self.base)
+            ff, months = report["full_from"], report["months"]
+            self._full_from[self.base] = ff if months and ff != months[0]["month"] else None
+        return self._full_from[self.base]
 
     def replacing(self, v) -> None:
         """改刚才那张：记下是哪一张；那张存过的，按它存以前的账本查（同一期还款、同一天的余额不算重复）。"""
@@ -1861,7 +1871,7 @@ def _ask_transit(x: _Fill, a: dict) -> dict:
             "totals": _by_currency((r["from_currency"], Decimal(r["from_amount"])) for r in rows)}
 
 
-def _ask_accounts(x: _Fill, a: dict) -> dict:
+def _ask_accounts(x: _Fill, a: dict, trend: bool = True) -> dict:
     aid = x.account(a.get("account"), "账户", required=False)
     s = x.summary()
     rows = []
@@ -1878,8 +1888,18 @@ def _ask_accounts(x: _Fill, a: dict) -> dict:
     if aid is None:
         out["top"] = {k: s["top"][k] for k in ("net_worth", "assets", "debt", "in_transit")}
         # 飞书上画近 12 个月的净资产：总览走势里过去的（按月底）和这个月的（按今天），不要以后按计划推的；12 个点月份不重
-        out["trend"] = [{"month": r["month"], "net": r["net"]} for r in s["trend"] if r["kind"] != "future"][-12:]
+        if trend:
+            out["trend"] = [{"month": r["month"], "net": r["net"]} for r in _trend(x)[0]][-12:]
     return out
+
+
+def _trend(x: _Fill) -> tuple[list[dict], str | None]:
+    """总览走势里过去的（按月底）和这个月的（按今天），不要以后按计划推的。过去的从记全的那个月起，和总览页一样（12-05 改的）：
+    那以前还有没开始记的账户，资产、净资产都不全。第二个是截掉了以前的月份时从哪个月起。"""
+    ff = x.full_from()
+    rows = [r for r in x.summary()["trend"] if r["kind"] != "future"]
+    kept = [r for r in rows if r["kind"] != "past" or ff is None or r["month"] >= ff]
+    return kept, (ff if len(kept) < len(rows) else None)
 
 
 def _by_currency(pairs) -> dict[str, Decimal]:
@@ -2102,19 +2122,20 @@ TREND_MONTHS = 24  # 总览给近几个月的净资产
 
 def _look_overview(x: _Fill, a: dict) -> dict:
     """总览最上面那些（和总览页同一份）：净资产、资产、负债、在路上的，提醒，这个月要还要扣的，各币种、各地区，现金够花几个月；
-    近两年每月底的净资产（不要以后按计划推的）。"""
+    近两年每月底的净资产（不要以后按计划推的；从记全的那个月起，那以前的不给，note 里写）。"""
     s = x.summary()
     keys = ("top", "alerts", "this_month", "by_currency", "by_region", "cash", "monthly_out", "fees_year", "rates_now")
     out = {k: s.get(k) for k in keys}
-    out["trend"] = [{"month": r["month"], "assets": r["assets"], "debt": r["debt"], "net": r["net"]}
-                    for r in s["trend"] if r["kind"] != "future"][-TREND_MONTHS:]
+    rows, ff = _trend(x)
+    out["trend"] = [{"month": r["month"], "assets": r["assets"], "debt": r["debt"], "net": r["net"]} for r in rows][-TREND_MONTHS:]
+    if ff:
+        out["note"] = f"trend 从 {ff} 起：那以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商这类），资产、净资产都不全，没给"
     return out
 
 
 def _look_accounts(x: _Fill, a: dict) -> dict:
     """各账户现在有多少（和问数的账户那份一样）；点名一个账户的再给它的持仓、填过的余额、最近的流水（新的在前）。"""
-    out = _ask_accounts(x, a)
-    out.pop("trend", None)  # 净资产的走势在总览里
+    out = _ask_accounts(x, a, trend=False)  # 净资产的走势在总览里
     if a.get("account") not in (None, "", 0) and not x.problems:
         aid = _int(a["account"])
         v = next((r for r in x.summary()["accounts"] if r["id"] == aid), None)

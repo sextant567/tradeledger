@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from . import assets, monthly
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools,
-                   has_holdings, index, polaris_as_of, synced_pending)
+                   has_holdings, index, polaris_as_of, start_day, synced_pending)
 from .journal.journal import parse_option
 
 PERIODS = {"ytd": "今年", "12m": "近 12 个月", "all": "全部"}
@@ -237,7 +237,7 @@ def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]],
         holds = has_holdings(aid, ix)
         if acct["kind"] == "bank" and not holds:
             continue
-        start = monthly.start_day(acct, ix)
+        start = start_day(acct, ix)
         if start is None:
             continue
         st = account_state(acct, ix, market, today)

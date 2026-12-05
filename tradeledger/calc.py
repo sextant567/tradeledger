@@ -1126,14 +1126,22 @@ def account_state(acct: dict, ix: dict, market: Market, as_of: date) -> dict:
             "missing_prices": missing_prices, "positions": positions_out, "pending": pending, "closed": False}
 
 
-def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None) -> dict:
-    """某天的全部资产：每个账户各币种的现值，加上在途的（按汇出的金额）；total 和 by_region 折本位币。"""
+def assets_as_of(ix: dict, market: Market, as_of: date, base: str = "CNY", rate_day: date | None = None,
+                 started_only: bool = False) -> dict:
+    """某天的全部资产：每个账户各币种的现值，加上在途的（按汇出的金额）；total 和 by_region 折本位币。
+
+    started_only：只算那天已经开始记的账户（start_day，和「每月」一样）。算过去的月底要这样：还没开始记的账户没有填的数，
+    account_state 会把那以前的流水全加起来当余额（借的钱进来是正的、转出去和还款是负的），资产就多出来或者成了负数。"""
     conv = Converter(market, base)
     rd = rate_day or as_of
     by_currency: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_region: dict[str, Decimal] = defaultdict(lambda: ZERO)
     states = {}
     for a in ix["accounts"].values():
+        if started_only:
+            sd = start_day(a, ix)
+            if sd is None or sd > as_of:
+                continue
         st = account_state(a, ix, market, as_of)
         states[a["id"]] = st
         for cur, v in st["values"].items():
@@ -1158,6 +1166,19 @@ def account_first_date(aid: int, ix: dict) -> date | None:
     if ix["accounts"][aid]["method"] == "polaris":
         ds += [day(r["day"]) for r in ix["polaris_reads"]]
     return min(ds) if ds else None
+
+
+def start_day(acct: dict, ix: dict) -> date | None:
+    """账户从哪天起算：第一次填余额或持仓那天（那天的数当期初，那天和以前的流水在填的数里）；嘉信是净值记录的
+    第一天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。「每月」和走势过去的月底都只算这天以后的。"""
+    if acct["method"] == "polaris":
+        ds = [day(r["day"]) for r in ix["polaris_reads"]]
+        return min(ds) if ds else None
+    floor = first_record_day(acct["id"], ix)
+    if floor:
+        return floor
+    first = account_first_date(acct["id"], ix)
+    return first - timedelta(days=1) if first else None
 
 
 # ---------- 用到哪些代码（取 Yahoo 用） ----------
@@ -1540,7 +1561,11 @@ def loan_view(loan: dict, s: dict, conv: Converter, today: date) -> dict:
 
 
 def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_now: Decimal, base: str = "CNY"):
-    """每月一个点，折本位币：过去按月底（汇率、价格也按月底），这个月按今天，以后资产不动、负债按计划往下还。"""
+    """每月一个点，折本位币：过去按月底（汇率、价格也按月底），这个月按今天，以后资产不动、负债按计划往下还。
+
+    过去的月底只算那天已经开始记的账户（start_day），和「每月」的月底资产、负债、净资产是同一个数（12-05 改的：以前没开始记的
+    银行也算，借的钱放进去、从它转出去和还款都加在一个没有底数的余额上，资产多出一大块或者成了负数）。
+    记全以前（monthly.full_from）还有没开始记的账户，那几个月的净资产不全；这里照样给，总览页、对话里从 full_from 起用。"""
     conv = Converter(market, base)
     # 从第一次记资产的那个月画起（从现在开始记，不补历史）；贷款早就借了也不往前画，不然那几个月资产是 0
     starts = [day(b["on_date"]) for b in ix["balances"]] + [day(m["on_date"]) for m in ix["moves"]]
@@ -1551,7 +1576,7 @@ def build_trend(ix, loans, market: Market, today: date, now_assets: dict, debt_n
         cur_month = today.replace(day=1)
         while d < cur_month:
             me = month_end(d)
-            a = assets_as_of(ix, market, me, base)
+            a = assets_as_of(ix, market, me, base, started_only=True)
             debt = sum((conv(remaining_as_of(x["loan"], x["s"], me), x["loan"]["currency"], me) for x in loans), ZERO)
             trend.append({"month": month_key(d), "assets": a["total"], "debt": debt,
                           "net": a["total"] - debt, "kind": "past"})
