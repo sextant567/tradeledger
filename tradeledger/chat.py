@@ -65,6 +65,8 @@ _CURRENCY_WORDS = {"人民币": "CNY", "元": "CNY", "块": "CNY", "rmb": "CNY",
 
 Ask = Callable[[list[dict], list[dict]], dict]
 Check = Callable[[str, dict], dict]
+# 一句话问到哪了（飞书上回好之前那张「在想」的卡片用，第 26 节）：（刚做完的一步或 None，这会儿在做的）
+Progress = Callable[[str | None, str], None]
 
 # 像完整卡号、账号、身份证号的：连着 12 位以上的数字、四位一组空格或横线隔开的三组以上、18 位带 X 结尾的
 # （和 db.check_sensitive 一样不存，这里还不发出去；两个金额中间隔个空格「100000 200000」不算）
@@ -2461,12 +2463,13 @@ def build(data: dict, today: date, call: dict, check: Check, said: str = "", dra
 # ---------- 说一句 ----------
 
 def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date | None = None,
-          base: str = "CNY", model: str | None = None, convert: bool = True) -> dict:
+          base: str = "CNY", model: str | None = None, convert: bool = True, progress: Progress | None = None) -> dict:
     """说一句：连同这个会话以前的话发给模型，模型回一句话或者填几张草稿，都存进这个会话（没有会话就新开一个）。
     问了账本里的数的，把算好的数回给模型，它看了再说（_converse）。
     模型那边出了岔子（LLMError）什么都不存，页面上那句话还在输入框里，再发一次就行。base 是页面上的本位币（问数折算用）。
     model：新开的对话发第一句以前在输入框里换过的模型，记在这个对话上（没换过的空着，用默认模型）。
-    convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。"""
+    convert：问数时折不折成 base（页面上折；飞书上不折，按原来的币种列，说了「以人民币展示」才折）。
+    progress：每次问模型以前告诉它问到哪了（飞书上那张「在想」的卡片，_converse 里调）。"""
     text = text.strip()
     if not text:
         raise db.Refused("先说一句")
@@ -2485,7 +2488,8 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     mine = chat_drafts(c, chat_id) if chat_id is not None else {}
     content, calls, drafts = _converse(
         msgs, ask, lambda call: build(data, today, call, check, said=text, drafts=mine, base=base,
-                                      journal=lambda account_id: _load_journal(c, account_id), convert=convert, conn=c))
+                                      journal=lambda account_id: _load_journal(c, account_id), convert=convert, conn=c),
+        progress)
 
     now = db.now_bj().isoformat(timespec="seconds")
     with c.transaction():
@@ -2506,15 +2510,19 @@ def reply(c, chat_id: int | None, text: str, ask: Ask, check: Check, today: date
     return {"chat": get_chat_row(c, chat_id), "messages": [msgs_out[i] for i in ids]}
 
 
-def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
+def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict], progress: Progress | None = None):
     """问模型，一句话最多问 STEPS 次：
     - 看了数（get_ 开头的）的，把账本算好的数回给它，看了再说、再看，或者用 show 排卡片；
     - 填的对不上（没有这个账户、缺了金额）的，把问题告诉它，让它改或者问用户，最多 RETRIES 次；
     - 只填了草稿、都没问题的不再问：草稿给用户看，等用户点「存」。
-    填对了的、算好的先留着，后面只让它改填错的、接着查。make 把模型调的一次工具整理成草稿。返回（最后说的话、工具调用、草稿）。"""
+    填对了的、算好的先留着，后面只让它改填错的、接着查。make 把模型调的一次工具整理成草稿。返回（最后说的话、工具调用、草稿）。
+    progress：每次问模型以前调一下，写上一轮做了什么（看了哪几块数、哪里没填对）、这会儿在做什么。"""
     kept: list[tuple[dict, dict]] = []
     retries = 0
+    done, doing = None, "在想"
     for step in range(STEPS):
+        if progress:
+            progress(done, doing)
         m = ask(msgs, TOOLS)
         content = (m.get("content") or "").strip()
         used = {call["id"] for call, _ in kept}
@@ -2545,7 +2553,17 @@ def _converse(msgs: list[dict], ask: Ask, make: Callable[[dict], dict]):
         for call, d in built:
             msgs.append({"role": "tool", "tool_call_id": call["id"], "content": _tool_note(d)})
         kept += [(call, d) for call, d in fresh if not d["problems"]]
+        done, doing = _did(fresh), "在改没填对的" if bad and not looked else "在想"
     raise AssertionError("走不到这里")
+
+
+def _did(fresh: list[tuple[dict, dict]]) -> str | None:
+    """这一轮做了什么（飞书上「在想」的卡片写一行）：看了哪几块数，有没有没填对的。"""
+    names = list(dict.fromkeys(d["payload"]["name"] for _, d in fresh if d["kind"] == "look" and not d["problems"]))
+    parts = [f"看了{'、'.join(names)}"] if names else []
+    if any(d["problems"] for _, d in fresh):
+        parts.append("有没填对的")
+    return "，".join(parts) or None
 
 
 def _tool_note(d: dict | None) -> str:

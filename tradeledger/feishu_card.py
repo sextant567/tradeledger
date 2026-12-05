@@ -1153,6 +1153,14 @@ def file_ask(name: str, accounts: list[dict], value: dict) -> dict:
                 "导进哪个账户", "blue")
 
 
+def thinking(done: list[str], doing: str, seconds: int) -> dict:
+    """一句话还没回好（feishu.Progress）：做完的几步灰的、打勾，这会儿在做的一行，后面灰的写走了几秒；回好了换成回答。
+    没有标题栏（只说了一句话的回答也没有，换的时候不跳）。"""
+    lines = [f"<font color='grey'>✓ {plain(x)}</font>" for x in done]
+    lines.append(f"⏳ {plain(doing)}…" + (f"　<font color='grey'>{seconds} 秒</font>" if seconds >= 1 else ""))
+    return card([md("\n".join(lines))])
+
+
 def file_busy(name: str, account: str) -> dict:
     """点了账户、后台在导入：按钮拿掉，免得点两次。"""
     return card([md(f"{plain(name)} 在导入{plain(account)}，好了换掉这张")], "在导入", "blue")

@@ -7,6 +7,7 @@
 - 当前的飞书对话（settings 的 feishu_chat）：离上一句超过 4 小时的、说了「新对话」的，下一句开新的
 - Link 管连接：长连接收消息和按钮回调用飞书官方 SDK（lark-oapi），发消息、改卡片走开放接口
 - Bot 管一句话和按钮：「存」「不要」「新对话」、别的交给对话；一句一句排着处理，不耽误长连接。
+  要等模型的先回一张「在想」的卡片（Progress，12-05 加的）：看了图、看了哪几块数一步一步改上去，回好了换成回答。
   截图（11-28 加的）：从飞书取下来，看图的模型抄成字，再像一句话那样交给对话；文件不认是哪家的，问你是哪个账户的交易记录，
   点了照网页「导入交易记录」导入（不经过模型）
 - Pusher 管提醒：每天早上 9 点（北京时间）以后推一次，那会儿服务没在跑的，起来了当天补；每月 1–7 号另推一张上个月底按流水算的
@@ -43,6 +44,7 @@ STOPPED_WAIT = 600  # App Secret 不对这类：改了设置马上再试，没�
 PUSH_AT = 9  # 每天几点以后推提醒（北京时间）
 PUSH_RETRY = 1800  # 推提醒没成的，半小时后再试
 TICK = 60  # 隔多久看一次要不要推提醒
+HEARTBEAT = 10  # 「在想」的卡片隔多久没动，改一下走了几秒（看得出还在想；飞书一条消息一秒最多改 5 次）
 NEW_CHAT = "新对话"
 CHAT_IDLE = timedelta(hours=4)  # 离上一句超过这么久，下一句开新的对话（11-28 定的：先改成 12 小时，嫌太久改成 4 小时；以前是按天）
 _COMMAND = re.compile(r"(存|不要)((?:\s*\d+)*)")
@@ -398,6 +400,76 @@ def _why(e: Exception) -> str:
 
 # ---------- 一句话、一个按钮 ----------
 
+class Progress:
+    """一句要等模型的话（12-05 加的）：先回一张「在想」的卡片，每一步改一下（看了图、看了哪几块数、在想），
+    隔 HEARTBEAT 秒没动的改一下走了几秒；回好了把这张换成回答（finish），聊天里还是一句一张。
+    第一次 step 才发：不用问模型的（存、不要、认不了的）不发，回答照旧另发一张。patch 是 None 的（改不了卡片）不发。
+    「在想」的卡片发不出去、改不了的不管，照旧往下做；最后换不了的另发一张。"""
+
+    def __init__(self, send: Callable, patch: Callable | None, open_id: str, heartbeat: float = HEARTBEAT,
+                 clock: Callable[[], float] = time.monotonic):
+        self.send, self.patch, self.open_id, self.heartbeat, self.clock = send, patch, open_id, heartbeat, clock
+        self.start = self.shown_at = clock()
+        self.done: list[str] = []
+        self.doing: str | None = None
+        self.message_id: str | None = None
+        self.off = patch is None  # 发不出去、改不了：不再试
+        self.lock = threading.Lock()
+        self.over = threading.Event()
+
+    def step(self, done: str | None, doing: str) -> None:
+        """做完了一步（done，可以是 None）、这会儿在做 doing：卡片上改一下；什么都没变的不改。"""
+        with self.lock:
+            if self.off or self.over.is_set() or (done is None and doing == self.doing):
+                return
+            if done:
+                self.done.append(done)
+            self.doing = doing
+            first = self.message_id is None
+            self._show()
+        if first and self.message_id:
+            threading.Thread(target=self._tick, name="tradeledger-feishu-progress", daemon=True).start()
+
+    def _show(self) -> None:
+        """照现在的样子发、改一下（拿着 lock 调）。"""
+        card = feishu_card.thinking(self.done, self.doing or "在想", int(self.clock() - self.start))
+        self.shown_at = self.clock()
+        try:
+            if self.message_id is None:
+                self.message_id = self.send(self.open_id, card)
+                self.off = not self.message_id
+            else:
+                self.patch(self.message_id, card)
+        except Exception as e:  # noqa: BLE001  「在想」的卡片没发成、没改成：不影响回答
+            log.warning("飞书「在想」的卡片没发成：%r", e)
+            self.off = self.message_id is None
+
+    def _tick(self) -> None:
+        while not self.over.wait(min(1.0, max(0.05, self.shown_at + self.heartbeat - self.clock()))):
+            with self.lock:
+                if self.over.is_set():
+                    return
+                if self.clock() - self.shown_at >= self.heartbeat:
+                    self._show()
+
+    def finish(self, card: dict) -> None:
+        """回好了：把「在想」那张换成回答；没发过的、换不了的另发一张（另发也没成的抛出去）。"""
+        with self.lock:  # 等着正在改的改完，以后不再改
+            self.over.set()
+            mid = None if self.off else self.message_id
+        if mid:
+            try:
+                self.patch(mid, card)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.warning("飞书把「在想」换成回答没成：%r", e)
+        self.send(self.open_id, card)
+
+
+def _quiet(done: str | None, doing: str) -> None:
+    """不告诉谁问到哪了（按钮点了以后跑的那些）。"""
+
+
 class Bot:
     """收到的一句话：单聊里说的交给对话，回一张卡片；按钮：存、不要，回一张按库里现在的样子重画的卡片。
     ask_for(model) 给出问模型的函数（对话页同一个）；check 是存草稿前的字段检查；save(c, draft_id) 和页面上点「存」一样。
@@ -449,20 +521,21 @@ class Bot:
         open_id = d.get("open_id")
         if d.get("chat_type") != "p2p" or not open_id:  # 群里的不理
             return
+        progress = Progress(self.send, self.patch, open_id)
         c = self.open_conn()
         try:
             conf = config(c)
             if open_id != conf["user"]:  # 提醒推给最近给账房说话的人
                 set_user(c, open_id)
             try:
-                card = self.take(c, conf, d)
+                card = self.take(c, conf, d, progress.step)
             except Exception:  # noqa: BLE001  账本这边出了岔子：回一句，别让你干等
                 log.exception("飞书上的一句没处理成")
                 card = feishu_card.text_card("账本这边出错了，这句没记，再发一次试试")
         finally:
             c.close()
         try:
-            self.send(open_id, card)
+            progress.finish(card)
             with self.lock:
                 self.last_error = None
         except Exception as e:  # noqa: BLE001  回不出去：设置页上写原因
@@ -470,8 +543,9 @@ class Bot:
             with self.lock:
                 self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e}"
 
-    def take(self, c, conf: dict, d: dict) -> dict:
-        """收到的一条：字交给 answer；图（也可以带着字）先抄成字再交给 answer；文件问是哪个账户的交易记录。"""
+    def take(self, c, conf: dict, d: dict, progress: chat.Progress = _quiet) -> dict:
+        """收到的一条：字交给 answer；图（也可以带着字）先抄成字再交给 answer；文件问是哪个账户的交易记录。
+        progress：要等模型的，告诉 Progress 问到哪了（先回一张「在想」的卡片）。"""
         said = _said(d)
         if said is None:
             return feishu_card.text_card("说一句话、发截图或者交易记录的文件就行，语音、视频还认不了")
@@ -483,23 +557,26 @@ class Bot:
             else:
                 return self.ask_file(c, d["message_id"], key, name)
         if not images:
-            return self.answer(c, conf, text)
+            return self.answer(c, conf, text, progress=progress)
         try:
-            seen = self.look(d["message_id"], images)
+            seen = self.look(d["message_id"], images, progress)
         except Unreadable as e:
             return feishu_card.text_card(str(e))
         except chat.LLMError as e:
             return feishu_card.text_card(f"没看成：{e}")
         except HTTPException as e:  # 没填模型的接口地址、key，没挑默认模型
             return feishu_card.text_card(f"没看成：{e.detail}")
-        return self.answer(c, conf, f"{text}\n\n{chat.IMAGE_MARK}\n{seen}" if text else f"{chat.IMAGE_MARK}\n{seen}", typed=False)
+        progress(f"看了图（{len(images)} 张）" if len(images) > 1 else "看了图", "在想")
+        return self.answer(c, conf, f"{text}\n\n{chat.IMAGE_MARK}\n{seen}" if text else f"{chat.IMAGE_MARK}\n{seen}", typed=False,
+                           progress=progress)
 
-    def look(self, message_id: str, images: list[tuple[str, str]]) -> str:
+    def look(self, message_id: str, images: list[tuple[str, str]], progress: chat.Progress = _quiet) -> str:
         """从飞书取这几张图，交给看图的模型抄成字。"""
         if self.fetch is None or self.see is None:
             raise Unreadable("图片还认不了")
         if len(images) > MAX_IMAGES:
             raise Unreadable(f"一次最多看 {MAX_IMAGES} 张图，多的分几次发")
+        progress(None, "在看图")
         got = []
         for key, kind in images:
             raw, ctype = self.fetch(message_id, key, kind)
@@ -511,13 +588,13 @@ class Bot:
             got.append((raw, mime))
         return self.see(got)
 
-    def answer(self, c, conf: dict, text: str | None, typed: bool = True) -> dict:
+    def answer(self, c, conf: dict, text: str | None, typed: bool = True, progress: chat.Progress = _quiet) -> dict:
         """你说的一句 → 回的一张卡片。typed：是你打的字（不是图里抄的），「存」「不要」「新对话」照命令办。"""
         if not text:
             return feishu_card.text_card("说一句话、发截图或者交易记录的文件就行，语音、视频还认不了")
         today = self.today()
         if not typed:
-            return self._chat(c, conf, text, today)
+            return self._chat(c, conf, text, today, progress)
         if text == NEW_CHAT:
             set_current_chat(c, None, self.now())
             return feishu_card.text_card("好，下一句开一个新的对话")
@@ -529,12 +606,12 @@ class Bot:
                 ids = self._latest_pending(c)
                 if not ids:
                     return feishu_card.text_card("没有等着存的草稿；要记什么直接说")
-            lines, rich, _ = self.act(c, cmd.group(1), ids, today)
+            lines, rich, _ = self.act(c, cmd.group(1), ids, today, progress)
             # AI 复盘的结论里有加粗、列表，记号已经换过了；别的是平常的字
             return feishu_card.card([feishu_card.md("\n".join(lines))]) if rich else feishu_card.text_card("\n".join(lines))
-        return self._chat(c, conf, text, today)
+        return self._chat(c, conf, text, today, progress)
 
-    def _chat(self, c, conf: dict, text: str, today: date) -> dict:
+    def _chat(self, c, conf: dict, text: str, today: date, progress: chat.Progress = _quiet) -> dict:
         """交给对话（和对话页同一个 chat.reply），接着当前的飞书对话说；回这一轮的卡片。"""
         now = self.now()
         chat_id = current_chat(c, now)
@@ -542,7 +619,7 @@ class Bot:
         try:
             # 问数按原来的币种列，说了「以人民币展示」才折（11-27 定的）；每月的账、投资收益按设置页上挑的折
             got = chat.reply(c, chat_id, text, self.ask_for(row["model"] if row else None), self.check, today=today,
-                             base=conf["base"], convert=False)
+                             base=conf["base"], convert=False, progress=progress)
         except chat.LLMError as e:
             return feishu_card.text_card(f"没回成：{e}")
         except HTTPException as e:  # 没填模型的接口地址、key，没挑默认模型
@@ -771,10 +848,10 @@ class Bot:
                 with self.lock:
                     self.last_error = f"{self.now().strftime('%m-%d %H:%M')} 回消息没成：{e2}"
 
-    def act(self, c, verb: str, ids: list[int], today: date) -> tuple[list[str], bool, list[str]]:
+    def act(self, c, verb: str, ids: list[int], today: date, progress: chat.Progress = _quiet) -> tuple[list[str], bool, list[str]]:
         """「存」「不要」几张草稿：和页面上点「存」「不要了」一样，一张一行写结果；AI 复盘是点了才跑，结论接在后面
-        （几行 markdown，第二个回的是 True）。第三个回的是重画的卡片上看不出来的几行：没有这张草稿、没存成和为什么
-        （存了、不要了、已经存过、没填好，卡片上都写着）。"""
+        （几行 markdown，第二个回的是 True；打字「存」的先回一张「在复盘」）。第三个回的是重画的卡片上看不出来的几行：
+        没有这张草稿、没存成和为什么（存了、不要了、已经存过、没填好，卡片上都写着）。"""
         names = self._names(c, today)
         lines, rich, failed = [], False, []
         for i in ids:
@@ -795,6 +872,8 @@ class Bot:
             elif d["problems"]:
                 lines.append(f"⚠️ 还没填好：{what}（{'；'.join(d['problems'])}）。直接说哪里不对让它重填，或者去页面上改一下")
             else:
+                if d["kind"] == "review":
+                    progress(None, "在复盘")
                 try:
                     done = self.save(c, i) or {}
                     if done.get("result"):  # AI 复盘：结论接在后面
