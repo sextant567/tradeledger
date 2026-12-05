@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { PageProps } from '../App'
 import { api } from '../api'
-import { curName, money, rate, whenBJ, ymd } from '../fmt'
+import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
@@ -9,21 +9,22 @@ import { ConfirmDialog, Dialog, Info } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
-  app_id: string | null; has_secret: boolean; secret_tail: string | null; user: string | null; base: string
+  app_id: string | null; has_secret: boolean; secret_tail: string | null; user: string | null
   push: boolean; pushed: string | null; push_error: string | null
   running: boolean; state: 'off' | 'connecting' | 'on' | 'retrying' | 'stopped'; since: string | null; error: string | null
   last_error: string | null
 }
-type Data = { llm: Llm; feishu: Feishu }
+type Data = { base: string; llm: Llm; feishu: Feishu }
 
 // 想多想少：发 OpenAI 的 reasoning_effort，按模型自己的不发
 const THINK: [Llm['reasoning'], string][] = [[null, '按模型自己的'], ['low', '少想'], ['high', '多想']]
 
-// 方案第 20 节：模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；飞书（第 26 节）；
-// 导入交易记录（第 21 节）
+// 本位币（第 9 节）；方案第 20 节：模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；
+// 飞书（第 26 节）；导入交易记录（第 21 节）
 export default function Settings({ s, open, reload }: PageProps) {
   return (
     <div className="settings stack">
+      <BaseCard s={s} reload={reload} />
       <ModelCard s={s} open={open} />
       <FeishuCard s={s} open={open} />
       <ImportCard reload={reload} />
@@ -156,11 +157,10 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   )
 }
 
-// 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推；要换算时折成哪种
-// （问数按原来的币种列，说了才折）。不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，
+// 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推（要换算时折成上面挑的本位币）。
+// 不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，
 // 开着这一页时隔几秒再读一次
 const FEISHU_STATE: Record<Feishu['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
-const FEISHU_BASES: [string, string][] = [['CNY', '人民币'], ['USD', '美元'], ['HKD', '港币']]
 
 function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   const [fs, setFs] = useState<Feishu | null>(null)
@@ -253,15 +253,6 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                 {fs.push && (fs.user
                   ? <span className="muted">推给最近给账房说话的人（{fs.user}…）{fs.pushed === ymd(s.today) && '，今天推过了'}</span>
                   : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
-              </dd>
-              <dt className="seg-row">换算成<Info>问数按原来的币种列；你说了「换算一下」、问每月的账和投资收益时折成这种。说了「以美元展示」的按说的</Info></dt>
-              <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="换算成哪种货币">
-                  {FEISHU_BASES.map(([v, label]) => (
-                    <button key={v} type="button" className={v === fs.base ? 'on' : ''} aria-pressed={v === fs.base}
-                      onClick={() => v !== fs.base && void call('PUT', '/api/settings/feishu', { base: v })}>{label}</button>
-                  ))}
-                </span>
               </dd>
               {fs.last_error && <><dt>回消息</dt><dd className="neg">{fs.last_error}</dd></>}
               {fs.push_error && <><dt>推提醒</dt><dd className="neg">{fs.push_error}</dd></>}
@@ -458,6 +449,37 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
 }
 
 // 浅色是默认的，深色只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
+// 本位币（第 9 节，12-05 从侧栏挪过来）：总览、报表、每月、投资的汇总和折算按它，飞书问数要换算、推的提醒也按它；存在库里，
+// 换了马上重读整页的数
+function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
+  const [saving, setSaving] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  async function pick(base: string) {
+    if (base === s.base || saving) return
+    setSaving(base)
+    setErr(null)
+    try {
+      await api('PUT', '/api/settings/base', { base })
+      await reload()
+    } catch (e: any) {
+      setErr(e.message)
+    } finally {
+      setSaving(null)
+    }
+  }
+  return (
+    <div className="card">
+      <h2>
+        <span className="t">本位币<Info>总览、报表、每月这些页签的合计和折算都按它（交易页签按券商的币种，不跟它）；飞书上问数说了「换算一下」、问每月的账和投资收益时也折成它，说了「以美元展示」的按说的</Info></span>
+        <span className="seg" role="group" aria-label="本位币">
+          {BASES.map((b) => <button key={b} aria-pressed={b === (saving ?? s.base)} disabled={!!saving} onClick={() => void pick(b)}>{curName(b)}</button>)}
+        </span>
+      </h2>
+      {err && <div className="error">{err}</div>}
+    </div>
+  )
+}
+
 function ThemeCard() {
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
   const pick = (next: boolean) => {

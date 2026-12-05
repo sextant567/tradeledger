@@ -1,6 +1,7 @@
 """本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用两种对人民币的汇率相除；
 外币成本跟着本位币算；汇率、价格一小时取一次。"""
 
+import json
 import time
 from datetime import date
 from decimal import Decimal
@@ -8,7 +9,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from tradeledger import calc, db, server
+from tradeledger import calc, db, feishu, server
 from tradeledger.server import create_app
 
 from .conftest import add, fake_rates, rate, summary
@@ -165,6 +166,35 @@ def test_summary_endpoint_takes_base(tmp_path):
     assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"
     assert client.get("/api/summary").json()["base"] == "CNY"
     assert client.get("/api/summary?base=EUR").status_code == 422
+
+
+def test_base_is_picked_on_settings_page_and_every_page_follows(tmp_path):
+    """本位币在设置页上挑（存在库里 settings 的 base，12-05 从侧栏挪过来）：没给 base 的接口、飞书都按它。"""
+    client = make_client(tmp_path, counting_fetch())
+    assert client.get("/api/settings").json()["base"] == "CNY"
+    assert client.put("/api/settings/base", json={"base": "USD"}).json()["base"] == "USD"
+    for url in ("/api/summary", "/api/monthly", "/api/report", "/api/invest"):
+        assert client.get(url).json()["base"] == "USD", url
+    assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"  # 给了的照给的
+    assert client.put("/api/settings/base", json={"base": "EUR"}).status_code == 422
+    with client.app.state.feishu.open_conn() as conn:
+        assert feishu.config(conn)["base"] == "USD"
+        assert "base" not in json.loads(db.setting(conn, "feishu") or "{}")
+
+
+def test_upgrade_takes_base_from_feishu(conn):
+    """第 5 版升级：以前飞书那份本位币（settings 的 feishu 里的 base）带到 settings 的 base，飞书那份里删掉；App ID 这些不动。"""
+    conn.execute("DELETE FROM schema_migrations WHERE version = 5")
+    db.set_setting(conn, "feishu", json.dumps({"app_id": "cli_0000000000000001", "base": "HKD", "push": False}))
+    db.migrate(conn)
+    assert db.base(conn) == "HKD"
+    assert json.loads(db.setting(conn, "feishu")) == {"app_id": "cli_0000000000000001", "push": False}
+    # 飞书那份不是 JSON、没挑过的：不动，还是人民币
+    conn.execute("DELETE FROM schema_migrations WHERE version = 5")
+    conn.execute("DELETE FROM settings WHERE key = 'base'")
+    db.set_setting(conn, "feishu", "不是 JSON")
+    db.migrate(conn)
+    assert db.base(conn) == "CNY" and db.setting(conn, "feishu") == "不是 JSON"
 
 
 def test_refresh_at_most_hourly(tmp_path, monkeypatch):
