@@ -24,7 +24,7 @@ from .util import num
 
 log = logging.getLogger(__name__)
 
-BENCHMARK = "SPY"  # 账户、投资页的那条对比线
+BENCHMARK = "SPY"  # 交易页的账户、总览和对话的投资收益率比的那条线
 US_3M = "^IRX"  # 13 周国债贴现率：无风险利率
 CHECK_FROM = "journal_check_from"  # settings 里：汇款对入金从哪天算（check_import）
 
@@ -59,7 +59,7 @@ def add_file(conn, account_id: int, name: str, text: str) -> dict:
     acct = account_of(conn, account_id)
     broker = brokers.of(acct)
     if broker is None or broker.parse is None:
-        raise db.Refused(f"{acct['name']}的导出还不能导入")
+        raise db.Refused(f"{acct['name']}的导出暂不支持导入")
     name = Path(name).name[:120] or "导出"
     try:
         content = broker.clean(name, text) if broker.clean else text
@@ -336,7 +336,7 @@ def ledger_part(executions: list[Execution], equity: dict) -> dict:
                "realized": num(realized.get(d, 0.0) + fees.get(d, 0.0))}
         if row["moves"] or row["income"] or row["fees"] or row["realized"]:
             out.append(row)
-    # 还拿着的：代码 → 数量、成本（先进先出的批次），投资页的合并持仓用；基准（SPY，含分红）每天的价，「同样的出入金都买基准」用
+    # 还拿着的：代码 → 数量、成本（先进先出的批次），对话里问持仓用；基准（SPY，含分红）每天的价，投资收益率和基准比用
     held = [[t.symbol, sum(lot[0] for lot in t.lots), sum(lot[0] * lot[1] for lot in t.lots) * t.multiplier]
             for t in match_trades(executions) if not t.closed]
     series = equity.get("series") or []
@@ -412,14 +412,14 @@ def trade_review(conn, account_id: int, ask, model: str | None, start: date | No
     不给日期时复盘截至最新数据日的 days 天。只用存好的数据，不重算、不取行情。返回存下的复盘。"""
     data = store.load_journal(conn, account_id)
     if data is None:
-        raise db.Refused("这个账户还没有交易日志的数据，先导入")
+        raise db.Refused("该账户暂无交易日志数据，请先导入交易记录")
     end = end or date.fromisoformat(data["as_of"])
     start = start or end - timedelta(days=days - 1)
     if start > end:
-        raise db.Refused("开始的日子比结束的晚")
+        raise db.Refused("开始日期晚于结束日期")
     payload = review.review_input(data, start, end)
     if not payload["stats"]["count"]:
-        raise db.Refused(f"{start} 到 {end} 没有平仓的交易，没有可复盘的")
+        raise db.Refused(f"{start} 至 {end} 无已平仓交易，无法复盘")
     result = ask(payload)
     doc = {"period": payload["period"], "generated_at": datetime.now(NEW_YORK).isoformat(timespec="seconds"), "model": model,
            "stats": payload["stats"], "review": review.drop_unknown_impacts(result, payload), "input": payload}

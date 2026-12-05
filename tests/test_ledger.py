@@ -40,13 +40,13 @@ def diffs(a, b, path="", out=None) -> list:
     return out
 
 
-def pages(data, today, b, report, past=None, states=None, spend=None, hist=None, flows=None) -> dict:
-    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、投资页。"""
+def pages(data, today, b, report, past=None, states=None, spend=None, hist=None) -> dict:
+    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、今年投资收益率。"""
     at = datetime.combine(today, time(9), calc.BJ)
     s = calc.build_summary(data, today, at, base=b, trend=False, states=states, hist=hist)
     return {"monthly": report, "trend": calc.summary_trend(data, today, b, past, states),
             "summary": monthly.add_to_summary(s, data, today, None if spend else report, states, spend),
-            "invest": invest.build(data, today, b, report, states, hist, flows)}
+            "invest": invest.build(data, today, b, report)}
 
 
 def live(conn, today=TODAY) -> dict:
@@ -60,7 +60,7 @@ def same(conn, today=TODAY) -> dict:
     存着的平时的花销和拿读出来的整份每月算的一模一样。读表的那份汇率只读最近的（db.load_all 的 recent）：
     按更早的日子查了的报 calc.PastRate（补算时该存的没存）。"""
     got = {b: (ledger.load_monthly(conn, today, b), ledger.trend_past(conn, today, b), ledger.load_spend(conn, today, b),
-               ledger.load_past(conn, today, b, "fx"), ledger.load_past(conn, today, b, "groups")) for b in BASES}
+               ledger.load_past(conn, today, b, "fx")) for b in BASES}
     states = ledger.load_states(conn, today)
     assert dirty(conn) == []
     data = db.load_all(conn)
@@ -71,7 +71,7 @@ def same(conn, today=TODAY) -> dict:
     now = live(conn, today)
     for b in BASES:
         assert got[b][2] == monthly.usual_spend(got[b][0])
-        assert diffs(pages(recent, today, b, got[b][0], got[b][1], states, got[b][2], got[b][3], got[b][4]), now[b], b) == []
+        assert diffs(pages(recent, today, b, got[b][0], got[b][1], states, got[b][2], got[b][3]), now[b], b) == []
     return now
 
 
@@ -243,6 +243,12 @@ def test_starts_from_nothing_and_from_a_wiped_table(conn):
     conn.execute("UPDATE ledger_state SET spend = NULL")  # 刚升到第 10 版：平时的花销没算过，下次补算算上
     assert ledger.refresh(conn, TODAY)
     same(conn)
+    # 刚升到第 12 版：存着的月份没有第一个月的月初，升级删了 ledger_state，下次补算从头算
+    conn.execute("UPDATE ledger_months SET items_start = NULL")
+    conn.execute("DELETE FROM ledger_state")
+    start = same(conn)["CNY"]["monthly"]["start"]
+    assert start["day"] == date(2026, 6, 30) and start["by_class"]["stock"] > 0 and start["by_class"]["cash"] > 0
+    assert ledger.load_monthly(conn, TODAY)["start"] == start
     conn.execute("DELETE FROM ledger_state")  # 表是算出来的：删了从头算
     conn.execute("DELETE FROM account_months")
     same(conn)
@@ -440,7 +446,7 @@ def test_a_missed_past_rate_falls_back_to_all_rates(monkeypatch):
 
 
 def test_pages_read_recent_rates_and_match_live(tmp_path, monkeypatch):
-    """总览的卡片、走势、投资页、汇率页签的图：网页上读的（只读最近的汇率，按过去的日子折的读算好的）和读全部现算的一样。"""
+    """总览的卡片、走势、今年投资收益率、汇率页签的图：网页上读的（只读最近的汇率，按过去的日子折的读算好的）和读全部现算的一样。"""
     monkeypatch.setattr(calc, "today_bj", lambda: TODAY)
     dsn = testdb(tmp_path / "t.db")
     conn = db.connect(dsn)

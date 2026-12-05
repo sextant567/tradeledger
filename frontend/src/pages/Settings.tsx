@@ -17,7 +17,7 @@ type Feishu = {
 type Data = { base: string; llm: Llm; feishu: Feishu }
 
 // 想多想少：发 OpenAI 的 reasoning_effort，按模型自己的不发
-const THINK: [Llm['reasoning'], string][] = [[null, '按模型自己的'], ['low', '少想'], ['high', '多想']]
+const THINK: [Llm['reasoning'], string][] = [[null, '模型默认'], ['low', '低'], ['high', '高']]
 
 // 本位币（第 9 节）；方案第 20 节：模型（一个接口地址、一个 key，不分是哪家的；默认模型、想多想少，都存在库里）；
 // 飞书（第 26 节）；导入交易记录（第 21 节）
@@ -80,7 +80,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 
   function clearKey() {
     open(
-      <ConfirmDialog title="清掉 key" okLabel="清掉" text="清掉以后对话就说不了话了，要用再填。"
+      <ConfirmDialog title="清除 API Key" okLabel="清除" text="清除后无法使用对话，需重新填写。"
         onOk={async () => setData(await api<Data>('PUT', '/api/settings/llm', { key: null }))}
         onClose={() => open(null)} />,
     )
@@ -112,17 +112,17 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
             <label>
               <span>API Key</span>
               <TextInput type="password" value={key} onChange={(e) => setKey(e.currentTarget.value)} required={!llm.has_key} autoComplete="new-password" spellCheck={false}
-                placeholder={llm.has_key ? (llm.key_tail ? `已填，最后 4 位是 ${llm.key_tail}，不换就空着` : '已填，不换就空着') : ''} />
+                placeholder={llm.has_key ? (llm.key_tail ? `已填写（尾号 ${llm.key_tail}），留空则不更换` : '已填写，留空则不更换') : ''} />
             </label>
             <div className="full settings-save">
-              <button type="submit" className="btn primary" disabled={saving || (!key && base.trim() === (llm.base ?? ''))}>存</button>
-              {llm.ready && <button type="button" className="btn" disabled={trying} onClick={() => void tryIt()}>试一下</button>}
-              {llm.has_key && <button type="button" className="btn danger" onClick={clearKey}>清掉 key</button>}
+              <button type="submit" className="btn primary" disabled={saving || (!key && base.trim() === (llm.base ?? ''))}>保存</button>
+              {llm.ready && <button type="button" className="btn" disabled={trying} onClick={() => void tryIt()}>测试连接</button>}
+              {llm.has_key && <button type="button" className="btn danger" onClick={clearKey}>清除 API Key</button>}
               {llm.ready && (
-                trying ? <span className="muted">正在试…</span>
+                trying ? <span className="muted">测试中…</span>
                   : llm.error ? <span className="neg">{llm.error}{llm.tried_at && <span className="muted nw">（{when(llm.tried_at)}）</span>}</span>
-                  : llm.fetched_at ? <span>能用：{when(llm.fetched_at)} 取到 {llm.models.length} 个模型</span>
-                  : <span className="muted">还没试过</span>
+                  : llm.fetched_at ? <span>连接正常：{when(llm.fetched_at)} 获取到 {llm.models.length} 个模型</span>
+                  : <span className="muted">未测试</span>
               )}
             </div>
             {err && <div className="error full">{err}</div>}
@@ -132,17 +132,17 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
               <dt>默认模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
-                {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">取到的模型里没有它，换一个</span>}
+                {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">不在模型列表中，请更换</span>}
               </dd>
-              <dt>看图的模型</dt>
+              <dt>识图模型</dt>
               <dd className="kv-pick">
                 <ModelPick models={{ ...llm, default: null, models: [...llm.see, ...llm.models.filter((m) => !llm.see.includes(m))] }}
-                  current={llm.vision} none="和默认模型一样" pick={(model) => put('/api/settings/llm/vision', { model })} down />
-                {llm.vision && llm.fetched_at && !llm.see.includes(llm.vision) && !llm.models.includes(llm.vision) && <span className="neg">取到的模型里没有它，换一个</span>}
+                  current={llm.vision} none="同默认模型" pick={(model) => put('/api/settings/llm/vision', { model })} down />
+                {llm.vision && llm.fetched_at && !llm.see.includes(llm.vision) && !llm.models.includes(llm.vision) && <span className="neg">不在模型列表中，请更换</span>}
               </dd>
-              <dt className="seg-row">思考</dt>
+              <dt className="seg-row">思考强度</dt>
               <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="思考">
+                <span className="seg" role="group" aria-label="思考强度">
                   {THINK.map(([v, label]) => (
                     <button key={label} type="button" className={v === llm.reasoning ? 'on' : ''} aria-pressed={v === llm.reasoning}
                       onClick={() => v !== llm.reasoning && put('/api/settings/llm/reasoning', { value: v })}>{label}</button>
@@ -160,7 +160,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 // 飞书（方案第 26 节）：App ID、App Secret（填了以后只写最后 4 位）；连着没有；提醒推给谁、推不推（要换算时折成上面挑的本位币）。
 // 不认人：飞书上只有应用「可用范围」里的人找得到账房。连上、有人说话、推提醒都是后台的事，
 // 开着这一页时隔几秒再读一次
-const FEISHU_STATE: Record<Feishu['state'], string> = { off: '没连', connecting: '正在连…', on: '连着', retrying: '断了，在重连', stopped: '停了' }
+const FEISHU_STATE: Record<Feishu['state'], string> = { off: '未连接', connecting: '连接中…', on: '已连接', retrying: '已断开，正在重连', stopped: '已停止' }
 
 function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   const [fs, setFs] = useState<Feishu | null>(null)
@@ -203,7 +203,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 
   function clearSecret() {
     open(
-      <ConfirmDialog title="清掉 App Secret" okLabel="清掉" text="清掉以后断开飞书，账房收不到你说的话，也不推提醒，要用再填。"
+      <ConfirmDialog title="清除 App Secret" okLabel="清除" text="清除后断开飞书：账房不再接收消息，也不推送提醒；需重新填写。"
         onOk={async () => { await call('PUT', '/api/settings/feishu', { secret: null }) }} onClose={() => open(null)} />,
     )
   }
@@ -221,20 +221,20 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
             <label>
               <span>App ID</span>
               <TextInput value={appId} onChange={(e) => { edited.current = true; setAppId(e.currentTarget.value) }} required spellCheck={false}
-                placeholder="飞书开放平台「凭证与基础信息」里的，cli_ 开头" />
+                placeholder="飞书开放平台「凭证与基础信息」中获取，以 cli_ 开头" />
             </label>
             <label>
               <span>App Secret</span>
               <TextInput type="password" value={secret} onChange={(e) => setSecret(e.currentTarget.value)} required={!fs.has_secret}
                 autoComplete="new-password" spellCheck={false}
-                placeholder={fs.has_secret ? (fs.secret_tail ? `已填，最后 4 位是 ${fs.secret_tail}，不换就空着` : '已填，不换就空着') : ''} />
+                placeholder={fs.has_secret ? (fs.secret_tail ? `已填写（尾号 ${fs.secret_tail}），留空则不更换` : '已填写，留空则不更换') : ''} />
             </label>
             <div className="full settings-save">
-              <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (fs.app_id ?? ''))}>存</button>
-              {fs.has_secret && <button type="button" className="btn danger" onClick={clearSecret}>清掉 App Secret</button>}
-              {!fs.running ? <span className="muted">这个服务不连飞书，只有常驻的服务连</span>
-                : !ready ? <span className="muted">填好 App ID 和 App Secret 就连</span>
-                : fs.state === 'on' ? <span>连着{fs.since && <span className="muted nw">（{when(fs.since)} 连上的）</span>}</span>
+              <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (fs.app_id ?? ''))}>保存</button>
+              {fs.has_secret && <button type="button" className="btn danger" onClick={clearSecret}>清除 App Secret</button>}
+              {!fs.running ? <span className="muted">当前服务不连接飞书，仅常驻服务连接</span>
+                : !ready ? <span className="muted">填写 App ID 和 App Secret 后自动连接</span>
+                : fs.state === 'on' ? <span>{FEISHU_STATE.on}{fs.since && <span className="muted nw">（{when(fs.since)} 起）</span>}</span>
                 : fs.error ? <span className="neg">{FEISHU_STATE[fs.state]}：{fs.error}{fs.since && <span className="muted nw">（{when(fs.since)} 起）</span>}</span>
                 : <span className="muted">{FEISHU_STATE[fs.state]}</span>}
             </div>
@@ -242,27 +242,27 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
           </form>
           {ready && (
             <dl className="kv settings-more">
-              <dt className="seg-row">提醒</dt>
+              <dt className="seg-row">每日提醒</dt>
               <dd className="kv-pick">
-                <span className="seg" role="group" aria-label="每天早上推不推提醒">
-                  {([[true, '每天 9 点推'], [false, '不推']] as [boolean, string][]).map(([v, label]) => (
+                <span className="seg" role="group" aria-label="每日提醒">
+                  {([[true, '每天 9:00 推送'], [false, '不推送']] as [boolean, string][]).map(([v, label]) => (
                     <button key={label} type="button" className={v === fs.push ? 'on' : ''} aria-pressed={v === fs.push}
                       onClick={() => v !== fs.push && void call('PUT', '/api/settings/feishu', { push: v })}>{label}</button>
                   ))}
                 </span>
                 {fs.push && (fs.user
-                  ? <span className="muted">推给最近给账房说话的人（{fs.user}…）{fs.pushed === ymd(s.today) && '，今天推过了'}</span>
-                  : <span className="muted">先在飞书上给账房说一句，才知道推给谁</span>)}
+                  ? <span className="muted">推送给最近与账房对话的用户（{fs.user}…）{fs.pushed === ymd(s.today) && '，今日已推送'}</span>
+                  : <span className="muted">需先在飞书上给账房发一条消息，以确定推送对象</span>)}
               </dd>
               {fs.push && fs.user && <>
-                <dt>每周的账户<Info>余额这周都填了、嘉信也导到了的就不推</Info></dt>
+                <dt>本周账户核对<Info>本周余额都已更新、嘉信也已导入的不推送</Info></dt>
                 <dd>
-                  {fs.week_next ? <>下次 {fs.week_next}</> : <span className="muted">还没排上</span>}
-                  {fs.holidays_missing && <span className="muted">（今年的放假安排还没取到，先按周六周日算）</span>}
+                  {fs.week_next ? <>下次推送 {fs.week_next}</> : <span className="muted">未排期</span>}
+                  {fs.holidays_missing && <span className="muted">（未获取到今年的节假日安排，暂按周六、周日计算）</span>}
                 </dd>
               </>}
-              {fs.last_error && <><dt>回消息</dt><dd className="neg">{fs.last_error}</dd></>}
-              {fs.push_error && <><dt>推提醒</dt><dd className="neg">{fs.push_error}</dd></>}
+              {fs.last_error && <><dt>消息回复</dt><dd className="neg">{fs.last_error}</dd></>}
+              {fs.push_error && <><dt>推送提醒</dt><dd className="neg">{fs.push_error}</dd></>}
             </dl>
           )}
         </>
@@ -284,7 +284,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
         : !accounts ? <Loading />
-        : !accounts.length ? <div className="muted">账户里还没有能导入交易记录的券商</div>
+        : !accounts.length ? <div className="muted">暂无支持导入交易记录的券商账户</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>
   )
@@ -322,7 +322,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
       try {
         const got = await api<{ new: boolean; executions: number; cash_flows: number; added: number; flows_added: number }>(
           'POST', '/api/journal/files', { account: account.id, name: file.name, text: await file.text() })
-        out.push({ name: file.name, ok: true, text: got.new ? `${got.executions} 笔成交、${got.cash_flows} 条资金流水，新增 ${got.added} 笔、${got.flows_added} 条` : '传过了' })
+        out.push({ name: file.name, ok: true, text: got.new ? `${got.executions} 笔成交、${got.cash_flows} 条资金流水，新增 ${got.added} 笔、${got.flows_added} 条` : '已导入过' })
       } catch (e: any) {
         out.push({ name: file.name, ok: false, text: e.message })
       }
@@ -353,14 +353,14 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
       <div className="import-head">
         <span className="t">
           <b>{account.name}</b>
-          <span className="muted">{account.can_import ? `${account.broker}网站交易历史导出的 JSON 或 CSV` : '导出还不能导入'}</span>
+          <span className="muted">{account.can_import ? `${account.broker}网站导出的交易历史（JSON 或 CSV）` : '暂不支持导入'}</span>
         </span>
         <span className="tools">
-          {job?.running && <span className="muted">{job.running === 'review' ? 'AI 复盘写着…' : '正在算…'}</span>}
+          {job?.running && <span className="muted">{job.running === 'review' ? 'AI 复盘中…' : '计算中…'}</span>}
           {account.can_import && (
             <>
               <input ref={input} type="file" accept=".json,.csv" multiple hidden onChange={(e) => void send(e.target.files)} />
-              <button className="btn small primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '选文件'}</button>
+              <button className="btn small primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '选择文件'}</button>
             </>
           )}
         </span>
@@ -371,7 +371,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
       {rows && rows.length > 0 && (
         <div className="scroll">
           <table>
-            <thead><tr><th>文件</th><th>起止</th><th className="num">成交</th><th className="num">流水</th><th>传的时间</th><th /></tr></thead>
+            <thead><tr><th>文件</th><th>起止日期</th><th className="num">成交</th><th className="num">流水</th><th>上传时间</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
@@ -380,7 +380,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
                   <td className="num">{r.executions ?? '—'}</td>
                   <td className="num">{r.cash_flows ?? '—'}</td>
                   <td className="muted nw">{r.uploaded_at.slice(0, 16).replace('T', ' ')}</td>
-                  <td className="num"><button className="btn small danger" onClick={() => void remove(r)}>删</button></td>
+                  <td className="num"><button className="btn small danger" onClick={() => void remove(r)}>删除</button></td>
                 </tr>
               ))}
             </tbody>
@@ -396,7 +396,7 @@ function ChangesCard({ open, reload }: Pick<PageProps, 'open' | 'reload'>) {
     <div className="card">
       <h2>
         <span className="t">修改记录</span>
-        <button className="btn" onClick={() => open(<Changes onClose={() => open(null)} reload={reload} />)}>打开</button>
+        <button className="btn" onClick={() => open(<Changes onClose={() => open(null)} reload={reload} />)}>查看</button>
       </h2>
     </div>
   )
@@ -406,7 +406,7 @@ const TABLE_NAMES: Record<string, string> = {
   accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', trades: '买卖',
   dca_plans: '定投计划', moves: '流水', rates: '汇率', trade_notes: '交易笔记', setups: '交易策略', journal_days: '日记',
 }
-const OP = { insert: '加', update: '改', delete: '删' } as Record<string, string>
+const OP = { insert: '新增', update: '修改', delete: '删除' } as Record<string, string>
 
 function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promise<void> }) {
   const [rows, setRows] = useState<any[] | null>(null)
@@ -420,18 +420,18 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
     if (c.tbl === 'journal_days') return r.day
     const when = r.on_date || r.paid_on ? ` · ${ymd(r.on_date ?? r.paid_on)}` : ''
     if (c.tbl === 'moves') return `${money(Number(r.from_amount), r.from_currency)} → ${money(Number(r.to_amount), r.to_currency)}${when}`
-    if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还 ') + r.amount + when
+    if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还款 ') + r.amount + when
     if (c.tbl === 'rates') return `1 ${curName(r.currency)} = ${rate(Number(r.cny))} 人民币${when}`
     if (c.tbl === 'positions') return `${r.symbol} ${r.quantity} 股${when}`
-    if (c.tbl === 'trades') return `${r.side === 'sell' ? '卖' : '买'} ${r.symbol} ${r.quantity} 股 ${money(Number(r.amount), r.currency)}${when}`
+    if (c.tbl === 'trades') return `${r.side === 'sell' ? '卖出' : '买入'} ${r.symbol} ${r.quantity} 股 ${money(Number(r.amount), r.currency)}${when}`
     return (r.amount ? (r.currency ? money(Number(r.amount), r.currency) : r.amount) : '') + when
   }
   return (
     <Dialog title="修改记录" wide onClose={onClose}>
-      <div className="hint" style={{ marginBottom: 'var(--pad)' }}>每改一行记一条。「放回去」：加的删掉、改的改回去、删的加回来（放回去本身也记一条）</div>
+      <div className="hint" style={{ marginBottom: 'var(--pad)' }}>每改一行记一条。「还原」：新增的删除、修改的改回、删除的恢复（还原本身也记一条）</div>
       <div className="scroll" style={{ maxHeight: '60vh' }}>
         <table>
-          <thead><tr><th>时间</th><th>哪张表</th><th>操作</th><th>哪一条</th><th /></tr></thead>
+          <thead><tr><th>时间</th><th>表</th><th>操作</th><th>记录</th><th /></tr></thead>
           <tbody>
             {rows?.map((c) => (
               <tr key={c.id}>
@@ -440,16 +440,16 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
                 <td className="nw">{OP[c.op]}</td>
                 <td>{desc(c)}</td>
                 <td className="num"><button className="btn small" onClick={() => setConfirm(
-                  <ConfirmDialog title="放回去" text={`把这条「${OP[c.op]}${TABLE_NAMES[c.tbl] ?? c.tbl}」放回去？`}
+                  <ConfirmDialog title="还原" okLabel="还原" text={`还原这条「${OP[c.op]}${TABLE_NAMES[c.tbl] ?? c.tbl}」？`}
                     onOk={() => api('POST', `/api/changes/${c.id}/revert`)} onDone={() => { load(); reload() }} onClose={() => setConfirm(null)} />,
-                )}>放回去</button></td>
+                )}>还原</button></td>
               </tr>
             ))}
           </tbody>
         </table>
-        {rows?.length === 0 && <div className="muted">还没有修改</div>}
+        {rows?.length === 0 && <div className="muted">暂无修改记录</div>}
       </div>
-      <div className="actions"><button className="btn" onClick={onClose}>关</button></div>
+      <div className="actions"><button className="btn" onClick={onClose}>关闭</button></div>
       {confirm}
     </Dialog>
   )
@@ -502,8 +502,8 @@ function ThemeCard() {
   return (
     <div className="card">
       <h2>
-        <span className="t">深浅色</span>
-        <span className="seg" role="group" aria-label="深浅色">
+        <span className="t">外观</span>
+        <span className="seg" role="group" aria-label="外观">
           <button aria-pressed={!dark} onClick={() => pick(false)}>浅色</button>
           <button aria-pressed={dark} onClick={() => pick(true)}>深色</button>
         </span>

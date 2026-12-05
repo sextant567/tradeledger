@@ -1,12 +1,12 @@
 """算好的账（方案第 29 节，12-05 加的）：每个账户每月的账（原币）、贷款确认过的还款拆成本金和利息，入库时算好存在表里，
-「每月」、投资、存档和总览走势过去的月底读表、按汇率折本位币，不用每次从头算（r76s 上「每月」从头算要一秒）。
-今天每个账户的现值、现金、持仓、流水（calc.account_state，原币）也存着（第 2 步）：总览、资产构成、投资页和走势「现在」那个点读它。
+「每月」、投资收益、存档和总览走势过去的月底读表、按汇率折本位币，不用每次从头算（r76s 上「每月」从头算要一秒）。
+今天每个账户的现值、现金、持仓、流水（calc.account_state，原币）也存着（第 2 步）：总览、资产构成和走势「现在」那个点读它。
 对话里看数、问数，飞书早上推的提醒、休息日的「这周的账户」也读这几张表（第 3 步）。
 
 - 存的是原币的数（monthly._Book.facts），读的时候按本位币折（monthly.assemble）：换本位币不用重算存着的账，
   和现算的（monthly.build_monthly）一分不差
-- 按过去的日子折本位币的（每月折算用的汇率、走势过去的月底、流水那天的费用和点差、外币成本、和基准比投进去的每一笔）
-  三种本位币各算好一份（ledger_past，第 11 版）：读页面的汇率只读最近的（db.load_all 的 recent），不用从 2024 年读起
+- 按过去的日子折本位币的（每月折算用的汇率、走势过去的月底、流水那天的费用和点差、外币成本）
+  三种本位币各算好一份（ledger_past，第 13 版）：读页面的汇率只读最近的（db.load_all 的 recent），不用从 2024 年读起
 - 改了账（流水、余额、持仓、买卖、还款、贷款、汇率、价格、交易日志……）触发器在 ledger_dirty 记下这个事务改到的最早一天；
   改东西的请求一完、后台每 5 分钟、读表以前都补算一次（refresh）：从那个月起重算到这个月，今天的账户每次都整个重算。
   换了一天也重算（这个月算到今天）
@@ -69,7 +69,7 @@ def refresh(conn: db.Connection, today: date | None = None) -> bool:
 
 
 def _due(conn: db.Connection, today: date) -> bool:
-    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）、按过去的日子折的还没算过（刚升到第 11 版）。"""
+    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）、按过去的日子折的还没算过（刚升到第 13 版）。"""
     return conn.execute("SELECT (SELECT computed_on FROM ledger_state) IS DISTINCT FROM %s OR EXISTS (SELECT 1 FROM ledger_dirty) "
                         "OR (SELECT spend FROM ledger_state) IS NULL OR NOT EXISTS (SELECT 1 FROM ledger_past)", (today,)).fetchone()[0]
 
@@ -144,10 +144,8 @@ def _store_past(conn: db.Connection, data: dict, today: date, book: monthly._Boo
     - months：「每月」每个月折算用到的汇率（月初、月底、上个月底……，monthly.Ctx.rate 查过的），和缺汇率的币种
     - trend：总览走势过去的月底（月底已经开始记的账户加在途，负债是那天剩的本金，都按那天的汇率）
     - fx：每笔流水的费用和点差、外币成本、今年的费用、销户那天的汇率（calc.fx_history）
-    - groups：和基准比的账户投进去的每一笔（invest.group_flows）
     还有平时每月的花销（monthly.usual_spend，ledger_state.spend）：用的是全部月份按本位币折完的，读的时候算要 0.14 秒（r76s），
     总览、飞书的提醒、对话里看总览每次都要。都读刚存好的表，和 load_monthly 读到的一样。"""
-    from . import invest  # invest 引 monthly，monthly 不引这里；放这免得以后绕成圈
     facts = _facts(conn)
     ends = db.rows(conn, "SELECT month, to_day, assets FROM ledger_months WHERE month < %s ORDER BY month", (today.replace(day=1),))
     spends, past = {}, []
@@ -157,8 +155,7 @@ def _store_past(conn: db.Connection, data: dict, today: date, book: monthly._Boo
         spends[base] = [None if spend is None else str(spend), n]
         past += [(base, "months", {"rates": ctx._rates, "missing": set(ctx.conv.missing)}),
                  (base, "trend", _trend(ends, ctx, base)),
-                 (base, "fx", calc.fx_history(data, today, Converter(book.market, base), book.ix)),
-                 (base, "groups", invest.group_flows(data, today, base))]
+                 (base, "fx", calc.fx_history(data, today, Converter(book.market, base), book.ix))]
     conn.execute("UPDATE ledger_state SET spend = %s", (Jsonb(spends),))
     conn.execute("DELETE FROM ledger_past")
     conn.cursor().executemany("INSERT INTO ledger_past (base, part, body) VALUES (%s, %s, %s)",
@@ -179,10 +176,12 @@ def _trend(ends: list[dict], ctx: monthly.Ctx, base: str) -> list[dict]:
 
 def _store(conn: db.Connection, f: dict) -> None:
     m = f["month"]
-    conn.execute("""INSERT INTO ledger_months (month, to_day, partial, in_monthly, assets, transit, transit_moves, new_accounts, missing_fills)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+    conn.execute("""INSERT INTO ledger_months (month, to_day, partial, in_monthly, assets, transit, transit_moves, new_accounts, missing_fills,
+                                               items_start)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                  (m, f["to"], f["partial"], f["in_monthly"], _j(f["assets"]), _j(f["transit"]), _j(f["transit_moves"]),
-                  _j(f["new_accounts"]), None if f["missing_fills"] is None else _j(f["missing_fills"])))
+                  _j(f["new_accounts"]), None if f["missing_fills"] is None else _j(f["missing_fills"]),
+                  None if f["items_start"] is None else _j(f["items_start"])))
     cur = conn.cursor()
     cur.executemany(f"INSERT INTO account_months (month, seq, {', '.join(c for c, _ in COLUMNS)}) "
                     f"VALUES (%s, %s, {', '.join('%s' for _ in COLUMNS)})",
@@ -341,7 +340,8 @@ def _facts(conn: db.Connection) -> list[dict]:
              "rows": rows[m["month"]], "items_end": items[m["month"]], "new_accounts": m["new_accounts"],
              "transit": [(c, D(a), D(b)) for c, a, b in m["transit"]],
              "transit_moves": [(c, D(a), counted) for c, a, counted in m["transit_moves"]],
-             "missing_fills": m["missing_fills"], "assets": [(c, D(v)) for c, v in m["assets"]]}
+             "missing_fills": m["missing_fills"], "assets": [(c, D(v)) for c, v in m["assets"]],
+             "items_start": None if m["items_start"] is None else [(a, c, s, k, D(v)) for a, c, s, k, v in m["items_start"]]}
             for m in db.rows(conn, "SELECT * FROM ledger_months WHERE in_monthly ORDER BY month")]
 
 

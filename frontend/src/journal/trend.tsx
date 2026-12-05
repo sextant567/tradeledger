@@ -99,14 +99,14 @@ function TrendCard({ chosen, onChange, filters }: { chosen: Chosen; onChange: (n
   return (
     <div className="card trend-card">
       <div className="trend-controls">
-        <MultiSelect size="xs" searchable data={groups} value={chosen.keys} maxValues={MAX_METRICS} aria-label="图上的指标" comboboxProps={{ withinPortal: true }}
+        <MultiSelect size="xs" searchable data={groups} value={chosen.keys} maxValues={MAX_METRICS} aria-label="指标" comboboxProps={{ withinPortal: true }}
           onChange={(keys) => { if (keys.length) onChange({ ...chosen, keys }); }} />
-        <div className="seg" role="group" aria-label="按什么分段">
+        <div className="seg" role="group" aria-label="周期">
           {PERIODS.map(([key, text]) => <button key={key} type="button" aria-pressed={chosen.period === key} onClick={() => onChange({ ...chosen, period: key })}>{text}</button>)}
         </div>
       </div>
       {got.error ? <p className="error small">{got.error.message}</p> : null}
-      {!data ? <Loading height={280} /> : !data.labels.length ? <p className="muted">这段时间没有这些指标的数</p>
+      {!data ? <Loading height={280} /> : !data.labels.length ? <p className="muted">区间内无这些指标的数据</p>
         : <EChart build={build} height={280} label={shown.map((m) => m.name).join("、")} />}
       {data ? (
         <dl className="trend-totals">

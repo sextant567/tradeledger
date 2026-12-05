@@ -71,9 +71,9 @@ def test_facets_cover_every_trade_and_good_values_are_values():
     t = tagged(closed())
     f = t["facets"]
     assert set(f) == {key for key, _, _ in trade_tags.FACETS}
-    assert (f["scaling"], f["size"], f["risk"], f["discipline"]) == ("一次建仓", "轻仓 ≤10%", "算不出", "合规")
+    assert (f["scaling"], f["size"], f["risk"], f["discipline"]) == ("一次建仓", "轻仓 ≤10%", "无法计算", "合规")
     assert (f["instrument"], f["recent"]) == ("个股", "正常")
-    assert (f["setup"], f["prep"], f["source"]) == ("没写打法", "检查记录还没有", "当时还没有名单")
+    assert (f["setup"], f["prep"], f["source"]) == ("未写策略", "检查记录还没有", "当时还没有名单")
     assert f["outcome"] == "持平 ±0.1%" and t["violations"] == []
     pre = tagged(closed(), system_start="2026-10-20")
     assert (pre["facets"]["setup"], pre["facets"]["prep"], pre["facets"]["source"]) == ("上线前", "上线前", "上线前")
@@ -183,7 +183,7 @@ def test_build_journal_attaches_plans_and_stops_before_tagging():
     assert trade["r"] == -0.6  # 亏 300 ÷ 首日风险 500
     assert trade["measures"]["risk_pct"] == 2.5 and trade["facets"]["setup"] == "趋势回调"
     assert trade["violations"] == ["单笔风险超标", "超过单只上限"] and trade["facets"]["prep"] == "按交易计划"
-    assert trade["nav_pct"] == -1.5 and trade["facets"]["outcome"] == "大亏 −3%~−1%"
+    assert trade["nav_pct"] == -1.5 and trade["facets"]["outcome"] == "大幅亏损 −3%~−1%"
     assert data["tag_edges"]["size"][-1] == [None, "超过净值 >100%"]
 
 

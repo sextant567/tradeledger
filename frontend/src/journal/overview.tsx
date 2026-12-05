@@ -59,19 +59,19 @@ export function OverviewTab({ stats, account, trades, opens, unit, openDay, open
           <Tile label="交易胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
           <Tile label="利润因子" value={factor(s.profit_factor)} extra={<Ring gain={s.gross_profit} loss={s.gross_loss} label={`总盈利 ${money(s.gross_profit)}，总亏损 ${money(s.gross_loss)}`} />} />
           <Tile label="日胜率" value={rate(s.day_win_rate)} extra={<WinGauge win={s.green_days} flat={s.flat_days} loss={s.red_days} unit="天" />} />
-          <Tile label="盈亏比" value={num(s.payoff)} note={`平均赚 ${money(s.avg_win)} · 平均亏 ${money(s.avg_loss)}`}
+          <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
         </div>
         {s.open?.count ? (
-          <p className="muted small">{`另有 ${s.open.count} 笔还拿着，按收盘估值 ${money(s.open.pnl)}（${signed(s.open.nav, 2)} 净值），不进上面的统计`}</p>
+          <p className="muted small">{`另有 ${s.open.count} 笔持仓中，按收盘估值 ${money(s.open.pnl)}（占净值 ${signed(s.open.nav, 2)}），未计入以上统计`}</p>
         ) : null}
       </section>
       <section className="dash-top">
         <ScoreRadar stats={stats} />
         <Card title="累计净盈亏">
-          {stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">只有一个交易日，画不出曲线</p>}
+          {stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">仅有一个交易日，无法绘制曲线</p>}
         </Card>
-        <Card title="每天的净盈亏"><TimeChart options={bars} /></Card>
+        <Card title="每日净盈亏"><TimeChart options={bars} /></Card>
       </section>
       <section className="dash-mid">
         <RecentTrades trades={trades} opens={opens} mode={mode} openTrade={openTrade} tradeUrl={tradeUrl} tradesUrl={tradesUrl} />
@@ -106,10 +106,10 @@ function ScoreRadar({ stats }: { stats: TradeStats }) {
   return (
     <div className="card dash-score">
       <h3>综合分</h3>
-      <EChart build={build} height={210} label={axes.map((a) => `${a.name} ${a.score == null ? "算不出" : `${num(a.score, 0)} 分`}`).join("，")} />
+      <EChart build={build} height={210} label={axes.map((a) => `${a.name} ${a.score == null ? "无法计算" : `${num(a.score, 0)} 分`}`).join("，")} />
       <div className="dash-total">
         <b className="num">{isNum(total) ? num(total, 1) : "—"}</b>
-        <span className="dash-bar" role="img" aria-label={`0 到 100，现在 ${isNum(total) ? num(total, 1) : "算不出"}`}><i style={{ width: `${isNum(total) ? total : 0}%` }} /></span>
+        <span className="dash-bar" role="img" aria-label={`0 到 100，当前 ${isNum(total) ? num(total, 1) : "无法计算"}`}><i style={{ width: `${isNum(total) ? total : 0}%` }} /></span>
       </div>
     </div>
   );
@@ -126,7 +126,7 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
   return (
     <div className="card dash-recent">
       <div className="dash-recent-head">
-        <div className="seg" role="group" aria-label="看哪些交易">
+        <div className="seg" role="group" aria-label="交易范围">
           <button type="button" aria-pressed={!showing} onClick={() => setTab("recent")}>最近交易</button>
           <button type="button" aria-pressed={showing} onClick={() => setTab("open")}>{`持仓中 ${opens.length}`}</button>
         </div>
@@ -134,7 +134,7 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>{showing ? "开仓日" : "平仓日"}</th><th>代码</th><th className="r">{mode === "r" ? "R" : mode === "nav" ? "占净值" : showing ? "已实现 + 浮动" : "净盈亏"}</th></tr></thead>
+          <thead><tr><th>{showing ? "开仓日" : "平仓日"}</th><th>代码</th><th className="r">{mode === "r" ? "R" : mode === "nav" ? "占净值" : showing ? "已实现 + 浮动盈亏" : "净盈亏"}</th></tr></thead>
           <tbody>
             {rows.map((t) => (
               <tr key={t.id} className="clickable" tabIndex={0} onClick={() => openTrade(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openTrade(t.id); }}>
@@ -143,7 +143,7 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
                 <td className="r">{result(t)}</td>
               </tr>
             ))}
-            {!rows.length ? <tr><td colSpan={3} className="muted">{showing ? "没有持仓中的交易" : "没有已平仓的交易"}</td></tr> : null}
+            {!rows.length ? <tr><td colSpan={3} className="muted">{showing ? "暂无持仓中的交易" : "暂无已平仓的交易"}</td></tr> : null}
             {/* 不够十行用空行占着，切页签、换筛选时这一排的高度不跳 */}
             {Array.from({ length: RECENT - Math.max(rows.length, 1) }, (_, i) => <tr key={i} className="filler" aria-hidden="true"><td colSpan={3}>&nbsp;</td></tr>)}
           </tbody>
@@ -177,8 +177,8 @@ function AccountCharts({ view, bounds }: { view: AccountView; bounds: [string, s
   }, [whole, within]);
   return (
     <section className="dash-account">
-      <Card title="净值">{worth.days.length > 1 ? <TimeChart options={worth} /> : <p className="muted">这段时间不够画</p>}</Card>
-      <Card title="回撤">{under.days.length > 1 ? <TimeChart options={under} /> : <p className="muted">这段时间不够画</p>}</Card>
+      <Card title="净值">{worth.days.length > 1 ? <TimeChart options={worth} /> : <p className="muted">数据不足，无法绘图</p>}</Card>
+      <Card title="回撤">{under.days.length > 1 ? <TimeChart options={under} /> : <p className="muted">数据不足，无法绘图</p>}</Card>
     </section>
   );
 }

@@ -137,7 +137,7 @@ def test_in_transit_counts_as_asset_and_alerts(conn):
     # 超过 5 个工作日没到账标出来（10-14 周三汇出，10-22 周四是第 6 个工作日）
     s = summary(conn, today=date(2026, 10, 22))
     assert s["moves"][0]["transit_overdue"]
-    assert any("没到账" in a["text"] for a in s["alerts"])
+    assert any("未到账" in a["text"] for a in s["alerts"])
 
 
 def flow(conn, account, day_, amount, action="Wire Funds", id_=None):
@@ -177,7 +177,7 @@ def test_a_wire_with_no_matching_deposit_is_listed_and_alerted(conn):
     assert [x["move_id"] for x in r["open_moves"]] == [m["id"]]
     assert [c["id"] for c in r["open_moves"][0]["candidates"]] == ["2026-10-16-9000"]
     s = transfers.add_to_summary({"alerts": []}, db.load_all(conn))
-    assert "1 笔流水没对上" in s["alerts"][0]["text"] and "1 笔出入金流水里没记" in s["alerts"][0]["text"]
+    assert "1 笔流水未匹配" in s["alerts"][0]["text"] and "1 笔出入金未记流水" in s["alerts"][0]["text"]
     # 手动配上就不再列（金额不一样也行：人认的）
     add(conn, "transfer_links", move_id=m["id"], account_id=schwab, flow_id="2026-10-16-9000")
     r = transfers.reconcile(db.load_all(conn))
@@ -285,7 +285,7 @@ def test_balance_flows_start_at_first_fill_and_negative_alert(conn):
     # 09-25 进来的美元在人民币期初以前，也算
     assert rows["USD"]["value"] == 10300 and rows["USD"]["flow_since"] is None
     assert not rows["USD"]["cash_negative"]
-    assert any("招行的人民币余额" in a["text"] and "负数" in a["text"] for a in s["alerts"])
+    assert any("招行的人民币账面余额为负" in a["text"] for a in s["alerts"])
 
 
 def test_folded_account_still_counts_but_is_not_nagged(conn):
@@ -401,7 +401,7 @@ def test_lifetime_gains_annualized_from_opened_on(conn):
 
 
 def test_opened_on_before_closed_on(conn):
-    with pytest.raises(Exception, match="开户日期要在关掉的日期以前"):
+    with pytest.raises(Exception, match="开户日期不能晚于销户日期"):
         add(conn, "accounts", name="反了", region="cn", kind="fund", method="balance", opened_on="2026-10-02", closed_on="2026-10-01")
 
 

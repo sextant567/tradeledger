@@ -17,7 +17,7 @@ def marks(*views: dict) -> list[list[str]]:
 def test_held_losers_and_longer_than_average():
     wins = [view(f"W-{i}", days=2, pnl=10.0) for i in range(3)]
     [*_, kept, short] = marks(*wins, view("L-1", days=5, pnl=-10.0), view("L-2", days=3, pnl=-10.0))
-    assert "拿着亏的" in kept and "拿着亏的" not in short  # 盈利单平均 2 天，超过两倍才算
+    assert "亏损持有过久" in kept and "亏损持有过久" not in short  # 盈利单平均 2 天，超过两倍才算
     assert "超过平均持仓" in kept and "超过平均持仓" not in marks(*wins)[0]
 
 
@@ -25,7 +25,7 @@ def test_same_day_round_trips_stay_out_of_the_averages():
     wins = [view(f"W-{i}", days=10, pnl=10.0) for i in range(2)]
     quick = view("Q-1", days=0, pnl=-5.0, streak=-1, entry_style="分批建仓", exit_style="分批平仓")
     [*_, got] = marks(*wins, quick)
-    assert got == ["连续亏损", "分批进", "分批出"]  # 比平均的那些不看
+    assert got == ["连续亏损", "分批建仓", "分批平仓"]  # 比平均的那些不看
     # 0 天不进平均：两笔 10 天的还是不超过平均，平均也没被拉低
     assert "超过平均持仓" not in marks(*wins, quick)[0]
 

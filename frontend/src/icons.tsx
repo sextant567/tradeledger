@@ -16,7 +16,6 @@ export const ICONS: Record<string, ReactNode> = {
   accounts: <Icon><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H17v4" /><rect x="3.5" y="8" width="17" height="12.5" rx="2" /><path d="M20.5 12.5H16a1.75 1.75 0 0 0 0 3.5h4.5" /></Icon>,
   moves: <Icon><path d="M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5" /><path d="M20 15.5H5M8.5 12 5 15.5 8.5 19" /></Icon>,
   rates: <Icon><path d="M3.5 17.5 9 12l4 4 7.5-8" /><path d="M15.5 8h5v5" /></Icon>,
-  invest: <Icon><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12Z" /><path d="M15.5 3.8a8.5 8.5 0 0 1 4.7 4.7h-4.7Z" /></Icon>,
   journal: <Icon><path d="M7.5 3.5V7M7.5 15.5v5" /><rect x="5" y="7" width="5" height="8.5" rx="1" /><path d="M16.5 3.5v5M16.5 17v3.5" /><rect x="14" y="8.5" width="5" height="8.5" rx="1" /></Icon>,
   chat: <Icon><path d="M20.5 11.5a8 8 0 0 1-8 8H4l2.2-2.9a8 8 0 1 1 14.3-5.1Z" /><path d="M8.5 11.5h.01M12.5 11.5h.01M16.5 11.5h.01" /></Icon>,
   settings: <Icon><path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9" /><circle cx="15.5" cy="7.5" r="2.5" /><circle cx="8" cy="16.5" r="2.5" /></Icon>,

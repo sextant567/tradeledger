@@ -20,7 +20,7 @@ SETUP_FIELDS = {"rules", "signal", "hold_days", "stop", "risk_pct", "research", 
 # 系统认得出的信号（playbook.py 按它找今天的信号、建影子组合）；不写就只按笔记统计
 SIGNALS = {"followup": "财报后跟踪升级", "index_rsi2": "指数 RSI(2) 超卖"}
 # 止损怎么定：财报前的收盘价（缺口回补）、交易计划的失效价、几倍 ATR、不设（按时间出场）
-STOP_RULES = {"pre_earnings_close": "财报前的收盘价", "plan": "交易计划的失效价", "none": "不设，按时间出场"}
+STOP_RULES = {"pre_earnings_close": "财报前的收盘价", "plan": "交易计划的失效价", "none": "不设止损，按时间出场"}
 
 
 def parse(raw: dict, shown: str = "交易笔记") -> dict:
@@ -116,7 +116,7 @@ def annotate(trade: dict | None, raw: dict) -> dict:
     sign = 1 if trade["direction"] == "long" else -1
     risk = sign * (entry - note["stop"])
     if risk <= 0:
-        note["problems"].append(f"计划止损 {note['stop']:g} 在首日开仓价 {entry:g} 的{'上方' if sign > 0 else '下方'}，算不了 R")
+        note["problems"].append(f"计划止损 {note['stop']:g} 在首日开仓价 {entry:g} 的{'上方' if sign > 0 else '下方'}，无法计算 R")
         return note
     if note["target"] is not None:
         reward = sign * (note["target"] - entry)

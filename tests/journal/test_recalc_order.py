@@ -77,7 +77,7 @@ def test_a_split_row_in_the_export_does_not_adjust_twice(conn, account):
     pipeline.update_journal(conn, account)
     assert held(conn, account) == [14.0]
     parsed = schwab.parse_json(export(rows))
-    assert any("没用这一行" in w and "ACME" in w for w in parsed.warnings)
+    assert any("未采用该行" in w and "ACME" in w for w in parsed.warnings)
 
 
 def test_the_splits_used_are_listed_on_the_account_tab(conn, account):

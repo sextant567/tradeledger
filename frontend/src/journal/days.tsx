@@ -39,9 +39,9 @@ export function DaysTab({ stats, byId, focus, openDay }: { stats: TradeStats; by
     <section>
       <h2>
         {`日记（${cards.length} 天）`}
-        <button type="button" className="btn small" onClick={() => openDay(stats.end)}>{`写 ${stats.end.slice(5)} 的`}</button>
+        <button type="button" className="btn small" onClick={() => openDay(stats.end)}>{`写 ${stats.end.slice(5)} 日记`}</button>
       </h2>
-      {!cards.length ? <div className="card"><p className="muted">这个筛选条件下没有交易，也没有写过日记</p></div> : null}
+      {!cards.length ? <div className="card"><p className="muted">当前筛选下无交易，也无日记</p></div> : null}
       <div className="day-list">
         {cards.slice(0, visible).map((c) => <DayCard key={c.day} card={c} focused={c.day === focus} />)}
       </div>
@@ -68,7 +68,7 @@ function DayCard({ card, focused }: { card: Card; focused: boolean }) {
   const facts = [
     ...(d ? [`${d.count} 笔`, `胜率 ${rate(d.win_rate, 0)}`, `盈利 ${d.wins} / 亏损 ${d.losses}`, `开仓金额 $${compact(d.cost)}`,
       d.fees ? `手续费 ${money(d.fees)}` : null] : []),
-    card.opens.length ? `当天开仓还拿着 ${card.opens.length} 笔` : null,
+    card.opens.length ? `持仓中（当天开仓）${card.opens.length} 笔` : null,
   ].filter(Boolean).join(" · ");
   const rows = [...card.opens, ...card.trades];
   return (
@@ -77,7 +77,7 @@ function DayCard({ card, focused }: { card: Card; focused: boolean }) {
         <span className="day-title"><b>{card.day}</b> <span className="muted">{weekday(card.day)}</span></span>
         {card.wrote ? <span className="badge">日记</span> : null}
         <span className="day-facts muted small">{facts}</span>
-        <span className="day-pnl">{d ? <Pnl value={d.pnl} /> : rows.length ? <span className="muted small">只开仓</span> : null}</span>
+        <span className="day-pnl">{d ? <Pnl value={d.pnl} /> : rows.length ? <span className="muted small">仅开仓</span> : null}</span>
       </button>
       {filled ? (
         <div className="day-body" hidden={!open}>

@@ -20,7 +20,7 @@ from .stats import block_bootstrap_ci
 from .trade_tags import FACETS
 from .util import div, num
 
-HOLD_BUCKETS = [("当天平仓", 0), ("1–3 天", 3), ("4–14 天", 14), ("15–60 天", 60), ("60 天以上", math.inf)]
+HOLD_BUCKETS = [("日内平仓", 0), ("1–3 天", 3), ("4–14 天", 14), ("15–60 天", 60), ("60 天以上", math.inf)]
 SIZE_BUCKETS = [("不到同类中位数的一半", 0.5), ("0.5–1.5 倍", 1.5), ("1.5–3 倍", 3), ("3 倍以上", math.inf)]
 MAX_TRADES = 40  # 逐笔明细最多发几笔（按盈亏占净值的绝对值从大到小）
 SHOWN_REVIEWS = 12
@@ -74,7 +74,7 @@ def ask_review(payload: dict, llm: chat.LLM, transport=None) -> dict:
             problem = str(e)[:300]
             messages = [*messages, {"role": "assistant", "content": message.get("content") or ""},
                         {"role": "user", "content": f"交的格式不对：{problem}。照 {TOOL_NAME} 的字段重新交一次。"}]
-    raise chat.LLMError(f"模型交的复盘格式不对：{problem}")
+    raise chat.LLMError(f"模型返回的复盘格式有误：{problem}")
 
 
 def _parse_review(message: dict) -> dict:
@@ -198,7 +198,7 @@ def review_input(data: dict, start: date, end: date) -> dict:
             "r": "真正的 R：盈亏 ÷ 开仓时写下的风险（首日开仓的数量 × |首日开仓价 − 止损|，止损来自笔记、交易计划或下单前检查）；"
                  "没写止损的没有 R",
             "size_ratio": "开仓当天的仓位占净值 ÷ 之前 20 笔同一类品种（股票和 ETF、杠杆 ETF、买期权、卖期权）的中位数",
-            "facets": "交易标签 v2：每个面一个值。A 为什么做（打法、下单前准备、想法来源、和 AI），B 下单时就知道的（品种、加仓方式、"
+            "facets": "交易标签 v2：每个面一个值。A 为什么做（策略、下单前准备、想法来源、和 AI），B 下单时就知道的（品种、加仓方式、"
                       "仓位占净值、开仓风险占净值、账户回撤、近况），C 违规项数，D 平仓后（持有周期、结果）。D 组是看结果的，只用来复盘，"
                       "不能拿来证明某个行为亏钱",
             "violations": "违规清单（不看结果，线都取账户规矩）：摊低成本、单笔风险超标、超过单只上限、总风险超标、亏损后加大仓位、"

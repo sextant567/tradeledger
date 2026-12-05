@@ -144,8 +144,8 @@ def _parse_rows(header: list[str], rows: list[list[str]]) -> ParseResult:
             flow = CashFlow(day, action, amount, symbol, cell(row, "description"))
             result.cash_flows.append(flow)
             if flow.kind == "other":
-                result.warnings.append(f"{day} {symbol or ''} 有不认识的资金记录（{action}），按收益算进了账户盈亏；"
-                                       "如果是收购的现金对价、零股折现这类公司行动，持仓股数没有跟着改，要自己核对")
+                result.warnings.append(f"{day} {symbol or ''} 有无法识别的资金记录（{action}），已按收益计入账户盈亏；"
+                                       "如为收购的现金对价、零股折现等公司行动，持仓股数未随之调整，需自行核对")
             continue
         if side == "close":
             price = 0.0
@@ -154,12 +154,12 @@ def _parse_rows(header: list[str], rows: list[list[str]]) -> ParseResult:
             if action.lower() == "journal" and symbol and quantity:
                 journaled[(day, symbol)] += quantity
             elif "split" in action.lower():
-                result.warnings.append(f"{day} {symbol} 导出里有拆股记录（{action}），没用这一行，股数按日线的拆股比例调的，"
-                                       "要自己核对一下")
+                result.warnings.append(f"{day} {symbol} 导出中有拆股记录（{action}），未采用该行，股数按日线的拆股比例调整，"
+                                       "需自行核对")
             elif side is None and symbol and quantity:
                 # 分拆、换股合并、证券转入转出这类：股数变了，没有成交价，跳过以后持仓就对不上了
-                result.warnings.append(f"{day} {symbol} 有「{action}」记录（{quantity:g} 股），没有处理，"
-                                       "持仓股数、账户净值和这只股票的交易记录可能不准，要自己核对")
+                result.warnings.append(f"{day} {symbol} 有「{action}」记录（{quantity:g} 股），未处理，"
+                                       "持仓股数、账户净值和该股票的交易记录可能不准确，需自行核对")
             continue
         result.executions.append(Execution(
             trade_date=day,
@@ -176,7 +176,7 @@ def _parse_rows(header: list[str], rows: list[list[str]]) -> ParseResult:
         ))
     for (day, symbol), shares in sorted(journaled.items()):
         if abs(shares) > 1e-9:
-            result.warnings.append(f"{day} {symbol} 有 {shares:+g} 股从别的账户转入或转出（Journal），没有计入账户净值")
+            result.warnings.append(f"{day} {symbol} 有 {shares:+g} 股从其他账户转入或转出（Journal），未计入账户净值")
     return result
 
 

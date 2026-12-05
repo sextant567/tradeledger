@@ -184,7 +184,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
 
   // 换账户不带筛选、不带打开的那天，那些是这个账户的；页签照地址里的，没写的还是没写（每个账户的默认页签不一样）
   const switcher = accounts.length > 1 ? (
-    <div className="seg" role="group" aria-label="看哪个账户">
+    <div className="seg" role="group" aria-label="账户">
       {accounts.map((a) => (
         <button key={a.id} type="button" aria-pressed={a.id === id}
           onClick={() => { if (a.id !== id) navigate(`/journal${rawTab ? `/${rawTab}` : ''}${sub ? `/${sub}` : ''}?account=${a.id}`) }}>{a.name}</button>
@@ -195,7 +195,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const rebuild = () => void call('POST', '/api/journal/rebuild', { account: id }).then(poke)
   const toolbar = (
     <div className="j-tools">
-      {running && account.built_at && <span className="muted small">{running === 'review' ? 'AI 复盘写着…' : '正在算…'}</span>}
+      {running && account.built_at && <span className="muted small">{running === 'review' ? 'AI 复盘生成中…' : '计算中…'}</span>}
       {/* 隐私模式：金额显示成 •••，能换成百分比的换成百分比；记在这台电脑的浏览器里 */}
       {account.built_at && <button className={'btn' + (privacy ? ' primary' : '')} aria-pressed={privacy} onClick={() => setPrivacy(!privacy)}>隐私</button>}
       {head.data && !!account.files && (

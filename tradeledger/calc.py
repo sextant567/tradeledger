@@ -1350,7 +1350,7 @@ def rate_history(data: dict) -> list[dict]:
 
 
 def fx_history(data: dict, today: date, conv: Converter, ix: dict | None = None) -> dict:
-    """按过去的日子折本位币的那几样（第 29 节）：每笔流水的费用和点差（move_rates）、外币成本（fx_pools，含不含路费的两份）、
+    """按过去的日子折本位币的那几样（第 29 节）：每笔流水的费用和点差（move_rates）、外币成本（fx_pools）、
     今年的费用、销户的账户销户那天的汇率，和折的时候缺汇率的币种。补算时用全部的汇率算好存着（ledger.load_past 的 fx），
     读页面的只读最近的汇率（db.load_all 的 recent）；在事务里的、对话里改刚才那张的现算。"""
     ix = ix or index(data)
@@ -1381,8 +1381,7 @@ def fx_history(data: dict, today: date, conv: Converter, ix: dict | None = None)
             st = account_state({**a, "closed_on": None}, ix, conv.market, at)
             closed[a["id"]] = {c: conv.rate(c, at) for c in sorted(set(st["values"]) | set(st["invested"]))}
     return {"pools": fx["pools"], "realized": fx["realized"], "after": fx["after"],
-            # 不含路费的那份只有投资页的本位币拆解用（invest.fx_split），缺的汇率不写进总览
-            "pure": fx_pools(data["moves"], Converter(conv.market, conv.base), pure=True)["pools"], "moves": rates, "fees_year": fees_year,
+            "moves": rates, "fees_year": fees_year,
             "closed": closed, "missing": set(conv.missing)}
 
 
@@ -1852,47 +1851,46 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         if len(late) > 2:  # 刚开始用时一次确认，不一期一行
             out.append({"level": "red", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
                         "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期共 {len(late)} 期"
-                                f"过了还款日还没确认，按计划还了的话在「贷款」里点「到上个月都按计划还了」"})
+                                f"逾期待确认，如已按计划还款，在「贷款」页点「批量确认至上月」"})
         for p in s["periods"]:
             if not p["confirmed"] and today <= p["due"] <= soon and p["period"] not in listed:
-                out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 要还 "
+                out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
                                                      f"{money(p['payment'], loan['currency'])}"})
         for p in s["periods"]:
             if p["confirmed"] and p["short"] > 0 and p["due"] <= today and p["period"] not in listed:
                 out.append({"level": "warn", "tab": "loans",
-                            "text": f"{loan['name']} 第 {p['period']} 期少还 {money(p['short'], loan['currency'])}"})
+                            "text": f"{loan['name']} 第 {p['period']} 期部分还款，未还 {money(p['short'], loan['currency'])}"})
         if loan["method"] == "interest_only" and not s["settled"] and s["periods"]:
             last = s["periods"][-1]
             if not last["confirmed"] and last["due"] <= add_months(today, 6):
-                out.append({"level": "warn", "text": f"{last['due']:%Y-%m} {loan['name']}到期，要一次还 "
+                out.append({"level": "warn", "text": f"{last['due']:%Y-%m} {loan['name']}到期还本 "
                                                      f"{money(last['principal'], loan['currency'])}"})
     dca_rows = {(r["plan_id"], r["due"]) for r in month_dca}
     for r in _dca_rows(data, today):
         if r["due"] >= today and (r["plan_id"], r["due"]) not in dca_rows:
-            out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 要扣 {money(D(r['amount']), r['currency'])}"})
+            out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
     if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
         if not cal.cn_known(today.year):
-            out.append({"level": "warn", "text": f"{today.year} 年的放假安排还没取到（要联网），每个交易日扣的定投"
-                                                 f"先按周一到周五算，取到以后自动改"})
+            out.append({"level": "warn", "text": f"{today.year} 年节假日安排未获取（需联网），每个交易日扣款的定投"
+                                                 f"暂按周一至周五计，获取后自动更正"})
         elif today.month == 12 and not cal.cn_known(today.year + 1):
-            out.append({"level": "info", "text": f"{today.year + 1} 年的放假安排国务院还没发，发了自动取；"
-                                                 f"之前每个交易日扣的定投，明年的日子先按周一到周五算"})
+            out.append({"level": "info", "text": f"{today.year + 1} 年节假日安排国务院尚未发布，发布后自动获取；"
+                                                 f"在此之前，每个交易日扣款的定投 {today.year + 1} 年暂按周一至周五计"})
     for m in moves_out:
         if m["transit_overdue"]:
             out.append({"level": "warn", "tab": "moves",
                         "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
-                                f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日还没到账"})
+                                f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日未到账"})
     # 账户的提醒带上 account_id，页面上点了直接打开那个账户
     for a in accounts_out:
         for r in a["rows"]:
             if r["cash_negative"]:
                 what = a["cash_word"]
                 out.append({"level": "warn", "account_id": a["id"],
-                            "text": f"{a['name']}的{currency_name(r['currency'])}{what}按填的数加之后的流水算成了负数，"
-                                    f"填一下现在的{what}"})
+                            "text": f"{a['name']}的{currency_name(r['currency'])}账面{what}为负，请更新{what}"})
         if a["missing_prices"]:
             out.append({"level": "warn", "account_id": a["id"],
-                        "text": f"{a['name']}有代码取不到价格：{'、'.join(a['missing_prices'])}"})
+                        "text": f"{a['name']}以下代码未取到价格：{'、'.join(a['missing_prices'])}"})
     return out
 
 
