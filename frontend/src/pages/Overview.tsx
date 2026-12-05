@@ -218,8 +218,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </div>
         </div>
         {/* 累计盈亏（12-05 加的，叫法照 docs/ui.md 第 8.2 节）：账户页「各账户累计盈亏」的合计，从开户起、销户的也算。
-            不写其中汇率：和按币种的汇兑盈亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。
-            每个账户的在账户页，卡片上不放「查看」（12-05 定的） */}
+            不写其中汇率：和按币种的汇兑盈亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。每个账户的在账户页，卡片上不放「查看」（12-05 定的） */}
         {s.gains.rows.length > 0 && (
           <div className="tile">
             <div className="label">累计盈亏</div>
