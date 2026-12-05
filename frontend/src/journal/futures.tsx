@@ -1,5 +1,5 @@
 // 期货账户（AMP）的交易页（方案第 21 节「期货」，口径见 docs/journal.md）：概览、交易记录、成交明细、月度汇总、品种。
-// 数都是后端算好的（tradeledger/journal/futures.py）：一整份从 /api/journal/futures 取，概览和品种按月份、品种、方向从
+// 数都是后端算好的（tradeledger/journal/futures.py）：一整份从 /api/journal/futures 取，概览和品种按期间、品种、方向从
 // /api/journal/futures/stats 现算；交易记录在这里按同样的筛选挑。月度汇总、成交明细是整个账户的，不跟筛选。
 
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -10,6 +10,10 @@ import { el } from "./lib/dom";
 import { direction, isNum, num, rate } from "./lib/numbers";
 import { Card, dayLabel, factor, Meter, money, Pnl, pnlNode, Ring, signedMoney, Tile, Warnings, WinGauge } from "./bits";
 import { useQuery } from "./client";
+import { JournalTop } from "./journal-view";
+import { ChipRow, FilterPop, Segment } from "./filters";
+import { isPeriod, Period, periodRange } from "../period";
+import { todayBJ } from "../fmt";
 import { Link } from "./router";
 import { lineChart, TimeChart } from "./time-chart";
 import { Alert, TriangleAlert } from "./ui";
@@ -50,20 +54,17 @@ type FuturesStats = {
   curve: [string, number, number, number, number, number][];  // [日期, 当天净盈亏, 累计, 笔数, 毛盈亏, 交易费]
   products: Product[]; directions: Keyed[]; weekdays: Keyed[]; orders: Keyed[]; sizes: Keyed[]; holds: Keyed[];
 };
-type Filter = { month: string; root: string; direction: string };
+type Filter = { period: string; root: string; direction: string };  // period 是期间选择器（period.tsx）的写法，默认全部
 
 const withAccount = (path: string, account: number, query: Record<string, string> = {}) => `${path}?${new URLSearchParams({ ...query, account: String(account) })}`;
 const TABS: [string, string][] = [["overview", "概览"], ["trades", "交易记录"], ["fills", "成交明细"], ["months", "月度汇总"], ["products", "品种"]];
 const FILTERED = new Set(["overview", "trades", "products"]);
 const SIDE: Record<string, string> = { buy: "买入", sell: "卖出" };
 const DIRECTION: Record<string, string> = { long: "做多", short: "做空" };
+const DIRECTIONS: [string, string][] = [["", "全部"], ["long", "做多"], ["short", "做空"]];
 const FLOW: Record<Flow["kind"], string> = { deposit: "入金", withdrawal: "出金", data_fee: "行情费", other: "其他" };
 const PAGE = 50;
 
-const monthEnd = (month: string) => {
-  const [y, m] = month.split("-").map(Number);
-  return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
-};
 const price = (x: unknown) => (isNum(x) ? String(Number(x.toFixed(6))) : "—");
 const points = (x: unknown) => (isNum(x) ? `${x > 0 ? "+" : ""}${Number(x.toFixed(4))}` : "—");
 
@@ -74,9 +75,12 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
 }) {
   const [privacy] = usePrivacy();
   const tab = TABS.some(([k]) => k === rawTab) ? rawTab! : "overview";
-  const filter: Filter = { month: params.get("month") ?? "", root: params.get("root") ?? "", direction: params.get("direction") ?? "" };
+  const period = params.get("period") ?? "";
+  const filter: Filter = { period: isPeriod(period) ? period : "all", root: params.get("root") ?? "", direction: params.get("direction") ?? "" };
+  const today = todayBJ();
+  const [start, end] = filter.period === "all" ? ["", ""] : periodRange(filter.period, today);
   const query: Record<string, string> = {
-    ...(filter.month ? { start: `${filter.month}-01`, end: monthEnd(filter.month) } : {}),
+    ...(start ? { start } : {}), ...(end ? { end } : {}),
     ...(filter.root ? { root: filter.root } : {}), ...(filter.direction ? { direction: filter.direction } : {}),
   };
   const data = useQuery({ queryKey: ["journal-futures", account], queryFn: () => call<FuturesData>("GET", withAccount("/api/journal/futures", account)) });
@@ -87,13 +91,13 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
   const onFilter = (patch: Partial<Filter>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v);
+      if (v && !(k === "period" && v === "all")) next.set(k, v);
       else next.delete(k);
     }
     setParams(next, { replace: true });
   };
-  const trades = useMemo(() => (data.data?.trades ?? []).filter((t) => (!filter.month || t.exit_date?.startsWith(filter.month))
-    && (!filter.root || t.root === filter.root) && (!filter.direction || t.direction === filter.direction)), [data.data, filter.month, filter.root, filter.direction]);
+  const trades = useMemo(() => (data.data?.trades ?? []).filter((t) => (!start || (t.exit_date ?? "") >= start) && (!end || (t.exit_date ?? "") <= end)
+    && (!filter.root || t.root === filter.root) && (!filter.direction || t.direction === filter.direction)), [data.data, start, end, filter.root, filter.direction]);
 
   const failed = data.error ?? (FILTERED.has(tab) && tab !== "trades" && !stats.data ? stats.error : null);
   let content: ReactNode;
@@ -107,29 +111,34 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
   else content = <Overview stats={stats.data!} />;
 
   const filterable = FILTERED.has(tab);
-  const months = data.data?.months.filter((m) => m.trades).map((m) => m.month).reverse() ?? [];
   const roots = data.data?.contracts.map((c) => ({ value: c.root, label: `${c.root} · ${c.name}` })) ?? [];
+  const years: string[] = [];  // 「更多」里的往年：去年起往前到第一笔成交那年
+  for (let y = Number(today.slice(0, 4)) - 1; y >= Number((head.executions.first ?? today).slice(0, 4)); y--) years.push(String(y));
+  const chips = [
+    ...(filter.root ? [{ key: "root", text: roots.find((r) => r.value === filter.root)?.label ?? filter.root, clear: () => onFilter({ root: "" }) }] : []),
+    ...(filter.direction ? [{ key: "direction", text: DIRECTION[filter.direction] ?? filter.direction, clear: () => onFilter({ direction: "" }) }] : []),
+  ];
   const count = filterable ? `${tab === "trades" ? trades.length : stats.data?.summary.count ?? 0} 笔已平仓`
     : `共 ${head.executions.count} 笔成交 · 数据截至 ${head.as_of ?? "—"}`;
   return (
     <div className="report journal">
-      <header className="page-head j-top">
-        <div className="j-head">{switcher}</div>
-        <div className="j-controls">
-          {filterable ? <>
-            <Select size="xs" w={124} clearable placeholder="全部月份" aria-label="月份" data={months} value={filter.month || null}
-              onChange={(v) => onFilter({ month: v ?? "" })} />
-            <Select size="xs" w={168} clearable placeholder="全部品种" aria-label="品种" data={roots} value={filter.root || null}
-              onChange={(v) => onFilter({ root: v ?? "" })} />
-            <div className="seg" role="group" aria-label="方向">
-              {[["", "全部"], ["long", "做多"], ["short", "做空"]].map(([k, text]) => (
-                <button key={k} type="button" aria-pressed={filter.direction === k} onClick={() => onFilter({ direction: k })}>{text}</button>
-              ))}
-            </div>
-          </> : null}
-          {toolbar}
-        </div>
-      </header>
+      <JournalTop switcher={switcher}>
+        {filterable ? <>
+          <Period value={filter.period} onChange={(k) => onFilter({ period: k })} years={years} max={today} />
+          <FilterPop value={{ root: filter.root, direction: filter.direction }} count={chips.length} onApply={onFilter}
+            cleared={() => ({ root: "", direction: "" })}>
+            {(draft, set) => <>
+              <div className="j-field">
+                <span className="j-field-name">品种</span>
+                <Select size="xs" searchable clearable comboboxProps={{ withinPortal: false }} placeholder="全部" data={roots} value={draft.root || null}
+                  onChange={(v) => set({ root: v ?? "" })} aria-label="品种" />
+              </div>
+              <Segment name="方向" value={draft.direction} options={DIRECTIONS} onChange={(direction) => set({ direction })} />
+            </>}
+          </FilterPop>
+        </> : null}
+        {toolbar}
+      </JournalTop>
       {notices}
       {!head.executions.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">
@@ -139,6 +148,7 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
           <span className="muted small j-count">{stats.isPlaceholderData && filterable && tab !== "trades" ? "计算中…" : count}</span>
         </div>
         <Warnings items={head.warnings} />
+        {filterable ? <ChipRow items={chips} onClearAll={() => onFilter({ root: "", direction: "" })} /> : null}
         {head.notes?.length ? <p className="muted small">{head.notes.join("；")}</p> : null}
         <ErrorBoundary resetKeys={[tab, data.data, stats.data]}>
           <div key={privacy ? "private" : "public"}>{content}</div>

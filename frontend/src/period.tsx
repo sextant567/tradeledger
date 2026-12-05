@@ -39,7 +39,7 @@ export function periodRange(k: string, today: string): [string, string] {
   return [a ?? '', b ?? today]
 }
 
-const isPeriod = (k: string) => [...PERIODS, ...DAYS].some(([v]) => v === k) || /^\d{4}$/.test(k) || /^\d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}$/.test(k)
+export const isPeriod = (k: string) => [...PERIODS, ...DAYS].some(([v]) => v === k) || /^\d{4}$/.test(k) || /^\d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}$/.test(k)
 
 /** 报表、流水的期间：读写地址里的 ?p= */
 export function usePeriod(): [string, (k: string) => void] {
