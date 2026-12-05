@@ -185,7 +185,6 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const end = bookOf(fm[fm.length - 1])
   const endDay = focus.partial ? '今日' : end.day
   const cats = catsOf(months, ms, bs.map((x) => x.p))
-  const lastFull = [...months].reverse().find((m) => !m.partial)
 
   // 最上面一排：期末净资产，收入、支出、储蓄率、投资盈亏
   const comp = focus.components
@@ -212,7 +211,6 @@ export default function Monthly({ s, reload, open }: PageProps) {
     <div>
       <div className="page-tools">
         {pickedB && <button className="btn" onClick={() => setPicked(null)}>返回{RANGE_NAME[range] ?? `${range} 年`}</button>}
-        {lastFull && <button className="btn" onClick={() => fillDialog(open, reload, lastFull)}>更新 {lastFull.month.slice(5)} 月末余额</button>}
         <span className="seg" role="group" aria-label="时间范围">
           {[...RANGES, ...years.map((y): [string, string] => [y, y]), ['all', '全部'] as [string, string]].map(([k, label]) => (
             <button key={k} className={range === k ? 'on' : ''} aria-pressed={range === k} onClick={() => choose(k)}>{label}</button>
