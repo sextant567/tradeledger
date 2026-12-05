@@ -20,7 +20,7 @@ import type { Inf } from "./types";
 
 // ---------- 接口的样子（futures.build、futures.stats） ----------
 
-export type FuturesHead = { kind: "futures"; currency: string; as_of: string | null; built_at?: string; warnings: string[];
+export type FuturesHead = { kind: "futures"; currency: string; as_of: string | null; built_at?: string; warnings: string[]; notes?: string[];
   executions: { count: number; first: string | null; last: string | null } };
 type Contract = { root: string; name: string; exchange: string; multiplier: number | null; tick: number | null; tick_value: number | null };
 // 成交：[日期, 单号, 合约, 品种, 买卖, 手数, 价格, 交易费, 交易所, 月结单, 页]
@@ -139,6 +139,7 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
           <span className="muted small j-count">{stats.isPlaceholderData && filterable && tab !== "trades" ? "计算中…" : count}</span>
         </div>
         <Warnings items={head.warnings} />
+        {head.notes?.length ? <p className="muted small">{head.notes.join("；")}</p> : null}
         <ErrorBoundary resetKeys={[tab, data.data, stats.data]}>
           <div key={privacy ? "private" : "public"}>{content}</div>
         </ErrorBoundary>
@@ -367,9 +368,9 @@ function FillTable({ fills }: { fills: Fill[] }) {
 
 function checkText(c: Check): ReactNode {
   if (!c) return <span className="muted">—</span>;
-  if ("missing" in c) return <Tag kind="warn">缺月结单</Tag>;
+  if ("missing" in c) return <Tag>缺月结单</Tag>;
   const diffs = ([["realized", "已实现盈亏"], ["fees", "交易费"], ["flows", "出入金"]] as const).filter(([k]) => Math.abs(c[k]) >= 0.01);
-  return diffs.length ? <span title={diffs.map(([k, label]) => `${label}差 ${money(c[k])}`).join("，")}><Tag kind="red">不一致</Tag></span>
+  return diffs.length ? <span title={diffs.map(([k, label]) => `${label}差 ${money(c[k])}`).join("，")}><Tag kind="warn">不一致</Tag></span>
     : <span className="muted">一致</span>;
 }
 

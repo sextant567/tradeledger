@@ -267,7 +267,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
                   <td className="num">{b(x.p.net_prev)}</td>
                   {cats.map((c) => <td key={c.key} className={'num ' + (c.pnl ? cls(tiny(c.v(x.p)) ? 0 : c.v(x.p)) : '')}>{S(c.v(x.p))}</td>)}
                   <td className="num"><b>{b(x.p.net_end)}</b></td>
-                  <td>{grain === 'month' && x.p.archive && <Tag kind="warn">{x.p.archive.net_end ? `较存档 ${signed(x.p.archive.net_end, base, 0)}` : '与存档不一致'}</Tag>}</td>
+                  <td>{grain === 'month' && x.p.archive && <Tag>{x.p.archive.net_end ? `较存档 ${signed(x.p.archive.net_end, base, 0)}` : '与存档不一致'}</Tag>}</td>
                 </tr>
               ))}
               {bs.length > 1 && (

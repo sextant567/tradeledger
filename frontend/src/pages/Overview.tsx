@@ -82,32 +82,34 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const regionDiffers = byRegion.some((r: any) => Math.abs((placeOf[r.region] ?? 0) - r.assets_base) > 0.5)
   const liquidity: Share[] = s.assets.liquidity.map((r: any) => ({ key: r.key, label: r.label, value: r.value, color: LIQUIDITY_COLOR[r.key] }))
   const mo = s.monthly_out
-  // 现金覆盖月数：月均支出还没有的，写只按月供算的上限（真的只会更短）；不够 3 个月的标黄，最上面的提醒里就不再写
+  // 现金覆盖月数：月均支出还没有的，写只按月供算的上限（真的只会更短）。是指标，不够 3 个月也不上色（docs/ui.md 第 13 节）
   const covers: number | null = s.cash.months ?? s.cash.months_max
-  const coverText = covers === null ? '—' : `${s.cash.months === null ? '不足 ' : ''}${covers.toFixed(1)} 个月`
-  const cover = covers !== null && covers < 3 ? <Tag kind="warn" solo>{coverText}</Tag> : coverText
+  const cover = covers === null ? '—' : `${s.cash.months === null ? '不足 ' : ''}${covers.toFixed(1)} 个月`
   const pool = Object.fromEntries(s.fx_pools.map((p: any) => [p.currency, p]))
   const fxOf = (c: string) => pool[c]?.unrealized ?? null
   const pegFx = ['USD', 'HKD'].some((c) => pool[c]) ? (fxOf('USD') ?? 0) + (fxOf('HKD') ?? 0) : null
-  // 确认了没有：过了日期的红（写逾期几天），三天内的黄，再往后的灰
-  const due = (r: any) => {
-    if (r.overdue) return <Tag kind="red" solo>逾期 {-daysTo(r.due)} 天</Tag>
+  // 状态（docs/ui.md 第 13 节）：只有扣款账户按流水算不够的上色，今天要扣的红、3 天内的黄（后端 funding_short 算的那几期，期 → 哪天扣）；
+  // 过了日期没确认的写「待确认」不写逾期（账本只知道没确认，不知道没还），到期了钱够的都不上色
+  const shortDue: Record<string, string> = Object.assign({}, ...s.short_funds.map((x: any) => x.due))
+  const short = (key: string) => shortDue[key] && <Tag kind={shortDue[key] <= s.today ? 'red' : 'warn'} solo>扣款不足</Tag>
+  const due = (r: any, key: string) => {
+    if (shortDue[key]) return short(key)
+    if (r.overdue) return <Tag solo>待确认</Tag>
     const n = daysTo(r.due)
-    return n <= 3 ? <Tag kind="warn" solo>{n === 0 ? '今天到期' : `${n} 天后到期`}</Tag> : <Tag solo>未到期</Tag>
+    return <Tag solo>{n === 0 ? '今天到期' : n <= 3 ? `${n} 天后到期` : '未到期'}</Tag>
   }
-  // 提醒（12-05 晚上分开的）：要掏钱的一条一行；记账维护的（kind 是 upkeep：余额为负、没取到价格、出入金没记流水、放假安排）
-  // 收成一行「记账待处理」，点了展开。好几期逾期的（带 loan_id）在下面「往月逾期」里合成了一行，现金不够付 3 个月的标在流动性里，这里都不写。
-  // 写法照 docs/ui.md 第 8.4 节（「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」「待对账 N 笔」），按钮都叫「查看」
-  const alerts = s.alerts.filter((a: any) => !a.loan_id && a.kind !== 'liquidity')
-  const moneyAlerts = alerts.filter((a: any) => a.kind !== 'upkeep')
-  const upkeep = alerts.filter((a: any) => a.kind === 'upkeep')
+  // 提醒按级别（docs/ui.md 第 13 节）：危险、警示的一条一行，红的在前；info 的（待对账这类等你记一笔的）两条以上收成一行「记账待处理」，点了展开。
+  // 好几期待确认的（带 loan_id）在下面「往月待确认」里合成了一行，这里不写。写法照第 8.4 节（「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」），按钮都叫「查看」
+  const alerts = s.alerts.filter((a: any) => !a.loan_id)
+  const moneyAlerts = alerts.filter((a: any) => a.level !== 'info')
+  const upkeep = alerts.filter((a: any) => a.level === 'info')
   const alertRow = (a: any, i: number) => (
     <li key={`${a.kind ?? ''}${i}`} className={a.level}><span className="icon" aria-hidden>{ICON[a.level]}</span><span>{a.text}</span>
       {a.account_id ? <button className="btn link" onClick={() => go(`accounts#a${a.account_id}`)}>查看</button>
         : a.tab && <button className="btn link" onClick={() => go(a.tab)}>查看</button>}</li>
   )
-  // 往月逾期和本月（12-05 晚上拆开的：以前一张「本月」里列着几个月前没确认的，标题右边的应还又只算本月，对不上）。
-  // 往月逾期：上个月底以前到期、还没确认的；一笔贷款超过 2 期的合成一行，点「批量确认至上月」（和贷款页、飞书的提醒一样）。
+  // 往月待确认和本月（12-05 晚上拆开的：以前一张「本月」里列着几个月前没确认的，标题右边的应还又只算本月，对不上）。
+  // 往月待确认：上个月底以前到期、还没确认的；一笔贷款超过 2 期的合成一行，点「批量确认至上月」（和贷款页、飞书的提醒一样）。
   // 本月：这个月到期的，标题右边的应还、已还就是这些；每周、每两周扣的定投一个计划一行，写下一期，按钮确认下一期
   const monthStart = `${String(s.today).slice(0, 7)}-01`
   const [ty, tm] = String(s.today).split('-').map(Number)
@@ -133,7 +135,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td>{r.name} <span className="muted">第 {r.period} 期</span></td>
       <td className="date">{r.due}</td>
       <td className="num">{money(r.payment, r.currency)}</td>
-      <td>{r.confirmed ? (r.short > 0 ? <Tag kind="warn" solo>部分还款，未还 {money(r.short, r.currency)}</Tag> : <Tag kind="done" solo>已还</Tag>) : due(r)}</td>
+      <td>{r.confirmed ? (r.short > 0 ? <Tag kind="warn" solo>部分还款，未还 {money(r.short, r.currency)}</Tag> : <Tag kind="done" solo>已还</Tag>) : due(r, `l${r.loan_id}-${r.period}`)}</td>
       {/* 未到应还日的「确认还款」要问真正哪天还的，不直接记；按实际金额进行内菜单 */}
       <td className="num">{!r.confirmed && (r.due <= s.today ? (
         <span className="row-ops">
@@ -150,7 +152,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td>{rows[0].name} <span className="muted">第 {rows[0].period}–{rows[rows.length - 1].period} 期</span></td>
       <td className="date">{rows[0].due}<div className="hint">至 {rows[rows.length - 1].due}</div></td>
       <td className="num">{money(rows.reduce((a: number, r: any) => a + r.payment, 0), rows[0].currency)}</td>
-      <td>{due(rows[0])}</td>
+      <td><Tag solo>待确认</Tag></td>
       <td className="num"><button className="btn small primary" onClick={() => through(rows)}>批量确认至上月</button></td>
     </tr>
   )
@@ -159,17 +161,19 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td>定投 {r.name}</td>
       <td className="date">{r.due}</td>
       <td className="num">{money(r.amount, r.currency)}</td>
-      <td>{r.confirmed ? <Tag kind="done" solo>已扣款</Tag> : due(r)}</td>
+      <td>{r.confirmed ? <Tag kind="done" solo>已扣款</Tag> : due(r, `d${r.plan_id}-${r.due}`)}</td>
       <td className="num">{!r.confirmed && <button className="btn small primary" onClick={() => act(() => quickDca(r.plan_id, r.due, reload))}>确认扣款</button>}</td>
     </tr>
   )
-  // 每个交易日扣的一个计划一行：自动入账，不用点「已扣款」；没扣成的那天在「未扣款日」里标
+  // 每个交易日扣的一个计划一行：自动入账，不用点「已扣款」；没扣成的那天在「未扣款日」里标（未扣款是记下的事实，不上色）。
+  // 3 天内要扣的扣款账户不够，标「扣款不足」
   const dailyRow = (r: any) => (
     <tr key={`d${r.plan_id}`}>
       <td>定投 {r.name} <span className="muted">本月 {r.month_days} 期</span></td>
       <td>按交易日</td>
       <td className="num">{money(r.month_amount, r.currency)}</td>
-      <td><span className="nw">已扣款 {r.done_days} 期</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 期</Tag>}</td>
+      <td><span className="nw">已扣款 {r.done_days} 期</span>{r.skipped_days > 0 && <Tag>未扣款 {r.skipped_days} 期</Tag>}
+        {short(`d${r.plan_id}`)}</td>
       <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
     </tr>
   )
@@ -183,7 +187,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <td>定投 {rows[0].name}</td>
         <td><span className="date">{shown.due}</span><div className="hint">{FREQ[planById[rows[0].plan_id]?.freq] ?? ''}</div></td>
         <td className="num">{money(rows.reduce((a: number, r: any) => a + r.amount, 0), rows[0].currency)}<div className="hint"><span className="nw">本月 {rows.length} 期</span></div></td>
-        <td>{next ? due(next) : <Tag kind="done" solo>已扣款</Tag>}<div className="hint">已扣款 {done}/{rows.length} 期</div></td>
+        <td>{next ? due(next, `d${next.plan_id}-${next.due}`) : <Tag kind="done" solo>已扣款</Tag>}<div className="hint">已扣款 {done}/{rows.length} 期</div></td>
         <td className="num">{next && <button className="btn small primary" onClick={() => act(() => quickDca(next.plan_id, next.due, reload))}>确认扣款</button>}</td>
       </tr>
     )
@@ -199,7 +203,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       {alerts.length > 0 && (
         <ul className="alerts" aria-label="待办">
           {moneyAlerts.map(alertRow)}
-          {upkeep.length > 0 && (
+          {upkeep.length === 1 && alertRow(upkeep[0], moneyAlerts.length)}
+          {upkeep.length > 1 && (
             <li className="info"><span className="icon" aria-hidden>{ICON.info}</span><span>记账待处理 {upkeep.length} 项</span>
               <button className="btn link" aria-expanded={upkeepOpen} onClick={() => setUpkeepOpen((x) => !x)}>{upkeepOpen ? '收起' : '展开'}</button></li>
           )}
@@ -328,7 +333,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       {pastCount > 0 && (
         <div className="card">
           <h2>
-            <span className="t">往月逾期</span>
+            <span className="t">往月待确认</span>
             <span className="tools"><span className="hint">共 {pastCount} 期</span></span>
           </h2>
           <div className="scroll">
