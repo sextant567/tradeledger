@@ -24,6 +24,7 @@ export function useWidth(): [React.RefCallback<HTMLDivElement>, number] {
     ro.current?.disconnect()
     ro.current = null
     if (!el) return
+    setW(Math.max(280, Math.floor(el.clientWidth))) // 挂上时当场量一次：在画出来以前改好，第一帧就是真的宽度，不先按 800 画一帧再跳
     ro.current = new ResizeObserver(([e]) => setW(Math.max(280, Math.floor(e.contentRect.width))))
     ro.current.observe(el)
   }, [])

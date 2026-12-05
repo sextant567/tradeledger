@@ -1,7 +1,7 @@
 // 全站的图都走这里（ECharts，按需引入）。这一层定字体、网格、颜色的读法、提示框的样子；页面只给数据和图的类型。
 // 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），换深浅色时重画。
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { BarChart, CustomChart, LineChart, RadarChart, ScatterChart } from "echarts/charts";
 import { AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
@@ -102,7 +102,8 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, onItemC
   const buildRef = useRef(build);
   buildRef.current = build;
 
-  useEffect(() => {
+  // 建图、画图都在画出来以前（layout effect）：和卡片里别的字同一帧出来，不先空一块再冒出来
+  useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
     const instance = echarts.init(node, undefined, { renderer: "canvas" });
@@ -150,7 +151,7 @@ export function EChart({ build, height, label, onCursor, onItem, onPick, onItemC
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (chart.current && box.current) chart.current.setOption(build(readColors(box.current)) as echarts.EChartsCoreOption, { notMerge: true });
   }, [build]);
 

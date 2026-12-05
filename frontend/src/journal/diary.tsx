@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Color, TextStyle } from "@tiptap/extension-text-style";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Loading } from "../ui";
+import { SkelLines } from "../skeleton";
 import { api, saveDiary, useQuery } from "./client";
 
 const EXTENSIONS = [
@@ -18,7 +18,7 @@ const COLORS: [string, string][] = [["var(--bad)", "红"], ["var(--good)", "绿"
 export function DiaryEditor({ day }: { day: string }) {
   const doc = useQuery({ queryKey: ["journal-diary", day], queryFn: () => api.diary(day) });
   if (doc.error) return <p className="error small">{`日记读取失败：${doc.error.message}`}</p>;
-  if (!doc.data) return <Loading />;
+  if (!doc.data) return <SkelLines n={4} />;
   return <Editor key={day} day={day} initial={doc.data.body} />;
 }
 

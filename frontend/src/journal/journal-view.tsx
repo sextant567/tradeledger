@@ -4,7 +4,8 @@
 import { type ReactNode, useMemo } from "react";
 import { goTo, Link } from "./router";
 import { Alert, TriangleAlert } from "./ui";
-import { ErrorBoundary, Loading } from "../ui";
+import { JournalBodySkeleton } from "../skeleton";
+import { ErrorBoundary } from "../ui";
 import { usePrivacy } from "./lib/privacy";
 import { AccountTab } from "./account";
 import { BehaviorTab } from "./behavior";
@@ -94,10 +95,10 @@ export function JournalView(props: JournalViewProps) {
   const count = tab === "daily" && stats?.daily && "days" in stats.daily ? `${stats.daily.days.length} 个有盈亏的交易日`
     : `${closed} 笔已平仓` + (listedOpens ? `，另有 ${listedOpens} 笔持仓中` : "");
   const label = (key: string) => TABS.find(([k]) => k === key)?.[1] ?? key;
-  const pending = <Loading page />;  // 换了页签，这个页签的统计还在算
+  const pending = <JournalBodySkeleton />;  // 换了页签，这个页签的统计还在算
   const loading = props.loadError
     ? <Alert tone="bad"><TriangleAlert /><div>页签数据加载失败：{props.loadError.message}</div></Alert>
-    : <Loading page />;
+    : <JournalBodySkeleton />;
 
   let content: ReactNode;
   if (!known) {

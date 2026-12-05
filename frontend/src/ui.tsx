@@ -3,7 +3,7 @@ import { Autocomplete, Checkbox, Chip, Combobox, Group, InputBase, Modal, Select
 import { DateInput as MantineDateInput } from '@mantine/dates'
 import { api } from './api'
 import { ACCOUNT_KIND, ACCOUNT_TAGS, CURRENCIES, curName, REGION, TAG_GROUPS, TAG_STATUS } from './fmt'
-import { IconClose, IconInfo, WaitMark } from './icons'
+import { IconClose, IconInfo } from './icons'
 
 // 里面画不出来时只在这一块写报错，外面的导航还能点，不白屏；resetKeys 里有一项变了（换了页签、数据到了）再试一次
 export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: ReactNode }, { error: Error | null }> {
@@ -15,16 +15,6 @@ export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: R
   render() {
     return this.state.error ? <div className="error">无法显示：{this.state.error.message}</div> : this.props.children
   }
-}
-
-// 等数的时候放这个（12-05 换掉了「读数中…」）：Logo 的三根 K 线轮流长高，晚 0.2 秒才出来，读得快的什么都不闪。
-// page：整页、整个页签还没数，放在内容区当中；不写是卡片里、展开的行里这种小地方。height：等的是一张图，先把图的高度占上
-export function Loading({ page, height }: { page?: boolean; height?: number }) {
-  return (
-    <div className={page ? 'wait-page' : 'wait-card'} role="status" aria-label="加载中" style={height ? { minHeight: height } : undefined}>
-      <WaitMark size={page ? 44 : 28} />
-    </div>
-  )
 }
 
 // 一个小 ⓘ：怎么算的、口径这些写在这里，指到（手机上点一下）才出来，不占页面

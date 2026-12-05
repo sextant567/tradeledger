@@ -5,7 +5,8 @@ import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
-import { ConfirmDialog, Dialog, Loading } from '../ui'
+import { SkelLines } from '../skeleton'
+import { ConfirmDialog, Dialog } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -102,7 +103,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">模型</span>
       </h2>
-      {!llm ? (err ? <div className="error">{err}</div> : <Loading />) : (
+      {!llm ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -215,7 +216,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">飞书</span>
       </h2>
-      {!fs ? (err ? <div className="error">{err}</div> : <Loading />) : (
+      {!fs ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -283,7 +284,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
     <div className="card import-card" ref={card}>
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
-        : !accounts ? <Loading />
+        : !accounts ? <SkelLines n={3} />
         : !accounts.length ? <div className="muted">暂无支持导入交易记录的券商账户</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>
