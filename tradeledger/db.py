@@ -21,6 +21,8 @@ import psycopg
 from psycopg import errors
 from psycopg.rows import tuple_row
 
+from . import tags as account_tags
+
 BJ = ZoneInfo("Asia/Shanghai")
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -684,6 +686,13 @@ DELETE FROM ledger_state;
     # （load_all 的 recent），不用从 2024 年读起。part：fx 是流水的费用和点差、外币成本、今年的费用、销户那天的汇率；
     # trend 是走势过去的月底；months 是「每月」折算用到的月初、月底的汇率。空着的下次补算算上
     (13, "CREATE TABLE ledger_past (base text NOT NULL, part text NOT NULL, body jsonb NOT NULL, PRIMARY KEY (base, part))"),
+    # 标签改成状态和用途（12-05 晚上，方案第 28 节）：只分类、不管事的八个删掉；状态最多一个，以前待销户和常用、归档一起打的留待销户
+    # （和 tags.tidy 一样）
+    (14, """
+UPDATE accounts SET tags = tags - ARRAY['spending', 'savings', 'retirement', 'education', 'term', 'tax_favored', 'high_risk', 'family']
+WHERE tags ?| ARRAY['spending', 'savings', 'retirement', 'education', 'term', 'tax_favored', 'high_risk', 'family'];
+UPDATE accounts SET tags = tags - ARRAY['frequent', 'archived'] WHERE tags ? 'to_close' AND tags ?| ARRAY['frequent', 'archived'];
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -1074,14 +1083,15 @@ def revert_in_tx(conn: psycopg.Connection, change_id: int, strict: bool = False)
 
 def _old_row(table: str, before: dict) -> dict:
     """修改记录里存的那一行，按现在的列放回去：以前没有的列按空的；账户第 7 版以前的记法 polaris 换成 journal，
-    第 8 版以前的「折叠」（tucked）换成「归档」的标签、嘉信那条打「常用」（和升级时一样）。"""
+    第 8 版以前的「折叠」（tucked）换成「归档」的标签、嘉信那条打「常用」（和升级时一样）；第 14 版以前的标签按现在的规矩
+    （删掉的不要、状态留一个，tags.tidy）。"""
     row = {k: before.get(k) for k in COLUMNS[table]}
     if table == "accounts":
         if row["method"] == "polaris":
             row["method"] = "journal"
         if row["tags"] is None:
             row["tags"] = ["archived"] if before.get("tucked") else ["frequent"] if row["method"] == "journal" else []
-        row["tags"] = _store(row["tags"])
+        row["tags"] = _store(account_tags.tidy(row["tags"]))
     return row
 
 
