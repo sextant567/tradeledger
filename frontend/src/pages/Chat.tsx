@@ -4,15 +4,15 @@ import { api, Row } from '../api'
 import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, moveFields } from '../forms'
 import { ModelPick, useModels } from '../modelPick'
 import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, TAG_NAME, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
-import { ChatSkeleton, SkelLines } from '../skeleton'
-import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
+import { Wait } from '../busy'
+import { ConfirmDialog, Field, FormDialog, Names, PageHead, Tag, Vals } from '../ui'
 import { ShownCard } from '../shownCard'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
 // 中间说过的话，底下一个圆角的输入框（照 Gemini、ChatGPT 的样子）；地址 /chat#c12 是第 12 个会话
 type Draft = {
   id: number; kind: string; status: 'pending' | 'saved' | 'dropped'; payload: Row; info: Row; problems: string[]; edited: boolean
-  saved: Row[] | null; replaced_by: number | null; undone_by: number | null; result?: Row | null
+  saved: Row[] | null; replaced_by: number | null; undone_by: number | null
 }
 type Msg = { id: number; role: 'user' | 'assistant'; content: string; at: string; drafts: Draft[] }
 type ChatRow = { id: number; title: string; model: string | null; created_at: string; updated_at: string } // model 空着是用默认模型
@@ -191,6 +191,8 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   const title = home?.chats.find((c) => c.id === cur)?.title
   return (
+    <>
+    <PageHead title="对话" />
     <div className="chat" ref={box}>
       <aside className={'chat-side' + (side ? ' open' : '')} aria-label="历史会话">
         <button className="btn chat-new" onClick={() => pick(null)}><PlusIcon /> 新对话</button>
@@ -208,7 +210,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
             ))}
           </section>
         ))}
-        {!home && <SkelLines n={6} />}
+        {!home && <Wait h={144} />}
         {home && home.chats.length === 0 && <div className="hint chat-none">暂无历史对话</div>}
       </aside>
       {side && <div className="chat-scrim" onClick={() => setSide(false)} />}
@@ -221,7 +223,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
         </div>
         {!home ? (err ? <div className="error">{err}</div> : null) : (
           <>
-            {msgs.length === 0 ? (loading ? <ChatSkeleton /> : <Welcome s={s} pick={example} />) : (
+            {msgs.length === 0 ? (loading ? <Wait /> : <Welcome s={s} pick={example} />) : (
               <div className="msgs">
                 {msgs.map((m) => (m.role === 'user' ? (
                   <div key={m.id} className="msg user"><div className="bubble">{m.content}</div></div>
@@ -249,6 +251,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
         )}
       </section>
     </div>
+    </>
   )
 }
 
@@ -382,9 +385,9 @@ const RECORD: Record<string, string> = { move: '流水', balance: '余额', trad
 const RECORD_FIELD: Record<string, string> = { on_date: '日期', from_amount: '转出金额', to_amount: '到账金额', amount: '金额', quantity: '股数', arrived_on: '到账日期', note: '备注' }
 const COMPONENT: Record<string, string> = { income: '收入', other_in: '其他流入', spend: '支出（轧差）', invest: '投资盈亏', fx: '汇兑盈亏', interest: '利息', costs: '费用' }
 // 草稿上「存」按钮写什么；能「改一下」的几种（和 editDraft 里的一样）
-const SAVE_LABEL: Record<string, string> = { review: '开始复盘', month_accept: '确认' }
+const SAVE_LABEL: Record<string, string> = { month_accept: '确认' }
 const EDITABLE = new Set(['move', 'income', 'balances', 'positions', 'pay_loan', 'prepay', 'dca', 'dca_skip', 'trade', 'arrive', 'dca_change',
-  'close_account', 'account_new', 'account_edit', 'loan_new', 'plan_new', 'diary', 'trade_note', 'record_edit'])
+  'close_account', 'account_new', 'account_edit', 'loan_new', 'plan_new', 'record_edit'])
 
 // 以前记的一条（改、删的那一条，对上的几条）写成一行
 function recordLine(s: S, r: Row): string {
@@ -422,7 +425,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ['转入方', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>],
           ...(dealRate(r) ? [['成交汇率', dealRate(r)] as [string, ReactNode]] : []),
           ...(fees.length ? [['费用', <Names items={fees.map((f) => `${f.kind} ${amt(f.amount, f.currency)}`)} />] as [string, ReactNode]] : []),
-          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag kind="warn" solo>在途</Tag>] as [string, ReactNode]] : []),
+          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag solo>在途</Tag>] as [string, ReactNode]] : []),
           ...note(r.note),
         ],
         go: ['moves', '流水'],
@@ -679,47 +682,6 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
         go: r.account_id ? [`accounts#a${r.account_id}`, '账户'] : undefined,
       }
     }
-    case 'diary':
-      return {
-        title: '日记', sub: p.day && p.day !== todayBJ() ? day(p.day) : undefined,
-        lines: [['内容', <span className="draft-text">{p.text}</span>], ...(d.info.exists ? line('', <span className="muted">追加到当日日记</span>) : [])],
-        go: ['journal', '交易'],
-      }
-    case 'trade_note': {
-      const add: Row = p.add ?? {}
-      const i = d.info
-      return {
-        title: '交易笔记', sub: i.label ?? i.symbol,
-        lines: [
-          ...(i.entry_date ? line('交易', <span className="nw">{day(i.entry_date)} 开仓{i.exit_date ? `，${day(i.exit_date)} 平仓` : '，持仓中'}{i.account_name ? ` · ${i.account_name}` : ''}</span>) : []),
-          ...(add.note ? line('笔记', <span className="draft-text">{add.note}</span>) : []),
-          ...(add.setup ? line('策略', add.setup) : []),
-          ...(add.mistakes?.length ? line('错误', <Names items={add.mistakes} />) : []),
-          ...(add.emotion ? line('情绪', add.emotion) : []),
-          ...(add.stop ? line('止损', add.stop) : []),
-          ...(add.target ? line('目标价', add.target) : []),
-        ],
-        go: ['journal', '交易'],
-      }
-    }
-    case 'review': {
-      const r: Row | null | undefined = d.result
-      return {
-        title: 'AI 复盘', sub: d.info.name,
-        lines: p.start ? [['区间', <span className="nw">{day(p.start)} 到 {day(p.end)}，已平仓 {r?.count ?? d.info.count} 笔</span>]] : [],
-        table: r ? (
-          <div className="draft-result">
-            {r.headline && <b>{r.headline}</b>}
-            {r.summary && <p>{r.summary}</p>}
-            {([['问题', r.problems], ['做得好的', r.went_well], ['下期规则', r.rules]] as [string, string[]][]).filter(([, xs]) => xs?.length).map(([t, xs]) => (
-              <Fragment key={t}><div className="muted">{t}</div><ul>{xs.map((x) => <li key={x}>{x}</li>)}</ul></Fragment>
-            ))}
-          </div>
-        ) : undefined,
-        warn: !r && d.status === 'pending' && p.start ? '点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型' : undefined,
-        go: ['journal', '交易'],
-      }
-    }
     case 'record_edit':
     case 'record_delete': {
       const i = d.info
@@ -764,9 +726,12 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
       return { title: '撤销', sub: v ? v.title + (v.sub ? ` ${v.sub}` : '') : undefined, lines: v?.lines ?? [], table: v?.table }
     }
     default:
-      return { title: '无法识别的草稿', lines: [] }
+      return RETIRED[d.kind] ? { title: RETIRED[d.kind], sub: '已停用', lines: [] } : { title: '无法识别的草稿', lines: [] }
   }
 }
+
+// 12-05 删掉的几种：以前的草稿照样列着，不能再存
+const RETIRED: Record<string, string> = { diary: '交易日记', trade_note: '交易笔记', review: 'AI 复盘' }
 
 // 草稿现在怎么样了：存了、改过以后存了、不要了；改、撤销以后上面那张写「改成了下面那张」「撤销了」
 function statusTag(d: Draft): ReactNode {
@@ -774,11 +739,10 @@ function statusTag(d: Draft): ReactNode {
   if (d.status !== 'saved') return null
   if (d.undone_by != null) return <Tag>已撤销</Tag>
   if (d.replaced_by != null) return <Tag>已被下方草稿修改</Tag>
-  if (d.kind === 'undo') return <Tag kind="good">已撤销</Tag>
-  if (d.kind === 'review') return <Tag kind="good">复盘完成</Tag>
-  if (d.kind === 'month_accept') return <Tag kind="good">已确认</Tag>
-  if (d.payload.replaces != null) return <Tag kind="good">已修改</Tag>
-  return <Tag kind="good">{d.edited ? '编辑后已保存' : '已保存'}</Tag>
+  if (d.kind === 'undo') return <Tag kind="done">已撤销</Tag>
+  if (d.kind === 'month_accept') return <Tag kind="done">已确认</Tag>
+  if (d.payload.replaces != null) return <Tag kind="done">已修改</Tag>
+  return <Tag kind="done">{d.edited ? '编辑后已保存' : '已保存'}</Tag>
 }
 
 function DraftCard({ d, s, go, find, save, drop, edit }: {
@@ -821,8 +785,8 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
       {err && <div className="error">{err}</div>}
       {d.status === 'pending' && (
         <div className="draft-actions">
-          <button className="btn primary" disabled={busy || d.problems.length > 0} onClick={() => run(() => save())}>
-            {undo ? '撤销' : busy && d.kind === 'review' ? '复盘中…' : SAVE_LABEL[d.kind] ?? '保存'}
+          <button className="btn primary" disabled={busy || d.problems.length > 0 || !!RETIRED[d.kind]} onClick={() => run(() => save())}>
+            {undo ? '撤销' : SAVE_LABEL[d.kind] ?? '保存'}
           </button>
           {EDITABLE.has(d.kind) && <button className="btn" disabled={busy} onClick={edit}>编辑</button>}
           <button className="btn link" disabled={busy} onClick={() => run(drop)}>放弃</button>
@@ -946,7 +910,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                 <td className="nw">{md(r.on_date)}</td>
                 <td className="wrap">
                   <span className="nw">{accName(s, r.from_account)} →</span> <span className="nw">{accName(s, r.to_account)}</span>
-                  {r.transit_overdue && <> <Tag kind="warn">超过 5 个工作日</Tag></>}
+                  {r.transit_overdue && <> <Tag kind="warn">在途超时</Tag></>}
                 </td>
                 <td className="num">{amt(r.from_amount, r.from_currency)}</td>
               </tr>
@@ -1064,7 +1028,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                 <tr key={r.id}>
                   <td className="nw">{md(r.on_date)}</td>
                   <td className="wrap">
-                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag kind="warn">在途</Tag></>}
+                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag>在途</Tag></>}
                     <div className="muted">
                       {r.from_account != null && <span className="nw">{accName(s, r.from_account)}</span>}
                       {r.from_account != null && r.to_account != null && ' → '}
@@ -1234,17 +1198,6 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
       fields = dcaFields(s, p.row)
       initial = p.row ?? {}
       toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
-      break
-    case 'diary':
-      fields = [{ key: 'text', label: '日记', type: 'note', required: true, full: true }, { key: 'day', label: '日期', type: 'date', required: true }]
-      initial = p
-      toPayload = (v) => ({ ...p, ...v })
-      break
-    case 'trade_note':
-      fields = [{ key: 'note', label: '笔记', type: 'note', full: true }, { key: 'setup', label: '策略' }, { key: 'emotion', label: '情绪' },
-        { key: 'stop', label: '止损价', type: 'money' }, { key: 'target', label: '目标价', type: 'money' }]
-      initial = p.add ?? {}
-      toPayload = (v) => ({ ...p, add: { ...p.add, ...v } })
       break
     case 'record_edit': {
       const keys = Object.keys(p.changes ?? {})

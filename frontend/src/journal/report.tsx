@@ -1,29 +1,28 @@
-// 报表模板（docs/tradezella-replace.md 第 4.3 节）：每个维度同一个样子：四张卡、两张能换指标的图、汇总表、和前 10 个标的的交叉矩阵。
-// 数都是后端 report.py 算好的，这里只挑单位、挑指标显示。还有输赢对比、一年的日历。
+// 分析的模板（标的、时间、风险三个子页签，docs/tradezella-replace.md 第 4.3 节）：每个维度同一个样子：四张卡、两张能换指标的图、
+// 汇总表、和前 10 个标的的交叉矩阵；风险下面另有每笔盈亏分布。数都是后端 report.py、journal_stats.distribution 算好的，这里只挑单位、挑指标显示。
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { createColumnHelper, createSortedRowModel, rowSortingFeature, tableFeatures, useTable } from "@tanstack/react-table";
 import { Select } from "@mantine/core";
 import { axisText, baseOption, type ChartColors, EChart, niceStep } from "../echart";
 import { compact, isNum, num, rate, signed } from "./lib/numbers";
-import { dayLabel, factor, fmtR, Kv, money, Pnl, pnlNode, Tile } from "./bits";
-import { lineChart, TimeChart } from "./time-chart";
-import { ContrastTable } from "./behavior";
-import type { ReportDim, ReportPart, ReportRow, TradeStats, Unit, WinLossPart, WinLossSide } from "./types";
+import { Card, factor, money, Pnl, Tile } from "./bits";
+import { HistogramChart } from "./charts";
+import type { Distribution, ReportDim, ReportPart, ReportRow, Unit } from "./types";
 
-export const UNITS: [Unit, string][] = [["pnl", "美元"], ["nav", "占净值"], ["r", "R"]];
+export const UNITS: [Unit, string][] = [["pnl", "美元"], ["nav", "占净值"]];
 
-const showUnit = (unit: Unit) => (x: number | null | undefined) => (unit === "pnl" ? money(x) : unit === "nav" ? (isNum(x) ? signed(x, 2) : "—") : fmtR(x));
-const tickUnit = (unit: Unit) => (x: number) => (unit === "pnl" ? compact(x) : unit === "nav" ? `${num(x, Math.abs(x) < 10 ? 1 : 0)}%` : `${num(x, 1)}R`);
+const showUnit = (unit: Unit) => (x: number | null | undefined) => (unit === "pnl" ? money(x) : isNum(x) ? signed(x, 2) : "—");
+const tickUnit = (unit: Unit) => (x: number) => (unit === "pnl" ? compact(x) : `${num(x, Math.abs(x) < 10 ? 1 : 0)}%`);
 
-type Metric = { key: string; name: string; get: (r: ReportRow) => number | null | undefined; show: (x: number | null | undefined) => string; tick: (x: number) => string; signed?: boolean; color?: "up" };
+type Metric = { key: string; name: string; get: (r: ReportRow) => number | null | undefined; show: (x: number | null | undefined) => string; tick: (x: number) => string; signed?: boolean; color?: "up"; full?: number };
 
 function metrics(unit: Unit): Metric[] {
   const value = (r: ReportRow) => r[unit];
   return [
     { key: "net", name: "净盈亏", get: value, show: showUnit(unit), tick: tickUnit(unit), signed: true },
     { key: "count", name: "笔数", get: (r) => r.count, show: (x) => num(x, 0), tick: (x) => num(x, 0) },
-    { key: "win_rate", name: "胜率", get: (r) => (r.count ? r.win_rate : null), show: (x) => rate(x), tick: (x) => `${num(x, 0)}%`, color: "up" },
+    { key: "win_rate", name: "胜率", get: (r) => (r.count ? r.win_rate : null), show: (x) => rate(x), tick: (x) => `${num(x, 0)}%`, color: "up", full: 100 },
     { key: "avg_win", name: "平均盈利", get: (r) => r.avg_win, show: (x) => money(x), tick: (x) => compact(x), color: "up" },
     { key: "avg_loss", name: "平均亏损", get: (r) => r.avg_loss, show: (x) => money(x), tick: (x) => compact(x), signed: true },
     { key: "profit_factor", name: "利润因子", get: (r) => r.profit_factor, show: (x) => num(x), tick: (x) => num(x, 1) },
@@ -41,8 +40,8 @@ function MetricChart({ rows, name, unit, first, second, onFirst, onSecond }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
     const axis = (m: Metric, position: "left" | "right", grid: boolean) => {
-      const values = rows.map(m.get).filter(isNum);
-      const low = Math.min(0, ...values), high = Math.max(0, ...values), step = niceStep(high - low || 1);
+      const values = rows.map(m.get).filter(isNum);  // 胜率的轴固定 0–100%（full）
+      const low = Math.min(0, ...values), high = m.full ?? Math.max(0, ...values), step = niceStep(high - low || 1);
       return { type: "value", position, min: Math.floor(low / step) * step, max: Math.ceil(high / step) * step, interval: step,
         axisLabel: { ...axisText(c), formatter: m.tick }, splitLine: { show: grid, lineStyle: { color: c.grid } } };
     };
@@ -58,7 +57,7 @@ function MetricChart({ rows, name, unit, first, second, onFirst, onSecond }: {
       yAxis: b ? [axis(a, "left", true), axis(b, "right", false)] : [axis(a, "left", true)],
       series: [
         { type: "bar", name: a.name, barMaxWidth: 44, data: rows.map(a.get),
-          itemStyle: { color: (p: { value: number }) => (a.signed ? (p.value >= 0 ? c.up : c.down) : a.color === "up" ? c.up : c.v("--series-1") || c.muted), borderRadius: 3 } },
+          itemStyle: { color: (p: { value: number }) => (a.signed ? (p.value >= 0 ? c.up : c.down) : a.color === "up" ? c.up : c.v("--cat-1") || c.muted), borderRadius: 3 } },
         ...(b ? [{ type: "line", name: b.name, yAxisIndex: 1, data: rows.map(b.get), symbol: "circle", symbolSize: 7, connectNulls: true, lineStyle: { width: 2, color: c.v("--bench") }, itemStyle: { color: c.v("--bench") } }] : []),
       ],
     };
@@ -149,7 +148,7 @@ function CrossMatrix({ dim, name, unit }: { dim: ReportDim; name: string; unit: 
   const tint = (c: ReportDim["cross"]["cells"][number][number]) => {
     if (!c.count) return undefined;
     const shade = show === "win" ? (c.win_rate ?? 50) - 50 : value(c) ?? 0;
-    if (show === "count") return `color-mix(in srgb, var(--accent) ${Math.round(6 + (34 * shade) / top)}%, transparent)`;
+    if (show === "count") return `color-mix(in srgb, var(--seq-2) ${Math.round(6 + (34 * shade) / top)}%, transparent)`;
     return shade ? `color-mix(in srgb, var(${shade > 0 ? "--up" : "--down"}) ${Math.round(6 + (34 * Math.abs(shade)) / top)}%, transparent)` : undefined;
   };
   if (!symbols.length) return null;
@@ -222,7 +221,7 @@ export function ReportPage({ part, tab, unit }: { part: ReportPart; tab: string;
           </div>
         ) : null}
       </div>
-      {!hasData ? <div className="card"><p className="muted">{key === "r" ? "区间内无已设止损的交易" : key === "dte" ? "区间内无期权交易" : `区间内无${name}数据`}</p></div> : <>
+      {!hasData ? <div className="card"><p className="muted">{key === "dte" ? "区间内无期权交易" : `区间内无${name}数据`}</p></div> : <>
         <section><ReportCards dim={dim} name={name} unit={unit} /></section>
         <section className="grid-2">
           <MetricChart rows={shown} name={name} unit={unit} first={left[0]} second={left[1]} onFirst={(k) => setLeft([k, left[1] === k ? null : left[1]])} onSecond={(k) => setLeft([left[0], k])} />
@@ -235,74 +234,30 @@ export function ReportPage({ part, tab, unit }: { part: ReportPart; tab: string;
   );
 }
 
-function WinLossColumn({ title, side, tone }: { title: string; side: WinLossSide; tone: "up" | "down" }) {
-  const chart = useMemo(() => lineChart(side.curve, { color: tone === "up" ? "--up-soft" : "--down-soft", label: `${title}的累计净盈亏`, pnl: true,
-    describe: (i) => [Object.assign(document.createElement("b"), { textContent: dayLabel(side.curve[i][0]) }), pnlNode(side.curve[i][1])] }), [side, title, tone]);
-  return (
-    <div className="card">
-      <h3>{`${title}（${side.count} 笔）`}</h3>
-      <Kv rows={[["净盈亏", <Pnl value={side.net} />], ["合计占净值", signed(side.nav, 2)], ["平均每笔", <Pnl value={side.avg} />], ["最大单笔", money(side.largest)],
-        ["平均持仓天数", num(side.hold, 1)], ["平均数量", num(side.avg_quantity, 0)], ["最长连续", `${side.streak} 笔`], ["手续费", money(side.fees)]]} />
-      {side.curve.length > 1 ? <div className="timechart" style={{ marginTop: 12 }}><TimeChart options={chart} /></div> : null}
-    </div>
-  );
-}
+const WITHOUT: Record<number, string> = {
+  0: "全部", 1: "剔除最差 1 笔", 5: "剔除最差 5 笔", 10: "剔除最差 10 笔", [-1]: "剔除最佳 1 笔", [-5]: "剔除最佳 5 笔", [-10]: "剔除最佳 10 笔",
+};
 
-/** 输赢对比：盈利单、亏损单各一列，下面是两边有什么不同 */
-export function WinLossPage({ part }: { part: WinLossPart }) {
+/** 风险子页签下面：每笔盈亏占开仓时净值的分布，和剔除最好、最差几笔以后的合计（结果是不是靠一两笔撑着、被一两笔拖垮） */
+export function DistributionCards({ data: d }: { data: Distribution }) {
   return (
-    <div>
-      <section className="grid-2">
-        <WinLossColumn title="盈利单" side={part.wins} tone="up" />
-        <WinLossColumn title="亏损单" side={part.losses} tone="down" />
-      </section>
-      <section className="grid-2">
-        <div className="card"><h3>盈利单与亏损单对比</h3><ContrastTable data={part.trade_contrast} /></div>
-        <div className="card"><h3>盈利日与亏损日对比</h3><ContrastTable data={part.day_contrast} /></div>
-      </section>
-    </div>
-  );
-}
-
-/** 一年的日历：每天按当天平仓的净盈亏上色，点一天打开日记 */
-export function YearCalendar({ stats, openDay }: { stats: TradeStats; openDay: (day: string) => void }) {
-  const years = useMemo(() => [...new Set(stats.days.map((d) => d.day.slice(0, 4)))].sort(), [stats.days]);
-  const [year, setYear] = useState(years[years.length - 1] ?? stats.end.slice(0, 4));
-  const byDay = useMemo(() => new Map(stats.days.map((d) => [d.day, d])), [stats.days]);
-  const at = years.indexOf(year);
-  const total = stats.days.filter((d) => d.day.startsWith(year)).reduce((sum, d) => sum + d.pnl, 0);
-  return (
-    <div className="card">
-      <div className="j-card-head">
-        <div className="j-year">
-          <button type="button" className="btn icon" disabled={at <= 0} aria-label="上一年" onClick={() => setYear(years[at - 1])}>‹</button>
-          <b>{`${year} 年`}</b>
-          <button type="button" className="btn icon" disabled={at < 0 || at >= years.length - 1} aria-label="下一年" onClick={() => setYear(years[at + 1])}>›</button>
+    <section className="grid-2">
+      <Card title="每笔盈亏分布（占开仓时净值）" note={`中位数 ${signed(d.median, 3)}，平均 ${signed(d.mean, 3)}。最佳 10 笔占总盈利 ${rate(d.top10)}，`
+        + `最差 10 笔占总亏损 ${rate(d.bottom10)}`}>
+        <HistogramChart data={d.histogram} format={(x) => signed(x, 2)} label="每笔盈亏占净值的分布" />
+      </Card>
+      <Card title="剔除极端值后" note={`最佳单日占总盈利 ${rate(d.best_day)}，前 3 个标的占净盈亏 ${rate(d.top3_symbols)}`}>
+        <div className="table-wrap">
+          <table className="groups">
+            <thead><tr>{["", "合计占净值", "利润因子"].map((h, i) => <th key={i} className={i ? "r" : ""}>{h}</th>)}</tr></thead>
+            <tbody>
+              {d.without.map((w) => (
+                <tr key={w.drop}><td>{WITHOUT[w.drop]}</td><td className="r num">{signed(w.nav, 2)}</td><td className="r num">{factor(w.profit_factor)}</td></tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        <Pnl value={total} />
-      </div>
-      <div className="j-year-grid">
-        {Array.from({ length: 12 }, (_, m) => {
-          const month = `${year}-${String(m + 1).padStart(2, "0")}`;
-          const first = new Date(`${month}-01T00:00:00Z`).getUTCDay();
-          const count = new Date(Date.UTC(Number(year), m + 1, 0)).getUTCDate();
-          const net = stats.days.filter((d) => d.day.startsWith(month)).reduce((sum, d) => sum + d.pnl, 0);
-          return (
-            <div key={month} className="j-month">
-              <div className="j-month-head"><span>{`${m + 1} 月`}</span>{net ? <Pnl value={net} digits={0} /> : null}</div>
-              <div className="j-month-days">
-                {["日", "一", "二", "三", "四", "五", "六"].map((d) => <span key={d} className="j-wd">{d}</span>)}
-                {Array.from({ length: first }, (_, i) => <span key={`b${i}`} />)}
-                {Array.from({ length: count }, (_, i) => {
-                  const day = `${month}-${String(i + 1).padStart(2, "0")}`, info = byDay.get(day);
-                  if (!info) return <span key={day} className="j-day empty">{i + 1}</span>;
-                  return <button key={day} type="button" className={`j-day ${info.pnl > 0 ? "up" : info.pnl < 0 ? "down" : "flat"}`} title={`${dayLabel(day)}：${money(info.pnl)}`} onClick={() => openDay(day)}>{i + 1}</button>;
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      </Card>
+    </section>
   );
 }

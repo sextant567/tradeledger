@@ -4,15 +4,15 @@ import { api } from '../api'
 import { StackBars } from '../assetCharts'
 import { debtColor } from '../charts'
 import { del, edit, loanFields, payDialog, prepayDialog, quickPay } from '../forms'
-import { curName, inBase, INTEREST_BASIS, LOAN_METHOD, md, money } from '../fmt'
-import { ConfirmDialog, Tag } from '../ui'
+import { curName, inBase, INTEREST_BASIS, LOAN_METHOD, md, money, pct } from '../fmt'
+import { asOf, ConfirmDialog, PageHead, Tag } from '../ui'
 
 const nextMonth = (k: string) => {
   const [y, m] = k.split('-').map(Number)
   return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
 }
 
-// 以后每个月要还多少、每月底还剩多少本金：按还款计划，一笔贷款一种红；外币的按现在的汇率折本位币。
+// 以后每个月要还多少、每月底还剩多少本金：按还款计划，一笔贷款一档石板灰；外币的按现在的汇率折本位币。
 // 超过 5 年的按年画，不然柱子细得看不见
 function LoanPlan({ s, active }: { s: any; active: any[] }) {
   const [show, setShow] = useState<'pay' | 'left'>('pay')
@@ -59,7 +59,8 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
   )
 }
 
-// 方案第 6 节：一笔一行，点开是还款计划和还款记录，在这里记提前还款。
+// 方案第 6 节，docs/ui.md 第 8.3 节：指标行（负债合计、本月应还、平均年利率、年利息，12-05 从总览的负债卡挪来），
+// 下面先是表、再是未来月供的图。一笔一行，点开是还款计划和还款记录，在这里记提前还款。
 // 币种看剩余本金前面的符号；有和本位币不一样的贷款才多一列折本位币。还清了的排最后
 export default function Loans({ s, reload, open }: PageProps) {
   const [openId, setOpenId] = useState<number | null>(null)
@@ -70,13 +71,22 @@ export default function Loans({ s, reload, open }: PageProps) {
   const foreign = s.loans.some((l: any) => l.currency !== s.base)
   const total = s.loans.reduce((a: number, l: any) => a + l.remaining_base, 0)
   const active = list.filter((l: any) => !l.settled && l.remaining > 0)
+  const t = s.top
   return (
     <div className="stack">
-      {active.length > 0 && <LoanPlan s={s} active={active} />}
+      <PageHead title="贷款" sub={asOf(s)}>
+        <button className="btn primary" onClick={() => edit(open, reload, '新增贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>新增贷款</button>
+      </PageHead>
+      <div className="tiles">
+        <div className="tile hero"><div className="label">负债合计</div><div className="value">{B(t.debt)}</div>
+          {t.debt > 0 && t.assets > 0 && <div className="note">资产负债率 {pct((t.debt / t.assets) * 100)}</div>}</div>
+        <div className="tile"><div className="label">本月应还</div><div className="value">{B(t.month_due)}</div>
+          {t.month_due > 0 && <div className="note">已还 {B(t.month_paid)}</div>}</div>
+        <div className="tile"><div className="label">平均年利率</div><div className="value">{pct(t.debt_rate, 2)}</div></div>
+        <div className="tile"><div className="label">年利息</div><div className="value">{t.debt > 0 ? B(t.debt_interest_year) : '—'}</div></div>
+      </div>
       <div className="card">
-        <h2>贷款
-          <span className="tools"><button className="btn primary" onClick={() => edit(open, reload, '新增贷款', 'loans', loanFields(s), null, undefined, { currency: 'CNY', method: 'annuity', interest_basis: 'monthly' })}>新增贷款</button></span>
-        </h2>
+        <h2><span className="t">贷款</span></h2>
         {err && <div className="error">{err}</div>}
         {s.loans.length === 0 && <div className="muted">暂无贷款</div>}
         {s.loans.length > 0 && (
@@ -84,7 +94,7 @@ export default function Loans({ s, reload, open }: PageProps) {
             <table>
               <thead>
                 <tr><th>名称</th><th className="num">剩余本金</th>{foreign && <th className="num">折{curName(s.base)}</th>}<th className="num">年利率</th>
-                  <th>还款方式</th><th className="num">下期应还</th><th className="num">已还期数</th><th>结清月份</th></tr>
+                  <th>还款方式</th><th>下期还款日</th><th className="num">下期应还</th><th className="num">已还期数</th><th>结清月份</th></tr>
               </thead>
               <tbody>
                 {list.map((l: any) => {
@@ -94,19 +104,20 @@ export default function Loans({ s, reload, open }: PageProps) {
                   return (
                     <Fragment key={l.id}>
                       <tr className={'click' + (openId === l.id ? ' open' : '') + (l.settled ? ' dim' : '')} onClick={() => setOpenId(openId === l.id ? null : l.id)}>
-                        <td><span className="chev" />{l.name}{l.settled && <Tag kind="good">已结清</Tag>}
-                          {!l.settled && late > 0 && <Tag kind="red">{late} 期待确认</Tag>}
-                          {!l.settled && short > 0 && <Tag kind="warn">{short} 期部分还款</Tag>}</td>
+                        <td><span className="chev" />{l.name}{l.settled && <Tag kind="done">已结清</Tag>}
+                          {!l.settled && late > 0 && <Tag kind="red">逾期 {late} 期</Tag>}
+                          {!l.settled && short > 0 && <Tag kind="warn">部分还款 {short} 期</Tag>}</td>
                         <td className="num">{money(l.remaining, l.currency)}</td>
-                        {foreign && <td className="num">{B(l.remaining_base)}</td>}
-                        <td className="num">{Number(l.annual_rate_pct)}%</td>
+                        {foreign && <td className="num">{l.currency === s.base ? '' : B(l.remaining_base)}</td>}
+                        <td className="num">{pct(Number(l.annual_rate_pct), 2)}</td>
                         <td>{LOAN_METHOD[l.method]}</td>
-                        <td className="num">{l.next && !l.settled ? <><span className="muted">{md(l.next.due)}</span> {money(l.next.payment, l.currency)}</> : '—'}</td>
+                        <td className="date">{l.next && !l.settled ? l.next.due : ''}</td>
+                        <td className="num">{l.next && !l.settled ? money(l.next.payment, l.currency) : ''}</td>
                         <td className="num">{l.confirmed_count} / {l.total_periods}</td>
                         <td className="date">{l.payoff_due ? l.payoff_due.slice(0, 7) : '—'}</td>
                       </tr>
                       {openId === l.id && (
-                        <tr className="detail"><td colSpan={foreign ? 8 : 7}><LoanDetail l={l} acc={acc} reload={reload} open={open} s={s} setErr={setErr} /></td></tr>
+                        <tr className="detail"><td colSpan={foreign ? 9 : 8}><LoanDetail l={l} acc={acc} reload={reload} open={open} s={s} setErr={setErr} /></td></tr>
                       )}
                     </Fragment>
                   )
@@ -116,13 +127,14 @@ export default function Loans({ s, reload, open }: PageProps) {
                 <tfoot>
                   <tr className="total"><td>合计</td>
                     {foreign ? <><td /><td className="num">{B(total)}</td></> : <td className="num">{money(total, s.base)}</td>}
-                    <td colSpan={5} /></tr>
+                    <td colSpan={6} /></tr>
                 </tfoot>
               )}
             </table>
           </div>
         )}
       </div>
+      {active.length > 0 && <LoanPlan s={s} active={active} />}
     </div>
   )
 }

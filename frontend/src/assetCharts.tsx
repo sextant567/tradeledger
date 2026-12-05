@@ -71,7 +71,7 @@ export function StackBars(props: {
       ],
     }
   }, [signature])
-  if (!keys.length) return <div ref={ref} className="muted">还没有数</div>
+  if (!keys.length) return <div ref={ref} className="muted">暂无数据</div>
   return (
     <div className="chart" ref={ref}>
       <div className="legend">

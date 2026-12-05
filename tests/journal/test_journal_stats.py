@@ -26,34 +26,26 @@ def test_number_format_matches_the_page():
     assert js.num(0.125) == "0.13"       # 正好一半时远离 0，和页面上的 toFixed 一样
     assert js.num(-0.001) == "0.00"      # 不写成 -0.00
     assert js.num(2.5, 0) == "3" and js.num(None) == "—"
-    assert js.money(-1234.56) == "-$1,234.56" and js.money(0) == "$0.00"
-    assert js.rate(60.8058) == "60.8%"
     assert js.option_label("ZZAO251219C00024500") == "ZZAO 2025-12-19 24.5 Call"
     assert js.option_label("NVDA261121P00220000") == "NVDA 2026-11-21 220 Put" and js.option_label("NVDA") == "NVDA"
 
 
-def test_summary_counts_wins_streaks_and_drawdown():
-    data = journal([trade("A-1", "2026-10-13", 100), trade("B-1", "2026-10-14", -40), trade("C-1", "2026-10-14", -60),
-                    trade("D-1", "2026-10-15", 0), trade("E-1", "2026-10-16", 150)])
-    s = js.trade_stats(data)["summary"]
-    assert (s["count"], s["wins"], s["losses"], s["flat"]) == (5, 2, 2, 1)
-    assert s["net"] == 150 and s["win_rate"] == 40
-    assert s["payoff"] == 125 / 50 and s["profit_factor"] == 250 / 100
-    assert (s["win_streak"], s["loss_streak"]) == (1, 2)  # 按平仓先后：赚、亏、亏、平、赚
-    assert (s["green_days"], s["red_days"], s["day_count"]) == (2, 1, 4)
-    assert s["max_drawdown"] == -100 and s["recovery"] == 1.5
-    assert s["best_day"] == {"day": "2026-10-16", "pnl": 150, "count": 1}
-    assert s["largest_loss"]["id"] == "C-1"
-    assert s["week_win_rate"] == 100  # 都在同一周，净赚
+def test_summary_counts_wins_and_the_curve():
+    data = journal([trade("A-1", "2026-10-13", 100, nav_pct=1.0), trade("B-1", "2026-10-14", -40), trade("C-1", "2026-10-14", -60),
+                    trade("D-1", "2026-10-15", 0), trade("E-1", "2026-10-16", 150, nav_pct=1.5)])
     stats = js.trade_stats(data)
+    s = stats["summary"]
+    assert (s["count"], s["wins"], s["losses"], s["flat"]) == (5, 2, 2, 1)
+    assert s["net"] == 150 and s["win_rate"] == 40 and s["nav"] == 2.5
+    assert s["payoff"] == 125 / 50 and s["profit_factor"] == 250 / 100
+    assert s["largest_loss"]["id"] == "C-1"
     assert stats["curve"] == [["2026-10-13", 100], ["2026-10-14", 0], ["2026-10-15", 0], ["2026-10-16", 150]]
-    assert stats["drawdown"][1] == ["2026-10-14", -100]
-    assert stats["days"][1]["ids"] == ["B-1", "C-1"] and stats["days"][1]["win_rate"] == 0
+    assert stats["days"][1] == {"day": "2026-10-14", "pnl": -100, "nav": 0}
 
 
 def test_no_losses_means_infinite_profit_factor():
     s = js.trade_stats(journal([trade("A-1", "2026-10-13", 100)]))["summary"]
-    assert s["profit_factor"] == js.INF and s["recovery"] == js.INF
+    assert s["profit_factor"] == js.INF
     json.dumps(s, allow_nan=False)  # JSON 里没有无穷大
     assert js.trade_stats(journal([]))["summary"]["profit_factor"] is None
 
@@ -72,86 +64,14 @@ def test_filters_pick_closed_trades_by_exit_date_and_open_ones_by_tab():
     assert pick(range="custom", start="2026-10-01")["trade_ids"] == ["A-1", "B-1"]  # 只给一头
     assert pick(asset="option")["trade_ids"] == ["C-1"] and pick(direction="short")["trade_ids"] == ["B-1"]
     assert pick(symbol="A")["trade_ids"] == ["A-1", "C-1"]  # 期权算在标的里
-    # 交易记录：持仓中的当作截至今天还没平；每日复盘：放在开仓那天
+    # 持仓中的当作截至今天还没平
     assert pick(range="7")["open_ids"] == ["O-1", "Q-1"]
-    assert [(c["day"], c["open_ids"]) for c in pick(range="7")["day_cards"]] == [("2026-10-20", ["Q-1"])]
-    assert [c["day"] for c in pick()["day_cards"]] == ["2026-10-20", "2026-10-10", "2026-10-02", "2026-01-05", "2025-12-30"]
+    assert pick(status="open")["trade_ids"] == [] and pick(status="closed")["open_ids"] == []
+    assert pick(outcome="loss")["trade_ids"] == ["B-1"] and pick(outcome="win", range="7")["open_ids"] == []
     stats = pick()
     assert stats["first"] == "2025-12-30" and stats["underlyings"] == ["A", "B", "D", "O", "Q"]
     with pytest.raises(ValueError):
         js.Filters(range="14")
-
-
-def weekly(n: int, nav: float, start: str = "2026-03-02", **extra) -> list[dict]:
-    """n 笔交易，每周一笔（开仓周一、平仓周三），每笔盈亏占净值 nav（%）。"""
-    out = []
-    for i in range(n):
-        monday = js.shift_day(start, 7 * i)
-        out.append(trade(f"W{i}-{monday}", js.shift_day(monday, 2), nav * 100, entry=monday, days=2, nav_pct=nav,
-                         account_equity=10_000.0, **extra))
-    return out
-
-
-def test_score_is_the_expectancy_in_nav_with_its_interval():
-    trades = weekly(12, 0.5) + weekly(8, -0.4, start="2026-06-01")
-    score = js.trade_stats(journal(trades))["score"]
-    assert score["expectancy"] == pytest.approx((12 * 0.5 - 8 * 0.4) / 20) and score["count"] == 20
-    assert score["low"] < score["expectancy"] < score["high"] and score["verdict"] in ("不显著", "显著为正")
-    assert score["total"] == pytest.approx(12 * 0.5 - 8 * 0.4) and score["big_losses"] == 0 and score["sqn"] > 0
-    few = js.trade_stats(journal(weekly(5, 0.5)))["score"]
-    assert (few["low"], few["high"], few["verdict"]) == (None, None, None)  # 不到 10 笔不给区间
-
-
-def test_drawdown_share_uses_the_account_when_each_trade_was_opened():
-    # account_equity 是交易日志给每笔算好的开仓时账户净值（trade_tags.equity_lookup）：1 月 $10K，2 月取钱以后 $4.5K，6 月 $50K
-    trades = [trade("D-1", "2026-01-05", 100, entry="2026-01-02", account_equity=None),  # 开户头几天：按之后最近一笔的 $10K
-              trade("A-1", "2026-01-06", 500, entry="2026-01-05", account_equity=10_000.0),   # +5%
-              trade("B-1", "2026-02-03", -450, entry="2026-02-02", account_equity=4_500.0),   # -10%：取钱以后账户小了
-              trade("C-1", "2026-06-02", -1_000, entry="2026-06-01", account_equity=50_000.0),  # -2%
-              trade("E-1", "2026-06-04", 500, entry="2026-06-03", account_equity=50_000.0)]   # +1%
-    size, basis = js.account_sizes(journal(trades, account_size=50_000))
-    assert basis == "equity" and size(trades[0]) == 10_000 and size(trades[2]) == 4_500
-    s = js.trade_stats(journal(trades, account_size=50_000))["summary"]
-    assert s["max_drawdown"] == -1_450                       # 美元回撤：1-06 的 +$600 到 6-02 的 -$850
-    assert s["drawdown_pct"] == pytest.approx(12)            # 占账户：+6% 到 -6%，不是 $1,450 ÷ $50,000 = 2.9%
-    assert (s["drawdown_pct_from"], s["drawdown_pct_to"], s["account_basis"]) == ("2026-01-06", "2026-06-02", "equity")
-    # 没有账户数据时按 config.toml 的 [account] size，和以前一样
-    bare = [{k: v for k, v in t.items() if k != "account_equity"} for t in trades]
-    s = js.trade_stats(journal(bare, account_size=50_000))["summary"]
-    assert s["drawdown_pct"] == pytest.approx(2.9) and s["account_basis"] == "config"
-    s = js.trade_stats(journal(bare))["summary"]
-    assert (s["drawdown_pct"], s["drawdown_pct_from"], s["account_basis"]) == (None, None, None)
-    # 从第一笔就往下：开始那天是 None
-    s = js.trade_stats(journal(trades[2:4]))["summary"]
-    assert s["drawdown_pct"] == pytest.approx(12) and (s["drawdown_pct_from"], s["drawdown_pct_to"]) == (None, "2026-06-02")
-
-
-def test_insights_only_claim_differences_that_hold_up():
-    trades = [trade(f"W-{i}", "2026-10-13", 50, days=1, nav_pct=0.5) for i in range(6)] + \
-             [trade("BIG-1", "2026-10-14", -400, days=3, nav_pct=-4.0), trade("L-1", "2026-10-15", -50, days=3, nav_pct=-0.5)]
-    lines = js.trade_stats(journal(trades))["insights"]
-    assert lines[0] == "每笔平均占净值 -0.188%（8 笔，样本不足，无区间）；亏损超过净值 1% 的 1 笔。"
-    assert lines[1] == "盈亏比 0.22，盈亏平衡胜率 81.8%；当前胜率 75.0%，低 6.8 个百分点。"
-    assert "最大单笔亏损 -$400.00（BIG，2026-10-14 平仓，占净值 -4.00%），相当于 8 笔平均盈利。" in lines
-    # 亏损单拿得更久：都在同一周，聚类的 t 值算不了，不写
-    assert not any("亏损单平均持仓" in line for line in lines)
-    # 分在 20 周、亏损单一直多拿几天：站得住，写
-    spread = [trade(f"W{i}-x", js.shift_day("2026-03-04", 7 * i), 50, entry=js.shift_day("2026-03-02", 7 * i), days=1, nav_pct=0.5)
-              for i in range(20)]
-    spread += [trade(f"L{i}-x", js.shift_day("2026-03-06", 7 * i), -50, entry=js.shift_day("2026-03-02", 7 * i), days=4 + i % 2,
-                     nav_pct=-0.5) for i in range(20)]
-    assert any(line.startswith("亏损单平均持仓 4.5 天，盈利单 1.0 天，差异显著") for line in js.trade_stats(journal(spread))["insights"])
-    assert js.trade_stats(journal([]))["insights"] == []
-
-
-def test_calendar_lays_out_weekdays_with_week_totals():
-    months = js.trade_stats(journal([trade("A-1", "2026-11-02", 10), trade("B-1", "2026-11-06", -4),
-                                     trade("C-1", "2026-11-30", 5)]))["calendar"]
-    nov = months[0]
-    assert (nov["month"], nov["pnl"], nov["days"], nov["green_days"]) == ("2026-11", 11, 3, 2)
-    # 11 月 1 号是周日：从 2 号那周开始，月底那周 12 月的日子是空的
-    assert nov["weeks"][0] == {"days": ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"], "pnl": 6, "count": 2}
-    assert nov["weeks"][-1]["days"] == ["2026-11-30", None, None, None, None] and nov["weeks"][1]["pnl"] is None
 
 
 def series_row(day: str, equity: float, index: float, bench: float, *, deposits: float = 1000, flow: float = 0,
@@ -233,214 +153,28 @@ def test_saved_journal_keeps_the_stats_apart(db, account):
 
 def many(n: int, start_pnl: float = 10.0) -> list[dict]:
     """n 笔交易，盈亏交替（赚 start_pnl、亏一半），平仓日从 2026-06-01 起每天一笔；账户 $1,000，所以占净值是盈亏的十分之一。
-    每 6 笔有一笔摊低成本（违规清单里有一项）。"""
+    每 6 笔有一笔摊低成本。"""
     out = []
     for i in range(n):
         day = js.shift_day("2026-06-01", i)
         pnl = start_pnl if i % 2 == 0 else -start_pnl / 2
         down = i % 6 == 0
-        facets = {"setup": "未写策略", "prep": "临时起意", "source": "在名单里", "ai": "顺着 AI" if i % 3 else "逆着 AI",
-                  "instrument": "个股",
-                  "scaling": "摊低成本" if down else "一次建仓", "size": "轻仓 ≤10%", "risk": "≤0.5%", "drawdown": "正常（<10%）",
-                  "recent": "正常", "discipline": "1 项" if down else "合规", "horizon": "1–5 个交易日",
-                  "outcome": "持平 ±0.1%"}
+        facets = {"instrument": "个股", "size": "轻仓 ≤10%"}
         out.append(trade(f"S{i % 7}-{day}", day, pnl, days=i % 5, cost=500.0 * (1 + i % 4), avg_entry=20.0 + i,
-                         relation=facets["ai"], scaling=facets["scaling"], facets=facets, violations=["摊低成本"] if down else [],
-                         exit_style="一次平仓", nav_pct=pnl / 10,
-                         account_equity=1000.0, measures={"share_pct": 5.0, "risk_pct": 0.3},
-                         previous_day_pnl=-1.0 if i % 4 == 0 else 2.0, spy_trend="MA50 和 MA200 上方", vix=18.0, rsi=55.0,
-                         sector="Energy", earnings="离财报较远",
-                         lists=["核心自选股"] if i % 2 else ["D 盈利预期上修领先"], after_pct={"1": 1.0, "5": -2.0, "20": None},
-                         spy_after_pct={"1": 0.5, "5": 1.0, "20": None}, return_pct=pnl / 5, spy_pct=0.1, beta=1.0,
-                         efficiency_pct=40.0, entry_location=0.8,
-                         entry_after_pct={"5": 1.0, "20": 2.0}, baseline_pct={"5": 0.5, "20": 1.0},
-                         adds=[{"date": day, "kind": "摊低", "after_pct": {"5": -1.0, "20": 0.0}}] if down else []))
+                         scaling="摊低成本" if down else "一次建仓", facets=facets, exit_style="一次平仓", nav_pct=pnl / 10,
+                         account_equity=1000.0, measures={"share_pct": 5.0}, return_pct=pnl / 5))
     return out
 
 
-def test_monte_carlo_resamples_blocks_of_daily_nav():
-    days = [{"nav": x} for x in [1.0, -0.6] * 20]
-    assert js.monte_carlo(days[:29], []) is None  # 不到 30 天不算
-    mc = js.monte_carlo(days, [])
-    assert (mc["runs"], mc["block"], mc["days"]) == (1000, 5, 40)
-    assert mc["p05"] <= mc["median"] <= 0 and mc["actual"] == pytest.approx(-0.6)
-    assert mc == js.monte_carlo(days, [])  # 固定种子，每次一样
-    assert 1 <= mc["streak_median"] <= mc["streak_p95"] and 0 <= mc["worse"] <= 100
-
-
-def test_reports_part():
-    data = journal(many(40), account_size=10_000)
-    reports = js.trade_stats(data, parts=("reports",))["reports"]
-    assert "groups" not in reports and reports["checks_since"] is None  # 分组在报表模板里（report.py）
-    dist = reports["distribution"]
+def test_distribution_part():
+    data = journal(many(40))
+    dist = js.trade_stats(data, parts=("distribution",))["distribution"]
     assert [w["drop"] for w in dist["without"]] == [0, 1, 5, 10, -1, -5, -10]
     assert dist["without"][0]["nav"] == pytest.approx(js.trade_stats(data)["summary"]["nav"])  # 按占净值
     assert dist["histogram"]["total"] == 40 and sum(b["n"] for b in dist["histogram"]["bins"]) == 40
-    mc = reports["monte_carlo"]
-    assert mc["days"] == 40 and mc["runs"] == 1000 and mc["p05"] <= mc["median"]
-    assert reports["rolling"]["n"] == 30 and len(reports["rolling"]["win_rate"]) == 11 and reports["rolling"]["win_rate"][0][1] == 50
-    assert js.trade_stats(journal(many(20)), parts=("reports",))["reports"]["rolling"] is None  # 不到 35 笔不算滚动
-    json.dumps(reports, allow_nan=False)
+    assert dist["top3_symbols"] is not None and dist["median"] is not None
+    json.dumps(dist, allow_nan=False)
+    # 复盘那一套（12-05 删的）不再给
+    assert not {"score", "composite", "insights", "calendar", "day_cards", "options"} & set(js.trade_stats(data))
 
 
-def test_behavior_part():
-    behavior = js.trade_stats(journal(many(24)), parts=("behavior",))["behavior"]
-    tiles = behavior["tiles"]
-    assert tiles["averaged_down"]["count"] == 4 and tiles["averaged_down"]["rest"]["count"] == 20
-    assert tiles["after_loss"]["count"] == 6 and tiles["violated"]["count"] == 4 and tiles["violated"]["clean"]["count"] == 20
-    assert tiles["averaged_down"]["test"] is None  # 只跨 4 周：聚类的 t 值算不了
-    wide = js.trade_stats(journal(many(42)), parts=("behavior",))["behavior"]["tiles"]["averaged_down"]
-    assert wide["test"]["diff"] == pytest.approx(1.0 - (14 * 1.0 - 21 * 0.5) / 35)  # 摊低的 7 笔都在赚的那一侧
-    assert {r["name"]: r["alone"] for r in behavior["violations"]} == {"合规": None, "摊低成本": 4}
-    assert behavior["mistakes"] == []  # 笔记里没写错
-    assert "groups" not in behavior  # 分组在报表模板里（report.py）
-    winloss = js.trade_stats(journal(many(24)), parts=("winloss",))["winloss"]
-    assert (winloss["wins"]["count"], winloss["losses"]["count"]) == (12, 12) and winloss["wins"]["curve"]
-    assert (winloss["wins"]["streak"], winloss["losses"]["streak"]) == (1, 1)  # 一赚一亏交替：连赚连亏都只有 1 笔，不是 12 笔
-    trades = winloss["trade_contrast"]
-    assert [c["name"] for c in trades["columns"]] == ["盈利单", "亏损单"] and trades["columns"][0]["count"] == 12
-    assert trades["rows"][4] == {"label": "摊低成本的比例", "kind": "rate", "values": [pytest.approx(100 / 3), 0.0]}
-    days = winloss["day_contrast"]
-    # 盈利日的前一天都是亏损日，只有第一天没有前一天
-    assert days["rows"][-1]["label"] == "前一日也亏损的比例" and days["rows"][-1]["values"] == [pytest.approx(100 * 11 / 12), 0.0]
-    assert "disposition" not in behavior and "timing" not in behavior
-
-
-def test_compare_picks_groups_and_pivots_two_dimensions():
-    data = journal(many(30), system_start="2026-06-20")
-    compare = js.trade_stats(data, parts=("compare",))["compare"]
-    assert (compare["key"], compare["a"], compare["b"]) == ("period", "上线前", "上线后")  # 默认先看系统上线前后
-    assert [o["value"] for o in compare["options"]] == ["上线前", "上线后"]
-    rows = {r["label"]: r for r in compare["body"]["rows"]}
-    assert rows["笔数"]["a"] == 19 and rows["笔数"]["diff"] == 11 - 19 and "每笔平均占净值" in rows
-    assert len(compare["body"]["series"][0]) == 19 and compare["body"]["test"]["p"] is not None
-    # 没有系统上线日期：看守没守规矩（合规对违规 1 项）
-    other = js.trade_stats(journal(many(30)), parts=("compare",))["compare"]
-    assert (other["key"], other["a"], other["b"]) == ("discipline", "合规", "1 项")
-    chosen = js.trade_stats(data, parts=("compare",), choice=js.Choice(key="scaling", a="摊低成本", b="不存在", rows="ai", cols="hold"))["compare"]
-    assert (chosen["a"], chosen["b"]) == ("摊低成本", "摊低成本")  # B 不在取值里：换成按顺序的第二个
-    pivot = chosen["pivot"]
-    assert pivot["rows"] == ["顺着 AI", "逆着 AI"] and pivot["cols"] == ["日内平仓", "1–3 天", "4–14 天"]
-    assert sum(t["count"] for t in pivot["row_totals"]) == 30 and pivot["max_abs"] > 0
-    assert "flagged" not in [k for k, _ in compare["dimensions"]] and "scaling" in [k for k, _ in compare["dimensions"]]
-    with pytest.raises(ValueError):
-        js.Choice(key="nope")
-
-
-def test_playbook_part():
-    trades = many(4)
-    trades[0]["note"] = {"setup": "突破", "mistakes": ["追高"], "emotion": "急", "plan_rr": 2.0}
-    trades[0]["facets"] = {**trades[0]["facets"], "setup": "突破"}
-    trades[0]["r"] = -1.5  # 写了止损才有 R
-    trades[1]["note"] = {"setup": "突破", "mistakes": [], "emotion": ""}
-    trades[1]["facets"] = {**trades[1]["facets"], "setup": "突破"}
-    book = js.trade_stats(journal(trades, notes={"setups": {"突破": "放量过前高", "回踩": "回踩 MA20"}}), parts=("playbook",))["playbook"]
-    assert (book["noted"], book["with_setup"], book["planned"]) == (2, 2, 1)
-    # 两组净盈亏一样，按出现的先后（交易是平仓日新的在前）；setups 里写了规则、还没用过的排最后
-    assert [(r["name"], r["count"]) for r in book["setups"]] == [("未写策略", 2), ("突破", 2), ("回踩", 0)]
-    assert book["setups"][1]["avg_r"] == -1.5 and "avg_unit" not in book["setups"][1]
-    assert [r["name"] for r in book["mistakes"]] == ["追高"] and [r["name"] for r in book["emotions"]] == ["急", ""]
-    assert book["plan"] == {"avg_r": -1.5, "beyond": 1, "beyond_pnl": 10.0, "avg_rr": 2.0}
-
-
-def daily_journal(**extra) -> dict:
-    """10-12 入金 5000；10-13 AAA 赚 120、VOO 亏 20；10-14 卖掉 AAA（这天亏 40、已实现 80）、VOO 亏 15、BBB 看涨期权按成交价估
-    赚 5、VOO 分红 5；10-15 VOO 赚 20。VOO 是核心仓。"""
-    aaa = trade("AAA-2026-10-13", "2026-10-14", 80, entry="2026-10-13", realized_by_day=[["2026-10-14", 80.0]])
-    voo = trade("VOO-2026-10-01", "", 0, entry="2026-10-01", open=True)
-    bbb = trade("BBB261120C00050000-2026-10-14", "", 0, entry="2026-10-14", asset="option", underlying="BBB", open=True,
-                realized_by_day=[["2026-10-14", -0.65]])
-    for t in (voo, bbb):
-        del t["exit_date"], t["pnl"]
-    series = [["2026-10-12", 5000.0, 5000.0, 5000.0, 5000.0, 0.0], ["2026-10-13", 5100.0, 4000.0, 5000.0, 0.0, 100.0],
-              ["2026-10-14", 5055.0, 5000.0, 5000.0, 0.0, -45.0], ["2026-10-15", 5075.0, 5000.0, 5000.0, 0.0, 20.0]]
-    daily = [["2026-10-12", [], []],
-             ["2026-10-13", [["AAA", 120.0, 10.0, False], ["VOO", -20.0, 5.0, False]], []],
-             ["2026-10-14", [["AAA", -40.0, 0.0, False], ["VOO", -15.0, 5.0, False], ["BBB261120C00050000", 5.0, 1.0, True]],
-              [["dividend", "VOO", 5.0]]],
-             ["2026-10-15", [["VOO", 20.0, 5.0, False]], []]]
-    return journal([aaa], [voo, bbb], as_of="2026-10-15",
-                   account={"series": series, "daily": daily, "core": ["VOO"]}, **extra)
-
-
-def test_daily_part_counts_every_position_marked_to_market():
-    d = js.daily_part(daily_journal())
-    assert [(x["day"], x["pnl"], x["up"], x["down"], x["income"], x["realized"]) for x in d["days"]] == [
-        ("2026-10-13", 100.0, 120.0, -20.0, 0.0, 0.0),
-        ("2026-10-14", -45.0, 10.0, -55.0, 5.0, 79.35),  # 只有入金的 10-12 不算；当天平仓按卖出那天记，期权手续费记在开仓那天
-        ("2026-10-15", 20.0, 20.0, 0.0, 0.0, 0.0)]
-    # 百分比除以当天的本钱：前一天收盘净值 + 当天出入金的一半
-    assert [x["pct"] for x in d["days"]] == [pytest.approx(2.0), pytest.approx(-45 / 5100 * 100), pytest.approx(20 / 5055 * 100)]
-    assert (d["days"][1]["wins"], d["days"][1]["losses"], d["days"][1]["estimated"]) == (1, 2, True)
-    s = d["summary"]
-    assert (s["days"], s["green"], s["red"], s["flat"], s["net"]) == (3, 2, 1, 0, 75.0)
-    assert (s["green_sum"], s["red_sum"], s["profit_factor"], s["avg_green"], s["avg_red"]) == (120.0, -45.0, 120 / 45, 60.0, -45.0)
-    assert s["payoff"] == 60 / 45 and (s["up"], s["down"], s["income"]) == (150.0, -75.0, 5.0)
-    assert s["best"]["day"] == "2026-10-13" and s["worst"] == {"day": "2026-10-14", "pnl": -45.0, "pct": d["days"][1]["pct"]}
-    assert (s["green_streak"], s["red_streak"], s["current"]) == (1, 1, 1)
-    assert s["compound"] == pytest.approx((1.02 * (1 - 45 / 5100) * (1 + 20 / 5055) - 1) * 100)
-    detail = d["details"]["2026-10-14"]
-    assert detail["moves"][0][:3] == ["AAA", "AAA", -40.0] and detail["moves"][0][4:] == [0.0, "AAA-2026-10-13", False]
-    assert detail["moves"][2][1] == "BBB261120C00050000" and detail["moves"][2][5] == "BBB261120C00050000-2026-10-14"
-    assert detail["income"] == [["dividend", "VOO", 5.0]]
-    assert detail["realized"] == [["AAA-2026-10-13", "AAA", 80.0], ["BBB261120C00050000-2026-10-14", "BBB261120C00050000", -0.65]]
-    # 期权并进标的；占赚（亏）的钱的比例
-    assert [(n["name"], n["pnl"], n["up_days"], n["down_days"]) for n in d["symbols"]["gains"]] == [("AAA", 80.0, 1, 1), ("BBB", 5.0, 1, 0)]
-    assert d["symbols"]["gains"][0]["share"] == pytest.approx(80 / 85 * 100) and d["symbols"]["gains"][0]["best"]["day"] == "2026-10-13"
-    assert [(n["name"], n["pnl"], n["share"]) for n in d["symbols"]["losses"]] == [("VOO", -15.0, 100.0)]
-    assert d["estimated"] == ["BBB261120C00050000"] and d["income_shown"] and d["skipped"] == []
-    assert [m["month"] for m in d["calendar"]] == ["2026-10"]
-    week = next(w for w in d["calendar"][0]["weeks"] if "2026-10-13" in w["days"])
-    assert (week["pnl"], week["count"]) == (75.0, 6)  # 格子里的数是当天有盈亏的仓位个数
-
-
-def test_daily_part_scope_and_filters_pick_positions():
-    data = daily_journal()
-    active = js.daily_part(data, scope="active")  # 去掉核心仓 VOO 和现金类：分红也不算
-    assert [(x["day"], x["pnl"]) for x in active["days"]] == [("2026-10-13", 120.0), ("2026-10-14", -35.0)]
-    assert "VOO" in active["skipped"] and "SGOV" in active["skipped"] and active["summary"]["compound"] is None
-    options = js.daily_part(data, js.Filters(asset="option"))
-    assert [(x["day"], x["pnl"], x["realized"]) for x in options["days"]] == [("2026-10-14", 5.0, -0.65)]
-    assert not options["income_shown"] and options["narrowed"]
-    aaa = js.daily_part(data, js.Filters(symbol="AAA"))
-    assert [(x["day"], x["pnl"], x["realized"]) for x in aaa["days"]] == [("2026-10-13", 120.0, 0.0), ("2026-10-14", -40.0, 80.0)]
-    later = js.daily_part(data, js.Filters(range="custom", start="2026-10-14"))
-    assert [x["day"] for x in later["days"]] == ["2026-10-14", "2026-10-15"]
-    nothing = js.daily_part(data, js.Filters(direction="short"))
-    assert nothing["days"] == [] and nothing["summary"]["days"] == 0 and nothing["summary"]["best"] is None
-    json.dumps(nothing, allow_nan=False)
-    # 存好的统计里有每日盈亏这一项；换了仓位范围现算
-    assert js.trade_stats(data, parts=("daily",), scope="active")["daily"]["scope"] == "active"
-    assert js.trade_stats(data)["daily"]["scope"] == "all"
-
-
-def test_daily_part_without_account_data():
-    assert js.daily_part(journal([])) is None
-    old = daily_journal()
-    del old["account"]["daily"]
-    assert js.daily_part(old) == {"missing": True}  # 加这个页签以前算的账户数据：重算一次交易日志才有
-
-
-def test_events_cover_the_data_and_the_rest_of_the_month():
-    data = {"as_of": "2026-01-20", "executions": {"first": "2025-12-01"}}
-    assert [(e["day"], e["kind"]) for e in js.events_for(data)] == [
-        ("2025-12-10", "FOMC"), ("2025-12-18", "CPI"), ("2026-01-13", "CPI"), ("2026-01-28", "FOMC")]
-    assert js.events_for(data)[1]["text"] == "CPI 公布（11 月的数据），美东 8:30"
-    assert js.events_for({"as_of": "2026-01-20"}) == []
-    assert js.month_end("2026-12-05") == "2026-12-31" and js.month_end("2026-02-10") == "2026-02-28"
-
-
-def test_composite_score_scores_each_axis_and_shares_out_missing_weights():
-    base = {"count": 10, "win_rate": 50.0, "profit_factor": 1.75, "payoff": 1.5, "recovery": 1.5, "week_win_rate": 55.0}
-    c = js.composite(base, 15.0)
-    assert [a["score"] for a in c["axes"]] == [50.0, 50.0, 50.0, 50.0, 50.0, 50.0] and c["total"] == 50.0
-    assert sum(a["weight"] for a in c["axes"]) == 100
-    # 过了头的封在两头；没有亏损的利润因子是满分，JSON 里写 inf
-    high = js.composite({**base, "win_rate": 90.0, "profit_factor": math.inf, "recovery": -1.0}, 40.0)
-    by_key = {a["key"]: a for a in high["axes"]}
-    assert by_key["win_rate"]["score"] == 100.0 and by_key["profit_factor"]["score"] == 100.0 and by_key["profit_factor"]["value"] == "inf"
-    assert by_key["recovery"]["score"] == 0.0 and by_key["drawdown"]["score"] == 0.0
-    # 算不出的不算，权重按剩下的摊
-    missing = js.composite({**base, "payoff": None}, None)
-    assert missing["total"] == 50.0 and {a["key"]: a["score"] for a in missing["axes"]}["payoff"] is None
-    assert js.composite({**base, "count": 0}, 0.0)["total"] is None

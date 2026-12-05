@@ -1,31 +1,26 @@
-// 仪表盘（docs/tradezella-replace.md 第 4.5 节）：五张卡、综合分、累计和每天的净盈亏、最近交易和持仓中、月历、净值和回撤、持仓天数散点。数字都是
-// journal_stats.trade_stats 按当前筛选算好的，这里只显示；显示单位换美元、占净值、R，隐私模式下不写金额，按占开仓时净值画。净值、回撤是整个账户的，只跟时间范围。
+// 概览（docs/tradezella-replace.md 第 4.5 节）：四张卡、累计净盈亏、最近交易和持仓中、净值和回撤。数字都是
+// journal_stats.trade_stats 按当前筛选算好的，这里只显示；显示单位换美元、占净值，隐私模式下不写金额，按占开仓时净值画。净值、回撤是整个账户的，只跟时间范围。
 
 import { useCallback, useMemo, useState } from "react";
-import { api, useQuery } from "./client";
 import { el } from "./lib/dom";
-import { alpha, type ChartColors, EChart, baseOption } from "../echart";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
-import { Card, dayLabel, factor, fmtR, Meter, money, moneyTick, Pnl, pnlNode, pctTick, RMultiple, Ring, Tile, TradeReadout, trimZeros, WinGauge } from "./bits";
-import { type CalendarCell, MonthCalendar } from "./calendar";
-import { ScatterPlot } from "./charts";
-import { dailyBars, lineChart, TimeChart } from "./time-chart";
-import type { AccountView, DayStats, MacroEvent, Trade, TradeStats, Unit } from "./types";
+import { Card, dayLabel, factor, Meter, money, moneyTick, Pnl, pnlNode, pctTick, Ring, signedMoney, Tile, WinGauge } from "./bits";
+import { lineChart, TimeChart } from "./time-chart";
+import type { AccountView, DayStats, Trade, TradeStats, Unit } from "./types";
 import { Link } from "./router";
 import { Delta } from "./ui";
 
-const R_TICK = (v: number, step: number) => `${trimZeros(num(v, step < 1 ? 1 : 0))}R`;
 const RECENT = 10;
 
-export function OverviewTab({ stats, account, trades, opens, unit, openDay, openTrade, tradeUrl, tradesUrl, events = [] }: {
+export function OverviewTab({ stats, account, trades, opens, unit, openTrade, tradeUrl, tradesUrl }: {
   stats: TradeStats; account?: AccountView | null; trades: Trade[]; opens: Trade[]; unit: Unit;
-  openDay: (day: string) => void; openTrade: (id: string) => void; tradeUrl: (id: string) => string; tradesUrl: string; events?: MacroEvent[];
+  openTrade: (id: string) => void; tradeUrl: (id: string) => string; tradesUrl: string;
 }) {
   const s = stats.summary;
   const hidden = isPrivate();
   const mode: Unit = unit === "pnl" && hidden ? "nav" : unit;
-  const value = useCallback((d: DayStats) => (mode === "pnl" ? d.pnl : mode === "nav" ? d.nav ?? 0 : d.r ?? 0), [mode]);
+  const value = useCallback((d: DayStats) => (mode === "pnl" ? d.pnl : d.nav ?? 0), [mode]);
   const curve = useMemo(() => {
     let total = 0;
     const points = stats.days.map((d) => [d.day, (total += value(d))] as [string, number]);
@@ -36,81 +31,33 @@ export function OverviewTab({ stats, account, trades, opens, unit, openDay, open
           el("span", {}, " 当天 "), pnlNode(stats.days[i].pnl)],
       });
     }
-    const text = (x: number) => (mode === "nav" ? signed(x, 2) : fmtR(x));
     return lineChart(points, {
-      label: mode === "nav" ? "累计盈亏占净值曲线" : "累计 R 曲线", tick: mode === "nav" ? pctTick : R_TICK, pnl: true,
-      describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, `累计 ${text(points[i][1])} · 当天 ${text(value(stats.days[i]))}`)],
+      label: "累计盈亏占净值曲线", tick: pctTick, pnl: true,
+      describe: (i) => [el("b", {}, dayLabel(stats.days[i].day)), el("span", {}, `累计 ${signed(points[i][1], 2)} · 当天 ${signed(value(stats.days[i]), 2)}`)],
     });
   }, [stats, mode, value]);
-  const bars = useMemo(() => dailyBars(stats.days, openDay, mode), [stats, openDay, mode]);
-  const written = useQuery({ queryKey: ["journal-diary-days"], queryFn: api.diaryDays });
-  const diary = useMemo(() => new Set((written.data ?? []).map((d) => d.day)), [written.data]);
-  const cells = useMemo(() => new Map<string, CalendarCell>(stats.days.map((d) => [d.day, {
-    pnl: d.pnl, pct: mode === "r" ? d.r : d.nav, note: `${d.count} 笔 · ${rate(d.win_rate, 0)}`,
-  }])), [stats, mode]);
-  const net = mode === "pnl" ? <Pnl value={s.net} />
-    : mode === "nav" ? <span className={`num ${direction(s.nav, 2)}`}>{signed(s.nav, 2)}</span>
-    : isNum(s.r) ? <RMultiple value={s.r} /> : <span className="muted">—</span>;
+  const net = mode === "pnl" ? <Pnl value={s.net} /> : <span className={`num ${direction(s.nav, 2)}`}>{signed(s.nav, 2)}</span>;
   return (
     <div>
       <section>
         <div className="tiles">
           <Tile label="净盈亏" value={net} note={`${s.count} 笔 · 手续费 ${money(s.fees)}`} />
-          <Tile label="交易胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
+          <Tile label="胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.wins} flat={s.flat} loss={s.losses} unit="笔" />} />
           <Tile label="利润因子" value={factor(s.profit_factor)} extra={<Ring gain={s.gross_profit} loss={s.gross_loss} label={`总盈利 ${money(s.gross_profit)}，总亏损 ${money(s.gross_loss)}`} />} />
-          <Tile label="日胜率" value={rate(s.day_win_rate)} extra={<WinGauge win={s.green_days} flat={s.flat_days} loss={s.red_days} unit="天" />} />
           <Tile label="盈亏比" value={num(s.payoff)} note={`平均盈利 ${money(s.avg_win)} · 平均亏损 ${money(s.avg_loss)}`}
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
         </div>
         {s.open?.count ? (
-          <p className="muted small">{`另有 ${s.open.count} 笔持仓中，浮动 ${money(s.open.pnl)}（占净值 ${signed(s.open.nav, 2)}），未计入统计`}</p>
+          <p className="muted small">{`未平仓 ${s.open.count} 笔 · 浮动盈亏 ${signedMoney(s.open.pnl)} · 不计入`}</p>
         ) : null}
       </section>
-      <section className="dash-top">
-        <ScoreRadar stats={stats} />
+      <section className="dash-mid">
         <Card title="累计净盈亏">
           {stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">数据不足，无法绘图</p>}
         </Card>
-        <Card title="每日净盈亏"><TimeChart options={bars} /></Card>
-      </section>
-      <section className="dash-mid">
         <RecentTrades trades={trades} opens={opens} mode={mode} openTrade={openTrade} tradeUrl={tradeUrl} tradesUrl={tradesUrl} />
-        <MonthCalendar months={stats.calendar} cells={cells} events={events} onOpen={openDay} countUnit="笔" unit={mode} diary={diary} />
       </section>
       {account ? <AccountCharts view={account} bounds={stats.bounds} /> : null}
-      <section>
-        <Card title="持仓天数和盈亏">
-          <ScatterPlot trades={trades} x={(t) => t.days} y={(t) => (mode === "pnl" ? t.pnl : mode === "nav" ? t.nav_pct : t.r)} xTick={(v) => num(v, v % 1 ? 1 : 0)}
-            yTick={mode === "pnl" ? moneyTick : mode === "nav" ? (v) => `${num(v, Math.abs(v) < 10 ? 1 : 0)}%` : (v) => `${num(v, 1)}R`}
-            label="每笔一个点：横轴持仓天数，纵轴盈亏" describe={(t) => <TradeReadout t={t} />} zero={{ x: true, y: true }} onPick={(t) => openTrade(t.id)} />
-        </Card>
-      </section>
-    </div>
-  );
-}
-
-/** 综合分：六轴雷达加总分。权重照 TradeZella 公开的，每项怎么打分是我们自己定的（journal_stats.SCORE_AXES） */
-function ScoreRadar({ stats }: { stats: TradeStats }) {
-  const { total, axes } = stats.composite;
-  const signature = JSON.stringify(axes.map((a) => a.score));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const build = useCallback((c: ChartColors) => {
-    const color = c.v("--series-1");
-    return {
-      ...baseOption(c),
-      radar: { radius: "66%", center: ["50%", "54%"], splitNumber: 4, indicator: axes.map((a) => ({ name: a.name, max: 100 })),
-        axisName: { color: c.text2, fontSize: 12 }, splitLine: { lineStyle: { color: c.grid } }, splitArea: { show: false }, axisLine: { lineStyle: { color: c.grid } } },
-      series: [{ type: "radar", symbolSize: 4, data: [{ value: axes.map((a) => a.score ?? 0) }], lineStyle: { color, width: 2 }, itemStyle: { color }, areaStyle: { color: alpha(color, 0.18) } }],
-    };
-  }, [signature]);
-  return (
-    <div className="card dash-score">
-      <h3>综合分</h3>
-      <EChart build={build} height={210} label={axes.map((a) => `${a.name} ${a.score == null ? "无法计算" : `${num(a.score, 0)} 分`}`).join("，")} />
-      <div className="dash-total">
-        <b className="num">{isNum(total) ? num(total, 1) : "—"}</b>
-        <span className="dash-bar" role="img" aria-label={`0 到 100，当前 ${isNum(total) ? num(total, 1) : "无法计算"}`}><i style={{ width: `${isNum(total) ? total : 0}%` }} /></span>
-      </div>
     </div>
   );
 }
@@ -121,7 +68,6 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
   const showing = tab === "open";
   const rows = (showing ? opens : trades).slice(0, RECENT);
   const result = (t: Trade) => (mode === "nav" ? <Delta value={t.nav_pct} digits={2} />
-    : mode === "r" ? (isNum(t.r) ? <RMultiple value={t.r} /> : <span className="muted">—</span>)
     : <Pnl value={showing ? (t.realized ?? 0) + (t.unrealized ?? 0) : t.pnl} />);
   return (
     <div className="card dash-recent">
@@ -134,7 +80,7 @@ function RecentTrades({ trades, opens, mode, openTrade, tradeUrl, tradesUrl }: {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>{showing ? "开仓日" : "平仓日"}</th><th>代码</th><th className="r">{mode === "r" ? "R" : mode === "nav" ? "占净值" : showing ? "已实现 + 浮动盈亏" : "净盈亏"}</th></tr></thead>
+          <thead><tr><th>{showing ? "开仓日" : "平仓日"}</th><th>代码</th><th className="r">{mode === "nav" ? "占净值" : showing ? "已实现 + 浮动盈亏" : "净盈亏"}</th></tr></thead>
           <tbody>
             {rows.map((t) => (
               <tr key={t.id} className="clickable" tabIndex={0} onClick={() => openTrade(t.id)} onKeyDown={(e) => { if (e.key === "Enter") openTrade(t.id); }}>

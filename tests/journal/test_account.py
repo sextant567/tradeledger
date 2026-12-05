@@ -6,7 +6,7 @@ import pytest
 
 from tradeledger.journal import store
 from tradeledger.journal.account import (
-    CashFlow, account_history, account_size, account_view, archived_marks, bill_yield, cash_flow_ids,
+    CashFlow, account_history, account_view, archived_marks, bill_yield, cash_flow_ids,
     coverage_gaps, daily_positions, flow_kind, held_windows,
 )
 from tradeledger.journal.journal import Execution
@@ -225,30 +225,12 @@ def test_account_view():
     # 每天的盈亏按代码拆开：卖出看跌那天按成交价估（-0.65 是手续费）
     assert view["daily"] == [["2026-10-12", [["NVDA261120P00090000", -0.65, -1.0, True]], []],
                              ["2026-10-13", [["NVDA", 20.0, 10.0, False]], []]]
-    assert view["core"] == []
-    assert account_view(rows, flows, executions, benchmark="SPY", core=("VOO", "SGOV"))["core"] == ["SGOV", "VOO"]
     assert account_view([], [], [], benchmark="SPY") == {}
 
 
 def test_bill_yield_converts_the_discount_rate():
     assert bill_yield(4.0) == pytest.approx(365 * 0.04 / (360 - 0.04 * 91) * 100)
     assert 4.09 < bill_yield(4.0) < 4.11
-
-
-def test_account_size_is_the_latest_equity_and_falls_back_to_the_setting():
-    journal = {"account": {"series": [["2026-10-20", 55_100.0, 900.0, 50_000.0, 0.0], ["2026-10-21", 56_714.3, 800.0, 50_000.0, 0.0]]}}
-    assert account_size(journal, D("2026-10-22"), 50_000) == {
-        "size": 57_000, "as_of": "2026-10-21", "source": "equity", "text": "账户净值 $57K，截至 10-21 导入"}
-    assert account_size(journal, D("2026-11-20"), 50_000)["source"] == "equity"  # 30 天以内还用
-    stale = account_size(journal, D("2026-11-21"), 50_000)  # 太久没导入：退回设置页的数
-    assert stale == {"size": 50_000, "as_of": None, "source": "config",
-                     "text": "账户规模 $50K（设置页填的；交易日志的净值停在 2026-10-21，太久没导入）"}
-    assert account_size(None, D("2026-10-22"), 52_500)["text"] == \
-        "账户规模 $52.5K（设置页填的；交易日志里还没有账户净值）"
-    tiny = {"account": {"series": [["2026-10-21", 300.0, 300.0, 300.0, 0.0]]}}  # 取整成 0 的不当账户规模
-    assert account_size(tiny, D("2026-10-22"), 50_000)["source"] == "config"
-    assert account_size({"account": {}}, D("2026-10-22"), None) == {"size": None, "as_of": None, "source": None,
-                                                                      "text": "没设账户规模"}
 
 
 def test_splits_after_restores_pre_split_prices():

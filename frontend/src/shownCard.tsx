@@ -107,7 +107,7 @@ function Bars({ b }: { b: Block }) {
   return <EChart build={build} height={across ? items.length * 28 + 12 : 200} label={b.title || (across ? '横条' : '柱子')} />
 }
 
-const seriesColors = (c: ChartColors) => [1, 2, 3, 4].map((k) => c.v(`--series-${k}`) || c.accent)
+const seriesColors = (c: ChartColors) => [1, 2, 3, 4].map((k) => c.v(`--cat-${k}`) || c.text)
 
 /** 几条线、几组柱子共用的横轴（照第一次出现的先后）和指上去看到的那一列 */
 function shared(series: Series) {

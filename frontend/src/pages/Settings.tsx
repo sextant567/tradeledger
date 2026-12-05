@@ -5,8 +5,8 @@ import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
-import { SkelLines } from '../skeleton'
-import { ConfirmDialog, Dialog } from '../ui'
+import { Wait } from '../busy'
+import { ConfirmDialog, Dialog, PageHead } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -25,6 +25,7 @@ const THINK: [Llm['reasoning'], string][] = [[null, '模型默认'], ['low', '�
 export default function Settings({ s, open, reload }: PageProps) {
   return (
     <div className="settings stack">
+      <PageHead title="设置" />
       <BaseCard s={s} reload={reload} />
       <ModelCard s={s} open={open} />
       <FeishuCard s={s} open={open} />
@@ -103,7 +104,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">模型</span>
       </h2>
-      {!llm ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
+      {!llm ? (err ? <div className="error">{err}</div> : <Wait h={96} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -216,7 +217,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">飞书</span>
       </h2>
-      {!fs ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
+      {!fs ? (err ? <div className="error">{err}</div> : <Wait h={96} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -284,7 +285,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
     <div className="card import-card" ref={card}>
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
-        : !accounts ? <SkelLines n={3} />
+        : !accounts ? <Wait h={72} />
         : !accounts.length ? <div className="muted">暂无可导入的券商账户</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>
@@ -347,8 +348,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
     changed()
   }
 
-  // AI 复盘没成的写在交易页，和导入没关系
-  const notice = job?.last?.kind === 'review' ? null : jobNotice(job)
+  const notice = jobNotice(job)
   return (
     <section className="import-account">
       <div className="import-head">
@@ -357,7 +357,7 @@ function ImportAccount({ account, reload }: { account: JournalAccount; reload: P
           <span className="muted">{account.can_import ? `${account.broker}导出的 JSON 或 CSV` : '暂不支持导入'}</span>
         </span>
         <span className="tools">
-          {job?.running && <span className="muted">{job.running === 'review' ? 'AI 复盘中…' : '计算中…'}</span>}
+          {job?.running && <span className="muted">计算中…</span>}
           {account.can_import && (
             <>
               <input ref={input} type="file" accept=".json,.csv" multiple hidden onChange={(e) => void send(e.target.files)} />
@@ -405,7 +405,7 @@ function ChangesCard({ open, reload }: Pick<PageProps, 'open' | 'reload'>) {
 
 const TABLE_NAMES: Record<string, string> = {
   accounts: '账户', loans: '贷款', loan_payments: '还款', balances: '余额', positions: '持仓', trades: '买卖',
-  dca_plans: '定投计划', moves: '流水', rates: '汇率', trade_notes: '交易笔记', setups: '交易策略', journal_days: '日记',
+  dca_plans: '定投计划', moves: '流水', rates: '汇率',
 }
 const OP = { insert: '新增', update: '修改', delete: '删除' } as Record<string, string>
 
@@ -417,8 +417,6 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
   const desc = (c: any) => {
     const r = c.after ?? c.before ?? {}
     if (r.name) return r.name
-    if (c.tbl === 'trade_notes') return r.trade_id
-    if (c.tbl === 'journal_days') return r.day
     const when = r.on_date || r.paid_on ? ` · ${ymd(r.on_date ?? r.paid_on)}` : ''
     if (c.tbl === 'moves') return `${money(Number(r.from_amount), r.from_currency)} → ${money(Number(r.to_amount), r.to_currency)}${when}`
     if (c.tbl === 'loan_payments') return (r.period ? `第 ${r.period} 期 ` : '提前还款 ') + r.amount + when

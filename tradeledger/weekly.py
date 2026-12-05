@@ -275,7 +275,7 @@ def short(data: dict, states: dict, today: date, end: date) -> list[dict]:
             continue
         amount = calc.D(plan["amount"])
         if plan["freq"] == "daily":
-            add(plan["from_account"], plan["currency"], f"定投{plan['name']} {len(dues)} 天", amount * len(dues), dues[0])
+            add(plan["from_account"], plan["currency"], f"定投{plan['name']} {len(dues)} 期", amount * len(dues), dues[0])  # 扣款按期数
         else:
             for d in dues:
                 add(plan["from_account"], plan["currency"], f"定投{plan['name']} {d:%m-%d}", amount, d)

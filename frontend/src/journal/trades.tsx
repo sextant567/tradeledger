@@ -1,4 +1,4 @@
-// 交易表（TanStack Table：排序、翻页、选列）：点一行右边滑出预览，再点进单笔页（trade-page.tsx）。交易记录页签和日记、每日盈亏的每一天都用它。
+// 交易表（TanStack Table：排序、翻页、选列）：点一行右边滑出预览，再点进单笔页（trade-page.tsx）。
 // 哪些交易在表里由后端按筛选给出（trade_ids、open_ids），这里只排序、分页和显示。
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
@@ -6,9 +6,9 @@ import { columnVisibilityFeature, createColumnHelper, createPaginatedRowModel, c
 import { Checkbox, Drawer, Popover } from "@mantine/core";
 import { Link } from "./router";
 import { Delta } from "./ui";
-import { isNum, num, rate } from "./lib/numbers";
-import { amount, factor, FlagCell, Kv, Meter, money, Pnl, RMultiple, strategy, Tile, WinGauge } from "./bits";
-import { MarkBadges, StatusBadge, totalPnl } from "./trade-page";
+import { num, rate } from "./lib/numbers";
+import { amount, factor, Kv, Meter, money, Pnl, strategy, Tile, WinGauge } from "./bits";
+import { StatusBadge, totalPnl } from "./trade-page";
 import type { Filters, Trade, TradeStats } from "./types";
 
 const PAGE = 50;  // 一页画多少笔：交易多了以后几千行一次画出来会卡
@@ -38,7 +38,6 @@ const SHOWN: Col[] = [
   ["avg_exit", "出场价", (t) => t.avg_exit, (t) => num(t.avg_exit), true],
   ["pnl", "净盈亏", totalPnl, (t) => <Pnl value={totalPnl(t)} />, true],
   ["return_pct", "收益率", (t) => t.return_pct, (t) => <Delta value={t.return_pct} />, true],
-  ["marks", "标记", (t) => t.marks?.length ?? 0, (t) => (t.marks?.length ? <span className="badge" title={t.marks.join("、")}>{t.marks.length}</span> : <span className="muted">—</span>), true],
 ];
 const OPTIONAL: Col[] = [
   ["direction", "方向", (t) => strategy(t), (t) => strategy(t)],
@@ -48,11 +47,6 @@ const OPTIONAL: Col[] = [
   ["cost", "开仓金额", (t) => t.cost, (t) => money(t.cost), true],
   ["fees", "手续费", (t) => t.fees, (t) => money(t.fees), true],
   ["nav_pct", "占净值", (t) => t.nav_pct, (t) => <Delta value={t.nav_pct} digits={2} />, true],
-  ["r", "R", (t) => t.r, (t) => (isNum(t.r) ? <RMultiple value={t.r} /> : <span className="muted">—</span>), true],
-  ["setup", "策略", (t) => t.note?.setup, (t) => t.note?.setup ?? <span className="muted">—</span>],
-  ["rating", "评分", (t) => t.rating, (t) => (isNum(t.rating) ? num(t.rating, 1) : <span className="muted">—</span>), true],
-  ["reviewed", "已复盘", (t) => (t.reviewed ? 1 : 0), (t) => (t.reviewed ? "是" : <span className="muted">—</span>)],
-  ["flags", "违规", (t) => (t.violations?.length ?? 0) + (t.note?.mistakes.length ?? 0), (t) => <FlagCell t={t} />],
 ];
 const ALL = [...SHOWN, ...OPTIONAL];
 const RIGHT = new Set(ALL.filter((c) => c[4]).map((c) => c[0]));
@@ -143,7 +137,7 @@ export function TradeTable({ rows, visible }: { rows: Trade[]; visible?: Visibil
   );
 }
 
-/** 右边滑出的预览：要紧的数、标记、按天的盈亏、笔记；再点进单笔页 */
+/** 右边滑出的预览：要紧的数；再点进单笔页 */
 function TradePreview({ t, onClose }: { t: Trade | null; onClose: () => void }) {
   return (
     <Drawer opened={!!t} onClose={onClose} position="right" size="min(420px, 100vw)" className="report journal" zIndex={300} padding={0}
@@ -157,7 +151,6 @@ function PreviewBody({ t }: { t: Trade }) {
   const url = `/journal/trades/${encodeURIComponent(t.id)}${window.location.search}`;
   return (
     <div className="tp-preview">
-      <MarkBadges t={t} />
       <Kv rows={[
         ["方向", strategy(t)],
         ["开仓日", t.entry_date],
@@ -167,12 +160,8 @@ function PreviewBody({ t }: { t: Trade }) {
         ["入场均价", num(t.avg_entry)],
         ["出场均价", num(t.avg_exit)],
         ["收益率", <Delta value={t.return_pct} />],
-        ["R", isNum(t.r) ? <RMultiple value={t.r} /> : null],
-        ["策略", t.note?.setup ?? null],
-        ["评分", isNum(t.rating) ? num(t.rating, 1) : null],
-        ["已复盘", t.reviewed ? "是" : null],
+        ["占开仓时净值", <Delta value={t.nav_pct} digits={2} />],
       ]} />
-      {t.note?.text ? <p className="tp-note small">{t.note.text}</p> : null}
       <Link to={url} className="btn primary tp-open">查看单笔页</Link>
     </div>
   );

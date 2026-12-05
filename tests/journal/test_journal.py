@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from tradeledger.journal.journal import (
-    Execution, ai_relation, behavior, daily_pnl, equity_curve, execution_ids, held_symbols, match_trades, parse_option,
+    Execution, ai_relation, daily_pnl, equity_curve, execution_ids, held_symbols, match_trades, parse_option,
     signal_before, summarize, trade_ids,
 )
 from tradeledger.journal.schwab import parse_csv, parse_date, parse_file, parse_json, parse_money, parse_option_symbol
@@ -257,10 +257,9 @@ def test_build_journal():
         {"symbol": "AMD", "as_of": "2026-10-19", "swing_stance": "偏空", "swing_confidence": 3,
          "position_stance": "偏多", "position_confidence": 3},
     ]
-    data = build_journal(executions, signals, {"AMD": 210.0}, date(2026, 10, 20), account_size=50000)
+    data = build_journal(executions, signals, {"AMD": 210.0}, date(2026, 10, 20))
 
     assert (data["summary"]["total_pnl"], data["summary"]["unrealized_pnl"]) == (200.0, 50.0)
-    assert data["account_size"] == 50000
     position = data["positions"][0]
     assert (position["symbol"], position["avg_cost"], position["unrealized"], position["unrealized_pct"], position["days"]) == (
         "AMD", 200.0, 50.0, 5.0, 19)
@@ -281,20 +280,16 @@ def test_build_journal():
         "as_of": "2026-10-20"}
 
 
-def test_drawdown_share_follows_the_account_not_the_config():
-    from tradeledger.journal import journal_stats
+def test_share_of_equity_follows_the_account_when_opened():
     from tradeledger.journal.journal import build_journal
 
     executions = [ex("2026-09-01", "NVDA", "buy", 10, 100.0), ex("2026-09-10", "NVDA", "sell", 10, 120.0),   # +200
                   ex("2026-09-14", "AMD", "buy", 5, 200.0), ex("2026-09-15", "AMD", "sell", 5, 180.0)]       # -100
     # 逐日净值（account.account_view 的 series）：开仓那几天账户只有 $2,000
     account = {"series": [["2026-08-31", 2000.0, 2000.0, 2000.0, 2000.0, 0.0, 1.0, 100.0, 2000.0, 0.0, 0.0, 0, None]]}
-    data = build_journal(executions, [], {}, date(2026, 10, 20), account_size=50000, account=account)
-    s = journal_stats.trade_stats(data)["summary"]
-    assert s["max_drawdown"] == -100 and s["account_basis"] == "equity"
-    assert s["drawdown_pct"] == pytest.approx(5)  # $100 ÷ 开仓时的 $2,000，不是 ÷ config 的 $50,000（0.2%）
-    s = journal_stats.trade_stats(build_journal(executions, [], {}, date(2026, 10, 20), account_size=50000))["summary"]
-    assert s["drawdown_pct"] == pytest.approx(0.2) and s["account_basis"] == "config"
+    data = build_journal(executions, [], {}, date(2026, 10, 20), account=account)
+    assert [t["nav_pct"] for t in data["trades"]] == [pytest.approx(-5), pytest.approx(10)]  # ÷ 开仓时的 $2,000
+    assert [t["nav_pct"] for t in build_journal(executions, [], {}, date(2026, 10, 20))["trades"]] == [None, None]  # 没有账户数据
 
 
 def test_build_journal_with_options():
@@ -356,98 +351,57 @@ def test_trade_ids_number_trades_opened_the_same_day():
     assert trade_ids(trades) == ["A-2026-09-01", "A-2026-09-01-2", "B-2026-09-01"]
 
 
-def test_behavior_after_losses():
-    executions = []
-    # 9 月 1–5 日：B 每天一笔小交易（开仓 1000），都赚 10
-    for i, day in enumerate(["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04", "2026-09-07"]):
-        executions += [ex(day, "B", "buy", 10, 100.0, sequence=0), ex(day, "B", "sell", 10, 101.0, sequence=1)]
-    # 9 月 8 日：A 亏损平仓（开仓 1000），当天 B 也赚一点，合计亏
-    executions += [ex("2026-09-08", "A", "buy", 10, 100.0, sequence=0), ex("2026-09-08", "A", "sell", 10, 90.0, sequence=1)]
-    # 9 月 9 日：重新买 A（3 倍仓位），前一天亏损、亏损后 1 天再进
-    executions += [ex("2026-09-09", "A", "buy", 30, 100.0), ex("2026-09-10", "A", "sell", 30, 101.0)]
-    trades = match_trades(executions)
-    situations = dict(zip(trade_ids(trades), behavior(trades)))
-
-    again = situations["A-2026-09-09"]
-    assert (again["previous_day"], again["previous_day_pnl"]) == ("2026-09-08", -100.0)
-    assert again["streak"] == -1  # 之前最近一笔亏了
-    assert again["reentry_days"] == 1
-    assert "flags" not in again and "size_ratio" not in again  # 仓位倍数按占净值算，在 trade_tags.measure 里
-    first = situations["B-2026-09-01"]
-    assert (first["previous_day"], first["streak"], first["reentry_days"]) == (None, 0, None)
-    assert situations["B-2026-09-07"]["streak"] == 4  # 周一开仓，前面连赚 4 笔；周末不算断档
-    assert situations["B-2026-09-07"]["previous_day"] == "2026-09-04"
-    assert situations["A-2026-09-08"]["streak"] == 5
-
-
-
-def test_cash_like_etfs_are_left_out_of_sizes_tags_and_streaks():
+def test_cash_like_etfs_are_left_out_of_sizes_and_groups():
     from tradeledger.journal.journal import build_journal
 
-    executions = []
-    for day in ["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04", "2026-09-07"]:
-        executions += [ex(day, "B", "buy", 10, 100.0, sequence=0), ex(day, "B", "sell", 10, 101.0, sequence=1)]
-    executions += [ex("2026-09-08", "A", "buy", 10, 100.0, sequence=0), ex("2026-09-08", "A", "sell", 10, 90.0, sequence=1)]
-    # 亏损第二天挪 3 万现金进 SGOV、摊低一次：不算仓位倍数，不打标签
+    executions = [ex("2026-09-08", "A", "buy", 10, 100.0, sequence=0), ex("2026-09-08", "A", "sell", 10, 90.0, sequence=1)]
+    # 亏损第二天挪 3 万现金进 SGOV、摊低一次：不算仓位，不分组
     executions += [ex("2026-09-09", "SGOV", "buy", 300, 100.0), ex("2026-09-10", "SGOV", "buy", 10, 99.0),
                    ex("2026-09-11", "SGOV", "sell", 310, 100.1)]
-    # 之后的交易：仓位基准只看之前的 B 和 A，不被 SGOV 拉高
     executions += [ex("2026-09-14", "C", "buy", 10, 100.0), ex("2026-09-15", "C", "sell", 10, 101.0)]
-    trades = match_trades(executions)
-    situations = dict(zip(trade_ids(trades), behavior(trades)))
-    # SGOV 那几块钱的盈亏不打断连胜连亏：C 开仓前最近一笔是 A 亏的
-    assert situations["C-2026-09-14"]["streak"] == -1
 
     account = {"series": [["2026-08-31", 10000.0, 10000.0, 10000.0, 0.0, 0.0, 1.0]]}
     data = build_journal(executions, [], {}, date(2026, 10, 20), account=account,
                          context={"trades": {"SGOV-2026-09-09": {"entry_move_pct": 5.0, "atr_pct": 1.0}}})
     sgov = next(t for t in data["trades"] if t["symbol"] == "SGOV")
-    assert sgov["violations"] == [] and sgov["facets"] == {} and sgov["cash_like"] is True and sgov["scaling"] == "摊低成本"
-    assert "measures" not in sgov and sgov["nav_pct"] is None
+    assert sgov["facets"] == {} and sgov["measures"] == {} and sgov["cash_like"] is True and sgov["scaling"] == "摊低成本"
+    assert sgov["nav_pct"] is None
     c = next(t for t in data["trades"] if t["symbol"] == "C")
-    assert "cash_like" not in c and c["size_ratio"] == 1.0  # 仓位基准只看之前的 B 和 A，不被 SGOV 的 3 万拉高
+    # 开仓时净值 $10,000，最大持仓 $1,000：轻仓
+    assert "cash_like" not in c and c["measures"]["share_pct"] == pytest.approx(10) and c["facets"] == {"instrument": "个股", "size": "轻仓 ≤10%"}
 
 
-def test_open_trades_carry_violations_and_partial_exits():
+def test_open_trades_carry_partial_exits():
     from tradeledger.journal.journal import build_journal
 
     # 摊低成本后卖掉一部分，还拿着 10 股：已实现的那部分只记在持仓上，不进统计
     executions = [ex("2026-10-01", "AMD", "buy", 10, 100.0), ex("2026-10-05", "AMD", "buy", 10, 90.0),
                   ex("2026-10-08", "AMD", "sell", 10, 95.0)]
     context = {"trades": {"AMD-2026-10-01": {"kind": "个股"}}}
-    notes = {"trades": {"AMD-2026-10-01": {"mistakes": ["没设止损"]}}}
-    data = build_journal(executions, [], {"AMD": 92.0}, date(2026, 10, 20), context=context, notes=notes)
+    data = build_journal(executions, [], {"AMD": 92.0}, date(2026, 10, 20), context=context)
     [holding], [position] = data["open_trades"], data["positions"]
     assert (holding["quantity"], holding["open_quantity"], holding["avg_exit"]) == (20.0, 10.0, 95.0)
     assert (holding["realized"], holding["unrealized"]) == (-50.0, 20.0)  # 先进先出：100 买的 10 股 95 卖
-    # D 组的面是「持仓中」
-    assert holding["violations"] == position["violations"] == ["摊低成本"]
-    assert (holding["facets"]["instrument"], holding["facets"]["horizon"], holding["facets"]["outcome"]) == ("个股", "持仓中", "持仓中")
-    assert holding["note"]["mistakes"] == ["没设止损"]
+    # 没有账户数据：仓位无法计算
+    assert holding["facets"] == {"instrument": "个股", "size": "无法计算"} and holding["scaling"] == "摊低成本"
+    assert position["id"] == "AMD-2026-10-01"
     assert data["trades"] == [] and data["summary"]["closed_trades"] == 0
 
 
-def test_build_journal_merges_context_and_notes():
+def test_build_journal_merges_context():
     from tradeledger.journal.journal import build_journal
 
     executions = [ex("2026-09-01", "NVDA", "buy", 10, 100.0), ex("2026-09-10", "NVDA", "sell", 10, 90.0),
                   ex("2026-10-01", "AMD", "buy", 5, 200.0)]
     context = {"trades": {"NVDA-2026-09-01": {"kind": "个股"}}, "note": "1 个标的拿不到日线"}
-    notes = {"path": "journal/notes.toml", "setups": {"突破": "放量突破"}, "errors": [],
-             "trades": {"NVDA-2026-09-01": {"setup": "突破", "stop": 95, "mistakes": ["追高"]},
-                        "AMD-2026-10-01": {"note": "还拿着"}, "TSLA-2026-01-01": {"setup": "突破"}}}
-    data = build_journal(executions, [], {"AMD": 210.0}, date(2026, 10, 20), context=context, notes=notes,
-                         reviews=[{"period": {"from": "2026-09-01", "to": "2026-09-30"}}], system_start="2026-10-20")
+    data = build_journal(executions, [], {"AMD": 210.0}, date(2026, 10, 20), context=context)
     [trade] = data["trades"]
-    # 笔记写了止损 95，首日开仓 100：风险 10 股 × 5 = 50，亏 100，R = -2
-    assert (trade["id"], trade["scaling"], trade["exit_style"], trade["r"]) == ("NVDA-2026-09-01", "一次建仓", "一次平仓", -2.0)
-    assert trade["stop"] == {"price": 95.0, "source": "笔记"} and trade["kind"] == "个股"
-    assert (trade["note"]["setup"], trade["note"]["mistakes"]) == ("突破", ["追高"]) and trade["facets"]["setup"] == "突破"
-    assert data["positions"][0]["id"] == "AMD-2026-10-01" and data["positions"][0]["note"]["text"] == "还拿着"
+    assert (trade["id"], trade["scaling"], trade["exit_style"], trade["kind"]) == ("NVDA-2026-09-01", "一次建仓", "一次平仓", "个股")
+    # 笔记、止损、R、复盘 12-05 删了
+    assert not {"note", "stop", "r", "rating", "reviewed", "marks", "violations"} & set(trade)
+    assert not {"notes", "reviews", "system_start", "checks_since", "tag_edges"} & set(data)
+    assert data["positions"][0]["id"] == "AMD-2026-10-01"
     assert "bars" not in data and "running" not in data and data["context_note"] == "1 个标的拿不到日线"
-    assert data["notes"]["setups"] == {"突破": "放量突破"}
-    assert len(data["notes"]["warnings"]) == 1 and "TSLA-2026-01-01" in data["notes"]["warnings"][0]
-    assert data["reviews"][0]["period"]["to"] == "2026-09-30" and data["system_start"] == "2026-10-20"
 
 
 def test_split_restates_open_lots_and_closes_cleanly():

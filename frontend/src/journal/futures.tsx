@@ -1,6 +1,6 @@
-// 期货账户（AMP）的交易页（方案第 21 节「期货」，口径见 docs/journal.md）：概览、交易明细、成交明细、月度汇总、品种。
+// 期货账户（AMP）的交易页（方案第 21 节「期货」，口径见 docs/journal.md）：概览、交易记录、成交明细、月度汇总、品种。
 // 数都是后端算好的（tradeledger/journal/futures.py）：一整份从 /api/journal/futures 取，概览和品种按月份、品种、方向从
-// /api/journal/futures/stats 现算；交易明细在这里按同样的筛选挑。月度汇总、成交明细是整个账户的，不跟筛选。
+// /api/journal/futures/stats 现算；交易记录在这里按同样的筛选挑。月度汇总、成交明细是整个账户的，不跟筛选。
 
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { Select } from "@mantine/core";
@@ -8,15 +8,15 @@ import { createColumnHelper, createPaginatedRowModel, createSortedRowModel, type
 import { api as call } from "../api";
 import { el } from "./lib/dom";
 import { direction, isNum, num, rate } from "./lib/numbers";
-import { Breakdown, Card, dayLabel, factor, Meter, money, moneyTick, Pnl, pnlNode, Ring, signedMoney, Tile, Warnings, WinGauge } from "./bits";
+import { Card, dayLabel, factor, Meter, money, Pnl, pnlNode, Ring, signedMoney, Tile, Warnings, WinGauge } from "./bits";
 import { useQuery } from "./client";
 import { Link } from "./router";
-import { lineChart, TimeChart, type TimeChartOptions } from "./time-chart";
+import { lineChart, TimeChart } from "./time-chart";
 import { Alert, TriangleAlert } from "./ui";
-import { JournalBodySkeleton } from "../skeleton";
+import { Wait } from "../busy";
 import { ErrorBoundary, Tag } from "../ui";
 import { usePrivacy } from "./lib/privacy";
-import type { GroupRow, Inf } from "./types";
+import type { Inf } from "./types";
 
 // ---------- 接口的样子（futures.build、futures.stats） ----------
 
@@ -53,7 +53,7 @@ type FuturesStats = {
 type Filter = { month: string; root: string; direction: string };
 
 const withAccount = (path: string, account: number, query: Record<string, string> = {}) => `${path}?${new URLSearchParams({ ...query, account: String(account) })}`;
-const TABS: [string, string][] = [["overview", "概览"], ["trades", "交易明细"], ["fills", "成交明细"], ["months", "月度汇总"], ["products", "品种"]];
+const TABS: [string, string][] = [["overview", "概览"], ["trades", "交易记录"], ["fills", "成交明细"], ["months", "月度汇总"], ["products", "品种"]];
 const FILTERED = new Set(["overview", "trades", "products"]);
 const SIDE: Record<string, string> = { buy: "买入", sell: "卖出" };
 const DIRECTION: Record<string, string> = { long: "做多", short: "做空" };
@@ -98,7 +98,7 @@ export function FuturesView({ head, account, tab: rawTab, params, setParams, tab
   const failed = data.error ?? (FILTERED.has(tab) && tab !== "trades" && !stats.data ? stats.error : null);
   let content: ReactNode;
   if (failed) content = <Alert tone="bad"><TriangleAlert /><div>页签数据加载失败：{failed.message}</div></Alert>;
-  else if (!data.data || (tab !== "trades" && FILTERED.has(tab) && !stats.data)) content = <JournalBodySkeleton />;
+  else if (!data.data || (tab !== "trades" && FILTERED.has(tab) && !stats.data)) content = <Wait />;
   else if (tab === "trades") content = <TradeTable trades={trades} contracts={data.data.contracts} />;
   else if (tab === "fills") content = <FillTable fills={data.data.fills} />;
   else if (tab === "months") content = <MonthTable data={data.data} />;
@@ -155,16 +155,6 @@ function Overview({ stats }: { stats: FuturesStats }) {
     label: "累计净盈亏曲线", pnl: true,
     describe: (i) => [el("b", {}, dayLabel(stats.curve[i][0])), el("span", {}, "累计 "), pnlNode(stats.curve[i][2]), el("span", {}, " 当天 "), pnlNode(stats.curve[i][1])],
   }), [stats.curve]);
-  const bars = useMemo((): TimeChartOptions => ({
-    days: stats.curve.map((r) => r[0]), series: [{ name: "每日净盈亏", columns: true, values: stats.curve.map((r) => r[1]) }],
-    label: "每日净盈亏柱状图", tick: moneyTick, height: 200,
-    legend: (i) => {
-      const [day, net, , count, gross, fees] = stats.curve[i];
-      return [el("b", {}, dayLabel(day)), pnlNode(net), el("span", {}, `${count} 笔 · 毛盈亏 ${money(gross)} · 交易费 ${money(fees)}`)];
-    },
-  }), [stats.curve]);
-  const rows = (list: Keyed[]): GroupRow[] => list.map((g) => ({ name: g.label, count: g.count, win_rate: g.win_rate, pnl: g.net, avg: g.avg ?? undefined,
-    profit_factor: g.profit_factor ?? undefined }));
   return (
     <div>
       <section>
@@ -179,19 +169,43 @@ function Overview({ stats }: { stats: FuturesStats }) {
           <Tile label="平均每笔" value={<Pnl value={s.avg} />} note={`${s.count} 笔 · ${num(s.lots, 0)} 手 · 每手交易费 ${money(s.fee_per_lot, 2)}`} />
         </div>
       </section>
-      <section className="dash-account">
+      <section>
         <Card title="累计净盈亏">{stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">数据不足，无法绘图</p>}</Card>
-        <Card title="每日净盈亏"><TimeChart options={bars} /></Card>
       </section>
-      <section className="grid-cols groups">
-        <Breakdown title="品种" rows={stats.products.map((p) => ({ name: `${p.root} · ${p.name}`, count: p.count, win_rate: p.win_rate, pnl: p.net,
-          avg: p.avg ?? undefined, profit_factor: p.profit_factor ?? undefined }))} />
-        <Breakdown title="方向" rows={rows(stats.directions)} />
-        <Breakdown title="当天第几笔" rows={rows(stats.orders)} />
-        <Breakdown title="持仓手数" rows={rows(stats.sizes)} />
-        <Breakdown title="星期" rows={rows(stats.weekdays)} />
-        <Breakdown title="日内和隔夜" rows={rows(stats.holds)} />
+      <section className="dash-account">
+        <Groups title="品种" rows={stats.products.map((p) => ({ ...p, label: `${p.root} · ${p.name}` }))} />
+        <Groups title="方向" rows={stats.directions} />
+        <Groups title="当天第几笔" rows={stats.orders} />
+        <Groups title="持仓手数" rows={stats.sizes} />
+        <Groups title="星期" rows={stats.weekdays} />
+        <Groups title="日内和隔夜" rows={stats.holds} />
       </section>
+    </div>
+  );
+}
+
+/** 一种分组：笔数、胜率、净盈亏、平均每笔、利润因子 */
+function Groups({ title, rows }: { title: string; rows: (Group & { label: string })[] }) {
+  return (
+    <div className="card">
+      <h3>{title}</h3>
+      {rows.length ? <div className="table-wrap">
+        <table className="groups">
+          <thead><tr>{["分组", "笔数", "胜率", "净盈亏", "平均每笔", "利润因子"].map((h, i) => <th key={h} className={i ? "r" : ""}>{h}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.label}>
+                <td>{r.label}</td>
+                <td className="r num">{r.count}</td>
+                <td className="r num">{rate(r.win_rate)}</td>
+                <td className="r"><Pnl value={r.net} /></td>
+                <td className="r"><Pnl value={r.avg} /></td>
+                <td className="r num">{factor(r.profit_factor ?? undefined)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div> : <p className="muted">暂无数据</p>}
     </div>
   );
 }
@@ -279,7 +293,7 @@ function SortedTable<T extends RowData>({ rows, cols, sort, rowId, detail, label
   );
 }
 
-// ---------- 交易明细 ----------
+// ---------- 交易记录 ----------
 
 const TRADE_COLS: Col<FTrade>[] = [
   ["exit_date", "平仓日", (t) => t.exit_date, (t) => <span className="date">{t.exit_date}</span>],
@@ -328,7 +342,7 @@ function TradeTable({ trades, contracts }: { trades: FTrade[]; contracts: Contra
       </section>
     </>;
   };
-  return <SortedTable rows={trades} cols={TRADE_COLS} sort="exit_date" rowId={(t) => t.id} detail={detail} label="交易明细" empty="没有符合条件的交易" />;
+  return <SortedTable rows={trades} cols={TRADE_COLS} sort="exit_date" rowId={(t) => t.id} detail={detail} label="交易记录" empty="没有符合条件的交易" />;
 }
 
 // ---------- 成交明细 ----------
