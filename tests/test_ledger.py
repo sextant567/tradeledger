@@ -40,12 +40,13 @@ def diffs(a, b, path="", out=None) -> list:
     return out
 
 
-def pages(data, today, b, report, past=None, states=None) -> dict:
+def pages(data, today, b, report, past=None, states=None, spend=None) -> dict:
     """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、投资页。"""
     at = datetime.combine(today, time(9), calc.BJ)
     s = calc.build_summary(data, today, at, base=b, trend=False, states=states)
     return {"monthly": report, "trend": calc.summary_trend(data, today, b, past, states),
-            "summary": monthly.add_to_summary(s, data, today, report, states), "invest": invest.build(data, today, b, report, states)}
+            "summary": monthly.add_to_summary(s, data, today, None if spend else report, states, spend),
+            "invest": invest.build(data, today, b, report, states)}
 
 
 def live(conn, today=TODAY) -> dict:
@@ -55,8 +56,9 @@ def live(conn, today=TODAY) -> dict:
 
 
 def same(conn, today=TODAY) -> dict:
-    """补算以后读表的和现算的一样，改了没算的清空了；存着的今天的账户和 calc.account_state 一模一样（金额的位数、元组都一样）。"""
-    got = {b: (ledger.load_monthly(conn, today, b), ledger.trend_past(conn, today, b)) for b in BASES}
+    """补算以后读表的和现算的一样，改了没算的清空了；存着的今天的账户和 calc.account_state 一模一样（金额的位数、元组都一样），
+    存着的平时的花销和拿读出来的整份每月算的一模一样。"""
+    got = {b: (ledger.load_monthly(conn, today, b), ledger.trend_past(conn, today, b), ledger.load_spend(conn, today, b)) for b in BASES}
     states = ledger.load_states(conn, today)
     assert dirty(conn) == []
     data = db.load_all(conn)
@@ -64,7 +66,8 @@ def same(conn, today=TODAY) -> dict:
     assert {aid: repr(st) for aid, st in states.items()} == {a["id"]: repr(calc.account_state(a, ix, market, today)) for a in data["accounts"]}
     now = live(conn, today)
     for b in BASES:
-        assert diffs(pages(data, today, b, got[b][0], got[b][1], states), now[b], b) == []
+        assert got[b][2] == monthly.usual_spend(got[b][0])
+        assert diffs(pages(data, today, b, got[b][0], got[b][1], states, got[b][2]), now[b], b) == []
     return now
 
 
@@ -231,6 +234,10 @@ def test_new_day_new_month_and_back(conn):
 
 def test_starts_from_nothing_and_from_a_wiped_table(conn):
     w = world(conn)
+    same(conn)
+    assert all(ledger.load_spend(conn, TODAY, b)[0] for b in BASES)  # 有 4 个整月：平时的花销算得出来
+    conn.execute("UPDATE ledger_state SET spend = NULL")  # 刚升到第 10 版：平时的花销没算过，下次补算算上
+    assert ledger.refresh(conn, TODAY)
     same(conn)
     conn.execute("DELETE FROM ledger_state")  # 表是算出来的：删了从头算
     conn.execute("DELETE FROM account_months")
