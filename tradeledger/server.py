@@ -34,7 +34,8 @@ TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "journal",
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
 TICK_SECONDS = 300
-BASES = ("CNY", "USD", "HKD")
+BASES = calc.BASES
+Base = Literal[calc.BASES]  # 本位币能挑的：人民币和常用的几种外币
 
 Currency = Field(pattern=r"^[A-Z]{3}$")
 
@@ -306,7 +307,7 @@ class ChatModelIn(BaseModel):
 class ChatSendIn(BaseModel):
     chat_id: int | None = None  # 空着是开一个新对话
     text: str = Field(min_length=1, max_length=2000)
-    base: Literal["CNY", "USD", "HKD"] | None = None  # 问数时折成哪种：空着按设置页上挑的本位币
+    base: Base | None = None  # 问数时折成哪种：空着按设置页上挑的本位币
     model: str | None = Field(default=None, max_length=100)  # 新开的对话在发第一句以前换过的模型；空着用默认模型
 
 
@@ -340,7 +341,7 @@ class FeishuSettingIn(BaseModel):
 
 
 class BaseSettingIn(BaseModel):
-    base: Literal["CNY", "USD", "HKD"]  # 本位币：网页的汇总、折算和飞书都按它
+    base: Base  # 本位币：网页的汇总、折算和飞书都按它
 
 
 # ---------- app ----------
@@ -476,7 +477,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         return JSONResponse({"detail": str(e)}, status_code=422)
 
     def base_of(c, base: str | None) -> str:
-        """汇总、折算用的本位币：没给的按设置页上挑的（settings 的 base，第 9 节）；给了的只认人民币、美元、港币（测试、脚本用）。"""
+        """汇总、折算用的本位币：没给的按设置页上挑的（settings 的 base，第 9 节）；给了的只认 BASES 里的（测试、脚本用）。"""
         if base is None:
             return db.base(c)
         if base not in BASES:
@@ -510,7 +511,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 hist = ledger.load_past(c, today, b, "fx") if recent else None
                 s = calc.build_summary(data, today, db.now_bj(), base=b, trend=False, states=states, hist=hist)
                 return monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, b))
-            return page_json(ledger.recent_first(compute))
+            return page_json(ledger.recent_first(compute, ledger.stored(c, base_of(c, base))))
         finally:
             c.close()
 
@@ -523,11 +524,11 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             def compute(recent: bool) -> dict:
                 b, today, data = page_data(c, base, recent)
                 return calc.summary_trend(data, today, b, ledger.trend_past(c, today, b), ledger.load_states(c, today))
-            return page_json(ledger.recent_first(compute))
+            return page_json(ledger.recent_first(compute, ledger.stored(c, base_of(c, base))))
         finally:
             c.close()
 
-    # 汇率页签的图：美元、港币对人民币每天的
+    # 汇率页签的图：常用的几种对人民币每天的
     @app.get("/api/rates")
     def rates():
         c = conn()
@@ -556,7 +557,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             base, today = base_of(c, base), calc.today_bj()
             months = ledger.load_monthly(c, today, base)  # 先读算好的每月（换了一天会先记上定投），再读整份的数
             # 汇率只读最近的（每月的账已经折好了）
-            return page_json(ledger.recent_first(lambda recent: invest.build(db.load_all(c, today if recent else None), today, base, months)))
+            return page_json(ledger.recent_first(lambda recent: invest.build(db.load_all(c, today if recent else None), today, base, months),
+                                                 ledger.stored(c, base, today)))
         finally:
             c.close()
 

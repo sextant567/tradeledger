@@ -317,6 +317,8 @@ a:hover { text-decoration: underline; }
   background: var(--seg-on); color: var(--accent); font-weight: 500; box-shadow: var(--seg-on-shadow);
 }
 .seg > button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus); }
+/* 挑币种的下拉（本位币、汇率走势图）：选项多、放不下分段按钮的用它，最长的「新加坡元」放得下 */
+.cur-pick { width: 112px; }
 
 /* ---------- 卡片 ---------- */
 .card { position: relative; margin-bottom: var(--gap); padding: var(--pad); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }

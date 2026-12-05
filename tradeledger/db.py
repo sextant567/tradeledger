@@ -929,7 +929,7 @@ def set_setting(conn: psycopg.Connection, key: str, value: str | None) -> None:
                  "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
 
-BASES = ("CNY", "USD", "HKD")  # 和 calc.BASES 一样（db 不引 calc）
+BASES = ("CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD")  # 和 calc.BASES 一样（db 不引 calc）
 
 
 def base(conn: psycopg.Connection) -> str:

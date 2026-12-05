@@ -1169,7 +1169,7 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
         hist = ledger.load_past(c, today, base, "fx") if recent else None
         s = calc.build_summary(data, today, db.now_bj(), base=base, trend=False, states=states, hist=hist)
         return monthly.add_to_summary(s, data, today, None, states, ledger.load_spend(c, today, base))
-    s = ledger.recent_first(compute)
+    s = ledger.recent_first(compute, ledger.stored(c, base, today))
     # 一笔贷款好几期没确认的（刚开始用）：提醒里一行加一个「到上个月都按计划还了」，到上个月的几期不再一期一行
     until = (today.replace(day=1) - timedelta(days=1)).isoformat()
     alerts, through = [], set()

@@ -2,7 +2,7 @@
 
 对应方案：还款计划和提前还款（第 6 节）、流水的分类和在途、费用、点差（第 7 节）、外币平均成本（第 8 节）、
 账户的投入和收益（第 5 节）、汇总、提醒和走势（第 10 节）。
-汇总和折算用的本位币能切换（人民币、美元、港币，第 9 节），名字里的 _base 都是折成本位币的数。
+汇总和折算用的本位币能切换（人民币、美元、港币和常用的几种外币，第 9 节），名字里的 _base 都是折成本位币的数。
 """
 
 from __future__ import annotations
@@ -31,11 +31,15 @@ CURRENCY_NAMES = {"CNY": "人民币", "USD": "美元", "HKD": "港币", "EUR": "
                   "SGD": "新加坡元", "AUD": "澳元", "CAD": "加元", "MOP": "澳门元"}
 # 币种的先后：人民币、美元、港币，别的按字母
 CURRENCY_RANK = {"CNY": 0, "USD": 1, "HKD": 2}
-BASES = ("CNY", "USD", "HKD")
-# 汇率都从中国外汇交易中心取（10-28 定的，第 9 节）。最上面、图上的是这两个：1 美元、1 港币合多少人民币，美元和港币之间
-# 用这两个相除。它报的别的货币也都存（10-28 晚上加的），照它的写法：人民币在后面的存 1 外币合多少人民币，在前面的存
+# 常用的几种外币（12-05 加的，以前只有美元、港币）：汇率页签最上面一排、走势图写这几种合多少人民币，本位币也能挑这几种
+MAJORS = ("USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD")
+BASES = ("CNY", *MAJORS)
+# 按过去的日子折的，补算时一直算好的本位币（ledger._store_past）：这三种加设置页上挑的，别的问到了用全部的汇率现算
+STORED_BASES = ("CNY", "USD", "HKD")
+# 汇率都从中国外汇交易中心取（10-28 定的，第 9 节）。最上面、图上的是常用的几种：1 单位合多少人民币，它们之间
+# 用对人民币的相除。它报的别的货币也都存（10-28 晚上加的），照它的写法：人民币在后面的存 1 外币合多少人民币，在前面的存
 # 1 人民币合多少外币
-RATE_PAIRS = (("USD", "CNY"), ("HKD", "CNY"))
+RATE_PAIRS = tuple((c, "CNY") for c in MAJORS)
 # 外汇交易中心「人民币外汇即期报价」里的先后，汇率页签的全表照这个排；日元它报的是 100 日元的（库里存 1 日元的）
 CFETS_ORDER = ("USD", "EUR", "JPY", "HKD", "GBP", "AUD", "NZD", "SGD", "CHF", "CAD", "MOP", "MYR", "RUB", "ZAR", "KRW",
                "AED", "SAR", "HUF", "PLN", "DKK", "SEK", "NOK", "TRY", "MXN", "THB")
@@ -1349,9 +1353,10 @@ def summary_trend(data: dict, today: date, base: str = "CNY", past: list[dict] |
 
 
 def rate_history(data: dict) -> list[dict]:
-    """汇率页签的图：美元、港币对人民币每天的（GET /api/rates，不跟着本位币变）。"""
+    """汇率页签的图：常用的几种对人民币每天的（GET /api/rates，不跟着本位币变）；unit 是按多少单位写（日元 100）。"""
     market = market_of(data)
-    return [{"currency": a, "quote": b, "points": market.history(a, b)} for a, b in RATE_PAIRS if market.history(a, b)]
+    return [{"currency": a, "quote": b, "unit": RATE_UNITS.get(a, 1), "points": market.history(a, b)}
+            for a, b in RATE_PAIRS if market.history(a, b)]
 
 
 def fx_history(data: dict, today: date, conv: Converter, ix: dict | None = None) -> dict:
@@ -1459,7 +1464,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
                             "liabilities_base": l_b, "net_base": a_b - l_b,
                             "pct_of_assets": a_b / assets_base * 100 if assets_base else None,
                             "per_1pct": (a_b - l_b) / 100 if c != base else None})
-    # 港币和美元挂钩：本位币是人民币时两者合成一行看汇率风险；本位币是美元或港币时，另一种几乎不动，不用合
+    # 港币和美元挂钩：本位币是别的（人民币、欧元……）时两者合成一行看汇率风险；本位币是美元或港币时，另一种几乎不动，不用合
     pegged = [x for x in by_currency if x["currency"] in ("USD", "HKD")] if base not in ("USD", "HKD") else []
     usd_hkd = None
     if pegged:
@@ -1601,13 +1606,13 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     # 提醒
     alerts = build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts_out, cal)
 
-    # 汇率页签：最上面是美元、港币对人民币现在的，图是这两个每天的（不跟着本位币变）；再下面是外汇交易中心报的全部现在的，
-    # 照它的先后和写法（日元按 100 日元），从它那取到过的才写
+    # 汇率页签：最上面是常用的几种对人民币现在的（日元按 100 日元），图是这几种每天的（不跟着本位币变）；再下面是
+    # 外汇交易中心报的全部现在的，照它的先后和写法，从它那取到过的才写
     rates_now = []
     for a, b in RATE_PAIRS:
         info = market.rate_info(a, today, b)
         if info:
-            rates_now.append({"currency": a, "quote": b, **info})
+            rates_now.append({"currency": a, "quote": b, "unit": RATE_UNITS.get(a, 1), **info})
     rates_market = []
     for a, b in sorted((p for p in market.pairs() if "CNY" in p), key=cfets_rank):
         info = market.rate_info(a, today, b)
