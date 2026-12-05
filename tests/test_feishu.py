@@ -33,13 +33,31 @@ def setup(tmp_path):
     c = TestClient(app, base_url="http://127.0.0.1:8100")
     bot = app.state.feishu.bot
     sent = []
-    bot.send = lambda open_id, card: sent.append((open_id, card))
+    fake_chat(bot, sent)
     bot.today = lambda: date(2026, 11, 27)
     bot.now = lambda: datetime(2026, 11, 27, 14, 5)
     ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
     ids = {"cmb": ok(c.post("/api/accounts", json={"name": "招行", "region": "cn", "kind": "bank"}))["id"],
            "hsbc": ok(c.post("/api/accounts", json={"name": "汇丰", "region": "hk", "kind": "bank"}))["id"]}
     return c, model, bot, sent, ids
+
+
+def fake_chat(bot, sent, shown=None):
+    """手机上的单聊：sent 是一条条消息（（open_id，卡片）），发一条回它的编号；改卡片照编号换掉那一条（「在想」换成回答），
+    shown 记下每次发、改的卡片。"""
+    def send(open_id, card):
+        sent.append((open_id, card))
+        if shown is not None:
+            shown.append(("send", card))
+        return f"om_bot_{len(sent)}"
+
+    def patch(mid, card):
+        i = int(mid.removeprefix("om_bot_")) - 1
+        sent[i] = (sent[i][0], card)
+        if shown is not None:
+            shown.append(("patch", card))
+
+    bot.send, bot.patch = send, patch
 
 
 def says(bot, text, who=ME, mid=None, chat_type="p2p", message_type="text"):
@@ -288,6 +306,93 @@ def test_groups_pictures_and_repeats(setup):
         time.sleep(0.02)
     time.sleep(0.1)
     assert len(model.sent) == 1 and len(sent) == 2
+
+
+def test_thinking_card_while_waiting_then_answer(setup):
+    """要等模型的（12-05 加的）：先回一张「在想」，看了哪几块数、看了图、有没填对的一步一步改上去，回好了同一条换成回答，
+    聊天里还是一句一张；不用问模型的（「新对话」、存、认不了的）不回「在想」。"""
+    c, model, bot, sent, ids = setup
+    shown = []
+    fake_chat(bot, sent, shown)
+    seen = lambda: [(how, text_of(card)) for how, card in shown]
+
+    model.replies += [tools(call("get_accounts", "g1"), call("get_holdings", "g2")), say("招行有 1 万")]
+    says(bot, "现在有多少钱")
+    answer = "招行有 1 万\n看了账本里的：账户、持仓"
+    assert seen() == [("send", "⏳ 在想…"), ("patch", "✓ 看了账户、持仓\n⏳ 在想…"), ("patch", answer)]
+    assert len(sent) == 1 and text_of(last(sent)) == answer
+    # 填的对不上：让模型改
+    bad = call("record_move", "c3", on_date="2026-11-26", from_account=999, from_currency="CNY", from_amount=1,
+               to_account=ids["cmb"], to_currency="CNY", to_amount=1)
+    shown.clear()
+    model.replies += [tools(bad), say("从哪个账户转？")]
+    says(bot, "转一块钱")
+    assert seen() == [("send", "⏳ 在想…"), ("patch", "✓ 有没填对的\n⏳ 在改没填对的…"), ("patch", "从哪个账户转？")]
+    # 截图：先看图，看了再想
+    bot.fetch = lambda mid, key, kind: (PNG, "image/png")
+    bot.see = lambda images: SEEN
+    shown.clear()
+    model.replies.append(tools(move(ids)))
+    sends(bot, "post", {"content": [[{"tag": "img", "image_key": "img_v3_1"}, {"tag": "img", "image_key": "img_v3_2"}]]})
+    assert seen()[:2] == [("send", "⏳ 在看图…"), ("patch", "✓ 看了图（2 张）\n⏳ 在想…")]
+    assert len(shown) == 3 and buttons(shown[-1][1])[0][:2] == ("存", "save") and len(sent) == 3
+    # 模型出错：「在想」换成为什么
+    shown.clear()
+    model.replies.append(chat.LLMError("模型那边太忙"))
+    says(bot, "工资到了")
+    assert seen() == [("send", "⏳ 在想…"), ("patch", "没回成：模型那边太忙")]
+    # 不用问模型的：直接回
+    shown.clear()
+    says(bot, "存")
+    says(bot, "新对话")
+    sends(bot, "post", {"content": [[{"tag": "img", "image_key": f"img_v3_{i}"} for i in range(5)]]})
+    assert [how for how, _ in shown] == ["send"] * 3
+
+    # 「在想」没发成：回答照旧另发一张
+    def send(open_id, card):
+        if "⏳" in text_of(card):
+            raise feishu.SendError("230020 too fast")
+        sent.append((open_id, card))
+        return "om_x"
+
+    bot.send = send
+    n = len(sent)
+    model.replies.append(say("好"))
+    says(bot, "一句")
+    assert [text_of(x) for _, x in sent[n:]] == ["好"]
+    # 换成回答没成：另发一张（「在想」那张留着）
+    fake_chat(bot, sent)
+    bot.patch = lambda mid, card: (_ for _ in ()).throw(feishu.SendError("230099 boom"))
+    n = len(sent)
+    model.replies.append(say("好"))
+    says(bot, "又一句")
+    assert [text_of(x) for _, x in sent[n:]] == ["⏳ 在想…", "好"]
+    assert ok(c.get("/api/settings"))["feishu"]["last_error"] is None
+
+
+def test_thinking_card_ticks_while_the_model_is_slow():
+    """模型半天没回：隔 HEARTBEAT 秒改一下走了几秒（看得出还在想）；回好了以后不再改。"""
+    shown, now = [], [100.0]
+    p = feishu.Progress(lambda open_id, card: shown.append(("send", text_of(card))) or "om_1",
+                        lambda mid, card: shown.append(("patch", text_of(card))), ME, heartbeat=10, clock=lambda: now[0])
+    p.step(None, "在想")
+    p.step(None, "在想")  # 什么都没变的不改
+    assert shown == [("send", "⏳ 在想…")]
+    now[0] = 112.4
+    assert wait(lambda: len(shown) == 2)
+    assert shown[-1] == ("patch", "⏳ 在想…　12 秒")
+    p.step("看了账户", "在想")
+    assert shown[-1] == ("patch", "✓ 看了账户\n⏳ 在想…　12 秒")
+    p.finish(feishu_card.text_card("好"))
+    now[0] = 200.0
+    time.sleep(0.2)
+    assert shown[-1] == ("patch", "好") and len(shown) == 4
+    # 改不了卡片的（patch 是 None）不发「在想」，回答照旧发
+    shown.clear()
+    q = feishu.Progress(lambda open_id, card: shown.append(("send", text_of(card))) or "om_2", None, ME)
+    q.step(None, "在想")
+    q.finish(feishu_card.text_card("好"))
+    assert shown == [("send", "好")]
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20
@@ -870,9 +975,13 @@ def test_long_connection_delivers_messages_and_clicks(tmp_path):
     def script(on_message, on_card, fake):
         on_message({"message_id": "om_1", "chat_type": "p2p", "message_type": "text",
                     "content": json.dumps({"text": "昨天换了汇"}, ensure_ascii=False), "open_id": ME})
-        assert wait(lambda: any(p.endswith("/messages") for _, p, *_ in fake.http))
-        _, _, params, body, auth = [h for h in fake.http if h[1].endswith("/messages")][0]
-        card = json.loads(body["content"])
+        # 先发一张「在想」，回好了改同一条（PATCH）换成回答
+        assert wait(lambda: any(m == "PATCH" for m, *_ in fake.http))
+        [(_, _, params, body, auth)] = [h for h in fake.http if h[1].endswith("/messages")]
+        results["thinking"] = text_of(json.loads(body["content"]))
+        [(_, path, _, patched, _)] = [h for h in fake.http if h[0] == "PATCH"]
+        assert path == "/open-apis/im/v1/messages/om_sent"
+        card = json.loads(patched["content"])
         results["sent"] = (params, body["receive_id"], body["msg_type"], auth)
         results["click"] = on_card({"open_id": ME, "value": buttons(card)[0] and {"act": "save", "ids": buttons(card)[0][2]},
                                     "message_id": "om_sent"})
@@ -886,6 +995,7 @@ def test_long_connection_delivers_messages_and_clicks(tmp_path):
         ok(c.put("/api/settings/feishu", json={"app_id": APP_ID, "secret": SECRET}))
         assert wait(lambda: "click" in results)
         assert results["sent"] == ({"receive_id_type": "open_id"}, ME, "interactive", "Bearer t-made-up")
+        assert results["thinking"] == "⏳ 在想…"
         assert "toast" not in results["click"] and results["click"]["card"]["type"] == "raw"
         assert len(ok(c.get("/api/summary"))["moves"]) == 1
         s = ok(c.get("/api/settings"))["feishu"]
@@ -1036,7 +1146,6 @@ def test_ai_review_runs_only_when_started(setup, monkeypatch):
                                                    "problems": [{"title": "追高"}], "went_well": [], "rules": [{"rule": "等回调再进"}]}}
 
     monkeypatch.setattr("tradeledger.journal.pipeline.trade_review", review)
-    bot.patch = lambda message_id, card: patched.append((message_id, card))
     with bot.open_conn() as conn:
         chat.save_llm(conn, base="https://llm.example.com/v1", key="k-made-up")
         db.set_setting(conn, "chat_model", "m-1")
@@ -1044,6 +1153,7 @@ def test_ai_review_runs_only_when_started(setup, monkeypatch):
     assert texts(card)[1:4] == ["**AI 复盘 · 嘉信**", "**11-20 到 11-26 平掉的 2 笔**", "点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型"]
     label, act, draft_ids = buttons(card)[0]
     assert (label, act) == ("开始复盘", "save") and asked == []
+    bot.patch = lambda message_id, card: patched.append((message_id, card))
     r = bot.click({"open_id": ME, "value": {"act": act, "ids": draft_ids}, "message_id": "om_review"})
     assert r == {"toast": {"type": "info", "content": "在复盘，要一会儿，好了结论接在这张卡片上"}}
     assert wait(lambda: patched)
