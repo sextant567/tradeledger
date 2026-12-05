@@ -3,13 +3,15 @@ import type { PageProps } from '../App'
 import { api, useData } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
-import { SkelCard } from '../skeleton'
+import { Wait } from '../busy'
 import { asOf, Info, PageHead } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
 // 最近一个价超过几天才写是哪天的（周末、假日用上一个交易日的，不算旧）
 const STALE_DAYS = 4
+// 走势那张卡片还没取到时空出来的高（加上卡片下面的间距），取到了下面「全部汇率」不往下跳
+const TREND_H = 411
 
 type Point = { date: string; rate: number; source: string }
 type Series = { currency: string; quote: string; points: Point[] }
@@ -70,7 +72,7 @@ export default function Rates({ s, reload }: PageProps) {
       </div>
     </div>
   )
-  if (!series) return <>{failure}{nowTiles}{err ? <div className="error">{err}</div> : <SkelCard title={0} tools={260} chart={290} />}{market}</>
+  if (!series) return <>{failure}{nowTiles}{err ? <div className="error">{err}</div> : <Wait h={TREND_H} />}{market}</>
   const cur = series.find((p) => p.currency === key) ?? series[0]
   if (!cur) {
     return (

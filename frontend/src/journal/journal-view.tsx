@@ -1,10 +1,10 @@
-// 交易日志页的骨架：标题、页签、顶部筛选、提醒、各页签的内容。页头的数据和正在看的页签要的几份（统计、交易明细、业绩）
+// 交易日志页的架子：标题、页签、顶部筛选、提醒、各页签的内容。页头的数据和正在看的页签要的几份（统计、交易明细、业绩）
 // 由 pages/Journal.tsx 从接口分开取好传进来，还没取到的是 undefined；这里和各页签只负责显示。
 
 import { type ReactNode, useMemo } from "react";
 import { goTo, Link } from "./router";
 import { Alert, TriangleAlert } from "./ui";
-import { JournalBodySkeleton } from "../skeleton";
+import { Wait } from "../busy";
 import { ErrorBoundary } from "../ui";
 import { usePrivacy } from "./lib/privacy";
 import { AccountTab } from "./account";
@@ -72,10 +72,10 @@ export function JournalView(props: JournalViewProps) {
   const single = tab === "trades" && !!focus;  // 单笔页：筛选不显示，还带着（上一笔、下一笔在筛选以内走）
   const filterable = !UNFILTERED.has(tab) && known && !single;
   const count = `${closed} 笔已平仓` + (listedOpens ? `，另有 ${listedOpens} 笔持仓中` : "");
-  const pending = <JournalBodySkeleton />;  // 换了页签，这个页签的统计还在算
+  const pending = <Wait />;  // 换了页签，这个页签的统计还在算
   const loading = props.loadError
     ? <Alert tone="bad"><TriangleAlert /><div>页签数据加载失败：{props.loadError.message}</div></Alert>
-    : <JournalBodySkeleton />;
+    : <Wait />;
 
   let content: ReactNode;
   if (!known) {
