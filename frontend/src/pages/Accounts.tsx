@@ -508,7 +508,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
               <tr key={b.id}><td className="date">{b.on_date}</td><td>{curName(b.currency)}</td><td className="num">{money(Number(b.amount), b.currency)}</td>
                 <td className="num">{b.check ? money(b.check.expected, b.currency) : <span className="muted">—</span>}</td>
                 <td className={'num ' + (b.check ? cls(b.check.diff) : '')}>{b.check ? (b.check.diff === 0 ? '一致' : signed(b.check.diff, b.currency)) : ''}</td>
-                <td>{b.is_opening && <><Tag solo>期初</Tag>{a.kind !== 'bank' && <div className="hint nw">期初投入 {b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按当日净值'}</div>}</>}</td>
+                <td>{!!b.is_opening && <><Tag solo>期初</Tag>{a.kind !== 'bank' && <div className="hint nw">期初投入 {b.opening_invested ? money(Number(b.opening_invested), b.currency) : '按当日净值'}</div>}</>}</td>
                 <td className="num"><button className="btn small" onClick={() => edit(open, reload, `编辑${what}`, 'balances', balanceFields(what), b, { account_id: a.id })}>编辑</button></td></tr>
             ))}</tbody>
           </table>
