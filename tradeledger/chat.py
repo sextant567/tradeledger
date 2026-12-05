@@ -1930,8 +1930,8 @@ def _load_journal(c, account_id: int) -> dict | None:
 
 def _ask_trades(x: _Fill, a: dict) -> dict:
     """交易日志里一段日子平掉的交易（按平仓日，和交易页的概览同一个函数）：一个能看交易日志的账户一行。
-    交易日志的金额都是美元（和交易页一样）。"""
-    from .journal import brokers, journal_stats
+    交易日志的金额都是美元（和交易页一样）。期货账户的是净盈亏（扣了交易费用），symbol 可以是品种（MES）。"""
+    from .journal import brokers, futures, journal_stats
     span = _span(x, a)
     if span is None:
         return {}
@@ -1951,8 +1951,12 @@ def _ask_trades(x: _Fill, a: dict) -> dict:
     for acc in mine:
         data = x.journal(acc["id"])
         if not data or not data.get("as_of"):
-            if asked:  # 没点名的不列还没导入过的账户（AMP 这种还不能导入的每次都列一行太吵）
+            if asked:  # 没点名的不列还没导入过的账户（每次都列一行太吵）
                 rows.append({"account_id": acc["id"], "name": acc["name"], "empty": True})
+            continue
+        if data.get("kind") == futures.KIND:
+            rows.append({"account_id": acc["id"], "name": acc["name"], "empty": False, "as_of": data["as_of"],
+                         **futures.period_summary(data, s.isoformat(), e.isoformat(), symbol)})
             continue
         got = journal_stats.trade_stats(data, journal_stats.Filters(range="custom", start=s.isoformat(), end=e.isoformat(),
                                                                     symbol=symbol), ())

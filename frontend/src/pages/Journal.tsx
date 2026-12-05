@@ -9,6 +9,7 @@ import { api as call } from '../api'
 import type { PageProps } from '../App'
 import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
+import { FuturesView, type FuturesHead } from '../journal/futures'
 import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
@@ -110,7 +111,8 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const query: Record<string, string> = { ...extra, ...(parts.length ? { tab: parts.join(',') } : {}) }
   const compute = Object.keys(extra).length > 0
   const [privacy, setPrivacy] = usePrivacy()
-  const ready = !!head.data
+  const futures = head.data?.kind === 'futures' // 期货账户另一套页签，下面股票的统计不取
+  const ready = !!head.data && !futures
   const usesStats = !UNFILTERED.has(tab)
   const usesTrades = needsTrades(tab)
   const stats = useQuery({
@@ -174,6 +176,10 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
           : head.error ? <Alert tone="bad">{head.error.message}</Alert> : <Wait />}
       </div>
     )
+  }
+  if (futures) {
+    return <FuturesView head={head.data as unknown as FuturesHead} account={id} tab={rawTab} params={params} setParams={setParams}
+      tabUrl={(key) => tabUrl(key)} switcher={switcher} toolbar={toolbar} notices={notices} />
   }
   return (
     <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data}

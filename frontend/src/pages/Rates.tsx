@@ -4,7 +4,7 @@ import { api, useData } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
 import { Wait } from '../busy'
-import { asOf, Info, PageHead } from '../ui'
+import { asOf, Info, PageHead, Pick } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
@@ -14,11 +14,11 @@ const STALE_DAYS = 4
 const TREND_H = 411
 
 type Point = { date: string; rate: number; source: string }
-type Series = { currency: string; quote: string; points: Point[] }
+type Series = { currency: string; quote: string; unit: number; points: Point[] }
 
-// 方案第 9、12 节：汇率都从中国外汇交易中心取（10-28 定的）。从上到下：美元、港币现在的（10-25 从标题下面挪到这里）；
-// 这两个的走势图，图下面一行写这段时间的最高、最低、涨跌，每天的数点开才列、在固定高的框里滚（10-28 改的：以前图下面
-// 直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部；汇率从哪来写在图上面的 ⓘ 里。
+// 方案第 9、12 节：汇率都从中国外汇交易中心取（10-28 定的）。从上到下：常用的几种现在的（12-05 从美元、港币两种加到八种，
+// 日元按 100 日元）；它们的走势图（八种放不下分段按钮，币种在下拉里挑），图下面一行写这段时间的最高、最低、涨跌，每天的数
+// 点开才列、在固定高的框里滚（10-28 改的：以前图下面直接列 60 天，要翻很久才到下面的全表）；外汇交易中心报的全部。
 // 「刷新」马上取一次汇率和持仓的价格，后台本来每小时取；这次没取全当场写出来，不然点了和没点看着一样
 export default function Rates({ s, reload }: PageProps) {
   // 每天的汇率另取（12-05 从整页的数里拆出来的：只有这个页签用）；记在 useData 里，换页签回来不用再等，刷新完 s 变了跟着再取
@@ -52,8 +52,8 @@ export default function Rates({ s, reload }: PageProps) {
     <div className="tiles">
       {s.rates_now.map((p: any) => (
         <div className="tile" key={p.currency}>
-          <div className="label">{curName(p.currency)}</div>
-          <div className="value">{rate(p.rate)} <small>{curName(p.quote)}</small></div>
+          <div className="label">{p.unit > 1 && `${p.unit} `}{curName(p.currency)}</div>
+          <div className="value">{rate(p.rate * p.unit)} <small>{curName(p.quote)}</small></div>
           {old(p.date) && <div className="note">截至 {md(p.date)}</div>}
         </div>
       ))}
@@ -82,11 +82,13 @@ export default function Rates({ s, reload }: PageProps) {
       </>
     )
   }
-  const name = curName(cur.currency)
+  const name = `${cur.unit} ${curName(cur.currency)}`
+  // 日元按 100 日元画、列（库里存 1 日元的）
+  const points = cur.unit > 1 ? cur.points.map((p) => ({ ...p, rate: p.rate * cur.unit })) : cur.points
   // 图上一打开画的那一段（最近一天往前 span 天）：最高、最低、头尾涨跌，每天的数也列这一段
-  const tail = cur.points[cur.points.length - 1]
+  const tail = points[points.length - 1]
   const from = span ? new Date(Date.parse(tail.date) - span * 86400000).toISOString().slice(0, 10) : ''
-  const shown = cur.points.filter((p) => p.date >= from)
+  const shown = points.filter((p) => p.date >= from)
   const hi = shown.reduce((a, p) => (p.rate > a.rate ? p : a))
   const lo = shown.reduce((a, p) => (p.rate < a.rate ? p : a))
   const head = shown[0]
@@ -94,7 +96,7 @@ export default function Rates({ s, reload }: PageProps) {
   const day = (d: string) => (span ? md(d) : d)
   // 手里这种外币换汇的平均成本（「流水」的外币成本，按本位币算）：本位币是人民币时才和图上「合多少人民币」对得上
   const pool = s.base === 'CNY' ? s.fx_pools.find((p: any) => p.currency === cur.currency && p.qty > 0 && p.avg_cost) : null
-  const mark = pool ? { value: pool.avg_cost, label: `平均成本 ${rate(pool.avg_cost)}` } : undefined
+  const mark = pool ? { value: pool.avg_cost * cur.unit, label: `平均成本 ${rate(pool.avg_cost * cur.unit)}` } : undefined
   return (
     <>
       {failure}
@@ -104,15 +106,15 @@ export default function Rates({ s, reload }: PageProps) {
         <h2>
           <span className="t">走势</span>
           <span className="tools">
-            <span className="seg">{series.map((p) => <button key={p.currency} className={p === cur ? 'on' : ''} aria-pressed={p === cur} onClick={() => setKey(p.currency)}>{curName(p.currency)}</button>)}</span>
+            <Pick size="xs" className="cur-pick" required label="币种" value={cur.currency} options={series.map((p): [string, string] => [p.currency, curName(p.currency)])} onChange={setKey} />
             <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
           </span>
         </h2>
         <div className="legend">
-          <span>1 {name}折人民币</span>
+          <span>{name}折人民币</span>
           {mark && <Info>虚线为换汇的平均成本</Info>}
         </div>
-        <RateChart key={`${cur.currency}-${span}`} points={cur.points} label={`1 ${name}`} unit="人民币" span={span} mark={mark} />
+        <RateChart key={`${cur.currency}-${span}`} points={points} label={name} unit="人民币" span={span} mark={mark} />
         <div className="rate-stats">
           <span className="nw"><span className="muted">最高</span> {rate(hi.rate)} <span className="muted">{day(hi.date)}</span></span>
           <span className="nw"><span className="muted">最低</span> {rate(lo.rate)} <span className="muted">{day(lo.date)}</span></span>
@@ -122,7 +124,7 @@ export default function Rates({ s, reload }: PageProps) {
         {days && (
           <div className="day-list">
             <table>
-              <thead><tr><th>日期</th><th className="num">1 {name}折人民币</th></tr></thead>
+              <thead><tr><th>日期</th><th className="num">{name}折人民币</th></tr></thead>
               <tbody>
                 {[...shown].reverse().map((r) => <tr key={r.date}><td className="date">{r.date}</td><td className="num">{rate(r.rate)}</td></tr>)}
               </tbody>

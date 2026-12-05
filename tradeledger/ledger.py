@@ -6,7 +6,8 @@
 - 存的是原币的数（monthly._Book.facts），读的时候按本位币折（monthly.assemble）：换本位币不用重算存着的账，
   和现算的（monthly.build_monthly）一分不差
 - 按过去的日子折本位币的（每月折算用的汇率、走势过去的月底、流水那天的费用和点差、外币成本）
-  三种本位币各算好一份（ledger_past，第 13 版）：读页面的汇率只读最近的（db.load_all 的 recent），不用从 2024 年读起
+  人民币、美元、港币和设置页上挑的本位币各算好一份（ledger_past，第 13 版）：读页面的汇率只读最近的（db.load_all 的 recent），
+  不用从 2024 年读起；别的本位币（对话里说了以欧元展示）问到了用全部的汇率现算
 - 改了账（流水、余额、持仓、买卖、还款、贷款、汇率、价格、交易日志……）触发器在 ledger_dirty 记下这个事务改到的最早一天；
   改东西的请求一完、后台每 5 分钟、读表以前都补算一次（refresh）：从那个月起重算到这个月，今天的账户每次都整个重算。
   换了一天也重算（这个月算到今天）
@@ -69,9 +70,18 @@ def refresh(conn: db.Connection, today: date | None = None) -> bool:
 
 
 def _due(conn: db.Connection, today: date) -> bool:
-    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）、按过去的日子折的还没算过（刚升到第 13 版）。"""
+    """换了一天、有改了没算的、平时的花销还没算过（刚升到第 10 版）、按过去的日子折的还没算过（刚升到第 13 版，
+    或者设置页刚换了一种没算过的本位币）。"""
     return conn.execute("SELECT (SELECT computed_on FROM ledger_state) IS DISTINCT FROM %s OR EXISTS (SELECT 1 FROM ledger_dirty) "
-                        "OR (SELECT spend FROM ledger_state) IS NULL OR NOT EXISTS (SELECT 1 FROM ledger_past)", (today,)).fetchone()[0]
+                        "OR (SELECT spend FROM ledger_state) IS NULL OR NOT EXISTS (SELECT 1 FROM ledger_past WHERE base = %s)",
+                        (today, db.base(conn))).fetchone()[0]
+
+
+def past_bases(conn: db.Connection) -> tuple[str, ...]:
+    """补算时按过去的日子折好的本位币：人民币、美元、港币（calc.STORED_BASES），和设置页上挑的。别的（欧元这些）
+    只在对话里说了以它展示、接口带了它的时候用，每次都多算一份不划算（编的库一种 9 毫秒，r76s 上慢好几倍），问到了现算。"""
+    b = db.base(conn)
+    return calc.STORED_BASES if b in calc.STORED_BASES else (*calc.STORED_BASES, b)
 
 
 def global_facts(book: monthly._Book, data: dict) -> dict:
@@ -140,7 +150,7 @@ def _compute(conn: db.Connection, data: dict, today: date, state, dirty: list[da
 
 
 def _store_past(conn: db.Connection, data: dict, today: date, book: monthly._Book) -> None:
-    """三种本位币各算一份按过去的日子折的（ledger_past，第 29 节），用全部的汇率：读页面的只读最近的汇率，不用从 2024 年读起。
+    """几种本位币（past_bases）各算一份按过去的日子折的（ledger_past，第 29 节），用全部的汇率：读页面的只读最近的汇率，不用从 2024 年读起。
     - months：「每月」每个月折算用到的汇率（月初、月底、上个月底……，monthly.Ctx.rate 查过的），和缺汇率的币种
     - trend：总览走势过去的月底（月底已经开始记的账户加在途，负债是那天剩的本金，都按那天的汇率）
     - fx：每笔流水的费用和点差、外币成本、今年的费用、销户那天的汇率（calc.fx_history）
@@ -149,7 +159,7 @@ def _store_past(conn: db.Connection, data: dict, today: date, book: monthly._Boo
     facts = _facts(conn)
     ends = db.rows(conn, "SELECT month, to_day, assets FROM ledger_months WHERE month < %s ORDER BY month", (today.replace(day=1),))
     spends, past = {}, []
-    for base, ctx in _ctxs(conn, calc.BASES, book.market).items():
+    for base, ctx in _ctxs(conn, past_bases(conn), book.market).items():
         months = [monthly.assemble(f, ctx) for f in facts]
         spend, n = monthly.usual_spend({"months": months, "full_from": monthly.full_from(months)})
         spends[base] = [None if spend is None else str(spend), n]
@@ -212,14 +222,13 @@ def load_monthly(conn: db.Connection, today: date | None = None, base: str = "CN
     today = today or calc.today_bj()
     if _in_tx(conn):
         return monthly.build_monthly(db.load_all(conn), today, base)
-    refresh(conn, today)
 
     def assemble(recent: bool) -> dict:
         with _reading(conn):
             ctx = _ctx(conn, base, today if recent else None)
             months = [monthly.assemble(f, ctx) for f in _facts(conn)]
         return monthly.from_months(months, today, base, ctx)
-    return recent_first(assemble)
+    return recent_first(assemble, stored(conn, base, today))
 
 
 def trend_past(conn: db.Connection, today: date | None = None, base: str = "CNY") -> list[dict] | None:
@@ -238,9 +247,21 @@ def load_past(conn: db.Connection, today: date | None = None, base: str = "CNY",
     return None if got is None else _loads(got[0])
 
 
-def recent_first(compute: Callable[[bool], T]) -> T:
+def stored(conn: db.Connection, base: str, today: date | None = None) -> bool:
+    """这种本位币按过去的日子折的补算时算好了没有（past_bases）：先补算再看。在事务里的是 False（现算）。"""
+    today = today or calc.today_bj()
+    if _in_tx(conn):
+        return False
+    refresh(conn, today)
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM ledger_past WHERE base = %s)", (base,)).fetchone()[0]
+
+
+def recent_first(compute: Callable[[bool], T], recent: bool = True) -> T:
     """先只读最近的汇率、用补算时折好的算（compute(True)）；按更早的日子查了（calc.PastRate：该存的没存）记一笔，
-    用全部的汇率再算一遍（compute(False)）。测试里（TRADELEDGER_STRICT_RATES）直接报错，好知道哪里漏存了。"""
+    用全部的汇率再算一遍（compute(False)）。测试里（TRADELEDGER_STRICT_RATES）直接报错，好知道哪里漏存了。
+    recent 是 False 的（这种本位币没算好，stored）直接用全部的汇率算。"""
+    if not recent:
+        return compute(False)
     try:
         return compute(True)
     except calc.PastRate:

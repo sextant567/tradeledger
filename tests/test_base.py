@@ -1,4 +1,4 @@
-"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币折，美元和港币之间用两种对人民币的汇率相除；
+"""本位币切换（方案第 9 节）：汇总按人民币、美元、港币或常用的几种外币折，外币之间用两种对人民币的汇率相除；
 外币成本跟着本位币算；汇率、价格一小时取一次。"""
 
 import json
@@ -95,16 +95,19 @@ def test_fx_pools_in_usd(book):
 
 
 def test_rate_tiles_and_history(book):
-    """汇率页签：只有美元、港币对人民币两个（10-28 起），不跟着本位币变；用到别的货币也不取、不写，缺它的汇率写出来。"""
+    """汇率页签：最上面、图上是常用的几种对人民币的（12-05 从美元、港币两种加到八种），日元按 100 日元写，取到过的才写，
+    不跟着本位币变；用到别的货币也不取、不写，缺它的汇率写出来。"""
     conn, _ = book
+    rate(conn, "2026-10-01", "JPY", "0.0463")
+    rate(conn, "2026-10-01", "CHF", "8.2")  # 不是常用的：不写在最上面
     cmb = next(a for a in db.load_all(conn)["accounts"] if a["name"] == "招行")["id"]
-    add(conn, "balances", account_id=cmb, currency="JPY", on_date="2026-10-01", amount="100000")
-    tiles = lambda s: [(x["currency"], x["quote"], x["rate"]) for x in s["rates_now"]]
-    two = [("USD", "CNY", Decimal("6.66")), ("HKD", "CNY", Decimal("0.849"))]
-    assert tiles(summary(conn)) == tiles(in_base("USD")(conn)) == tiles(in_base("HKD")(conn)) == two
-    hist = {(h["currency"], h["quote"]): h["points"] for h in summary(conn)["rate_history"]}
-    assert list(hist) == [("USD", "CNY"), ("HKD", "CNY")]
-    assert summary(conn)["missing_rates"] == ["JPY"]
+    add(conn, "balances", account_id=cmb, currency="TWD", on_date="2026-10-01", amount="100000")
+    tiles = lambda s: [(x["currency"], x["quote"], x["unit"], x["rate"]) for x in s["rates_now"]]
+    want = [("USD", "CNY", 1, Decimal("6.66")), ("HKD", "CNY", 1, Decimal("0.849")), ("JPY", "CNY", 100, Decimal("0.0463"))]
+    assert tiles(summary(conn)) == tiles(in_base("USD")(conn)) == tiles(in_base("JPY")(conn)) == want
+    hist = {(h["currency"], h["quote"]): h["unit"] for h in summary(conn)["rate_history"]}
+    assert hist == {("USD", "CNY"): 1, ("HKD", "CNY"): 1, ("JPY", "CNY"): 100}
+    assert summary(conn)["missing_rates"] == ["TWD"]
 
 
 def test_rates_market_table(book):
@@ -126,8 +129,9 @@ def test_missing_base_rate(conn):
     s = in_base("USD")(conn)
     # 缺汇率写在页面标题下面（每个页签都看得到），提醒里不再写一遍
     assert s["missing_rates"] == ["USD"] and not any("汇率" in x["text"] for x in s["alerts"])
+    assert in_base("EUR")(conn)["missing_rates"] == ["EUR"]
     with pytest.raises(ValueError):
-        in_base("EUR")(conn)
+        in_base("MOP")(conn)  # 澳门元不在能挑的里面
 
 
 # ---------- 一小时取一次 ----------
@@ -159,7 +163,8 @@ def test_summary_endpoint_takes_base(tmp_path):
     client = make_client(tmp_path, counting_fetch())
     assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"
     assert client.get("/api/summary").json()["base"] == "CNY"
-    assert client.get("/api/summary?base=EUR").status_code == 422
+    assert client.get("/api/summary?base=EUR").json()["base"] == "EUR"
+    assert client.get("/api/summary?base=MOP").status_code == 422
 
 
 def test_summary_is_split_for_the_overview(tmp_path):
@@ -180,7 +185,7 @@ def test_summary_is_split_for_the_overview(tmp_path):
     got = client.get("/api/trend?base=HKD").json()
     assert got == {"trend": full["trend"], "future": full["future"]} and got["future"]
     assert client.get("/api/rates").json() == full["rate_history"] != []
-    assert client.get("/api/trend?base=EUR").status_code == 422
+    assert client.get("/api/trend?base=MOP").status_code == 422
 
 
 def test_base_is_picked_on_settings_page_and_every_page_follows(tmp_path):
@@ -191,7 +196,7 @@ def test_base_is_picked_on_settings_page_and_every_page_follows(tmp_path):
     for url in ("/api/summary", "/api/monthly", "/api/invest"):
         assert client.get(url).json()["base"] == "USD", url
     assert client.get("/api/summary?base=HKD").json()["base"] == "HKD"  # 给了的照给的
-    assert client.put("/api/settings/base", json={"base": "EUR"}).status_code == 422
+    assert client.put("/api/settings/base", json={"base": "MOP"}).status_code == 422
     with client.app.state.feishu.open_conn() as conn:
         assert feishu.config(conn)["base"] == "USD"
         assert "base" not in json.loads(db.setting(conn, "feishu") or "{}")
@@ -217,7 +222,7 @@ def test_refresh_at_most_hourly(tmp_path, monkeypatch):
     client = make_client(tmp_path, counting_fetch(), rates)
     post = lambda q="": client.post("/api/refresh" + q, json={}).json()
     first = post()
-    assert first["market"]["ok"] == ["USD/CNY", "HKD/CNY"] and rates.calls == 1
+    assert first["market"]["ok"] == [f"{c}/CNY" for c in calc.MAJORS] and rates.calls == 1
     assert post()["cached"] and rates.calls == 1  # 一小时内再问，用上次的
     assert "cached" not in post("?force=true") and rates.calls == 2  # 点了汇率页签的「刷新」
     monkeypatch.setattr(server, "REFRESH_SECONDS", 0)

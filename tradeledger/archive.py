@@ -13,7 +13,6 @@ from decimal import Decimal
 from . import db, ledger, monthly
 from .calc import ZERO, D, add_months, day, month_end, month_key
 
-BASES = ("CNY", "USD", "HKD")
 FROM_KEY = "monthly_archive_from"
 TABLES = {"moves": "流水", "balances": "余额", "positions": "持仓", "trades": "买卖", "loan_payments": "还款", "loans": "贷款", "accounts": "账户"}
 DATE_FIELDS = ("on_date", "paid_on", "first_due")
@@ -50,9 +49,12 @@ def sync(conn: db.Connection, today: date, report: dict | None = None) -> list[s
 
 def _store(conn: db.Connection, today: date, months: list[str]) -> None:
     at = db.now_bj().isoformat(timespec="seconds")
-    reports = {base: ledger.load_monthly(conn, today, base) for base in BASES}  # 先读好：读表要自己开事务
+    # 存补算时算好的几种本位币（人民币、美元、港币和设置页上挑的）：别的要现算，r76s 上一种零点几秒。
+    # 后来换成的本位币，换以前过完的月份没有存档，「每月」上不比
+    bases = ledger.past_bases(conn)
+    reports = {base: ledger.load_monthly(conn, today, base) for base in bases}  # 先读好：读表要自己开事务
     with conn.transaction():
-        for base in BASES:
+        for base in bases:
             for m in reports[base]["months"]:
                 if m["month"] in months:
                     conn.execute("""INSERT INTO monthly_archive (month, base, body, archived_at) VALUES (%s, %s, %s, %s)

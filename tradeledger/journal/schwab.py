@@ -60,6 +60,7 @@ class ParseResult:
     skipped: Counter = field(default_factory=Counter)  # 跳过的行：Action → 行数
     coverage: tuple[date, date] | None = None  # 导出的起止日期，只有 JSON 有（FromDate、ToDate）
     warnings: list[str] = field(default_factory=list)
+    statement: dict | None = None  # 结单里另外的数：月末权益、经纪商的平仓盈亏、费用明细……（期货的月结单才有，amp.py）
 
 
 def clean_file(name: str, text: str) -> str:
