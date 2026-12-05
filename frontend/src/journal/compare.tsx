@@ -99,7 +99,7 @@ function CompareBody({ compare }: { compare: ComparePart }) {
           + (body.counts.some((n) => n < MIN_SAMPLE) ? `有一组不足 ${MIN_SAMPLE} 笔。` : "")}
       </p>
       <h3 style={{ margin: "16px 0 8px" }}>按交易顺序的累计占净值</h3>
-      <SeriesChart series={[{ name: `A：${compare.a}`, color: "--accent", values: body.series[0] }, { name: `B：${compare.b}`, color: "--bench", values: body.series[1] }]}
+      <SeriesChart series={[{ name: `A：${compare.a}`, color: "--cat-1", values: body.series[0] }, { name: `B：${compare.b}`, color: "--bench", values: body.series[1] }]}
         label="两组按交易顺序的累计盈亏占净值" format={(x) => signed(x, 2)} xLabel="第 N 笔" />
     </div>
   );

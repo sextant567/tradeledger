@@ -15,7 +15,7 @@ import type { Filters, Inf, TrendMetric } from "./types";
 const STORE = "tradeledger.journal.trend";
 const PERIODS: [string, string][] = [["day", "日"], ["week", "周"], ["month", "月"]];
 const MAX_METRICS = 3;
-const COLORS = ["--series-1", "--series-2", "--series-3"];
+const COLORS = ["--cat-1", "--cat-2", "--cat-3"];
 type Chosen = { keys: string[]; period: string };
 const DEFAULTS: Chosen[] = [{ keys: ["cum_pnl"], period: "day" }, { keys: ["net_pnl", "win_rate"], period: "week" }];
 

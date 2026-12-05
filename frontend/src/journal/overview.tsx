@@ -7,7 +7,7 @@ import { el } from "./lib/dom";
 import { alpha, type ChartColors, EChart, baseOption } from "../echart";
 import { direction, isNum, num, rate, signed } from "./lib/numbers";
 import { isPrivate } from "./lib/privacy";
-import { Card, dayLabel, factor, fmtR, Meter, money, moneyTick, Pnl, pnlNode, pctTick, RMultiple, Ring, Tile, TradeReadout, trimZeros, WinGauge } from "./bits";
+import { Card, dayLabel, factor, fmtR, Meter, money, moneyTick, Pnl, pnlNode, pctTick, RMultiple, Ring, signedMoney, Tile, TradeReadout, trimZeros, WinGauge } from "./bits";
 import { type CalendarCell, MonthCalendar } from "./calendar";
 import { ScatterPlot } from "./charts";
 import { dailyBars, lineChart, TimeChart } from "./time-chart";
@@ -63,7 +63,7 @@ export function OverviewTab({ stats, account, trades, opens, unit, openDay, open
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
         </div>
         {s.open?.count ? (
-          <p className="muted small">{`另有 ${s.open.count} 笔持仓中，浮动 ${money(s.open.pnl)}（占净值 ${signed(s.open.nav, 2)}），未计入统计`}</p>
+          <p className="muted small">{`未平仓 ${s.open.count} 笔 · 浮动盈亏 ${signedMoney(s.open.pnl)} · 不计入`}</p>
         ) : null}
       </section>
       <section className="dash-top">
@@ -95,7 +95,7 @@ function ScoreRadar({ stats }: { stats: TradeStats }) {
   const signature = JSON.stringify(axes.map((a) => a.score));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
-    const color = c.v("--series-1");
+    const color = c.v("--text-2");
     return {
       ...baseOption(c),
       radar: { radius: "66%", center: ["50%", "54%"], splitNumber: 4, indicator: axes.map((a) => ({ name: a.name, max: 100 })),

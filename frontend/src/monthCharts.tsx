@@ -159,7 +159,7 @@ export function MonthBars(props: {
       ],
     }
   }, [signature])
-  if (!months.length) return <div ref={ref} className="muted">还没有数</div>
+  if (!months.length) return <div ref={ref} className="muted">暂无数据</div>
   const sq = (color: string, size = 10) => <span style={{ width: size, height: size, borderRadius: 2, background: color, display: 'inline-block' }} />
   const netKey = net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变动'}</span>
   const rows = props.legendRows
@@ -183,7 +183,7 @@ export function MonthBars(props: {
 }
 
 // 瀑布：「每月」页净资产从期初一类一类加减到期末。合计的柱子从 0 起，别的柱子接着上一步
-export function Waterfall(props: { steps: { label: string; value: number; total?: boolean }[]; currency: string; label: string }) {
+export function Waterfall(props: { steps: { label: string; value: number; total?: boolean; color?: string }[]; currency: string; label: string }) {
   const { currency } = props
   const steps = props.steps.filter((s) => s.total || s.value !== 0)
   const [ref, width] = useWidth()
@@ -205,7 +205,7 @@ export function Waterfall(props: { steps: { label: string; value: number; total?
   const build = useCallback((c: ChartColors) => {
     const ticks = niceTicks(Math.min(0, ...bars.flatMap((b) => [b.from, b.to])), Math.max(1, ...bars.flatMap((b) => [b.from, b.to])), 4)
     const bw = Math.max(8, Math.min(36, slot * 0.55))
-    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--asset-2)' : b.value >= 0 ? 'var(--up-2)' : 'var(--down-2)')
+    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--text-3)' : b.color ?? 'var(--text-3)')  // 每一步用它那一类的颜色，增减看柱子往上还是往下
     return {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
@@ -232,7 +232,7 @@ export function Waterfall(props: { steps: { label: string; value: number; total?
       }],
     }
   }, [signature])
-  if (!steps.length) return <div ref={ref} className="muted">还没有数</div>
+  if (!steps.length) return <div ref={ref} className="muted">暂无数据</div>
   return (
     <div className="chart" ref={ref}>
       <EChart build={build} height={240} label={props.label} />

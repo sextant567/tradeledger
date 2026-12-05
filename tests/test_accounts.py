@@ -137,7 +137,7 @@ def test_in_transit_counts_as_asset_and_alerts(conn):
     # 超过 5 个工作日没到账标出来（10-14 周三汇出，10-22 周四是第 6 个工作日）
     s = summary(conn, today=date(2026, 10, 22))
     assert s["moves"][0]["transit_overdue"]
-    assert any("未到账" in a["text"] for a in s["alerts"])
+    assert any(a["text"].startswith("在途超时 · ") for a in s["alerts"])
 
 
 def flow(conn, account, day_, amount, action="Wire Funds", id_=None):
@@ -177,7 +177,7 @@ def test_a_wire_with_no_matching_deposit_is_listed_and_alerted(conn):
     assert [x["move_id"] for x in r["open_moves"]] == [m["id"]]
     assert [c["id"] for c in r["open_moves"][0]["candidates"]] == ["2026-10-16-9000"]
     s = transfers.add_to_summary({"alerts": []}, db.load_all(conn))
-    assert "1 笔流水未匹配" in s["alerts"][0]["text"] and "1 笔券商出入金未记流水" in s["alerts"][0]["text"]
+    assert s["alerts"][0]["text"] == "待对账 2 笔"
     # 手动配上就不再列（金额不一样也行：人认的）
     add(conn, "transfer_links", move_id=m["id"], account_id=schwab, flow_id="2026-10-16-9000")
     r = transfers.reconcile(db.load_all(conn))

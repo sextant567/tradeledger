@@ -11,7 +11,7 @@ echarts.use([BarChart, CustomChart, LineChart, RadarChart, ScatterChart, AxisPoi
 
 export type ChartColors = {
   v: (name: string) => string;   // 任意一个 CSS 变量的值，比如 c.v("--accent")
-  css: (color: string) => string; // 页面上写的颜色（"var(--asset-2)"）换成真正的值
+  css: (color: string) => string; // 页面上写的颜色（"var(--cat-2)"）换成真正的值
   text: string; text2: string; muted: string; grid: string; axis: string; surface: string; accent: string; bench: string;
   up: string; down: string; font: string;
 };
@@ -22,7 +22,7 @@ function readColors(node: HTMLElement): ChartColors {
   return {
     v, css: (color) => color.replace(/^var\((--[\w-]+)\)$/, (_, name: string) => v(name)),
     text: v("--text"), text2: v("--text-2"), muted: v("--text-3"), grid: v("--grid"), axis: v("--line-strong"), surface: v("--surface"),
-    accent: v("--accent"), bench: v("--series-2"), up: v("--up-soft"), down: v("--down-soft"), font: css.fontFamily,
+    accent: v("--accent"), bench: v("--text-3"), up: v("--up-fill"), down: v("--down-fill"), font: css.fontFamily,
   };
 }
 
@@ -56,7 +56,7 @@ export const axisText = (c: ChartColors) => ({ color: c.muted, fontSize: 12 });
 /** 提示框的样子：和全站的弹层一样 */
 export const tipBox = (c: ChartColors) => ({
   confine: true, padding: [10, 12], backgroundColor: c.v("--pop"), borderColor: c.v("--line"), borderWidth: 1, textStyle: { color: c.text, fontSize: 12 },
-  extraCssText: "border-radius: 8px; box-shadow: 0 6px 20px rgba(20, 16, 60, 0.12); min-width: 170px;",
+  extraCssText: "border-radius: 8px; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12); min-width: 170px;",
 });
 
 const esc = (text: unknown) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
@@ -65,17 +65,17 @@ const esc = (text: unknown) => String(text).replace(/[&<>"]/g, (ch) => ({ "&": "
 // heads：两列数的时候（比如「这个月」「累计」）每行写 value 和 value2，头上一行写列名，各列右对齐
 export function tipHtml(title: string, rows: { name: string; value: string; value2?: string; color?: string; bold?: boolean }[], heads?: [string, string]): string {
   const sq = (r: (typeof rows)[number]) => r.color ? `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:${r.color}"></span>` : "";
-  const head = title ? `<div style="margin-bottom:4px;font-weight:600">${esc(title)}</div>` : "";
+  const head = title ? `<div style="margin-bottom:4px;font-weight:500">${esc(title)}</div>` : "";
   if (heads) {
     const cell = (text: string, style = "") => `<span style="text-align:right;${style}">${esc(text)}</span>`;
     const top = `<span></span>${cell(heads[0], "opacity:.7")}${cell(heads[1], "opacity:.7")}`;
     const line = (r: (typeof rows)[number]) => {
-      const b = r.bold ? "margin-top:4px;font-weight:600" : "";
+      const b = r.bold ? "margin-top:4px;font-weight:500" : "";
       return `<span style="${b}">${sq(r)}${esc(r.name)}</span>${cell(r.value, b)}${cell(r.value2 ?? "", b)}`;
     };
     return `${head}<div style="display:grid;grid-template-columns:auto auto auto;column-gap:16px;font-variant-numeric:tabular-nums">${top}${rows.map(line).join("")}</div>`;
   }
-  const line = (r: (typeof rows)[number]) => `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums;${r.bold ? "margin-top:4px;font-weight:600" : ""}">`
+  const line = (r: (typeof rows)[number]) => `<div style="display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums;${r.bold ? "margin-top:4px;font-weight:500" : ""}">`
     + `<span>${sq(r)}${esc(r.name)}</span><span>${esc(r.value)}</span></div>`;
   return `${head}${rows.map(line).join("")}`;
 }

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Chip, Group, MultiSelect, NumberInput, Popover, Select } from "@mantine/core";
 import { DatePicker } from "@mantine/dates";
 import type { Filters, TradeStats } from "./types";
+import { Period, periodRange } from "../period";
+import { todayBJ } from "../fmt";
 
 export const DEFAULT_FILTERS: Filters = {
   range: "all", start: "", end: "", asset: "", direction: "", symbol: "", horizon: "", status: "", outcome: "", weekdays: "", months: "",
@@ -28,6 +30,24 @@ const GROUPS: [string, string][] = [["common", "常用"], ["time", "时间"], ["
 
 const label = (options: [string, string][], value: string) => options.find(([v]) => v === value)?.[1] ?? value;
 const list = (x: string, sep: string) => (x ? x.split(sep) : []);
+
+/** 期间：全站同一个选择器（period.tsx，docs/ui.md 第 8.2 节），交易日志自己记、默认全部。
+ *  后端认的是 range（all、ytd、7、30、90、custom）加 start、end：本月、上月、近 12 个月、往年都换成 custom 的起止 */
+const RANGE_KEY: Record<string, string> = { all: "all", ytd: "ytd", "7": "7d", "30": "30d", "90": "90d" };
+export function RangePeriod({ filters, stats, onFilters }: { filters: Filters; stats?: TradeStats; onFilters: (f: Filters) => void }) {
+  const value = filters.range === "custom" ? `${filters.start}~${filters.end}` : RANGE_KEY[filters.range] ?? "all";
+  const today = todayBJ();
+  const choose = (k: string) => {
+    const back = Object.entries(RANGE_KEY).find(([, v]) => v === k)?.[0];
+    if (back) return onFilters({ ...filters, range: back, start: "", end: "" });
+    const [start, end] = periodRange(k, today);
+    onFilters({ ...filters, range: "custom", start, end });
+  };
+  const first = stats?.first ? stats.first.slice(0, 4) : today.slice(0, 4);
+  const years: string[] = [];
+  for (let y = Number(today.slice(0, 4)) - 1; y >= Number(first); y--) years.push(String(y));
+  return <Period value={value} onChange={choose} years={years} max={stats?.end ?? today} />;
+}
 
 /** 时间范围按钮：几个常用的，或者在日历上选一段 */
 export function RangeButton({ filters, stats, onFilters }: { filters: Filters; stats?: TradeStats; onFilters: (f: Filters) => void }) {

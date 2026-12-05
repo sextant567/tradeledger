@@ -793,10 +793,10 @@ class Bot:
                          if x.get("act") == do), None)
             try:
                 got = self.confirm(c, do)
-                tip = f"记上了 {got} 期" if do["k"] == "through" else "记上了" + (f"：{what}" if what else "")
+                tip = f"已确认 {got} 期" if do["k"] == "through" else "已确认" + (f"：{what}" if what else "")
                 kind = "success"
             except db.Conflict:
-                tip, kind = "已经确认过了", "info"
+                tip, kind = "此前已确认", "info"
             except (db.NotFound, db.Refused) as e:
                 return {"toast": {"type": "error", "content": str(e)[:120]}}
             except HTTPException as e:
@@ -948,7 +948,7 @@ class Bot:
                         lines += feishu_card.review_result(done["result"])
                         rich = True
                     else:
-                        lines.append(f"✅ 已保存：{what}")
+                        lines.append(f"已保存：{what}")  # 完成不上色：不带绿的 ✅
                 except (db.Refused, db.Conflict, db.NotFound) as e:
                     lines.append(f"保存失败：{what}，{e}")
                     failed.append(lines[-1])
@@ -1184,11 +1184,11 @@ def collect(c, today: date, base: str) -> tuple[list[dict], list[dict]]:
     for r in s["this_month"]["loans"]:
         if r["due"] <= today and not r["confirmed"] and not (r["loan_id"] in through and r["due"].isoformat() <= until):
             due.append({"due": r["due"].isoformat(), "act": {"k": "loan", "id": r["loan_id"], "p": r["period"]},
-                        "text": f"{r['name']} 第 {r['period']} 期应还 {feishu_card.amt(r['payment'], r['currency'])}"})
+                        "text": f"{r['name']} 第 {r['period']} 期 · {feishu_card.amt(r['payment'], r['currency'])}"})
     for r in s["this_month"]["dca"]:
         if r.get("due") and r["due"] <= today and not r.get("confirmed") and not r.get("skipped"):
             due.append({"due": r["due"].isoformat(), "act": {"k": "dca", "id": r["plan_id"], "due": r["due"].isoformat()},
-                        "text": f"定投 {r['name']} 待扣款 {feishu_card.amt(r['amount'], r['currency'])}"})
+                        "text": f"定投 {r['name']} · {feishu_card.amt(r['amount'], r['currency'])}"})
     due.sort(key=lambda r: r["due"])
     return due, alerts
 

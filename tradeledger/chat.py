@@ -458,7 +458,7 @@ RULES = """你是一个个人账本里的记账助手。用户用大白话说发
 改、删以前记的（不是这个会话里的）：
 - 以前记的流水、余额、买卖记错了、要删掉用 change_record：写清楚是哪一条（哪天、哪个账户、多少），账本去找
   （你看不到以前的流水；对上了好几条、一条都没对上的账本会告诉你，再问用户）。这个会话里刚记的照下面用 replaces、undo_saved
-- 认某个月现在算的账（每月页上存档和现在算的不一样）用 accept_month
+- 认某个月现在算的账（报表页上存档和现在算的不一样）用 accept_month
 
 改、撤销（历史里每张草稿的结果都写着编号，比如「草稿 12」）：
 - 用户说刚才哪一张不对（金额、日期、账户，或者记错了种类）：照改过的重新调一次工具、填完整，replaces 写那张的编号；
@@ -830,7 +830,7 @@ TOOLS = [
         "new_arrived_on": _date("跨境汇款的到账日期改成哪天"),
         "new_note": {"type": "string", "description": "备注改成什么"},
     }, ["what", "action"]),
-    _fn("accept_month", "认某个月现在算的账：每月页上那个月存的数和现在算的不一样（补填了余额、改了以前的流水），按现在的重新存。", {
+    _fn("accept_month", "认某个月现在算的账：报表页上那个月存的数和现在算的不一样（补填了余额、改了以前的流水），按现在的重新存。", {
         "month": {"type": "string", "description": "哪个月，写成 2026-09；没说的不写，按上个月"},
     }, []),
     _fn("undo_saved", "撤销这个会话里存过的一张：记进账本的那几条删掉，改过的改回去。", {
@@ -839,7 +839,7 @@ TOOLS = [
     # ---------- 看数（agent）：账本算好的数回给模型，用户看不到；模型看完用 show 排卡片 ----------
     _fn("get_overview", "看总览：净资产、资产、负债（平均年利率、一年利息）、在路上的钱；总览最上面的提醒；这个月要还要扣、过了日期还没确认的；"
         "各币种、各地区有多少；资产按类别分、流动性（即时可用、数日到账、需变现、锁定），和定的目标配置差多少；"
-        "每月刚性支出（月供加月均支出）、现金覆盖月数；近两年每月末的净资产；总盈亏（total_gain：各账户从开户起的盈亏合计，"
+        "每月刚性支出（月供加月均支出）、现金覆盖月数；近两年每月末的净资产；累计盈亏（total_gain：各账户从开户起的盈亏合计，"
         "销户的也算，比投资收益的「全部」早，那个从开始记账起）。", {"base": _BASE}, []),
     _fn("get_accounts", "看账户：每个账户各币种现在有多少、折成多少，各币种的合计。"
         "现在的数 = 上次填的余额（有持仓的加持仓）+ 之后记的流水和买卖：updated_on 是上次更新（填余额、改持仓、"
@@ -1639,7 +1639,7 @@ def _trade_note(x: _Fill, a: dict):
     if symbol and not found and not x.problems:
         x.bad(f"交易日志里没找到{on + ' ' if on else ''}{symbol} 的交易")
     elif on and len(found) > 1:
-        x.bad(f"{on} {symbol} 有 {len(found)} 笔，去交易页上那一笔里写")
+        x.bad(f"{on} {symbol} 有 {len(found)} 笔，去交易日志那一笔里写")
     add = {"note": x.note(a.get("note")), "setup": x.note(a.get("setup")), "emotion": x.note(a.get("emotion")),
            "mistakes": [str(m).strip() for m in (a.get("mistakes") or []) if str(m).strip()] if isinstance(a.get("mistakes"), list) else [],
            "stop": x.amount(a.get("stop"), "止损价", required=False), "target": x.amount(a.get("target"), "目标价", required=False)}

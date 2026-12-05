@@ -13,7 +13,7 @@ import { Warnings } from "./bits";
 import { type CompareChoice, CompareTab } from "./compare";
 import { DailyTab } from "./daily";
 import { DaysTab } from "./days";
-import { DEFAULT_FILTERS, FilterButton, FilterChips, RangeButton } from "./filters";
+import { DEFAULT_FILTERS, FilterButton, FilterChips, RangePeriod } from "./filters";
 import { OverviewTab } from "./overview";
 import { PlaybookTab } from "./playbook";
 import { ReportPage, UNITS, WinLossPage, YearCalendar } from "./report";
@@ -23,9 +23,10 @@ import { TrendTab } from "./trend";
 import { TradesTab } from "./trades";
 import type { AccountView, Filters, JournalHead, JournalTrades, Review, Trade, TradeStats, Unit } from "./types";
 
-export const TABS: [string, string][] = [["overview", "仪表盘"], ["trades", "交易记录"], ["days", "日记"], ["reports", "报表"], ["account", "账户"], ["daily", "每日盈亏"]];
+// 「报表」12-05 改名「统计」，免得和菜单的「报表」重名（docs/ui.md 第 9.1 节）；地址还是 reports
+export const TABS: [string, string][] = [["overview", "仪表盘"], ["trades", "交易记录"], ["days", "日记"], ["reports", "统计"], ["account", "账户"], ["daily", "每日盈亏"]];
 // 一层页签；账户里还有每日盈亏。地址里是 /journal/<页签>，报表的子页签是 /journal/reports/<子页签>
-export const GROUPS: [string, string[]][] = [["仪表盘", ["overview"]], ["交易记录", ["trades"]], ["日记", ["days"]], ["报表", ["reports"]], ["账户", ["account", "daily"]]];
+export const GROUPS: [string, string[]][] = [["仪表盘", ["overview"]], ["交易记录", ["trades"]], ["日记", ["days"]], ["统计", ["reports"]], ["账户", ["account", "daily"]]];
 export const REPORT_TABS: [string, string][] = [["trend", "走势"], ["time", "时间"], ["symbol", "标的"], ["risk", "风险"], ["setup", "策略"], ["option", "期权"], ["behavior", "行为"],
   ["winloss", "输赢对比"], ["calendar", "日历"], ["compare", "对比"], ["stats", "统计"], ["review", "复盘"]];
 export const reportSub = (focus?: string | null) => (REPORT_TABS.some(([k]) => k === focus) ? focus! : "trend");
@@ -152,10 +153,10 @@ export function JournalView(props: JournalViewProps) {
 
   return (
     <div className="report journal">
-      <header className="page-head j-top">
-        <div className="j-head">{props.switcher}</div>
+      <header className="page-title j-top">
+        <div className="t"><h1>交易日志</h1><div className="j-head">{props.switcher}</div></div>
         <div className="j-controls">
-          {filterable ? <RangeButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
+          {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
           {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
           {tab === "overview" || (sub && USES_UNIT.has(sub)) ? (
             <div className="seg" role="group" aria-label="显示单位">
@@ -181,7 +182,7 @@ export function JournalView(props: JournalViewProps) {
           </nav>
         ) : null}
         {tab === "reports" ? (
-          <nav className="tabs pills journal-subtabs" aria-label="报表里的页签">
+          <nav className="tabs pills journal-subtabs" aria-label="统计里的页签">
             {REPORT_TABS.map(([key, text]) => <Link key={key} to={tabUrl("reports", key)} aria-current={key === sub ? "page" : undefined}>{text}</Link>)}
           </nav>
         ) : null}

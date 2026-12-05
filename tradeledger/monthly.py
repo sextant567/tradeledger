@@ -94,7 +94,7 @@ def add_to_summary(s: dict, data: dict, today: date, report: dict | None = None,
     cash = s["cash"]["amount"]
     s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
     if out["total"] > 0 and cash < out["total"] * 3:
-        s["alerts"].append({"level": "info", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
+        s["alerts"].append({"level": "info", "kind": "cash", "text": f"现金覆盖月数 {s['cash']['months']:.1f}，不足 3 个月"})
     return transfers.add_to_summary(s, data)
 
 
