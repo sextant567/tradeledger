@@ -34,7 +34,7 @@ type Side = { count: number; nav_avg: number | null; nav_low: number | null; nav
 const sideText = (x: Side) => `${signed(x.nav_avg, 3)}${isNum(x.nav_low) ? `（${signed(x.nav_low, 2)} ~ ${signed(x.nav_high, 2)}）` : ""}`;
 /** 两组的差站不站得住：按开仓那一周聚类的 t 检验 */
 const testText = (test: BehaviorPart["tiles"]["averaged_down"]["test"]) =>
-  test && isNum(test.p) ? `差 ${signed(test.diff, 3)}，p = ${num(test.p, 3)}${test.p < 0.05 ? "（显著）" : "（不显著）"}` : "无法检验（不到 5 周）";
+  test && isNum(test.p) ? `差 ${signed(test.diff, 3)}，p = ${num(test.p, 3)}${test.p < 0.05 ? "（显著）" : "（不显著）"}` : "不足 5 周";
 
 export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trade[] }) {
   const b = stats.behavior!, t = b.tiles;
@@ -49,7 +49,7 @@ export function BehaviorTab({ stats, trades }: { stats: TradeStats; trades: Trad
           <Tile label="前一天亏损后开仓" value={signed(t.after_loss.nav_avg, 3)}
             note={`每笔平均占净值，${t.after_loss.count} 笔；前一天盈利后 ${sideText(t.after_loss.after_win)}`} />
           <Tile label="亏损后再入场" value={signed(t.reentry.nav_avg, 3)}
-            note={`${t.reentry.count} 笔：同一标的亏损平仓后 3 天内再入场，每笔平均占净值`} />
+            note={`${t.reentry.count} 笔，每笔平均占净值`} />
           <Tile label="持仓天数中位数" value={`${num(t.days.median, 0)} 天`}
             note={`日内平仓占 ${rate(t.days.same_day)}，持有 14 天以上占 ${rate(t.days.long)}`} />
           <Tile label="仓位占净值（中位数）" value={rate(t.size.median)} note={`盈利单 ${rate(t.size.winners)} · 亏损单 ${rate(t.size.losers)}`} />

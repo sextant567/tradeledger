@@ -222,7 +222,7 @@ export function ReportPage({ part, tab, unit }: { part: ReportPart; tab: string;
           </div>
         ) : null}
       </div>
-      {!hasData ? <div className="card"><p className="muted">{key === "r" ? "区间内无已设止损的交易，无 R" : key === "dte" ? "区间内无期权交易" : `区间内无${name}数据`}</p></div> : <>
+      {!hasData ? <div className="card"><p className="muted">{key === "r" ? "区间内无已设止损的交易" : key === "dte" ? "区间内无期权交易" : `区间内无${name}数据`}</p></div> : <>
         <section><ReportCards dim={dim} name={name} unit={unit} /></section>
         <section className="grid-2">
           <MetricChart rows={shown} name={name} unit={unit} first={left[0]} second={left[1]} onFirst={(k) => setLeft([k, left[1] === k ? null : left[1]])} onSecond={(k) => setLeft([left[0], k])} />

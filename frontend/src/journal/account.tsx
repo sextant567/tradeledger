@@ -129,7 +129,7 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
   return (
     <section className="grid-2">
       {isPrivate() ? (
-        <Card title="净值和净入金"><p className="muted">隐私模式下不显示金额图表，见时间加权收益率。</p></Card>
+        <Card title="净值和净入金"><p className="muted">隐私模式下不显示</p></Card>
       ) : (
         <Card title="净值和净入金">
           <TimeChart options={worth} />
@@ -144,12 +144,12 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
 
 function Risk({ period }: { period: AccountRange }) {
   const r = period.risk;
-  if (!r) return <p className="muted small">交易日不足 20 天，不计算风险指标</p>;
+  if (!r) return <p className="muted small">交易日不足 20 天</p>;
   return (
     <div>
       <div className="tiles quad">
         <Tile label="年化收益率" value={isNum(r.annual) ? signed(r.annual, 1) : "—"}
-          note={isNum(r.annual) ? `${r.days} 个交易日折算，时间加权` : `仅 ${r.days} 个交易日，不满一年不年化`} />
+          note={isNum(r.annual) ? `${r.days} 个交易日` : `${r.days} 个交易日，未年化`} />
         <Tile label="年化波动率" value={rate(r.volatility)} />
         <Tile label="夏普比率" value={num(r.sharpe)} note={isNum(r.sharpe_low) ? `95% 区间 ${num(r.sharpe_low)} ~ ${num(r.sharpe_high)}` : undefined} />
         <Tile label="索提诺比率" value={num(r.sortino)} />
@@ -257,7 +257,7 @@ function Holdings({ view }: { view: AccountView }) {
               <tr key={h.name}>
                 <td>
                   <b>{h.name}</b>
-                  {h.estimated ? <span className="muted small" title="无收盘价，按最近一次成交价估算"> 估算</span> : null}
+                  {h.estimated ? <span className="muted small" title="按最近成交价估算"> 估算</span> : null}
                 </td>
                 <td className="r num">{h.quantity == null ? "" : amount(h, h.quantity)}</td>
                 <td className="r num">{h.price == null ? "" : num(h.price)}</td>
@@ -281,7 +281,7 @@ function Flows({ period }: { period: AccountRange }) {
       <div className="tiles">
         {totals.map((t) => (
           <Tile key={t.kind} label={t.name} value={["deposit", "withdrawal"].includes(t.kind) ? money(t.total) : <Pnl value={t.total} />}
-            note={t.kind === "fees" ? `${t.count} 个交易日，已计入每笔交易的盈亏` : `${t.count} 笔`} />
+            note={t.kind === "fees" ? `${t.count} 个交易日` : `${t.count} 笔`} />
         ))}
       </div>
       {items.length ? (

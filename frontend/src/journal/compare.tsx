@@ -95,8 +95,8 @@ function CompareBody({ compare }: { compare: ComparePart }) {
       <p className="chart-note">
         {(body.intervals ? `每笔平均占净值的 95% 区间：A ${span(body.intervals[0])}，B ${span(body.intervals[1])}。` : "")
           + (body.test && isNum(body.test.p) ? `B − A 每笔占净值差 ${signed(body.test.diff, 3)}，p = ${num(body.test.p, 3)}`
-            + `（按开仓周聚类的 t 检验）：${body.test.p < 0.05 ? "差异显著" : "差异不显著"}。` : "无法检验（不到 5 周）。")
-          + (body.counts.some((n) => n < MIN_SAMPLE) ? `有一组不足 ${MIN_SAMPLE} 笔，仅供描述。` : "")}
+            + `，${body.test.p < 0.05 ? "差异显著" : "差异不显著"}。` : "不足 5 周，无法检验。")
+          + (body.counts.some((n) => n < MIN_SAMPLE) ? `有一组不足 ${MIN_SAMPLE} 笔。` : "")}
       </p>
       <h3 style={{ margin: "16px 0 8px" }}>按交易顺序的累计占净值</h3>
       <SeriesChart series={[{ name: `A：${compare.a}`, color: "--accent", values: body.series[0] }, { name: `B：${compare.b}`, color: "--bench", values: body.series[1] }]}

@@ -24,7 +24,7 @@ function ScoreCard({ stats }: { stats: TradeStats }) {
       <div className="score-rows">
         <span>95% 区间</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{span ?? "不足 10 笔"}</span>
         <span>合计占净值</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{signed(sc.total, 2)}</span>
-        <span title="每笔期望 ÷ 标准差 × √笔数（笔数封顶 100），按占净值算">SQN</span>
+        <span>SQN</span>
         <span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{num(sc.sqn)}</span>
         <span>亏损超过净值 1%</span><span className="num" style={{ textAlign: "right", gridColumn: "span 3" }}>{`${sc.big_losses} 笔`}</span>
       </div>

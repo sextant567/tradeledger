@@ -63,13 +63,13 @@ export function OverviewTab({ stats, account, trades, opens, unit, openDay, open
             extra={<Meter parts={[[s.avg_win || 0, "--up", "平均盈利"], [-(s.avg_loss || 0), "--down", "平均亏损"]]} />} />
         </div>
         {s.open?.count ? (
-          <p className="muted small">{`另有 ${s.open.count} 笔持仓中，按收盘估值 ${money(s.open.pnl)}（占净值 ${signed(s.open.nav, 2)}），未计入以上统计`}</p>
+          <p className="muted small">{`另有 ${s.open.count} 笔持仓中，浮动 ${money(s.open.pnl)}（占净值 ${signed(s.open.nav, 2)}），未计入统计`}</p>
         ) : null}
       </section>
       <section className="dash-top">
         <ScoreRadar stats={stats} />
         <Card title="累计净盈亏">
-          {stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">仅有一个交易日，无法绘制曲线</p>}
+          {stats.curve.length > 1 ? <TimeChart options={curve} /> : <p className="muted">数据不足，无法绘图</p>}
         </Card>
         <Card title="每日净盈亏"><TimeChart options={bars} /></Card>
       </section>

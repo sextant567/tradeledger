@@ -86,7 +86,7 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
                   : `盈利仓位 ${money(s.up, 0)} · 亏损仓位 ${money(s.down, 0)}${part.income_shown ? ` · 分红利息 ${money(s.income, 0)}` : ""}`}
                 <br />
                 {isNum(s.compound) ? `这 ${s.days} 天时间加权收益率 ${signed(s.compound, 2)}`
-                  + (!hidden && Math.sign(s.compound) !== Math.sign(s.net) ? "（与金额方向相反：期间账户规模有变化）" : "") + "；" : ""}
+                  + (!hidden && Math.sign(s.compound) !== Math.sign(s.net) ? "（与金额反向：期间本金有变化）" : "") + "；" : ""}
                 {hidden ? "" : `平仓口径 ${money(s.realized, 0)}`}
               </>} />
             <Tile label="日胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.green} flat={s.flat} loss={s.red} unit="天" />} />
@@ -105,7 +105,7 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
                 </> : null}
               </>} />
             <Tile label="最长连续盈利 / 亏损" value={`${s.green_streak} 天 / ${s.red_streak} 天`}
-              note={s.current > 0 ? `截至最近一天连续盈利 ${s.current} 天` : s.current < 0 ? `截至最近一天连续亏损 ${-s.current} 天` : "最近一天持平"} />
+              note={s.current > 0 ? `目前连续盈利 ${s.current} 天` : s.current < 0 ? `目前连续亏损 ${-s.current} 天` : "最近一天持平"} />
           </div>
         </section>
         <section>
@@ -124,7 +124,7 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
           <SymbolTable title="亏损最多的标的" rows={part.symbols.losses} empty="没有亏损的标的" pickDay={pickDay} side="worst" />
         </section>
         {part.estimated.length ? (
-          <p className="muted small">{`以下代码部分日期无收盘价，按最近一次成交价估算（多为已过期的期权）：${part.estimated.slice(0, 8).join("、")}`
+          <p className="muted small">{`按最近成交价估算：${part.estimated.slice(0, 8).join("、")}`
             + (part.estimated.length > 8 ? ` 等 ${part.estimated.length} 个` : "")}</p>
         ) : null}
       </>}

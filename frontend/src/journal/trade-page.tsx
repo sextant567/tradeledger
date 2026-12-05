@@ -35,7 +35,7 @@ export function MarkBadges({ t }: { t: Trade }) {
 
 /** 开仓前的下单前检查：查过的写哪一次、记下的决定、「要停下来想一想」几条；不知道查没查过的这一行不写 */
 function CheckCell({ c }: { c: TradeCheck }) {
-  if (!c.done) return <span>未检查：开仓日及前一个交易日收盘后均未检查</span>;
+  if (!c.done) return <span>未检查</span>;
   return (
     <span>
       <Time iso={c.at} /> 已检查
@@ -104,13 +104,13 @@ function Setup({ t, head }: { t: Trade; head: JournalHead }) {
       ["当天开仓", isNum(t.day_entries) ? `账户 ${t.day_entries} 笔${t.same_symbol_day && t.same_symbol_day.total > 1 ? `，${t.underlying} ${t.same_symbol_day.total} 笔` : ""}` : null],
       ["前一个交易日", isNum(t.previous_day_pnl) ? `${t.previous_day} ${money(t.previous_day_pnl)}` : "无平仓"],
       ["连胜连亏", streakLabel(t)],
-      ["仓位", isNum(t.measures?.share_pct) ? `最大占净值 ${num(t.measures.share_pct, 1)}%${isNum(t.size_ratio) ? `；开仓当天为此前 20 笔同类中位数的 ${num(t.size_ratio)} 倍` : ""}` : null],
+      ["仓位", isNum(t.measures?.share_pct) ? `最大占净值 ${num(t.measures.share_pct, 1)}%${isNum(t.size_ratio) ? `，同类中位数的 ${num(t.size_ratio)} 倍` : ""}` : null],
       ["开仓风险", isNum(t.measures?.risk_pct) ? `占净值 ${num(t.measures.risk_pct, 2)}%（按${t.measures.risk_basis}）` : null],
-      ["总风险", isNum(t.measures?.heat_pct) ? `开仓当天全部持仓含这笔，占净值 ${num(t.measures.heat_pct, 1)}%` : null],
+      ["总风险", isNum(t.measures?.heat_pct) ? `占净值 ${num(t.measures.heat_pct, 1)}%（开仓当天全部持仓）` : null],
       ["交易计划", t.plan ? `${t.plan.id}（${t.plan.since} 起，失效价 ${num(t.plan.stop)}${t.plan.setup ? `，策略 ${t.plan.setup}` : ""}）` : null],
       ["关联仓位", t.assignment ? <span>{`${t.assignment.kind}：${t.assignment.option_id ? `期权 ${t.assignment.option_id}` : `股票 ${t.assignment.stock_id}`}，两笔合计 `}
         <Pnl value={t.assignment.combined_pnl} />{t.assignment.open ? <span className="muted">（另一笔持仓中，按收盘估值）</span> : null}
-        <span className="muted">。期权按当天标的收盘价的内在价值平仓，股票按收盘价成交，合计不变</span></span> : null],
+        </span> : null],
       ["同一标的", t.reentry_days != null ? `亏损平仓 ${t.reentry_days} 天后再入场` : null],
       ["下单前检查", t.check ? <CheckCell c={t.check} /> : null],
     ]} />

@@ -41,7 +41,7 @@ export function DaysTab({ stats, byId, focus, openDay }: { stats: TradeStats; by
         {`日记（${cards.length} 天）`}
         <button type="button" className="btn small" onClick={() => openDay(stats.end)}>{`写 ${stats.end.slice(5)} 日记`}</button>
       </h2>
-      {!cards.length ? <div className="card"><p className="muted">当前筛选下无交易，也无日记</p></div> : null}
+      {!cards.length ? <div className="card"><p className="muted">当前筛选下无交易和日记</p></div> : null}
       <div className="day-list">
         {cards.slice(0, visible).map((c) => <DayCard key={c.day} card={c} focused={c.day === focus} />)}
       </div>

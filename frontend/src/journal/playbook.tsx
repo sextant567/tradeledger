@@ -28,7 +28,7 @@ export function PlaybookTab({ stats, notes, reviews }: { stats: TradeStats; note
                 </thead>
                 <tbody>
                   {p.setups.map((r) => (
-                    <tr key={r.name} {...(r.count && r.count < MIN_SAMPLE ? { className: "thin", title: "样本不足 30 笔，差异可能是偶然" } : {})}>
+                    <tr key={r.name} {...(r.count && r.count < MIN_SAMPLE ? { className: "thin", title: "样本不足 30 笔" } : {})}>
                       <td><b>{r.name}</b></td>
                       <td className="small" style={{ whiteSpace: "normal", minWidth: 200 }}>
                         {setups[r.name] || (["未写策略", "上线前"].includes(r.name) ? "" : <span className="muted">未写规则</span>)}
@@ -56,9 +56,9 @@ export function PlaybookTab({ stats, notes, reviews }: { stats: TradeStats; note
               <div className="card">
                 <h3>计划止损执行情况</h3>
                 <div className="tiles">
-                  <Tile label="平均 R" value={fmtR(p.plan.avg_r)} note={`${p.planned} 笔已设止损，按首日仓位的初始风险`} />
+                  <Tile label="平均 R" value={fmtR(p.plan.avg_r)} note={`${p.planned} 笔已设止损`} />
                   <Tile label="超过止损才平仓" value={`${p.plan.beyond} 笔`} note={`合计 ${money(p.plan.beyond_pnl)}`} />
-                  <Tile label="计划风险回报比" value={num(p.plan.avg_rr)} note="（目标 − 开仓价）÷（开仓价 − 止损）的平均" />
+                  <Tile label="计划风险回报比" value={num(p.plan.avg_rr)} />
                 </div>
               </div>
             ) : null}

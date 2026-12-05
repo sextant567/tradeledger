@@ -6,9 +6,9 @@ import { ICONS } from '../icons'
 import type { JournalAccount } from './client'
 
 const STEPS: [string, string][] = [
-  ['导出', '在券商网站导出交易历史（JSON 或 CSV）。首次需从开户起连续导出'],
-  ['导入', '上传到对应账户，可一次上传多份，时间范围可重叠'],
-  ['复盘', '自动配对成交易，查看盈亏、日记和报表'],
+  ['导出', '券商网站导出交易历史（JSON 或 CSV），首次从开户起导出'],
+  ['导入', '上传到对应账户，可多份、可重叠'],
+  ['复盘', '自动配对成交易'],
 ]
 
 export function JournalGuide({ go }: { go: (path: string) => void }) {
@@ -17,7 +17,6 @@ export function JournalGuide({ go }: { go: (path: string) => void }) {
       <div className="card j-guide">
         <span className="j-guide-icon">{ICONS.journal}</span>
         <h2>暂无交易记录</h2>
-        <p className="muted">各账户分别导入、分别统计，导入后在此切换账户</p>
         <ol className="j-steps">
           {STEPS.map(([title, text], i) => (
             <li key={title}>

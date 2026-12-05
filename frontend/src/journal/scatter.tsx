@@ -109,9 +109,9 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
     <Pick size="xs" className="j-select wide" required label={label} value={value} options={SCATTER_METRICS.map((m): [string, string] => [m.key, m.label])} onChange={onPick} />
   );
   const [low, high] = found.interval ?? [null, null];
-  const verdict = !isNum(low) || !isNum(high) ? "样本不足（不到 5 周），无区间"
-    : low <= 0 && high >= 0 ? "区间包含 0：无显著单调关系"
-    : `区间不含 0：${low > 0 ? "正相关" : "负相关"}`;
+  const verdict = !isNum(low) || !isNum(high) ? "不足 5 周，无区间"
+    : low <= 0 && high >= 0 ? "不显著"
+    : low > 0 ? "正相关" : "负相关";
   return (
     <div className="card">
       <h3>散点图：任选两项</h3>
@@ -127,7 +127,7 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
         </>} />
       <p className="chart-note">
         {`${found.n} 笔有效样本。Spearman 秩相关 ${isNum(found.rho) ? signed(found.rho, 2, "") : "—"}`
-          + (isNum(low) && isNum(high) ? `，95% 区间 ${signed(low, 2, "")} ~ ${signed(high, 2, "")}（按开仓周整块重抽）` : "")
+          + (isNum(low) && isNum(high) ? `，95% 区间 ${signed(low, 2, "")} ~ ${signed(high, 2, "")}` : "")
           + `：${verdict}`}
       </p>
     </div>
