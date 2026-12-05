@@ -49,9 +49,10 @@ class AccountIn(BaseModel):
     method: Literal["polaris", "holdings", "balance"] = "balance"
     last4: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{1,4}$")
     note: str | None = None
+    opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
     closed_on: date | None = None
     purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
-    tucked: bool = False  # 收起来（第 5 节）：账户页收在最下面、图上不画，照样算进资产
+    tucked: bool = False  # 收起来（第 5 节）：账户页收在最下面，照样算进资产
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
     @model_validator(mode="before")
@@ -71,6 +72,12 @@ class AccountIn(BaseModel):
     @classmethod
     def _one_method(cls, v):
         return "balance" if v in (None, "", "holdings") else v
+
+    @model_validator(mode="after")
+    def _open_before_close(self):
+        if self.opened_on and self.closed_on and self.opened_on > self.closed_on:
+            raise ValueError("开户日期要在关掉的日期以前")
+        return self
 
 
 class LoanIn(BaseModel):

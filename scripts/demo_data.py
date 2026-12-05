@@ -23,7 +23,8 @@ from tradeledger.journal import fake_market, pipeline, store
 CHECKLIST = {
     "accounts": [
         {"ref": "cmb", "institution": "cmb", "last4": "0001"},
-        {"ref": "ant", "institution": "alipay", "name": "蚂蚁基金"},
+        # 开始记账以前就有、填了开户日期的：「各账户赚亏」写开了几年、年化；没填的从第一笔钱算，不到一年的不年化
+        {"ref": "ant", "institution": "alipay", "name": "蚂蚁基金", "opened_on": "2023-03-15"},
         {"ref": "hsbc", "institution": "hsbc_hk", "name": "汇丰港币"},
         {"ref": "futu", "institution": "futu"},
         {"ref": "dbs", "institution": "dbs"},
@@ -34,12 +35,13 @@ CHECKLIST = {
         {"ref": "amp", "institution": "amp"},
         {"ref": "boc", "institution": "boc"},  # 人民币、美元都填了 0：表里照样写一行 0，不另写一句
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
-        {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "closed_on": "2026-08-31"},
+        {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "opened_on": "2021-06-01", "closed_on": "2026-08-31"},
         # 收起来的：只是中转用的、开了还没用的，和关掉的一起收在账户表最下面一行
         {"ref": "bochk", "institution": "bochk", "tucked": True},
         {"ref": "wise", "institution": "wise", "tucked": True},
         # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，收起来
-        {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tucked": True},
+        {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tucked": True,
+         "opened_on": "2019-05-01"},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,

@@ -1,8 +1,8 @@
-// 「贷款」「账户」页签的图：以后每个月要还多少（按贷款叠起来）、每个账户值多少赚了多少
+// 「贷款」页签的图：以后每个月要还多少（按贷款叠起来）
 import { useCallback } from 'react'
-import { KIND_COLOR, niceTicks, useWidth } from './charts'
+import { niceTicks, useWidth } from './charts'
 import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
-import { ACCOUNT_KIND, cls, compact, money, pct, signed } from './fmt'
+import { compact, money } from './fmt'
 
 export type Stack = { key: string; label: string; color: string }
 
@@ -78,50 +78,6 @@ export function StackBars(props: {
         {series.map((s) => <span className="key" key={s.key}><span className="sq" style={{ background: s.color, marginRight: 0 }} />{s.label}</span>)}
       </div>
       <EChart build={build} height={260} label={props.label} />
-    </div>
-  )
-}
-
-// 一个账户折本位币的现值、投入、收益：外币按换汇的平均成本折（账户表里那样），没有平均成本的按现在的汇率；银行只看余额
-export function accountWorth(a: any, base: string) {
-  let value = 0
-  let invested = 0
-  for (const r of a.rows) {
-    value += r.value_base
-    if (a.kind === 'bank') continue
-    if (r.in_base) invested += r.in_base.invested
-    else if (r.currency === base) invested += r.invested
-    else if (r.value) invested += r.invested * (r.value_base / r.value)
-  }
-  return { value, invested: a.kind === 'bank' ? value : invested }
-}
-
-// 每个账户一根横条，按现值从大到小：投入还在的那段是账户类型的蓝，赚的接一段绿，亏掉的那段红色斜线；收起来的不画
-export function AccountBars({ accounts, base }: { accounts: any[]; base: string }) {
-  const list = accounts.filter((a) => !a.closed && !a.tucked).map((a) => ({ a, ...accountWorth(a, base) }))
-    .filter((x) => x.value > 0.5 || x.invested > 0.5).sort((x, y) => y.value - x.value)
-  if (!list.length) return <div className="muted">还没有账户</div>
-  const max = Math.max(...list.map((x) => Math.max(x.value, x.invested)))
-  const w = (x: number) => `${(Math.max(0, x) / max) * 100}%`
-  return (
-    <div className="hbars">
-      {list.map(({ a, value, invested }) => {
-        const gain = value - invested
-        const show = a.kind !== 'bank' && Math.abs(gain) >= 0.5
-        return (
-          <div key={a.id} className="hbar">
-            <span className="name" title={`${a.name}（${ACCOUNT_KIND[a.kind]}）`}>{a.name}</span>
-            <span className="track" title={show ? `投入 ${money(invested, base, 0)}，现值 ${money(value, base, 0)}` : `${money(value, base, 0)}`}>
-              <span style={{ width: w(Math.min(value, invested)), background: KIND_COLOR[a.kind] }} />
-              {show && gain > 0 && <span style={{ width: w(gain), background: 'var(--up-2)' }} />}
-              {show && gain < 0 && <span className="lost" style={{ width: w(-gain) }} />}
-            </span>
-            <span className="val">{money(value, base, 0)}
-              {show && <span className={cls(gain)}> {signed(gain, base, 0)}{invested > 0 && <span className="muted">（{pct((gain / invested) * 100)}）</span>}</span>}
-            </span>
-          </div>
-        )
-      })}
     </div>
   )
 }

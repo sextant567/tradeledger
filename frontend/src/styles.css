@@ -515,8 +515,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .legend .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .legend .swatch { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
 .sq { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 8px; border-radius: 3px; vertical-align: -1px; }
-/* 亏掉的那段：斜线，看得出是「没了的」 */
-.lost { background: repeating-linear-gradient(135deg, var(--down-3) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--down-3); }
 .sharebar { display: flex; gap: 2px; height: 10px; margin: 4px 0 14px; border-radius: 5px; overflow: hidden; }
 .sharebar > span { min-width: 2px; }
 .share-rows td { padding-block: 8px; }
@@ -546,6 +544,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .gain-bars .track > .up { background: var(--up-soft); }
 .gain-bars .track > .down { background: var(--down-soft); }
 .gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.gain-bars .val .hint { font-weight: 400; }
 /* 投资页：持仓分布。底色是类别的颜色淡一点，字还是正文的颜色，深浅两种底上都看得清 */
 .hmap-chart { margin-bottom: 14px; }
 .hmap-neg { margin: 10px 0 0; }

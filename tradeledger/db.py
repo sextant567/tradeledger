@@ -407,7 +407,7 @@ CREATE TABLE journal_days (
 -- 嘉信那条（净值从交易日志算，method 是 polaris，名字是历史留下的）建库就有，固定一条：加不了第二条、删不了、记法改不了
 INSERT INTO accounts (name, institution, region, kind, method) VALUES ('嘉信', 'schwab', 'us', 'broker', 'polaris');
 """),
-    # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行、图上不画；照样算进资产
+    # 收起来（11-27）：不常用的、只是中转的账户，账户页收在最下面一行；照样算进资产
     (2, "ALTER TABLE accounts ADD COLUMN tucked integer NOT NULL DEFAULT 0 CHECK (tucked IN (0, 1))"),
     # 单笔 K 线和按天的盈亏删了（11-27）：交易日志里存着的这两份不再用
     (3, "DELETE FROM journal_cache WHERE part IN ('bars', 'running')"),
@@ -423,11 +423,13 @@ ON CONFLICT (key) DO NOTHING;
 UPDATE settings SET value = (value::jsonb - 'base')::text
 WHERE key = 'feishu' AND CASE WHEN value IS JSON OBJECT THEN value::jsonb ? 'base' ELSE false END;
 """),
+    # 开户日期（12-05，方案第 5 节「各账户赚亏」）：可以不填；填了的，期初投入算那天投进去的，年化从那天算
+    (6, "ALTER TABLE accounts ADD COLUMN opened_on text"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "closed_on", "purpose", "tucked"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "opened_on", "closed_on", "purpose", "tucked"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],
