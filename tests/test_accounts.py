@@ -335,12 +335,28 @@ def test_lifetime_gains_annualized_from_opened_on(conn):
     add(conn, "moves", on_date="2025-10-24", from_account=cmb, from_currency="CNY", from_amount="5000",
         to_account=fund, to_currency="CNY", to_amount="5000")
     add(conn, "balances", account_id=fund, currency="CNY", on_date="2026-10-24", amount="17100")
+    # 一样开户、一样期初，2025-10-24 全转走了：钱只在里面放过一阵，不年化
+    emptied = add(conn, "accounts", name="转空了的", region="cn", kind="fund", method="balance", opened_on="2022-10-24")["id"]
+    add(conn, "balances", account_id=emptied, currency="CNY", on_date="2024-10-24", amount="12100", is_opening=True,
+        opening_invested="10000")
+    add(conn, "moves", on_date="2025-10-24", from_account=emptied, from_currency="CNY", from_amount="12100",
+        to_account=cmb, to_currency="CNY", to_amount="12100")
+    # 销户的（销户那天还有钱）也不年化
+    shut = add(conn, "accounts", name="销户的", region="cn", kind="fund", method="balance", opened_on="2022-10-24",
+               closed_on="2026-10-01")["id"]
+    add(conn, "balances", account_id=shut, currency="CNY", on_date="2024-10-24", amount="12100", is_opening=True,
+        opening_invested="10000")
     rows = {r["account_id"]: r for r in summary(conn, today=date(2024, 10, 24))["gains"]["rows"]}
     r = rows[fund]
     assert (r["since"], r["gain"]) == (date(2022, 10, 24), 2100)
     assert round(r["years"], 2) == 2 and abs(r["annual_pct"] - 10) < Decimal("0.1")
     assert (rows[late]["since"], rows[late]["annual_pct"]) == (date(2024, 10, 24), None)  # 从填的那天算，不到一年
-    r = {x["account_id"]: x for x in summary(conn)["gains"]["rows"]}[fund]
+    rows = {x["account_id"]: x for x in summary(conn)["gains"]["rows"]}
+    r = rows[emptied]
+    assert (r["value"], r["gain"], round(r["years"]), r["annual_pct"]) == (0, 2100, 4, None)
+    r = rows[shut]
+    assert r["closed"] and r["years"] >= 1 and r["value"] > 0 and r["annual_pct"] is None
+    r = rows[fund]
     assert r["gain"] == 2100 and round(r["years"], 2) == 4
     # 2022 投 ¥10,000、2025 投 ¥5,000，2026 值 ¥17,100
     want = calc.xirr([(date(2022, 10, 24), Decimal(-10000)), (date(2025, 10, 24), Decimal(-5000)), (date(2026, 10, 24), Decimal(17100))])

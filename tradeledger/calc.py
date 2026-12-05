@@ -1533,7 +1533,7 @@ def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg
     成本算投进去，卖的算拿回来，算不出成本的不算）。外币按换汇的平均成本折（第 5 节），赚的拆成投资和汇率；没换过汇的、
     银行里的股票按现在的汇率，不拆。账户之间转的钱两边都算投进去、拿回来，赚亏不受影响。
     开了多久从开户日期（没填的从第一笔钱）算到今天或销户那天；年化按每笔钱的日期算（xirr），折算的汇率和赚亏一样，
-    每笔加起来就是赚亏；不到一年的不年化。"""
+    每笔加起来就是赚亏；不到一年的、转空了（现值是 0）的、销户的不年化。"""
     rows = []
     for a in data["accounts"]:
         closed = bool(a.get("closed_on")) and day(a["closed_on"]) <= today
@@ -1598,7 +1598,8 @@ def lifetime_gains(data: dict, ix: dict, market: Market, conv: Converter, fx_avg
         if starts:
             since = min(starts)
             row["since"], row["years"] = since, Decimal((when - since).days) / Decimal("365.25")
-            if row["years"] >= 1:
+            # 钱还在里面的才年化：转空了、销户的只在里面放过一阵，亏的一点折成年化会放大（12-05）
+            if row["years"] >= 1 and not closed and end_value > 0:
                 row["annual_pct"] = xirr(flows + [(when, end_value)])
         rows.append(row)
     rows.sort(key=lambda x: x["gain"])
