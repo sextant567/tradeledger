@@ -13,7 +13,7 @@ export function money(x: number | null | undefined, cur = 'CNY', digits = 2): st
   return (x < 0 ? '-' : '') + sym + s
 }
 
-// 本位币：汇总、折算用哪种货币，侧栏上切换，接口按它算好（s.base）
+// 本位币：汇总、折算用哪种货币，设置页上挑（存在库里），接口按它算好（s.base）
 export const BASES = ['CNY', 'USD', 'HKD']
 // 后面一行是外汇交易中心报的别的货币（照它的叫法），汇率页签的全表上用
 const NAMES: Record<string, string> = {

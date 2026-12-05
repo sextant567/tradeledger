@@ -111,7 +111,7 @@ def test_settings_keep_secret_off_the_page(tmp_path):
     app = create_app(testdb(tmp_path / "t.db"), static_dir=None)
     c = TestClient(app, base_url="http://127.0.0.1:8100")
     s = ok(c.get("/api/settings"))["feishu"]
-    assert (s["app_id"], s["has_secret"], s["user"], s["base"], s["push"], s["state"]) == (None, False, None, "CNY", True, "off")
+    assert (s["app_id"], s["has_secret"], s["user"], s["push"], s["state"]) == (None, False, None, True, "off")
     s = ok(c.put("/api/settings/feishu", json={"app_id": f" {APP_ID} ", "secret": f" {SECRET}\n"}))["feishu"]
     assert (s["app_id"], s["has_secret"], s["secret_tail"]) == (APP_ID, True, "WXYZ")
     for url in ("/api/settings", "/api/summary"):
@@ -121,11 +121,11 @@ def test_settings_keep_secret_off_the_page(tmp_path):
     r = c.put("/api/settings/feishu", json={"secret": "带 空格的"})
     assert r.status_code == 422 and "空格" in r.json()["detail"]
     assert c.put("/api/settings/feishu", json={"app_id": "12345"}).status_code == 422
-    assert ok(c.put("/api/settings/feishu", json={"base": "USD"}))["feishu"]["base"] == "USD"
+    assert ok(c.put("/api/settings/base", json={"base": "USD"}))["base"] == "USD"
     assert ok(c.put("/api/settings/feishu", json={"push": False}))["feishu"]["push"] is False
     # 只改本位币、推不推，App Secret 还在
-    s = ok(c.get("/api/settings"))["feishu"]
-    assert s["has_secret"] and s["base"] == "USD" and s["push"] is False
+    s = ok(c.get("/api/settings"))
+    assert s["feishu"]["has_secret"] and s["base"] == "USD" and s["feishu"]["push"] is False
     # 记下给账房说话的人；换了 App ID（换了一个应用）open_id 不一样了，清掉
     with app.state.feishu.open_conn() as conn:
         feishu.set_user(conn, ME)

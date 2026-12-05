@@ -38,6 +38,8 @@ CHECKLIST = {
         # 收起来的：只是中转用的、开了还没用的，和关掉的一起收在账户表最下面一行
         {"ref": "bochk", "institution": "bochk", "tucked": True},
         {"ref": "wise", "institution": "wise", "tucked": True},
+        # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，收起来
+        {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tucked": True},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -86,6 +88,9 @@ CHECKLIST = {
         {"account": "boc", "currency": "CNY", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
         {"account": "boc", "currency": "USD", "on_date": "2026-10-26", "amount": "0", "is_opening": True},
         {"account": "bochk", "currency": "HKD", "on_date": "2026-06-30", "amount": "300", "is_opening": True},
+        # 关掉的香港券商：当初投了 HK$52,000，记的时候剩 HK$40,000，转走 HK$39,800 以后销户
+        {"account": "gone", "currency": "HKD", "on_date": "2026-06-30", "amount": "40000", "is_opening": True, "opening_invested": "52000"},
+        {"account": "old", "currency": "CNY", "on_date": "2026-10-01", "amount": "0", "is_opening": True, "opening_invested": "15000"},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
@@ -108,6 +113,8 @@ CHECKLIST = {
          "freq": "weekly", "day": 3, "start_on": "2026-09-02", "paused_on": "2026-09-15"},
     ],
     "moves": [
+        {"on_date": "2026-08-20", "from_account": "gone", "from_currency": "HKD", "from_amount": "39800",
+         "to_account": "hsbc", "to_currency": "HKD", "to_amount": "39800", "note": "以前的券商转回汇丰"},
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",
          "to_account": "schwab", "to_currency": "USD", "to_amount": "40000", "is_opening": True,
          "note": "期初：嘉信的累计入金，大概按 6.80 换的"},

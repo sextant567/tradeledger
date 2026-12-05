@@ -234,17 +234,6 @@ a:hover { text-decoration: underline; }
 }
 .rail a.item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 
-/* 本位币：贴在设置上面，竖着三个，挑中的和导航挑中的一个底色 */
-.rail-base { flex: none; display: flex; flex-direction: column; gap: 2px; width: 60px; margin-top: auto; margin-bottom: 8px; }
-.rail-base + .end { margin-top: 0; }
-.rail-base > button {
-  height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--rail-text);
-  font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.12s, background 0.12s;
-}
-.rail-base > button:hover { color: var(--rail-on-text); background: var(--rail-hover); }
-.rail-base > button[aria-pressed="true"] { color: var(--rail-on-text); background: var(--rail-on-bg); font-weight: 500; }
-.rail-base > button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
-
 /* 超宽屏上两边留白一起算 */
 .page { flex: 1; min-width: 0; width: 100%; padding-block: var(--gap) 64px; padding-inline: max(var(--page-x), calc((100% - var(--page-w)) / 2)); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -722,14 +711,12 @@ table.report td.in { padding-left: calc(var(--cell-x) + 14px); }
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1400px) { :root { --cell-x: 9px; } }
 @media (max-width: 1100px) { :root { --cell-x: 8px; } }
-/* 矮窗口：导航、本位币、设置都留在一屏里，不藏进侧栏的滚动 */
+/* 矮窗口：导航、设置都留在一屏里，不藏进侧栏的滚动 */
 @media (max-height: 760px) and (min-width: 769px) {
   .rail { padding-block: 8px; }
   .rail .logo { margin-bottom: 6px; }
   .rail hr { margin-block: 3px; }
   .rail a.item { gap: 2px; padding: 5px 0 3px; }
-  .rail-base { gap: 1px; margin-bottom: 4px; }
-  .rail-base > button { height: 20px; }
 }
 /* 窄窗口：左边的导航挪到最上面，横着一行拖 */
 @media (max-width: 768px) {
@@ -744,8 +731,6 @@ table.report td.in { padding-left: calc(var(--cell-x) + 14px); }
   /* 分段按钮放不下就折行，不藏在横向滚动里 */
   .seg { flex-wrap: wrap; height: auto; min-height: var(--seg-h, var(--h-md)); overflow: visible; }
   .seg > button { min-height: calc(var(--seg-h, var(--h-md)) - 6px); padding-inline: 10px; }
-  .rail-base { flex-direction: row; width: auto; margin: 0 4px 0 auto; align-items: center; }
-  .rail-base > button { padding-inline: 8px; }
   .chat { grid-template-columns: minmax(0, 1fr); }
   .chat-side { position: fixed; z-index: 15; top: 0; bottom: 0; left: 0; width: min(300px, 84vw); max-height: none; padding: 16px 12px; border: 0; border-right: 1px solid var(--line); border-radius: 0; box-shadow: var(--shadow); transform: translateX(-105%); transition: transform 0.18s; }
   .chat-side.open { transform: none; }

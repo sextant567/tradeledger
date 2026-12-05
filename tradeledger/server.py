@@ -293,7 +293,7 @@ class ChatModelIn(BaseModel):
 class ChatSendIn(BaseModel):
     chat_id: int | None = None  # 空着是开一个新对话
     text: str = Field(min_length=1, max_length=2000)
-    base: Literal["CNY", "USD", "HKD"] = "CNY"  # 页面上的本位币：问数时折算用
+    base: Literal["CNY", "USD", "HKD"] | None = None  # 问数时折成哪种：空着按设置页上挑的本位币
     model: str | None = Field(default=None, max_length=100)  # 新开的对话在发第一句以前换过的模型；空着用默认模型
 
 
@@ -323,8 +323,11 @@ class FeishuSettingIn(BaseModel):
     """设置页改飞书：带了哪项改哪项（写法在 feishu.save 里查）。"""
     app_id: str | None = Field(default=None, max_length=100)  # 空着是清掉
     secret: str | None = Field(default=None, max_length=200)  # 空着是清掉；不换的不带这一项
-    base: Literal["CNY", "USD", "HKD"] | None = None  # 问数、提醒按哪种本位币折
     push: bool | None = None  # 每天早上推不推提醒
+
+
+class BaseSettingIn(BaseModel):
+    base: Literal["CNY", "USD", "HKD"]  # 本位币：网页的汇总、折算和飞书都按它
 
 
 # ---------- app ----------
@@ -440,13 +443,20 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
     async def _rf(_, e):
         return JSONResponse({"detail": str(e)}, status_code=422)
 
-    # 整页的数；base 是汇总、折算用的本位币（页面侧栏上切换）
-    @app.get("/api/summary")
-    def summary(base: str = "CNY"):
+    def base_of(c, base: str | None) -> str:
+        """汇总、折算用的本位币：没给的按设置页上挑的（settings 的 base，第 9 节）；给了的只认人民币、美元、港币（测试、脚本用）。"""
+        if base is None:
+            return db.base(c)
         if base not in BASES:
             raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+        return base
+
+    # 整页的数；base 是汇总、折算用的本位币
+    @app.get("/api/summary")
+    def summary(base: str | None = None):
         c = conn()
         try:
+            base = base_of(c, base)
             today = calc.today_bj()
             dca.sync(c, today)  # 每个交易日扣的定投记到今天
             data = db.load_all(c)
@@ -458,11 +468,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # 「每月」页签：每月的账和净资产涨跌从哪来
     @app.get("/api/monthly")
-    def monthly_report(base: str = "CNY"):
-        if base not in BASES:
-            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+    def monthly_report(base: str | None = None):
         c = conn()
         try:
+            base = base_of(c, base)
             today = calc.today_bj()
             dca.sync(c, today)
             data = db.load_all(c)
@@ -473,11 +482,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # 「报表」页签（第 27 节）：每月底、每年底各账户有多少，每月、每年的收支，每年每个账户的账
     @app.get("/api/report")
-    def report_page(base: str = "CNY"):
-        if base not in BASES:
-            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+    def report_page(base: str | None = None):
         c = conn()
         try:
+            base = base_of(c, base)
             today = calc.today_bj()
             dca.sync(c, today)
             return calc.plain(report.build(db.load_all(c), today, base))
@@ -486,11 +494,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # 「投资」页签（第 22 节）：所有投资账户合起来
     @app.get("/api/invest")
-    def invest_report(base: str = "CNY"):
-        if base not in BASES:
-            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+    def invest_report(base: str | None = None):
         c = conn()
         try:
+            base = base_of(c, base)
             dca.sync(c, calc.today_bj())
             return calc.plain(invest.build(db.load_all(c), calc.today_bj(), base))
         finally:
@@ -510,11 +517,10 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
 
     # 「每月」页签点开一个账户：那个月的明细，每条写从哪来（第 22 节）
     @app.get("/api/monthly/detail")
-    def monthly_detail(month: str, account: int, currency: str, base: str = "CNY"):
-        if base not in BASES:
-            raise HTTPException(422, f"本位币只能是 {'、'.join(BASES)}")
+    def monthly_detail(month: str, account: int, currency: str, base: str | None = None):
         c = conn()
         try:
+            base = base_of(c, base)
             saved = {(x["table"], x["id"]) for r in c.execute("SELECT saved FROM chat_drafts WHERE status = 'saved' AND saved IS NOT NULL")
                      for x in json.loads(r["saved"]) if "table" in x and "id" in x}
             return calc.plain(monthly.account_detail(db.load_all(c), calc.today_bj(), month, account, currency, base, saved))
@@ -625,7 +631,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         try:
             row = chat.get_chat_row(c, body.chat_id) if body.chat_id is not None else None
             model = row["model"] if row else body.model
-            return calc.plain(chat.reply(c, body.chat_id, body.text, asker(model), to_row, base=body.base,
+            return calc.plain(chat.reply(c, body.chat_id, body.text, asker(model), to_row, base=body.base or db.base(c),
                                          model=None if row else body.model))
         except chat.LLMError as e:
             raise HTTPException(502, str(e))
@@ -710,15 +716,25 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # ---------- 设置（方案第 20 节）：对话用的模型（接口地址、key、默认模型），存在库里 settings ----------
+    # ---------- 设置（方案第 20 节）：本位币（第 9 节），对话用的模型（接口地址、key、默认模型），存在库里 settings ----------
 
     def settings(c) -> dict:
-        return {"llm": chat.llm_view(c), "feishu": feishu_service.view(c)}
+        return {"base": db.base(c), "llm": chat.llm_view(c), "feishu": feishu_service.view(c)}
 
     @app.get("/api/settings")
     def settings_get():
         c = conn()
         try:
+            return settings(c)
+        finally:
+            c.close()
+
+    # 本位币（第 9 节）：网页的汇总、折算和飞书问数、提醒都按它
+    @app.put("/api/settings/base")
+    def settings_base(body: BaseSettingIn):
+        c = conn()
+        try:
+            db.set_base(c, body.base)
             return settings(c)
         finally:
             c.close()
@@ -773,7 +789,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # ---------- 飞书（方案第 26 节）：App ID、App Secret、本位币、推不推提醒，存在库里 settings 的 feishu ----------
+    # ---------- 飞书（方案第 26 节）：App ID、App Secret、推不推提醒，存在库里 settings 的 feishu ----------
 
     def see(images: list[tuple[bytes, str]]) -> str:
         """飞书上发的截图交给看图的模型抄成字：设置页上挑的看图的模型，没挑的用默认模型；接口地址和 key 和对话一样。"""
@@ -795,7 +811,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                                     **(feishu_options or {}))
     app.state.feishu = feishu_service
 
-    # 改 App ID、App Secret、本位币、推不推提醒：带了哪项改哪项，带空的是清掉；改了 App ID、App Secret 马上按新的重连
+    # 改 App ID、App Secret、推不推提醒：带了哪项改哪项，带空的是清掉；改了 App ID、App Secret 马上按新的重连
     @app.put("/api/settings/feishu")
     def settings_feishu(body: FeishuSettingIn):
         c = conn()
