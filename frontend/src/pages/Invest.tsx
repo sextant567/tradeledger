@@ -167,7 +167,7 @@ export default function Invest({ s }: PageProps) {
                   <tr className={x.options.length ? 'click' + (opened === x.key ? ' open' : '') : undefined} onClick={x.options.length ? () => setOpened(opened === x.key ? null : x.key) : undefined}>
                     <td>{x.key}{x.name && x.name !== x.key && <span className="muted"> {x.name}</span>}{x.options.length > 0 && <Tag>{x.options.length} 个期权</Tag>}</td>
                     <td>{classes[x.class]}</td>
-                    <td>{x.place === 'unknown' ? <span className="muted">未知</span> : places[x.place]}</td>
+                    <td>{x.places.map((k: string) => places[k]).join('、')}</td>
                     <td className="muted">{x.accounts.join('、')}</td>
                     <td className="num">{x.quantity ? Number(x.quantity).toLocaleString() : ''}</td>
                     <td className="num">{x.cost_known ? money(x.cost, x.currency, 0) : <span className="muted">未知</span>}</td>
@@ -191,7 +191,7 @@ export default function Invest({ s }: PageProps) {
                 <tr key={`b${b.account_id}-${b.currency}`}>
                   <td>{b.name}<span className="muted">（{curName(b.currency)}余额）</span></td>
                   <td>{classes[b.class]}</td>
-                  <td>{b.place === 'unknown' ? <span className="muted">未知</span> : places[b.place]}</td>
+                  <td>{places[b.place]}</td>
                   <td className="muted">{b.name}</td>
                   <td /><td />
                   <td className="num">{money(b.value, b.currency, 0)}</td>

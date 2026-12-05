@@ -47,13 +47,15 @@ def holdings(data: dict, today: date, base: str, account_id: int | None = None) 
                                      "value": it["value"], "value_base": v})
                 continue
             option = parse_option(it["symbol"])
-            r = rows.setdefault(it["key"], {"key": it["key"], "name": tags.profile(it["key"]).get("name"), "class": it["class"], "place": it["place"],
+            r = rows.setdefault(it["key"], {"key": it["key"], "name": tags.profile(it["key"]).get("name"), "class": it["class"], "places": [],
                                             "currency": it["currency"], "quantity": ZERO, "value": ZERO, "value_base": ZERO, "cost": ZERO, "cost_known": True,
                                             "accounts": [], "options": []})
             r["value_base"] += v
             r["value"] += it["value"] if it["currency"] == r["currency"] else ZERO
             if acct["name"] not in r["accounts"]:
                 r["accounts"].append(acct["name"])
+            if it["place"] not in r["places"]:  # 没标的跟账户走：同一只放在几个地区的账户里就有几个
+                r["places"].append(it["place"])
             held = opened.get(aid, {}).get(it["symbol"])
             cost = it.get("cost") if acct["method"] != "polaris" else (D(held[2]) if held else None)
             if option:

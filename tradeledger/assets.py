@@ -1,8 +1,8 @@
 """资产类别和资产在哪（方案第 22 节）：一个账户里的钱按「是什么」分开，加起来等于账户的现值。
 
 - 类别：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金。嘉信的现金和持仓从 account_snapshots 取（account_state 只给总数）
-- 在哪：钱放在哪是账户的地区（calc.assets_as_of 的 by_region）；资产在哪看标的：现金跟账户走，股票看发行人所在国（Yahoo 的 country），
-  期权看标的，ETF、基金、理财取不到真实分布，手动标（asset_tags，key 是代码或者 a<账户编号>），没标的写未知
+- 在哪：钱放在哪是账户的地区（calc.assets_as_of 的 by_region）；资产在哪也跟账户的地区走，股票、ETF、基金、理财能手动标
+  （asset_tags，key 是代码或者 a<账户编号>，期权跟着标的），标了的按标的算（12-05 改的：以前股票看 Yahoo 的发行人所在国，ETF、基金、理财没标的写未知）
 """
 
 from __future__ import annotations
@@ -17,9 +17,8 @@ from .journal.etfs import CASH_LIKE, all_etfs
 from .journal.journal import parse_option
 
 CLASSES = {"cash": "现金", "stock": "股票", "fund": "基金", "wealth": "理财和保险", "option": "期权", "futures": "期货权益", "other": "其他"}
-PLACES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡", "other": "其他", "unknown": "未知"}
+PLACES = {"cn": "内地", "hk": "香港", "us": "美国", "sg": "新加坡", "other": "其他"}
 BALANCE_CLASS = {"bank": "cash", "broker": "cash", "futures": "futures", "fund": "fund", "wealth": "wealth", "other": "other"}
-COUNTRY = {"United States": "us", "China": "cn", "Hong Kong": "hk", "Singapore": "sg"}  # Yahoo 的 country，别的国家都算其他
 _etfs: set[str] = set()
 
 
@@ -51,20 +50,14 @@ class Tags:
         return "stock"
 
     def symbol_place(self, symbol: str, acct: dict) -> str:
+        """手动标了的按标的，没标的跟账户走；期权看标的有没有标。"""
         option = parse_option(symbol)
-        symbol = option.underlying if option else symbol
-        if symbol in self.tags:
-            return self.tags[symbol]["region"]
-        if symbol in CASH_LIKE:
-            return acct["region"]
-        country = self.profile(symbol).get("country")
-        return COUNTRY.get(country, "other") if country else "unknown"
+        tag = self.tags.get(option.underlying if option else symbol)
+        return tag["region"] if tag else acct["region"]
 
     def balance_place(self, acct: dict, cls: str) -> str:
-        if cls not in ("fund", "wealth"):
-            return acct["region"]
-        tag = self.tags.get(f"a{acct['id']}")
-        return tag["region"] if tag else "unknown"
+        tag = self.tags.get(f"a{acct['id']}") if cls in ("fund", "wealth") else None
+        return tag["region"] if tag else acct["region"]
 
 
 def _item(key: str, label: str, cls: str, place: str, currency: str, value: Decimal, acct: dict, can_tag: bool) -> dict:
@@ -121,7 +114,8 @@ def held_symbols(data: dict) -> list[str]:
 
 
 def breakdown(data: dict, today: date, base: str = "CNY") -> dict:
-    """今天的资产按类别、按资产在哪，合计都是资产合计（含在途）；tag_items 是能手动标的那些。"""
+    """今天的资产按类别、按资产在哪，合计都是资产合计（含在途）；tag_items 是能手动标的那些，没标的排在前面。
+    没标的同一只放在几个地区的账户里，就有几个地区（places）。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
@@ -136,10 +130,12 @@ def breakdown(data: dict, today: date, base: str = "CNY") -> dict:
             by_class[it["class"]] += v
             by_place[it["place"]] += v
             if it["can_tag"]:
-                row = can_tag.setdefault(it["key"], {"key": it["key"], "label": it["label"], "class": it["class"],
-                                                     "place": it["place"], "value": ZERO, "tag": tags.tags.get(it["key"])})
+                row = can_tag.setdefault(it["key"], {"key": it["key"], "label": it["label"], "class": it["class"], "places": [],
+                                                     "value": ZERO, "tag": tags.tags.get(it["key"])})
                 row["value"] += v
+                if it["place"] not in row["places"]:
+                    row["places"].append(it["place"])
     transit = now["by_region"].get("transit", ZERO)
     named = lambda names, got: [{"key": k, "label": label, "value": got[k]} for k, label in names.items() if got.get(k)]  # noqa: E731
     return {"by_class": named(CLASSES, by_class), "by_place": named(PLACES, by_place), "transit": transit,
-            "tag_items": sorted(can_tag.values(), key=lambda r: (r["place"] != "unknown", -abs(r["value"])))}
+            "tag_items": sorted(can_tag.values(), key=lambda r: (r["tag"] is not None, -abs(r["value"])))}
