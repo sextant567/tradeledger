@@ -47,6 +47,8 @@ CHECKLIST = {
         # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，归档
         {"ref": "old", "name": "以前亏掉的（归档）", "region": "cn", "kind": "other", "method": "balance", "tags": ["archived"],
          "opened_on": "2019-05-01"},
+        # 2020 年就开始记、一直只有几千块的：「每月」挑「全部」有六年多，按年合；总览的走势照样只画近 12 个月（12-05，记了几年图不压扁）
+        {"ref": "ccb", "institution": "ccb"},
     ],
     "loans": [
         {"ref": "car", "name": "车贷", "currency": "CNY", "principal": "100000", "annual_rate_pct": "3.6", "months": 12,
@@ -101,6 +103,11 @@ CHECKLIST = {
         # 关掉的香港券商：当初投了 HK$52,000，记的时候剩 HK$40,000，转走 HK$39,800 以后销户
         {"account": "gone", "currency": "HKD", "on_date": "2026-06-30", "amount": "40000", "is_opening": True, "opening_invested": "52000"},
         {"account": "old", "currency": "CNY", "on_date": "2026-10-01", "amount": "0", "is_opening": True, "opening_invested": "15000"},
+        {"account": "ccb", "currency": "CNY", "on_date": "2020-03-15", "amount": "4200", "is_opening": True},
+        {"account": "ccb", "currency": "CNY", "on_date": "2021-06-30", "amount": "4600"},
+        {"account": "ccb", "currency": "CNY", "on_date": "2022-12-31", "amount": "4750"},
+        {"account": "ccb", "currency": "CNY", "on_date": "2024-06-30", "amount": "4880"},
+        {"account": "ccb", "currency": "CNY", "on_date": "2026-06-30", "amount": "4908"},
     ],
     "positions": [
         {"account": "futu", "on_date": "2026-10-05", "symbol": "0700.HK", "quantity": "200"},
@@ -201,7 +208,15 @@ def main(target: str = DEMO, journal: bool = True) -> None:
     conn = db.connect(target)
     print(importer.run(conn, CHECKLIST))
     with conn.transaction():
-        # 以前每天的汇率（编的，当作 10-28 以前从 Yahoo 取的收盘价）；外汇交易中心只给现在的，服务起来再取今天的
+        # 以前每天的汇率（编的，当作 10-28 以前从 Yahoo 取的收盘价）；外汇交易中心只给现在的，服务起来再取今天的。
+        # 2025 年以前的从建行开始记那天起慢慢涨到 7.3，本位币切成美元、港币时早年的月份也折得了
+        early = date(2020, 3, 1)
+        n = (date(2025, 1, 1) - early).days
+        for k in range(n):
+            usd = 6.45 + 0.85 * k / n + 0.02 * math.sin(k / 9)
+            for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / 7.8, 5))):
+                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'yahoo')",
+                             ((early + timedelta(days=k)).isoformat(), cur, str(v)))
         first = date(2025, 1, 1)
         for k in range((date(2026, 10, 27) - first).days + 1):
             usd = 7.3 - 0.6 * k / 665 + 0.02 * math.sin(k / 9)

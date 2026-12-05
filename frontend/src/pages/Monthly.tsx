@@ -3,14 +3,14 @@ import { Select } from '@mantine/core'
 import type { PageProps } from '../App'
 import { api, Row, useData } from '../api'
 import { incomeDialog } from '../forms'
-import { KIND_ORDER } from '../charts'
+import { KIND_ORDER, TrendChart } from '../charts'
 import { ACCOUNT_KIND, cls, curName, md, money, pct, REGION, signed, ymd } from '../fmt'
 import { MonthBars, Waterfall } from '../monthCharts'
 import { PageSkeleton, SkelLines } from '../skeleton'
 import { Info, Names, Tag } from '../ui'
 
 // 方案第 10 节「每月对账」的页面（12-05 改的）：先挑一段时间，看这段时间净资产从期初到期末怎么变的：
-// 最上面一排这段时间的数，一座桥（期初 → 每一类 → 期末），每期一根按类目叠的柱，期初期末手里有什么、欠多少，每行对得上的表；
+// 最上面一排这段时间的数，净资产走势（挑了几个月的才画；总览只画近 12 个月，更早的在这里看），一座桥（期初 → 每一类 → 期末），每期一根按类目叠的柱，期初期末手里有什么、欠多少，每行对得上的表；
 // 点一根柱子或表里一行，上面的数、桥、期初期末和下面每个账户的账换成那一期
 
 type Grain = 'month' | 'quarter' | 'year'
@@ -205,6 +205,10 @@ export default function Monthly({ s, reload, open }: PageProps) {
   const pickedAt = pickedB ? bs.indexOf(pickedB) : null
   const toggle = (k: string) => setPicked((x) => (x === k ? null : k))
   const lastPartial = bs[bs.length - 1].p.partial
+  // 走势：从期初（上个月底）画到期末，一个月一个点，几年也是折线不用合；这个月写「今日」
+  const r0 = months.indexOf(ms[0])
+  const trendPts = (r0 > 0 ? [months[r0 - 1], ...ms] : ms).map((m) => ({ month: m.month, assets: m.assets_end, debt: m.debt_end, net: m.net_end,
+    kind: (m.partial ? 'now' : 'past') as 'now' | 'past' }))
   const shownRows = [...bs].reverse()
   const rows = more ? shownRows : shownRows.slice(0, RECENT)
 
@@ -246,6 +250,13 @@ export default function Monthly({ s, reload, open }: PageProps) {
           <div className={'value ' + cls(comp.invest)}>{S(comp.invest)}</div>
           <div className="note">汇兑盈亏 {S(comp.fx)}</div></div>
       </div>
+
+      {ms.length > 1 && (
+        <div className="card">
+          <h2><span className="t">净资产走势</span></h2>
+          <TrendChart points={trendPts} currency={base} />
+        </div>
+      )}
 
       <div className="card">
         <h2><span className="t"><span>净资产变动 {start.day} 至{endDay === '今日' ? '今' : ` ${endDay}`}</span>

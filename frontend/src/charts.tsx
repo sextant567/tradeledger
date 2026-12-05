@@ -92,7 +92,8 @@ const SERIES = [
 
 type TrendPoint = { month: string; assets: number; debt: number; net: number; kind: 'past' | 'now' | 'future' }
 
-// 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）；没给以后的点就画到现在为止
+// 走势：每月一个点，过去实线、以后虚线（以后的资产按现在的数不动）；没给以后的点就画到现在为止。
+// 没有「今日」那个点（「每月」挑了往年）：全是实线，最后一个点写月份，不画「现在」那道竖线
 export function TrendChart({ points, currency }: { points: TrendPoint[]; currency: string }) {
   const [ref, width] = useWidth()
   const vals = points.flatMap((p) => [p.assets, p.debt, p.net])
@@ -101,8 +102,9 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
   const build = useCallback((c: ChartColors) => {
     const m = { l: 52, r: 16, t: 12, b: 28 }
     const ticks = niceTicks(Math.min(0, ...vals), Math.max(...vals, 1))
-    const nowIdx = Math.max(0, points.findIndex((p) => p.kind === 'now'))
     const last = points.length - 1
+    const hasNow = points.some((p) => p.kind === 'now')
+    const nowIdx = hasNow ? points.findIndex((p) => p.kind === 'now') : last
     const every = Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor((width - m.l - m.r) / 70))))
     const lines = SERIES.flatMap((s, k) => {
       const color = c.css(s.color)
@@ -116,7 +118,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
           // 0 线和「现在」那一道竖线
           ...(k === 0 ? { markLine: { silent: true, symbol: 'none', label: { show: false }, data: [
             { yAxis: 0, lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } },
-            { xAxis: nowIdx, lineStyle: { color: c.v('--line'), type: 'solid', width: 1 } },
+            ...(hasNow ? [{ xAxis: nowIdx, lineStyle: { color: c.v('--line'), type: 'solid', width: 1 } }] : []),
           ] } } : {}) },
         ...(nowIdx < last ? [{ ...base, data: values.map((v, i) => (i >= nowIdx ? v : null)), lineStyle: { color, width: 2, type: [6, 5] } }] : []),
       ]
@@ -134,7 +136,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
       },
       xAxis: { type: 'category', data: points.map((p) => p.month), boundaryGap: points.length === 1, axisLine: { show: false }, axisTick: { show: false },
         axisLabel: { ...axisText(c), interval: (i: number) => i === nowIdx || (i % every === 0 && Math.abs(i - nowIdx) * ((width - m.l - m.r) / Math.max(1, last)) > 36),
-          formatter: (month: string, i: number) => (i === nowIdx ? '今日' : month.slice(2)) } },
+          formatter: (month: string, i: number) => (hasNow && i === nowIdx ? '今日' : month.slice(2)) } },
       yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
         axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
       series: lines,
