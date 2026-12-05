@@ -1847,8 +1847,9 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
     缺汇率写在页面标题下面，每个页签都看得到，这里不写（10-25 定的）。
     内地的现金不够付 3 个月的要每个月的花销，在 monthly.add_to_summary 里加（12-05）。
     tab、account_id：页面上点了去哪个页签、打开哪个账户；loan_id：好几期没确认的那笔贷款。
-    kind 是 upkeep 的是记账维护的（放假安排、账面为负、没取到价格、券商出入金没对上）：总览上收成一行「记账待处理」，
-    要掏钱的（逾期、要还、到期还本、待扣款、汇款没到）一条一行（12-05 晚上分开的）。"""
+    kind：要掏钱的（overdue 逾期、due 三天内到期、short 部分还款、principal 到期还本、dca 待扣款、transit 在途超时）总览上一条一行；
+    upkeep 是记账维护的（放假安排、账面为负、没取到价格、券商出入金没对上）：总览上收成一行「记账待处理」（12-05 晚上分开的）；
+    monthly 加的现金不够付 3 个月是 liquidity。写法照 docs/ui.md 第 8.4 节"""
     out = []
     soon = today + timedelta(days=3)
     for x in loans:
@@ -1856,35 +1857,37 @@ def build_alerts(today, loans, month_loans, month_dca, data, moves_out, accounts
         listed = {r["period"] for r in month_loans if r["loan_id"] == loan["id"]}
         late = [p for p in s["periods"] if not p["confirmed"] and p["due"] < today]
         if len(late) > 2:  # 刚开始用时一次确认，不一期一行
-            out.append({"level": "red", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
+            out.append({"level": "red", "kind": "overdue", "tab": "loans", "loan_id": loan["id"],  # 飞书的提醒上点了直接按计划确认
                         "text": f"{loan['name']} 第 {late[0]['period']}–{late[-1]['period']} 期逾期"})
         for p in s["periods"]:
             if not p["confirmed"] and today <= p["due"] <= soon and p["period"] not in listed:
-                out.append({"level": "warn", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
+                out.append({"level": "warn", "kind": "due", "text": f"{loan['name']} 第 {p['period']} 期 {p['due']:%m-%d} 应还 "
                                                      f"{money(p['payment'], loan['currency'])}"})
         for p in s["periods"]:
             if p["confirmed"] and p["short"] > 0 and p["due"] <= today and p["period"] not in listed:
-                out.append({"level": "warn", "tab": "loans",
+                out.append({"level": "warn", "kind": "short", "tab": "loans",
                             "text": f"{loan['name']} 第 {p['period']} 期部分还款，未还 {money(p['short'], loan['currency'])}"})
         if loan["method"] == "interest_only" and not s["settled"] and s["periods"]:
             last = s["periods"][-1]
             if not last["confirmed"] and last["due"] <= add_months(today, 6):
-                out.append({"level": "warn", "text": f"{last['due']:%Y-%m} {loan['name']}到期还本 "
+                out.append({"level": "warn", "kind": "principal", "text": f"{last['due']:%Y-%m} {loan['name']}到期还本 "
                                                      f"{money(last['principal'], loan['currency'])}"})
     dca_rows = {(r["plan_id"], r["due"]) for r in month_dca}
     for r in _dca_rows(data, today):
         if r["due"] >= today and (r["plan_id"], r["due"]) not in dca_rows:
-            out.append({"level": "warn", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
+            out.append({"level": "warn", "kind": "dca", "text": f"定投 {r['name']} {r['due']:%m-%d} 待扣款 {money(D(r['amount']), r['currency'])}"})
     if cal is not None and any(p["freq"] == "daily" and dca_active(p, today) for p in data["dca_plans"]):
         if not cal.cn_known(today.year):
             out.append({"level": "warn", "kind": "upkeep", "text": f"{today.year} 年节假日安排未获取，定投暂按周一至周五扣款"})
         elif today.month == 12 and not cal.cn_known(today.year + 1):
             out.append({"level": "info", "kind": "upkeep", "text": f"{today.year + 1} 年节假日安排未发布，定投暂按周一至周五扣款"})
+    # 在途超过 TRANSIT_ALERT_BUSINESS_DAYS 个工作日的，写法照 docs/ui.md 第 8.4 节：「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」
+    names = {a["id"]: a["name"] for a in data["accounts"]}
     for m in moves_out:
         if m["transit_overdue"]:
-            out.append({"level": "warn", "tab": "moves",
-                        "text": f"{day(m['on_date']):%m-%d} 汇出的 {money(D(m['from_amount']), m['from_currency'])} "
-                                f"超过 {TRANSIT_ALERT_BUSINESS_DAYS} 个工作日未到账"})
+            out.append({"level": "warn", "kind": "transit", "tab": "moves",
+                        "text": f"在途超时 · {names.get(m['from_account'], '外部')} → {names.get(m['to_account'], '外部')} "
+                                f"{money(D(m['from_amount']), m['from_currency'])}"})
     # 账户的提醒带上 account_id，页面上点了直接打开那个账户
     for a in accounts_out:
         for r in a["rows"]:

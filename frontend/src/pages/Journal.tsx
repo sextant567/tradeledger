@@ -209,7 +209,7 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   if (!head.data) {
     return (
       <div className="report journal">
-        <header className="page-head"><div className="j-head">{switcher}</div>{toolbar}</header>
+        <header className="page-title j-top"><div className="t"><h1>交易日志</h1><div className="j-head">{switcher}</div></div>{toolbar}</header>
         {notices}
         {!head.error ? <><div className="skel-nav"><Bar h={38} /></div><JournalBodySkeleton /></>
           : account.built_at ? <Alert tone="bad">{head.error.message}</Alert>

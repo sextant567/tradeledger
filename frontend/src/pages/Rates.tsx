@@ -4,7 +4,7 @@ import { api, useData } from '../api'
 import { RateChart } from '../charts'
 import { curName, md, pct, rate } from '../fmt'
 import { SkelCard } from '../skeleton'
-import { Info } from '../ui'
+import { asOf, Info, PageHead } from '../ui'
 
 // 图上画多久：天数，空的是全部
 const SPANS: [string, number | null][] = [['3 个月', 92], ['半年', 183], ['1 年', 366], ['全部', null]]
@@ -38,15 +38,19 @@ export default function Rates({ s, reload }: PageProps) {
     setFetching(false)
     await reload()
   }
-  const refreshBtn = <button className="btn small" onClick={fetchNow} disabled={fetching}>{fetching ? '加载中…' : '刷新'}</button>
-  const failure = failed && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{failed}</div>
+  const refreshBtn = <button className="btn" onClick={fetchNow} disabled={fetching}>{fetching ? '加载中…' : '刷新'}</button>
+  // 页头和出错的那一行：每种情况都画（还没取到走势、没有汇率、有走势）
+  const failure = <>
+    <PageHead title="汇率" sub={asOf(s)}>{refreshBtn}</PageHead>
+    {failed && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{failed}</div>}
+  </>
   const old = (d: string | null) => d !== null && (Date.parse(s.today) - Date.parse(d)) / 86400000 > STALE_DAYS
   // 现在的汇率、外汇交易中心的全部都在整页的数里，不用等走势
   const nowTiles = (
     <div className="tiles">
       {s.rates_now.map((p: any) => (
         <div className="tile" key={p.currency}>
-          <div className="label">1 {curName(p.currency)}</div>
+          <div className="label">{curName(p.currency)}</div>
           <div className="value">{rate(p.rate)} <small>{curName(p.quote)}</small></div>
           {old(p.date) && <div className="note">截至 {md(p.date)}</div>}
         </div>
@@ -66,13 +70,13 @@ export default function Rates({ s, reload }: PageProps) {
       </div>
     </div>
   )
-  if (!series) return <>{nowTiles}{err ? <div className="error">{err}</div> : <SkelCard title={0} tools={260} chart={290} />}{market}</>
+  if (!series) return <>{failure}{nowTiles}{err ? <div className="error">{err}</div> : <SkelCard title={0} tools={260} chart={290} />}{market}</>
   const cur = series.find((p) => p.currency === key) ?? series[0]
   if (!cur) {
     return (
       <>
         {failure}
-        <div className="card tools"><span className="muted">暂无汇率</span>{refreshBtn}</div>
+        <div className="card muted">暂无数据</div>
       </>
     )
   }
@@ -85,7 +89,6 @@ export default function Rates({ s, reload }: PageProps) {
   const lo = shown.reduce((a, p) => (p.rate < a.rate ? p : a))
   const head = shown[0]
   const change = (tail.rate / head.rate - 1) * 100
-  const when = span ? `${SPANS.find(([, d]) => d === span)![0]}内` : `${head.date} 以来`
   const day = (d: string) => (span ? md(d) : d)
   // 手里这种外币换汇的平均成本（「流水」的外币成本，按本位币算）：本位币是人民币时才和图上「合多少人民币」对得上
   const pool = s.base === 'CNY' ? s.fx_pools.find((p: any) => p.currency === cur.currency && p.qty > 0 && p.avg_cost) : null
@@ -95,12 +98,13 @@ export default function Rates({ s, reload }: PageProps) {
       {failure}
       {nowTiles}
       <div className="card">
+        {/* 3 个月、半年、1 年是图的缩放，留在图的卡片里，不算页面的期间（docs/ui.md 第 8.2 节） */}
         <h2>
+          <span className="t">走势</span>
           <span className="tools">
             <span className="seg">{series.map((p) => <button key={p.currency} className={p === cur ? 'on' : ''} aria-pressed={p === cur} onClick={() => setKey(p.currency)}>{curName(p.currency)}</button>)}</span>
             <span className="seg">{SPANS.map(([label, d]) => <button key={label} className={d === span ? 'on' : ''} aria-pressed={d === span} onClick={() => setSpan(d)}>{label}</button>)}</span>
           </span>
-          {refreshBtn}
         </h2>
         <div className="legend">
           <span>1 {name}折人民币</span>
@@ -110,11 +114,8 @@ export default function Rates({ s, reload }: PageProps) {
         <div className="rate-stats">
           <span className="nw"><span className="muted">最高</span> {rate(hi.rate)} <span className="muted">{day(hi.date)}</span></span>
           <span className="nw"><span className="muted">最低</span> {rate(lo.rate)} <span className="muted">{day(lo.date)}</span></span>
-          <span>
-            <span className="nw">{when}{name}{Math.abs(change) < 0.05 ? '持平' : `${change > 0 ? '上涨' : '下跌'} ${pct(Math.abs(change))}`}</span>
-            <span className="nw muted">（{rate(head.rate)} → {rate(tail.rate)}）</span>
-          </span>
-          <button className="btn small" aria-expanded={days} onClick={() => setDays(!days)}>{days ? '收起每日数据' : `每日数据（${shown.length} 天）`}</button>
+          <span className="nw"><span className="muted">区间涨跌</span> {change >= 0 ? '+' : ''}{pct(change)} <span className="muted">{rate(head.rate)} → {rate(tail.rate)}</span></span>
+          <button className="btn small" aria-expanded={days} onClick={() => setDays(!days)}>{days ? '收起' : `每日数据（${shown.length} 天）`}</button>
         </div>
         {days && (
           <div className="day-list">

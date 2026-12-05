@@ -7,8 +7,8 @@
   --border-strong: var(--line-strong);
   --hover: var(--surface-2);
   --raised: var(--surface);
-  --up: var(--up-soft);
-  --down: var(--down-soft);
+  --up: var(--up-fill);
+  --down: var(--down-fill);
   --up-text: var(--good);
   --down-text: var(--bad);
   --good-text: var(--good);
@@ -17,14 +17,14 @@
   --accent-text: var(--accent);
   --accent-bg: var(--accent-soft);
   --axis: var(--line-strong);
-  --bench: var(--series-2);
+  --bench: var(--text-3);
   --neutral: var(--text-3);
 }
 
 .report.journal {
   --seg-h: var(--h-sm);
 
-  & h1, & h2, & h3, & h4 { margin: 0; font-weight: 600; line-height: 1.4; }
+  & h1, & h2, & h3, & h4 { margin: 0; font-weight: 500; line-height: 1.4; }
   /* 卡片外面的小节标题 */
   & section > h2, & > h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; font-size: 15px; }
   & h3 { font-size: 14px; }
@@ -37,11 +37,11 @@
   & li::marker { color: var(--muted); }
   & section { margin: var(--gap) 0; }
   & section:last-child { margin-bottom: 0; }
-  & details > summary { cursor: pointer; font-weight: 600; }
+  & details > summary { cursor: pointer; font-weight: 500; }
 
   /* 页头（.page-head 在 styles.css）：看哪个账户、几笔成交、数据截至哪天，右边隐私、导入、重算 */
   & .j-head { --seg-h: var(--h-sm); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
-  & .j-account { font-size: 15px; font-weight: 600; }
+  & .j-account { font-size: 15px; font-weight: 500; }
   & .meta { color: var(--muted); font-size: 12px; }
   & .j-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   & .j-tools { --seg-h: var(--h-sm); }
@@ -60,7 +60,7 @@
   & .j-guide-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 6px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
   & .j-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 860px; margin: 18px 0; padding: 0; list-style: none; text-align: left; }
   & .j-steps li { margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-2); font-size: 13px; line-height: 1.6; color: var(--text-2); }
-  & .j-steps .h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--text); }
+  & .j-steps .h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 14px; font-weight: 500; color: var(--text); }
   & .j-steps .n { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
   & .j-guide .tools { justify-content: center; }
   @media (max-width: 768px) {
@@ -79,7 +79,7 @@
   & .alert-line { box-shadow: inset 2px 0 0 var(--line-strong); background: var(--surface-2); }
   & .alert-line.bad { box-shadow: inset 2px 0 0 var(--bad); background: var(--red-bg); color: var(--bad); }
   & .alert-line.warn { box-shadow: inset 2px 0 0 var(--warn); background: var(--warn-bg); color: var(--warn); }
-  & .alert-line .icon { display: inline-block; width: 1em; font-weight: 700; }
+  & .alert-line .icon { display: inline-block; width: 1em; font-weight: 500; }
 
   & section > .card.warn { margin: 0; }
   & .card { margin: 0; }
@@ -192,7 +192,7 @@
   & .win-counts .count-loss { background: var(--red-bg); color: var(--bad); }
 
   & .score { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 14px; }
-  & .score .value { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  & .score .value { font-size: 30px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
   & .score-rows { display: grid; grid-template-columns: auto auto minmax(60px, 1fr) 28px; gap: 10px 12px; align-items: center; font-size: 13px; }
 
   /* 月历：赚的淡绿、亏的淡红、没数的灰，颜色固定、不分深浅；日期在右上，数靠右；周合计是白卡片 */
@@ -203,12 +203,12 @@
     display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 2px; min-height: 68px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-md);
     font-size: 12px; font-variant-numeric: tabular-nums;
   }
-  & .cal-day b { font-size: 13px; font-weight: 600; color: var(--text); }
+  & .cal-day b { font-size: 13px; font-weight: 500; color: var(--text); }
   & .cal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
   & .cal-head > span { margin-left: auto; }
   & .cal-day.cal-none { background: var(--surface-2); }
-  & .cal-day.cal-win { border-color: var(--cal-up-line); background: var(--cal-up); }
-  & .cal-day.cal-loss { border-color: var(--cal-down-line); background: var(--cal-down); }
+  & .cal-day.cal-win { border-color: color-mix(in srgb, var(--good) 22%, var(--good-bg)); background: var(--good-bg); }
+  & .cal-day.cal-loss { border-color: color-mix(in srgb, var(--bad) 22%, var(--red-bg)); background: var(--red-bg); }
   & .cal-day.cal-week { border-color: var(--line); background: var(--surface); }
   & .cal-day.cal-week b.up { color: var(--up-text); }
   & .cal-day.cal-week b.down { color: var(--down-text); }
@@ -230,7 +230,7 @@
   }
 
   /* 每日盈亏的某一天 */
-  & h4.day-part { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+  & h4.day-part { margin: 14px 0 6px; font-size: 13px; font-weight: 500; color: var(--text); }
   & .move-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
   & .move-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 0; border-bottom: 1px solid var(--grid); font-size: 13px; }
   & .move-list li:last-child { border-bottom: 0; }
@@ -261,7 +261,7 @@
   & .day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; width: 100%; padding: 12px var(--pad); border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background 0.12s; }
   & .day-head:hover { background: var(--hover); }
   & .day-head .day-facts { flex: 1; min-width: 200px; }
-  & .day-head .day-pnl { font-size: 16px; font-weight: 700; }
+  & .day-head .day-pnl { font-size: 16px; font-weight: 500; }
   & .day-body { padding: 0 var(--pad) 16px; }
   & .day-body[hidden] { display: none; }
 
@@ -302,11 +302,11 @@
   & .dash-score { display: flex; flex-direction: column; }
   & .dash-score h3 { display: flex; align-items: center; gap: 4px; }
   & .dash-total { display: flex; align-items: center; gap: 12px; margin-top: auto; }
-  & .dash-total b { font-size: 22px; font-weight: 600; }
+  & .dash-total b { font-size: 22px; font-weight: 500; }
   & .dash-bar { flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-3); }
-  & .dash-bar i { display: block; height: 100%; border-radius: 3px; background: var(--series-1); }
+  & .dash-bar i { display: block; height: 100%; border-radius: 3px; background: var(--cat-1); }
   & .dash-recent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  & .cal-diary { display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: var(--series-1); vertical-align: middle; }
+  & .cal-diary { display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: var(--text-3); vertical-align: middle; }
 
   /* 指标走势 */
   & .trend-title { justify-content: flex-start; }
@@ -318,7 +318,7 @@
   & .trend-controls > .mantine-MultiSelect-root { flex: 1 1 200px; min-width: 0; }
   & .trend-totals { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
   & .trend-totals dt { color: var(--text-2); font-size: 12px; }
-  & .trend-totals dd { margin: 2px 0 0; font-weight: 600; }
+  & .trend-totals dd { margin: 2px 0 0; font-weight: 500; }
 
   /* 日记 */
   & .j-diary { margin-top: 12px; }
@@ -342,7 +342,7 @@
   & .tp-back { color: var(--text-2); font-size: 13px; white-space: nowrap; }
   & .tp-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
   & .tp-title h2 { font-size: 18px; overflow-wrap: anywhere; }
-  & .tp-pnl { font-size: 18px; font-weight: 600; }
+  & .tp-pnl { font-size: 18px; font-weight: 500; }
   & .tp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
   & .tp-marks { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 12px; }
   & .tp-grid { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); align-items: start; gap: var(--gap); }
@@ -384,19 +384,19 @@
   & table.groups :is(th, td) { padding-inline: 5px; }
   & table.groups .bar-cell { min-width: 36px; }
   & table.pivot td, & table.pivot th { white-space: nowrap; }
-  & table.pivot td.total { font-weight: 600; }
+  & table.pivot td.total { font-weight: 500; }
   & table.pivot td .small { font-weight: 400; }
 
   /* AI 复盘：一行不超过 40 个字左右，问题一条一张小卡 */
   & .review-body { max-width: 48rem; margin-top: 12px; }
   & .review-body h4 { margin: 20px 0 8px; }
-  & .review-headline { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.6; }
+  & .review-headline { margin: 0 0 6px; font-size: 15px; font-weight: 500; line-height: 1.6; }
   & .review-numbers { --tile-min: 130px; margin-top: 12px; }
   & .review-point { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
   & .review-point + .review-point { margin-top: 8px; }
   & .review-point-head { display: flex; align-items: baseline; gap: 8px; }
-  & .review-point-head b { flex: 1; font-weight: 600; }
-  & .review-point-head > .num { font-weight: 600; white-space: nowrap; }
+  & .review-point-head b { flex: 1; font-weight: 500; }
+  & .review-point-head > .num { font-weight: 500; white-space: nowrap; }
   & .review-point-head .rank { color: var(--muted); font-variant-numeric: tabular-nums; }
   & .review-share { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
   & .review-share .bar { flex: 1; max-width: 240px; height: 4px; border-radius: 2px; background: var(--surface-3); }
@@ -444,7 +444,7 @@
   & .echart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   & .j-year { display: flex; align-items: center; gap: 8px; }
   & .j-year-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 20px 24px; }
-  & .j-month-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+  & .j-month-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
   & .j-month-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
   & .j-wd { text-align: center; color: var(--muted); font-size: 11px; }
   & .j-day { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; border: 1px solid transparent; border-radius: 4px; background: none; font-size: 11px; color: var(--text-3); }

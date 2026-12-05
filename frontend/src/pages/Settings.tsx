@@ -6,7 +6,7 @@ import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/c
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
 import { SkelLines } from '../skeleton'
-import { ConfirmDialog, Dialog } from '../ui'
+import { ConfirmDialog, Dialog, PageHead } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -25,6 +25,7 @@ const THINK: [Llm['reasoning'], string][] = [[null, '模型默认'], ['low', '�
 export default function Settings({ s, open, reload }: PageProps) {
   return (
     <div className="settings stack">
+      <PageHead title="设置" />
       <BaseCard s={s} reload={reload} />
       <ModelCard s={s} open={open} />
       <FeishuCard s={s} open={open} />

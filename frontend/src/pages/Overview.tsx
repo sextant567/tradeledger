@@ -2,19 +2,17 @@ import { useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
-import { dcaDaysDialog, payDialog, quickDca, quickPay } from '../forms'
-import { cls, curName, FREQ, inBase, money, pct, signed } from '../fmt'
+import { dcaDaysDialog, edit, moveFields, payDialog, quickDca, quickPay } from '../forms'
+import { cls, curName, FREQ, inBase, money, pct, rate, signed, todayBJ } from '../fmt'
 import { Bar } from '../skeleton'
-import { ConfirmDialog, Field, FormDialog, Info, Tag } from '../ui'
+import { asOf, ConfirmDialog, Field, FormDialog, Info, PageHead, RowMenu, Tag } from '../ui'
 
 const ICON: Record<string, string> = { red: '!', warn: '!', info: 'i' }
-// 提醒点了去哪个页签
-const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', moves: '流水', accounts: '账户' }
 
 const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
-// 多快能用上：越好拿出来越显眼，和资产类别一样用海军蓝一家
-const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--asset-1)', days: 'var(--asset-2)', sell: 'var(--asset-4)', locked: 'var(--asset-5)' }
+// 多快能用上：越好拿出来越显眼，用顺序色一家（docs/ui.md 第 6.4 节）
+const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--seq-1)', days: 'var(--seq-2)', sell: 'var(--seq-3)', locked: 'var(--seq-4)' }
 
 // 标资产在哪：没标的跟账户走，排在前面；空着的不存
 function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
@@ -38,7 +36,7 @@ function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
 // 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产走势（近 12 个月）挨着资产构成（类别、地区），
 // 按币种挨着钱多快能用上（每月要付多少、现金够付几个月）；这个月占满一排。目标配置 12-05 晚上去掉了（方案第 10 节）
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）；这个月应还、汇兑盈亏 12-05 从最上面一排挪进下面的卡片。
-// 总览只看现在和最近一年（12-05 定的）：走势固定画近 12 个月，记了几年也不压扁；按日期挑一段、归因、更早的走势都在「每月」，
+// 总览只看现在和最近一年（12-05 定的）：走势固定画近 12 个月，记了几年也不压扁；按日期挑一段、归因、更早的走势都在「报表」，
 // 以后每个月的月供在「贷款」
 export default function Overview({ s, reload, open, go }: PageProps) {
   const t = s.top
@@ -99,17 +97,18 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const due = (r: any) => {
     if (r.overdue) return <Tag kind="red" solo>逾期 {-daysTo(r.due)} 天</Tag>
     const n = daysTo(r.due)
-    return n <= 3 ? <Tag kind="warn" solo>{n === 0 ? '今天到期' : `${n} 天后到期`}</Tag> : <span className="muted">未到期</span>
+    return n <= 3 ? <Tag kind="warn" solo>{n === 0 ? '今天到期' : `${n} 天后到期`}</Tag> : <Tag solo>未到期</Tag>
   }
   // 提醒（12-05 晚上分开的）：要掏钱的一条一行；记账维护的（kind 是 upkeep：余额为负、没取到价格、出入金没记流水、放假安排）
-  // 收成一行「记账待处理」，点了展开。好几期逾期的（带 loan_id）在下面「往月逾期」里合成了一行，现金不够付 3 个月的标在流动性里，这里都不写
+  // 收成一行「记账待处理」，点了展开。好几期逾期的（带 loan_id）在下面「往月逾期」里合成了一行，现金不够付 3 个月的标在流动性里，这里都不写。
+  // 写法照 docs/ui.md 第 8.4 节（「在途超时 · 汇丰港币 → 嘉信 HK$10,000.00」「待对账 N 笔」），按钮都叫「查看」
   const alerts = s.alerts.filter((a: any) => !a.loan_id && a.kind !== 'liquidity')
   const moneyAlerts = alerts.filter((a: any) => a.kind !== 'upkeep')
   const upkeep = alerts.filter((a: any) => a.kind === 'upkeep')
   const alertRow = (a: any, i: number) => (
-    <li key={`${a.kind ?? ''}${i}`} className={a.level}><span className="icon" aria-label={a.level}>{ICON[a.level]}</span><span>{a.text}</span>
-      {a.account_id && <button className="btn link" onClick={() => go(`accounts#a${a.account_id}`)}>查看账户 →</button>}
-      {!a.account_id && a.tab && <button className="btn link" onClick={() => go(a.tab)}>前往「{TAB_NAME[a.tab]}」→</button>}</li>
+    <li key={`${a.kind ?? ''}${i}`} className={a.level}><span className="icon" aria-hidden>{ICON[a.level]}</span><span>{a.text}</span>
+      {a.account_id ? <button className="btn link" onClick={() => go(`accounts#a${a.account_id}`)}>查看</button>
+        : a.tab && <button className="btn link" onClick={() => go(a.tab)}>查看</button>}</li>
   )
   // 往月逾期和本月（12-05 晚上拆开的：以前一张「本月」里列着几个月前没确认的，标题右边的应还又只算本月，对不上）。
   // 往月逾期：上个月底以前到期、还没确认的；一笔贷款超过 2 期的合成一行，点「批量确认至上月」（和贷款页、飞书的提醒一样）。
@@ -138,13 +137,13 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td>{r.name} <span className="muted">第 {r.period} 期</span></td>
       <td className="date">{r.due}</td>
       <td className="num">{money(r.payment, r.currency)}</td>
-      <td>{r.confirmed ? <>已还 {money(r.paid, r.currency)}{r.short > 0 && <Tag kind="warn">部分还款，差额 {money(r.short, r.currency)}</Tag>}</> : due(r)}</td>
-      {/* 未到应还日的「已还」要问真正哪天还的，不直接记 */}
+      <td>{r.confirmed ? (r.short > 0 ? <Tag kind="warn" solo>部分还款，未还 {money(r.short, r.currency)}</Tag> : <Tag kind="done" solo>已还</Tag>) : due(r)}</td>
+      {/* 未到应还日的「确认还款」要问真正哪天还的，不直接记；按实际金额进行内菜单 */}
       <td className="num">{!r.confirmed && (r.due <= s.today ? (
-        <>
-          <button className="btn small primary" onClick={() => act(() => quickPay(r.loan_id, r.period, reload))}>确认还款</button>{' '}
-          <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>按实际金额</button>
-        </>
+        <span className="row-ops">
+          <button className="btn small primary" onClick={() => act(() => quickPay(r.loan_id, r.period, reload))}>确认还款</button>
+          <RowMenu items={[['按实际金额', () => payDialog(open, reload, loanById[r.loan_id], r)]]} />
+        </span>
       ) : (
         <button className="btn small" onClick={() => payDialog(open, reload, loanById[r.loan_id], r)}>确认还款</button>
       ))}</td>
@@ -164,17 +163,17 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td>定投 {r.name}</td>
       <td className="date">{r.due}</td>
       <td className="num">{money(r.amount, r.currency)}</td>
-      <td>{r.confirmed ? '已扣款' : due(r)}</td>
+      <td>{r.confirmed ? <Tag kind="done" solo>已扣款</Tag> : due(r)}</td>
       <td className="num">{!r.confirmed && <button className="btn small primary" onClick={() => act(() => quickDca(r.plan_id, r.due, reload))}>确认扣款</button>}</td>
     </tr>
   )
   // 每个交易日扣的一个计划一行：自动入账，不用点「已扣款」；没扣成的那天在「未扣款日」里标
   const dailyRow = (r: any) => (
     <tr key={`d${r.plan_id}`}>
-      <td>定投 {r.name}</td>
-      <td>每个交易日</td>
-      <td className="num">{money(r.month_amount, r.currency)}<div className="hint"><span className="nw">本月 {r.month_days} 天</span></div></td>
-      <td><span className="nw">已扣款 {r.done_days} 天 {money(r.done_amount, r.currency)}</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 天</Tag>}</td>
+      <td>定投 {r.name} <span className="muted">本月 {r.month_days} 期</span></td>
+      <td>按交易日</td>
+      <td className="num">{money(r.month_amount, r.currency)}</td>
+      <td><span className="nw">已扣款 {r.done_days} 期</span>{r.skipped_days > 0 && <Tag kind="warn">未扣款 {r.skipped_days} 期</Tag>}</td>
       <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
     </tr>
   )
@@ -188,19 +187,24 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <td>定投 {rows[0].name}</td>
         <td><span className="date">{shown.due}</span><div className="hint">{FREQ[planById[rows[0].plan_id]?.freq] ?? ''}</div></td>
         <td className="num">{money(rows.reduce((a: number, r: any) => a + r.amount, 0), rows[0].currency)}<div className="hint"><span className="nw">本月 {rows.length} 期</span></div></td>
-        <td>{next ? due(next) : '已扣款'}<div className="hint">已扣款 {done}/{rows.length} 期</div></td>
+        <td>{next ? due(next) : <Tag kind="done" solo>已扣款</Tag>}<div className="hint">已扣款 {done}/{rows.length} 期</div></td>
         <td className="num">{next && <button className="btn small primary" onClick={() => act(() => quickDca(next.plan_id, next.due, reload))}>确认扣款</button>}</td>
       </tr>
     )
   }
+  const addMove = () => edit(open, reload, '新增流水', 'moves', moveFields(s), null, undefined, { on_date: todayBJ(), from_currency: 'CNY', to_currency: 'CNY', fees: [] })
 
   return (
     <div>
+      <PageHead title="总览" sub={asOf(s)}>
+        <button className="btn primary" onClick={addMove} disabled={!s.accounts.length}>新增流水</button>
+      </PageHead>
+
       {alerts.length > 0 && (
-        <ul className="alerts">
+        <ul className="alerts" aria-label="待办">
           {moneyAlerts.map(alertRow)}
           {upkeep.length > 0 && (
-            <li className="info"><span className="icon" aria-label="info">{ICON.info}</span><span>记账待处理 {upkeep.length} 项</span>
+            <li className="info"><span className="icon" aria-hidden>{ICON.info}</span><span>记账待处理 {upkeep.length} 项</span>
               <button className="btn link" aria-expanded={upkeepOpen} onClick={() => setUpkeepOpen((x) => !x)}>{upkeepOpen ? '收起' : '展开'}</button></li>
           )}
           {upkeepOpen && upkeep.map(alertRow)}
@@ -213,47 +217,42 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <div className="value">{B(t.net_worth)}</div>
           <div className="note">
             {month && <span className="nw">较上月末 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>}
-            {month?.opening ? <>，<span className="nw">新纳入账户 {B(month.opening)}</span></> : null}
-            {ytd.length > 1 && <>，<span className="nw">{ytdLabel} <span className={cls(ytdChange)}>{signed(ytdChange, s.base, 0)}</span></span></>}
+            {month?.opening ? <> · <span className="nw">新纳入账户 {B(month.opening)}</span></> : null}
+            {ytd.length > 1 && <> · <span className="nw">{ytdLabel} <span className={cls(ytdChange)}>{signed(ytdChange, s.base, 0)}</span></span></>}
           </div>
         </div>
         {inv !== null && (
           <div className="tile">
-            <div className="label">今年收益率（TWR）</div>
+            <div className="label">今年收益率</div>
             <div className={'value ' + cls(ytdInv?.return_pct ?? 0)}>
               {ytdInv?.return_pct == null ? '—' : `${ytdInv.return_pct >= 0 ? '+' : ''}${Number(ytdInv.return_pct).toFixed(1)}%`}
             </div>
             {ytdInv && (
               <div className="note">
                 <span className="nw">盈亏 <span className={cls(ytdInv.gain)}>{signed(ytdInv.gain, s.base, 0)}</span></span>
-                {benchEnd !== null && <>，<span className="nw">{inv.bench} {benchEnd >= 1 ? '+' : ''}{((benchEnd - 1) * 100).toFixed(1)}%</span></>}
+                {benchEnd !== null && <> · <span className="nw">{inv.bench} {benchEnd >= 1 ? '+' : ''}{((benchEnd - 1) * 100).toFixed(1)}%</span></>}
               </div>
             )}
           </div>
         )}
-        {/* 总盈亏（12-05 加的）：账户页「各账户赚亏」的合计，从开户起、销户的也算；今年投资收益率看今年，这个看开户以来。
-            不写其中汇率：和按币种的汇率赚亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
+        {/* 累计盈亏（12-05 加的，叫法照 docs/ui.md 第 8.2 节）：账户页「各账户累计盈亏」的合计，从开户起、销户的也算；今年收益率看今年，这个看累计。
+            不写其中汇率：和按币种的汇兑盈亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
         {s.gains.rows.length > 0 && (
           <div className="tile">
-            <div className="label">总盈亏</div>
+            <div className="label">累计盈亏</div>
             <div className={'value ' + cls(s.gains.total.gain)}>{signed(s.gains.total.gain, s.base, 0)}</div>
-            <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>查看各账户 →</button></div>
+            <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>查看</button></div>
           </div>
         )}
         <div className="tile">
           <div className="label">资产合计</div><div className="value">{B(t.assets)}</div>
           {t.in_transit > 0 && <div className="note">含在途 {B(t.in_transit)}</div>}
         </div>
-        {/* 负债占资产的百分之几（负债率）越低越稳；借钱的成本和投资收益率放在一排比 */}
+        {/* 负债占资产的百分之几（资产负债率）；平均年利率、年利息 12-05 挪到贷款页的指标行 */}
         <div className="tile">
           <div className="label">负债合计</div>
           <div className="value">{B(t.debt)}</div>
-          {t.debt > 0 && (
-            <div className="note">
-              {t.assets > 0 && <span className="nw">资产负债率 {pct((t.debt / t.assets) * 100)}</span>}
-              {t.debt_rate !== null && <>，<span className="nw">平均年利率 {pct(t.debt_rate, 2)}</span>，<span className="nw">年利息约 {B(t.debt_interest_year)}</span></>}
-            </div>
-          )}
+          {t.debt > 0 && t.assets > 0 && <div className="note"><span className="nw">资产负债率 {pct((t.debt / t.assets) * 100)}</span></div>}
         </div>
       </div>
 
@@ -293,7 +292,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           </div>
         )}
       </div>
-      {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看 */}
+      {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看；
+          外币成本（平均成本）12-05 从流水页挪来：不跟期间走（docs/ui.md 第 8.2 节） */}
       <div className="card main">
         <h2>
           <span className="t">按币种</span>
@@ -301,24 +301,25 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         {s.by_currency.length === 0 ? <div className="muted">暂无账户</div> : <div className="scroll keep-rows">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">资产占比</th><th className="num">汇率变动 1%</th>
-              <th className="num">汇兑盈亏</th></tr></thead>
+              <th className="num">平均成本</th><th className="num">汇兑盈亏</th></tr></thead>
             <tbody>
               {s.by_currency.map((c: any) => (
                 <tr key={c.currency}>
                   <td>{curName(c.currency)}</td>
                   <td className="num">{money(c.assets, c.currency, 0)}</td>
-                  <td className="num">{c.liabilities ? money(c.liabilities, c.currency, 0) : '—'}</td>
+                  <td className="num">{c.liabilities ? money(c.liabilities, c.currency, 0) : ''}</td>
                   <td className="num">{B(c.net_base)}</td>
                   <td className="num">{pct(c.pct_of_assets)}</td>
-                  <td className="num">{c.per_1pct === null ? '—' : B(c.per_1pct)}</td>
-                  <td className={'num ' + cls(fxOf(c.currency) ?? 0)}>{fxOf(c.currency) === null ? '—' : signed(fxOf(c.currency), s.base, 0)}</td>
+                  <td className="num">{c.currency === s.base ? '' : c.per_1pct === null ? '—' : B(c.per_1pct)}</td>
+                  <td className="num">{pool[c.currency] ? rate(pool[c.currency].avg_cost) : ''}</td>
+                  <td className={'num ' + cls(fxOf(c.currency) ?? 0)}>{fxOf(c.currency) === null ? '' : signed(fxOf(c.currency), s.base, 0)}</td>
                 </tr>
               ))}
               {s.usd_hkd && (
                 <tr>
-                  <td>美元 + 港币<span className="muted">（折{name}）</span></td><td className="num">{B(s.usd_hkd.assets_base)}</td><td className="num">{s.usd_hkd.liabilities_base ? B(s.usd_hkd.liabilities_base) : '—'}</td>
-                  <td className="num">{B(s.usd_hkd.net_base)}</td><td /><td className="num">{B(s.usd_hkd.per_1pct)}</td>
-                  <td className={'num ' + cls(pegFx ?? 0)}>{pegFx === null ? '—' : signed(pegFx, s.base, 0)}</td>
+                  <td>美元 + 港币</td><td className="num">{B(s.usd_hkd.assets_base)}</td><td className="num">{s.usd_hkd.liabilities_base ? B(s.usd_hkd.liabilities_base) : ''}</td>
+                  <td className="num">{B(s.usd_hkd.net_base)}</td><td /><td className="num">{B(s.usd_hkd.per_1pct)}</td><td />
+                  <td className={'num ' + cls(pegFx ?? 0)}>{pegFx === null ? '' : signed(pegFx, s.base, 0)}</td>
                 </tr>
               )}
             </tbody>
@@ -364,9 +365,9 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <div className="card">
         <h2>
           <span className="t">本月</span>
-          {t.month_due > 0 && <span className="tools"><span className="hint">应还 {B(t.month_due)}，已还 {B(t.month_paid)}</span></span>}
+          {t.month_due > 0 && <span className="tools"><span className="hint">应还 {B(t.month_due)} · 已还 {B(t.month_paid)}</span></span>}
         </h2>
-        {nowLoans.length === 0 && nowDca.length === 0 ? <div className="muted">本月无还款和定投</div> : (
+        {nowLoans.length === 0 && nowDca.length === 0 ? <div className="muted">暂无数据</div> : (
           <div className="scroll">
             <table>
               {head}

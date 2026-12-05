@@ -94,7 +94,7 @@ export function ScatterPlot({ trades, x, y, xTick, yTick, label, describe, guide
     <div className="timechart">
       <Readout>
         {on ? <>{describe(on.t)}{on.clipped ? <span className="muted">超出坐标范围</span> : null}</>
-          : <span className="muted">{`${points.length} 笔` + (clipped ? `；空心的 ${clipped} 个超出坐标范围` : "")}</span>}
+          : <span className="muted">{`${points.length} 笔` + (clipped ? ` · ${clipped} 笔超出范围（空心）` : "")}</span>}
       </Readout>
       <EChart build={build} height={260} label={label} onItem={setActive} onItemClick={onPick ? (i) => onPick(points[i].t) : undefined} />
     </div>

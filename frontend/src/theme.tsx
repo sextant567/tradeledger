@@ -35,7 +35,7 @@ const theme = createTheme({
   fontFamily: "var(--font-ui)",
   primaryColor: "brand",
   // Mantine 要十档：只用得上中间几档，真正的主色在下面 resolver 里接到 --accent
-  colors: { brand: ["#eef6ff", "#d7e9ff", "#b4d2ff", "#8bb8ff", "#6099fd", "#3d7bea", "#1d5fd2", "#144db1", "#0d3e93", "#0c3072"] },
+  colors: { brand: ["#eef3fb", "#d9e3f5", "#b3c7eb", "#8aa8df", "#668dd4", "#4a76c8", "#1f4fa8", "#1a438f", "#163877", "#122d5f"] },
   defaultRadius: "sm",
 });
 
@@ -49,7 +49,7 @@ const shared = {
   "--mantine-color-default-color": "var(--text)",
   "--mantine-color-default-border": "var(--line-strong)",
   "--mantine-primary-color-filled": "var(--accent)",
-  "--mantine-primary-color-filled-hover": "var(--accent)",
+  "--mantine-primary-color-filled-hover": "var(--accent-hover)",
   "--mantine-primary-color-light": "var(--accent-soft)",
   "--mantine-primary-color-light-hover": "var(--accent-soft)",
   "--mantine-primary-color-light-color": "var(--accent)",

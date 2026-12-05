@@ -3,17 +3,16 @@ import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml,
 import { cls, money, rate, signed } from './fmt'
 import { Tag } from './ui'
 
-// 资产按什么分都用海军蓝一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
-// 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
-// --asset-3 是 10-29 加期货时插在券商和基金中间的一档，只有期货用，地区、币种还是原来那四个颜色
-export const REGION_COLOR: Record<string, string> = { cn: 'var(--asset-1)', hk: 'var(--asset-2)', us: 'var(--asset-4)', sg: 'var(--asset-5)', other: 'var(--text-2)' }
-export const KIND_COLOR: Record<string, string> = { bank: 'var(--asset-1)', broker: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', other: 'var(--text-2)' }
-export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--asset-1)', HKD: 'var(--asset-2)', USD: 'var(--asset-4)', SGD: 'var(--asset-5)' }
+// 分类色（styles.css 的 --cat-1..6）的对应照 docs/ui.md 第 6.3 节：同一个东西在哪张图上都是同一个颜色，
+// 币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰
+export const REGION_COLOR: Record<string, string> = { cn: 'var(--cat-1)', hk: 'var(--cat-2)', us: 'var(--cat-3)', sg: 'var(--cat-4)', other: 'var(--text-3)' }
+export const KIND_COLOR: Record<string, string> = { bank: 'var(--cat-1)', broker: 'var(--cat-2)', futures: 'var(--cat-6)', fund: 'var(--cat-3)', wealth: 'var(--cat-4)', other: 'var(--text-3)' }
+export const CURRENCY_COLOR: Record<string, string> = { CNY: 'var(--cat-1)', HKD: 'var(--cat-2)', USD: 'var(--cat-3)', SGD: 'var(--cat-4)' }
 export const KIND_ORDER = ['bank', 'broker', 'futures', 'fund', 'wealth', 'other']
-// 资产类别（第 22 节）：现金最显眼，往后越不好拿出来越淡；期权少见，用账户那一组的琥珀色分开；未知用灰
-export const CLASS_COLOR: Record<string, string> = { cash: 'var(--asset-1)', stock: 'var(--asset-2)', futures: 'var(--asset-3)', fund: 'var(--asset-4)', wealth: 'var(--asset-5)', option: 'var(--series-4)', other: 'var(--text-3)' }
+// 资产类别（第 22 节）
+export const CLASS_COLOR: Record<string, string> = { cash: 'var(--cat-1)', stock: 'var(--cat-2)', fund: 'var(--cat-3)', wealth: 'var(--cat-4)', option: 'var(--cat-5)', futures: 'var(--cat-6)', other: 'var(--text-3)' }
 export const PLACE_COLOR: Record<string, string> = { ...REGION_COLOR, unknown: 'var(--text-3)' }
-// 贷款用红色一家，按贷款页的先后一笔一个深浅，第 6 笔起用灰
+// 贷款用石板灰一家，按贷款页的先后一笔一个深浅，第 6 笔起用浅灰
 export const debtColor = (i: number) => (i < 5 ? `var(--debt-${i + 1})` : 'var(--text-3)')
 
 // 图按外面那个框的宽画。框换了（数还没到时是「还不够画图」，到了换成图）就改量新的，不然宽度卡在 800，窄窗口横着撑出去
@@ -150,7 +149,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
     }
   }, [signature])
   // 还什么都没记（只有今天一个点、全是 0）：不画一张刻度是 0、0、1、1 的空图
-  if (vals.every((v) => v === 0)) return <div ref={ref} className="muted">还没有数</div>
+  if (vals.every((v) => v === 0)) return <div ref={ref} className="muted">暂无数据</div>
   // 只有一条线，不要图例；高度是以前图例加图的高度，旁边的卡片和没取到时的灰块不用跟着改
   return (
     <div className="chart" ref={ref}>

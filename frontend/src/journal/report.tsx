@@ -58,7 +58,7 @@ function MetricChart({ rows, name, unit, first, second, onFirst, onSecond }: {
       yAxis: b ? [axis(a, "left", true), axis(b, "right", false)] : [axis(a, "left", true)],
       series: [
         { type: "bar", name: a.name, barMaxWidth: 44, data: rows.map(a.get),
-          itemStyle: { color: (p: { value: number }) => (a.signed ? (p.value >= 0 ? c.up : c.down) : a.color === "up" ? c.up : c.v("--series-1") || c.muted), borderRadius: 3 } },
+          itemStyle: { color: (p: { value: number }) => (a.signed ? (p.value >= 0 ? c.up : c.down) : a.color === "up" ? c.up : c.v("--cat-1") || c.muted), borderRadius: 3 } },
         ...(b ? [{ type: "line", name: b.name, yAxisIndex: 1, data: rows.map(b.get), symbol: "circle", symbolSize: 7, connectNulls: true, lineStyle: { width: 2, color: c.v("--bench") }, itemStyle: { color: c.v("--bench") } }] : []),
       ],
     };
@@ -149,7 +149,7 @@ function CrossMatrix({ dim, name, unit }: { dim: ReportDim; name: string; unit: 
   const tint = (c: ReportDim["cross"]["cells"][number][number]) => {
     if (!c.count) return undefined;
     const shade = show === "win" ? (c.win_rate ?? 50) - 50 : value(c) ?? 0;
-    if (show === "count") return `color-mix(in srgb, var(--accent) ${Math.round(6 + (34 * shade) / top)}%, transparent)`;
+    if (show === "count") return `color-mix(in srgb, var(--seq-2) ${Math.round(6 + (34 * shade) / top)}%, transparent)`;
     return shade ? `color-mix(in srgb, var(${shade > 0 ? "--up" : "--down"}) ${Math.round(6 + (34 * Math.abs(shade)) / top)}%, transparent)` : undefined;
   };
   if (!symbols.length) return null;
@@ -236,7 +236,7 @@ export function ReportPage({ part, tab, unit }: { part: ReportPart; tab: string;
 }
 
 function WinLossColumn({ title, side, tone }: { title: string; side: WinLossSide; tone: "up" | "down" }) {
-  const chart = useMemo(() => lineChart(side.curve, { color: tone === "up" ? "--up-soft" : "--down-soft", label: `${title}的累计净盈亏`, pnl: true,
+  const chart = useMemo(() => lineChart(side.curve, { color: tone === "up" ? "--up-fill" : "--down-fill", label: `${title}的累计净盈亏`, pnl: true,
     describe: (i) => [Object.assign(document.createElement("b"), { textContent: dayLabel(side.curve[i][0]) }), pnlNode(side.curve[i][1])] }), [side, title, tone]);
   return (
     <div className="card">

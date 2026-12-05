@@ -116,12 +116,12 @@ function Curves({ view, period, chosen }: { view: AccountView; period: AccountRa
     const shadow = chosen ? sameFlows(chosen.index, flows, period.start, start) : slice(view.series.shadow, period);
     return [
       multiLine(days, [
-        { name: "账户净值", color: "--accent", values: slice(view.series.equity, period) },
+        { name: "账户净值", color: "--text", values: slice(view.series.equity, period) },
         ...(chosen ? [{ name: `同样出入金买 ${bench}`, color: "--bench", values: shadow }] : []),
         { name: "净入金", color: "--text-2", dashed: true, values: slice(view.series.deposits, period) },
       ], { label: "账户净值、同样出入金买基准的市值和净入金", format: money, extra: (i) => ["当天盈亏 ", pnlNode(pnl[i])] }),
       multiLine(days, [
-        { name: "账户", color: "--accent", values: period.account_curve },
+        { name: "账户", color: "--text", values: period.account_curve },
         ...(chosen ? [{ name: bench, color: "--bench", values: benchCurve(chosen.index, period.start) }] : []),
       ], { label: `账户和 ${bench} 的时间加权收益率`, format: (x) => signed(x, 2), tick: (v, step) => `${num(v, step < 1 ? 1 : 0)}%` }),
     ];
@@ -203,8 +203,8 @@ function Exposure({ view, period }: { view: AccountView; period: AccountRange })
     const pick = (values: (number | null)[]) => rows.map(({ i }) => values[i]);
     const exposure = pick(view.series.exposure), count = pick(view.series.count);
     return multiLine(rows.map((r) => r.day), [
-      { name: "多头市值", color: "--accent", values: pick(view.series.long) },
-      { name: "空头市值", color: "--down", values: pick(view.series.short) },
+      { name: "多头市值", color: "--cat-1", values: pick(view.series.long) },
+      { name: "空头市值", color: "--cat-5", values: pick(view.series.short) },
       { name: "净值", color: "--text-2", dashed: true, values: pick(view.series.equity) },
     ], { label: "每日收盘的多头市值、空头市值和净值", format: money, extra: (i) => [`敞口 ${rate(exposure[i], 0)} · 持仓 ${count[i]} 个`] });
   }, [view, period]);

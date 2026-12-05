@@ -8,7 +8,7 @@ import { dayLabel, fmtR, moneyTick, pctTick, pnlNode, trimZeros } from "./bits";
 export type TimeSeries = {
   name: string;
   values: (number | null | undefined)[];
-  color?: string;     // CSS 变量名（"--accent"）
+  color?: string;     // CSS 变量名（"--cat-1"）；主色不进图（docs/ui.md 第 6 节）
   dashed?: boolean;   // 虚线、不标末端数值
   area?: boolean;     // 线和 0 之间铺一层渐变，离 0 越远越浓
   pnl?: boolean;      // 面积是盈亏：0 上面铺涨色、下面铺跌色（线还是 color）
@@ -56,7 +56,7 @@ function timeOption({ days, series, tick = (v) => compact(v), zero = false }: Ti
   const bars = series.some((s) => s.columns);
   const out: object[] = [];
   for (const s of series) {
-    const color = c.v(s.color ?? "--accent") || c.accent;
+    const color = c.v(s.color ?? "--cat-1") || c.text;
     if (s.columns && s.split) {  // 每日盈亏：向上一截、向下一截，叠在同一根上，净额是一条短横线
       out.push({ type: "bar", name: s.name, stack: "day", data: s.values, barMaxWidth: 14, itemStyle: { color: c.up, borderRadius: [2, 2, 0, 0] } });
       out.push({ type: "bar", name: `${s.name}（亏损）`, stack: "day", data: s.split, barMaxWidth: 14, itemStyle: { color: c.down, borderRadius: [0, 0, 2, 2] } });
@@ -133,7 +133,7 @@ export function TimeChart({ options }: { options: TimeChartOptions }) {
 
 /** 一条线，线和 0 之间铺一层渐变（累计净盈亏、回撤、离前高的距离），pnl 的 0 上面绿、下面红；纵轴一定包含 0。describe(i) 是第 i 个点的图例。
  * 同一天有几个点（以后的滚动统计按平仓日排）只画当天最后一个 */
-export function lineChart(points: [string, number][], { color = "--accent", label, describe, tick = moneyTick, pnl = false }: {
+export function lineChart(points: [string, number][], { color = "--cat-1", label, describe, tick = moneyTick, pnl = false }: {
   color?: string; label: string; describe: (i: number) => (Node | null)[]; tick?: TimeChartOptions["tick"]; pnl?: boolean;
 }): TimeChartOptions {
   const keep = points.map((_, i) => i).filter((i) => i === points.length - 1 || points[i + 1][0] !== points[i][0]);

@@ -1,9 +1,9 @@
 import { Component, Fragment, ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Autocomplete, Checkbox, Chip, Combobox, Group, InputBase, Modal, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
+import { Autocomplete, Checkbox, Chip, Combobox, Group, InputBase, Modal, Popover, Select, Textarea, TextInput, Tooltip, useCombobox } from '@mantine/core'
 import { DateInput as MantineDateInput } from '@mantine/dates'
 import { api } from './api'
 import { ACCOUNT_KIND, ACCOUNT_TAGS, CURRENCIES, curName, REGION, TAG_GROUPS, TAG_STATUS } from './fmt'
-import { IconClose, IconInfo } from './icons'
+import { IconClose, IconInfo, IconMore } from './icons'
 
 // 里面画不出来时只在这一块写报错，外面的导航还能点，不白屏；resetKeys 里有一项变了（换了页签、数据到了）再试一次
 export class ErrorBoundary extends Component<{ resetKeys: unknown[]; children: ReactNode }, { error: Error | null }> {
@@ -296,7 +296,7 @@ function Fees({ v, set }: { v: any[]; set: (v: any[]) => void }) {
       ))}
       <div>
         <button type="button" className="btn small" onClick={() => set([...v, { kind: '汇出行', currency: 'CNY', amount: '' }])}>新增费用</button>
-        <span className="hint"> 从金额里直接扣的不填</span>
+        <span className="hint"> 已从金额扣除的不填</span>
       </div>
     </div>
   )
@@ -422,7 +422,7 @@ function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: a
         </Combobox.Target>
         <Combobox.Dropdown>
           <Combobox.Options className="picker-list">
-            {hits.length === 0 ? <Combobox.Empty>清单中没有，直接填写名称</Combobox.Empty> : hits.map((i) => (
+            {hits.length === 0 ? <Combobox.Empty>未收录，按输入名称保存</Combobox.Empty> : hits.map((i) => (
               <Combobox.Option key={i.id} value={i.id}>
                 <span>{i.name}</span>
                 <span className="muted">{i.en !== i.name ? i.en : ''}</span>
@@ -460,8 +460,35 @@ export function ConfirmDialog(props: { title: string; text: ReactNode; okLabel?:
 }
 
 // solo：格子里只有这一个标签，前面没有字，不留左边的空
-export function Tag(props: { kind?: 'red' | 'warn' | 'good'; solo?: boolean; children: ReactNode }) {
+// 标签的颜色照 docs/ui.md 第 6.1 节：red 出了问题，warn 要处理，不写是正常状态（灰底），done 是做完了的（不上色、不带底）
+export function Tag(props: { kind?: 'red' | 'warn' | 'done'; solo?: boolean; children: ReactNode }) {
   return <span className={'tag' + (props.kind ? ' ' + props.kind : '') + (props.solo ? ' solo' : '')}>{props.children}</span>
+}
+
+// 页头（docs/ui.md 第 8.1 节）：页面标题；时点页后面写截至哪天、本位币（asOf），期间页后面是期间选择器（period.tsx）；右边是这一页的主操作
+export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="page-title">
+      <div className="t"><h1>{title}</h1>{sub}</div>
+      {children && <div className="tools">{children}</div>}
+    </header>
+  )
+}
+export const asOf = (s: { today: string; base: string }) => <span className="as-of">截至 {s.today} · {curName(s.base)}</span>
+
+// 行内菜单（docs/ui.md 第 8.4 节）：一行只放一个主按钮，次要的操作（按实际金额、填写到账……）收进「⋯」
+export function RowMenu({ items, label = '更多操作' }: { items: [string, () => void][]; label?: string }) {
+  const [opened, setOpened] = useState(false)
+  return (
+    <Popover opened={opened} onChange={setOpened} position="bottom-end" shadow="md" withinPortal>
+      <Popover.Target>
+        <button type="button" className="icon-btn" aria-label={label} aria-expanded={opened} onClick={() => setOpened((o) => !o)}><IconMore /></button>
+      </Popover.Target>
+      <Popover.Dropdown className="pop-list">
+        {items.map(([text, run]) => <button key={text} type="button" onClick={() => { setOpened(false); run() }}>{text}</button>)}
+      </Popover.Dropdown>
+    </Popover>
+  )
 }
 
 // 弹出对话框的小工具：const [dlg, open] = useDialog(); open(<FormDialog .../>)

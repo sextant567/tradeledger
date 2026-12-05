@@ -5,7 +5,7 @@ import { accountFields, accountOptions, dcaFields, incomeNames, loanFields, move
 import { ModelPick, useModels } from '../modelPick'
 import { ACCOUNT_KIND, FREQ, LOAN_METHOD, REGION, TAG_NAME, WEEKDAY, curName, md, money, moveKind, pct, quoteRank, rate, signed, todayBJ, weekdayOf, ymd } from '../fmt'
 import { ChatSkeleton, SkelLines } from '../skeleton'
-import { ConfirmDialog, Field, FormDialog, Names, Tag, Vals } from '../ui'
+import { ConfirmDialog, Field, FormDialog, Names, PageHead, Tag, Vals } from '../ui'
 import { ShownCard } from '../shownCard'
 
 // 方案第 19 节：说一句话，模型填成草稿，看一眼点「存」才记进账本。左边历史会话（窄屏收进「历史」），
@@ -191,6 +191,8 @@ export default function Chat({ s, reload, open, go }: PageProps) {
 
   const title = home?.chats.find((c) => c.id === cur)?.title
   return (
+    <>
+    <PageHead title="对话" />
     <div className="chat" ref={box}>
       <aside className={'chat-side' + (side ? ' open' : '')} aria-label="历史会话">
         <button className="btn chat-new" onClick={() => pick(null)}><PlusIcon /> 新对话</button>
@@ -249,6 +251,7 @@ export default function Chat({ s, reload, open, go }: PageProps) {
         )}
       </section>
     </div>
+    </>
   )
 }
 
@@ -422,7 +425,7 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ['转入方', <span className="nw">{accName(s, r.to_account)} {amt(r.to_amount, r.to_currency)}</span>],
           ...(dealRate(r) ? [['成交汇率', dealRate(r)] as [string, ReactNode]] : []),
           ...(fees.length ? [['费用', <Names items={fees.map((f) => `${f.kind} ${amt(f.amount, f.currency)}`)} />] as [string, ReactNode]] : []),
-          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag kind="warn" solo>在途</Tag>] as [string, ReactNode]] : []),
+          ...(kind === 'remit' ? [['到账', r.arrived_on ? day(r.arrived_on) : <Tag solo>在途</Tag>] as [string, ReactNode]] : []),
           ...note(r.note),
         ],
         go: ['moves', '流水'],
@@ -774,11 +777,11 @@ function statusTag(d: Draft): ReactNode {
   if (d.status !== 'saved') return null
   if (d.undone_by != null) return <Tag>已撤销</Tag>
   if (d.replaced_by != null) return <Tag>已被下方草稿修改</Tag>
-  if (d.kind === 'undo') return <Tag kind="good">已撤销</Tag>
-  if (d.kind === 'review') return <Tag kind="good">复盘完成</Tag>
-  if (d.kind === 'month_accept') return <Tag kind="good">已确认</Tag>
-  if (d.payload.replaces != null) return <Tag kind="good">已修改</Tag>
-  return <Tag kind="good">{d.edited ? '编辑后已保存' : '已保存'}</Tag>
+  if (d.kind === 'undo') return <Tag kind="done">已撤销</Tag>
+  if (d.kind === 'review') return <Tag kind="done">复盘完成</Tag>
+  if (d.kind === 'month_accept') return <Tag kind="done">已确认</Tag>
+  if (d.payload.replaces != null) return <Tag kind="done">已修改</Tag>
+  return <Tag kind="done">{d.edited ? '编辑后已保存' : '已保存'}</Tag>
 }
 
 function DraftCard({ d, s, go, find, save, drop, edit }: {
@@ -946,7 +949,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                 <td className="nw">{md(r.on_date)}</td>
                 <td className="wrap">
                   <span className="nw">{accName(s, r.from_account)} →</span> <span className="nw">{accName(s, r.to_account)}</span>
-                  {r.transit_overdue && <> <Tag kind="warn">超过 5 个工作日</Tag></>}
+                  {r.transit_overdue && <> <Tag kind="warn">在途超时</Tag></>}
                 </td>
                 <td className="num">{amt(r.from_amount, r.from_currency)}</td>
               </tr>
@@ -1064,7 +1067,7 @@ function answerBody(s: S, p: Row, b: (x: any) => string, base: string): [string,
                 <tr key={r.id}>
                   <td className="nw">{md(r.on_date)}</td>
                   <td className="wrap">
-                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag kind="warn">在途</Tag></>}
+                    <span className="nw">{what(r)}</span>{r.in_transit && <> <Tag>在途</Tag></>}
                     <div className="muted">
                       {r.from_account != null && <span className="nw">{accName(s, r.from_account)}</span>}
                       {r.from_account != null && r.to_account != null && ' → '}

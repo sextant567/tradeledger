@@ -28,7 +28,7 @@ def test_alerts(conn):
     assert "车贷 第 1–10 期逾期" in texts
     # 先息后本 6 个月内到期要一次还的本金
     assert any(t == "2026-11 经营贷到期还本 ¥100,000.00" for t in texts)
-    assert all("kind" not in a for a in s["alerts"] if "逾期" in a["text"] or "到期还本" in a["text"])  # 要掏钱的不收起来
+    assert all(a["kind"] != "upkeep" for a in s["alerts"] if "逾期" in a["text"] or "到期还本" in a["text"])  # 要掏钱的不收起来
     assert not any("没更新" in t for t in texts)  # 很久没填余额不提醒（11-28 拿掉的）
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300；记全以后只有 9 月一个整月，花销不算
     assert s["monthly_out"]["loans"] == Decimal("8796.73")

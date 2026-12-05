@@ -16,113 +16,87 @@
   --h-sm: 28px;
   --gap: 20px;
   --pad: 20px;
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 12px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
   --cell-x: 12px;
-  --rail-w: 76px;
-  --page-w: 1560px;
-  --page-x: 28px;
+  --rail-w: 184px;
+  --page-w: 1440px;
+  --page-x: 32px;
 
-  /* 浅色是默认的（12-05 重配）：白卡片、几乎不带色的冷灰底、深海军蓝的侧栏；主色是沉稳的蓝，只用在操作和挑中的地方，
-     页面上最显眼的是盈亏的红绿。灰都是同一个冷色调（OKLCH 色相 258、几乎不带色），不和红绿、图的颜色打架。
+  /* 颜色照 docs/ui.md 第 6 节：每种颜色只代表一件事，同一个东西在哪张图上都是同一个颜色。
      --surface、--text 这些图表库要读出来算颜色，只能写 #rrggbb */
+  /* 中性：结构和文字；冷灰，配深蓝主色 */
   --bg: #f4f6f9;
-  --bg-2: #f8fafc;
+  --bg-2: #f8f9fb;
   --surface: #ffffff;
-  --surface-2: #f1f4f8;
-  --surface-3: #e4e8ef;
+  --surface-2: #f1f3f6;
+  --surface-3: #e7eaef;
   --pop: #ffffff;
   --field: #ffffff;
   --btn: #ffffff;
   --seg-on: #ffffff;
-  --seg-on-shadow: 0 1px 2px rgba(16, 25, 42, 0.14);
-  --line: #e1e5eb;
-  --line-strong: #cbd1da;
-  --grid: #edeff3;
-  --text: #10192a;
-  --text-2: #455162;
-  --text-3: #66717f;
-  --accent: #1d5fd2;
+  --seg-on-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+  --line: #e3e7ed;
+  --line-strong: #cfd5de;
+  --grid: #edf0f4;
+  --text: #111827;
+  --text-2: #3f4a5a;
+  --text-3: #5f6b7a;
+  /* 主色：只表示能点、正选中；不进图表、不给数字 */
+  --accent: #1f4fa8;
+  --accent-hover: #1a438f;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(29, 95, 210, 0.08);
-  --accent-line: rgba(29, 95, 210, 0.3);
+  --accent-soft: #e9eef7;
+  --accent-line: rgba(31, 79, 168, 0.32);
+  --focus: rgba(31, 79, 168, 0.24);
+  /* 涨跌：只给盈亏和净资产变动（文字、柱和面积、月历格子）；危险标签借跌的红，警示是琥珀 */
   --good: #008053;
   --bad: #c92035;
-  --warn: #9b5e11;
-  --red-bg: #fcebed;
-  --warn-bg: #fdf3e2;
+  --up-fill: #03a26b;
+  --down-fill: #e5484d;
   --good-bg: #e3f6ee;
-  --info-bg: #e9f1fd;
-  --overlay: rgba(16, 25, 42, 0.42);
-  --shadow: 0 16px 44px rgba(16, 25, 42, 0.16);
-  --shadow-card: 0 1px 2px rgba(16, 25, 42, 0.04);
-  --shadow-tip: 0 6px 20px rgba(16, 25, 42, 0.12);
-  --focus: rgba(29, 95, 210, 0.24);
-  --rail-bg: #0e192e;
-  --rail-line: rgba(255, 255, 255, 0.1);
-  --rail-text: rgba(255, 255, 255, 0.68);
-  --rail-hover: rgba(255, 255, 255, 0.07);
-  --rail-on-bg: rgba(121, 182, 244, 0.18);
+  --red-bg: #fcebed;
+  --warn: #9b5e11;
+  --warn-bg: #fdf3e2;
+  --overlay: rgba(15, 23, 42, 0.42);
+  --shadow: 0 16px 44px rgba(15, 23, 42, 0.16);
+  --shadow-tip: 0 6px 20px rgba(15, 23, 42, 0.12);
+  --shadow-card: none;
+  /* 菜单：近黑的深蓝 */
+  --rail-bg: #0f1b2d;
+  --rail-line: rgba(255, 255, 255, 0.12);
+  --rail-text: rgba(255, 255, 255, 0.72);
+  --rail-hover: rgba(255, 255, 255, 0.08);
+  --rail-on-bg: rgba(134, 168, 240, 0.22);
   --rail-on-text: #ffffff;
-  --rail-bar: #79b6f4;
-  --logo-1: #3c95f0;
-  --logo-2: #204ec3;
   /* 骨架（等数时）的灰条和扫过去的光；图那一大块浅一档 */
   --skel: var(--surface-3);
   --skel-hi: var(--surface-2);
   --skel-area: var(--surface-2);
   --skel-area-hi: var(--bg-2);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2366717f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235f6b7a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
-  /* 图的颜色按财务含义配，都过了配色检查（色弱分得清、对比度够，12-05 重配，方案第 12 节）：
-     资产用海军蓝一家（比按钮的蓝沉、饱和度低，面积最大的图不抢眼），深浅分地区、类型、币种（对应关系在 charts.tsx，「其他」和「在途」用灰），
-     浅色底上越要紧的越深；期权借 --series-4 的琥珀，和一家蓝分开；
-     负债用红色一家，深浅分各笔贷款；
-     涨跌绿涨红跌（和表里的数一样）：图上分正负的柱子用 --gain、--loss；「净」的都用文字色；
-     基准、对比这类不分涨跌的线用 --series-*（分类色，避开涨跌的红绿）。
-     「每月」页按类目叠的柱用 --flow-*：一个类目不管这期是涨是跌都是一个颜色，颜色先说是哪一类钱——绿的是挣的（收入的几个名目，
-     最多的那个最显眼），青的是其他进来的，红的是花的（支出、贷款利息、费用），蓝的是市场涨跌（投资盈亏海军蓝、汇兑盈亏浅蓝），
-     浅灰带斜纹的是新纳入账户（只是开始记了，不是真的变动）；增减看在 0 线上面还是下面。
-     交易页图上的柱子和面积用柔和的 --up-soft、--down-soft（绿在白底上不到 3:1，读数和表格补足）；
-     --cal-* 是月历格子的底色和边框，赚的淡绿、亏的淡红，不分深浅 */
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-7: #6250d6;
-  --series-8: #e34948;
-  --asset-1: #19356b;
-  --asset-2: #29559f;
-  --asset-3: #3d78c2;
-  --asset-4: #649dd3;
-  --asset-5: #8dbce3;
-  --debt-1: #831922;
-  --debt-2: #b32130;
-  --debt-3: #d6464d;
-  --debt-4: #e66e6d;
-  --debt-5: #ef9491;
-  --gain: #03a26b;
-  --loss: #ed3f4b;
-  --flow-in-1: #056641;
-  --flow-in-2: #309c59;
-  --flow-in-3: #7bca81;
-  --flow-other-in: #0d9298;
-  --flow-spend: #d74748;
-  --flow-interest: #902634;
-  --flow-cost: #e69686;
-  --flow-invest: #29559f;
-  --flow-fx: #5cb2e3;
-  --flow-new: #cdd3db;
-  --flow-new-hatch: #8b95a3;
-  --up-soft: #69bf95;
-  --down-soft: #d15b58;
-  --cal-up: #e0f0e6;
-  --cal-up-line: #b5dcc6;
-  --cal-down: #f7e0df;
-  --cal-down-line: #eebcba;
+  /* 图的颜色（对应关系在 charts.tsx，docs/ui.md 第 6.3 节）：
+     --debt-* 负债（石板灰，按剩余本金从多到少）；
+     --cat-* 并列的类别，不分好坏（资产类别、地区、币种、账户、收支归因、对比的几条线）；
+     --seq-* 有先后的档位（流动性、热力格），从要紧到不要紧。
+     收入、支出不是盈亏，不用涨跌色。都过了配色检查：正常、绿弱、红弱下两两分得开，和涨跌、主色、警示不撞 */
+  --debt-1: #3e4a5a;
+  --debt-2: #5d6b7e;
+  --debt-3: #7f8b9b;
+  --debt-4: #a3adb9;
+  --debt-5: #c5ccd5;
+  --cat-1: #4a9dc5;
+  --cat-2: #008d89;
+  --cat-3: #c1983a;
+  --cat-4: #8467bd;
+  --cat-5: #ee8f63;
+  --cat-6: #762e61;
+  --seq-1: #1a5d7a;
+  --seq-2: #41809f;
+  --seq-3: #66a4c5;
+  --seq-4: #8eceef;
 
   font-family: var(--font-ui);
   font-size: 14px;
@@ -132,82 +106,60 @@
 /* 深色：设置页上切换，记在这个浏览器里（index.html 在第一屏画出来以前就套上） */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b0e14;
-  --bg-2: #0f1319;
-  --surface: #141820;
-  --surface-2: #1b212a;
-  --surface-3: #262c36;
-  --pop: #262c36;
-  --field: #0f1319;
-  --btn: #1b212a;
-  --seg-on: #2f3641;
+  --bg: #0d1117;
+  --bg-2: #11161d;
+  --surface: #161b22;
+  --surface-2: #1c222b;
+  --surface-3: #242b35;
+  --pop: #242b35;
+  --field: #11161d;
+  --btn: #1c222b;
+  --seg-on: #2b333f;
   --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --line: #252a34;
-  --line-strong: #39404c;
-  --grid: #1d222a;
-  --text: #ebedf1;
-  --text-2: #b5bbc5;
-  --text-3: #8a919d;
-  --accent: #68a5f6;
-  --accent-ink: #0c1628;
-  --accent-soft: rgba(104, 165, 246, 0.14);
-  --accent-line: rgba(104, 165, 246, 0.4);
+  --line: #262d36;
+  --line-strong: #353e4a;
+  --grid: #1f252e;
+  --text: #e6edf3;
+  --text-2: #b4bfcc;
+  --text-3: #8b96a5;
+  --accent: #86a8f0;
+  --accent-hover: #a3bdf4;
+  --accent-ink: #0d1117;
+  --accent-soft: #1d2738;
+  --accent-line: rgba(134, 168, 240, 0.4);
+  --focus: rgba(134, 168, 240, 0.32);
   --good: #52db9c;
   --bad: #ff7e7d;
+  --up-fill: #02bb7b;
+  --down-fill: #f0555b;
+  --good-bg: #12291f;
+  --red-bg: #2f1822;
   --warn: #f1c45e;
-  --red-bg: #39191b;
-  --warn-bg: #32230e;
-  --good-bg: #102a1e;
-  --info-bg: #18263f;
-  --overlay: rgba(2, 4, 10, 0.66);
+  --warn-bg: #2c2415;
+  --overlay: rgba(4, 6, 10, 0.66);
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-  --shadow-card: none;
   --shadow-tip: 0 6px 20px rgba(0, 0, 0, 0.4);
-  --focus: rgba(104, 165, 246, 0.32);
-  --rail-bg: #060a13;
+  --rail-bg: #0a0f16;
   --skel-hi: var(--line-strong);
   --skel-area-hi: var(--surface-3);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a919d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b96a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-6: #008300;
-  --series-7: #9085e9;
-  --series-8: #e66767;
   /* 深色底上反过来：越要紧的越亮 */
-  --asset-1: #accdf8;
-  --asset-2: #79a6e9;
-  --asset-3: #5286d3;
-  --asset-4: #4167ad;
-  --asset-5: #304b83;
-  --debt-1: #fdb5b2;
-  --debt-2: #f48684;
-  --debt-3: #e25e60;
-  --debt-4: #c24146;
-  --debt-5: #9a3135;
-  --gain: #02bb7b;
-  --loss: #f0555b;
-  /* 每月的类目：最多的收入、支出、投资盈亏在深底上最亮；挨着的两个明暗拉开，色弱也分得清 */
-  --flow-in-1: #169f65;
-  --flow-in-2: #6ccd83;
-  --flow-in-3: #036f4f;
-  --flow-other-in: #2ba1a7;
-  --flow-spend: #dd5654;
-  --flow-interest: #9b3942;
-  --flow-cost: #e18a79;
-  --flow-invest: #3970c2;
-  --flow-fx: #3fabdc;
-  --flow-new: #353c47;
-  --flow-new-hatch: #6f7884;
-  --up-soft: #45a87b;
-  --down-soft: #bc4947;
-  --cal-up: #162c21;
-  --cal-up-line: #204c38;
-  --cal-down: #3a1d1e;
-  --cal-down-line: #662f32;
+  --debt-1: #d0d7e0;
+  --debt-2: #a9b4c2;
+  --debt-3: #8592a3;
+  --debt-4: #667385;
+  --debt-5: #4c5768;
+  --cat-1: #64b6df;
+  --cat-2: #42b2ae;
+  --cat-3: #dbb155;
+  --cat-4: #a98ce4;
+  --cat-5: #fc9b6f;
+  --cat-6: #af5594;
+  --seq-1: #8eceef;
+  --seq-2: #66a4c5;
+  --seq-3: #41809f;
+  --seq-4: #1a5d7a;
 }
 
 /* ---------- 基础 ---------- */
@@ -217,6 +169,8 @@ html { scrollbar-color: var(--line-strong) transparent; }
 body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); text-wrap: pretty; -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--accent-soft); }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* 字重只用 400、500 两种（docs/ui.md 第 7 节）：苹方的 Semibold 偏重 */
+b, strong, th { font-weight: 500; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .muted { color: var(--text-3); }
@@ -247,28 +201,68 @@ a:hover { text-decoration: underline; }
 @keyframes skel-in { from { opacity: 0; } }
 @keyframes skel-wave { to { background-position: 0 0; } }
 
-/* ---------- 外壳：左边一列深色的图标导航（深色、浅色都是它），右边是内容 ---------- */
+/* ---------- 外壳：左边深色的菜单（深色、浅色都是它），右边是内容（docs/ui.md 第 8.5、9 节） ----------
+   1280 及以上文字侧栏 184；768–1279 图标栏 64，指到图标出名称；767 及以下收进顶栏 48 的抽屉 */
 .shell { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); min-height: 100dvh; }
 .rail {
-  position: sticky; top: 0; z-index: 6; height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 14px 8px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
+  position: sticky; top: 0; z-index: 6; height: 100dvh; display: flex; flex-direction: column; gap: 2px;
+  padding: 16px 12px; background: var(--rail-bg); border-right: 1px solid var(--rail-line); overflow-y: auto; scrollbar-width: none;
 }
 .rail::-webkit-scrollbar { display: none; }
-.rail .logo { display: block; flex: none; margin-bottom: 12px; line-height: 0; }
-.rail hr { flex: none; width: 28px; margin: 6px 0; border: 0; border-top: 1px solid var(--rail-line); }
+.rail .logo {
+  flex: none; display: block; margin-bottom: 12px; padding: 4px 10px; color: var(--rail-on-text);
+  font-size: 16px; font-weight: 500; line-height: 24px; text-decoration: none;
+}
+.rail .logo .short { display: none; }
+.rail .logo:focus-visible { outline: none; border-radius: var(--r-md); box-shadow: 0 0 0 3px var(--focus); }
+.rail hr { flex: none; margin: 8px 10px; border: 0; border-top: 1px solid var(--rail-line); }
 .rail .end { margin-top: auto; }
 .rail a.item {
-  position: relative; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 60px; padding: 8px 0 6px;
-  border-radius: 10px; color: var(--rail-text); font-size: 12px; line-height: 1.3; text-decoration: none;
+  position: relative; flex: none; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px;
+  border-radius: var(--r-md); color: var(--rail-text); font-size: 14px; line-height: 20px; text-decoration: none;
   transition: color 0.12s, background 0.12s;
 }
+.rail a.item > svg { flex: none; width: 18px; height: 18px; }
 .rail a.item:hover { color: var(--rail-on-text); background: var(--rail-hover); }
 .rail a.item.on { color: var(--rail-on-text); background: var(--rail-on-bg); font-weight: 500; }
-.rail a.item.on::before {
-  content: ''; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0;
-  background: var(--rail-bar);
-}
 .rail a.item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.topbar { display: none; }
+/* 抽屉里的菜单：占满抽屉的高 */
+.nav-drawer { height: 100%; padding: 0; }
+.nav-drawer > .rail { position: static; height: 100%; border-right: 0; }
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  :root { --rail-w: 64px; }
+  .rail { align-items: center; padding: 12px 8px; overflow: visible; }
+  .rail .logo { margin-bottom: 8px; padding: 4px 0; }
+  .rail .logo .full { display: none; }
+  .rail .logo .short { display: inline; }
+  .rail hr { width: 28px; margin: 8px 0; }
+  .rail a.item { justify-content: center; width: 44px; height: 40px; padding: 0; }
+  .rail a.item > svg { width: 20px; height: 20px; }
+  /* 名称是指到图标时出来的小牌子 */
+  .rail a.item > span {
+    position: absolute; left: calc(100% + 10px); top: 50%; z-index: 20; padding: 4px 8px; transform: translateY(-50%);
+    border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--pop); color: var(--text); box-shadow: var(--shadow);
+    font-size: 12px; font-weight: 400; line-height: 18px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s;
+  }
+  .rail a.item:is(:hover, :focus-visible) > span { opacity: 1; }
+}
+
+/* 页头：标题 20/500；时点页后面写截至哪天、本位币，期间页后面是期间选择器和起止日期；右边是主操作。
+   窄屏顶栏已经写了页名，只留后面的 */
+.page-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: var(--h-md); margin-bottom: var(--gap); }
+.page-title > .t { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
+.page-title h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
+.page-title > .tools { gap: 8px; }
+.as-of, .period-dates { color: var(--text-3); font-size: 13px; }
+.period { --seg-h: var(--h-sm); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn.drop::after { content: ""; display: inline-block; width: 10px; height: 6px; background: var(--chevron) no-repeat center; }
+.btn.drop.on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 767px) {
+  .page-title h1 { display: none; }
+  .page-title:not(:has(.as-of, .period, .tools)) { display: none; }
+}
 
 /* 超宽屏上两边留白一起算 */
 .page { flex: 1; min-width: 0; width: 100%; padding-block: var(--gap) 64px; padding-inline: max(var(--page-x), calc((100% - var(--page-w)) / 2)); }
@@ -288,8 +282,8 @@ a:hover { text-decoration: underline; }
 }
 .btn:hover:not(:disabled) { background: var(--surface-2); }
 .btn.small, .card > :is(h2, h3) .btn { height: var(--h-sm); padding: 0 10px; font-size: 12px; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.btn.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.1); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 /* 表格每行的主要操作（已还、已扣）：一页有好多个，不用实心的，免得整页都是亮块 */
 .btn.primary.small { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 500; }
 .btn.primary.small:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); box-shadow: none; filter: none; }
@@ -304,6 +298,8 @@ a:hover { text-decoration: underline; }
 .icon-btn { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: var(--r-sm); background: none; color: var(--text-3); cursor: pointer; }
 .icon-btn:hover { color: var(--text); background: var(--surface-2); }
 .icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+/* 行里的主按钮和「⋯」行内菜单 */
+.row-ops { display: inline-flex; align-items: center; gap: 4px; }
 
 /* 分段按钮：全站一个样子，浅灰的槽里挑中的那个是白的；--seg-h 由所在的地方定（卡片标题栏、筛选条里小一档） */
 .seg {
@@ -327,7 +323,7 @@ a:hover { text-decoration: underline; }
 /* 标题：放不下时右边的按钮换到下一行，标题不被挤成一个字一行 */
 .card > :is(h2, h3) {
   position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
-  min-height: var(--h-sm); margin: 0 0 14px; font-size: 14px; font-weight: 600; line-height: 1.4; --seg-h: var(--h-sm);
+  min-height: var(--h-sm); margin: 0 0 14px; font-size: 15px; font-weight: 500; line-height: 22px; --seg-h: var(--h-sm);
 }
 .card > :is(h2, h3) .t { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .card > :is(h2, h3) .tools { font-weight: normal; }
@@ -374,7 +370,7 @@ a:hover { text-decoration: underline; }
 .tile:only-child { flex: 0 1 280px; }
 .tile .label { display: flex; align-items: center; gap: 4px; min-height: 18px; color: var(--text-2); font-size: 12px; line-height: 18px; }
 /* 大数字不折（数字里没有空格）；「+$1,202 / -$455」这种两个数的，放不下在空格处折行，不把这一块挤到下一排 */
-.tile .value { margin-top: 6px; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; word-break: keep-all; }
+.tile .value { margin-top: 6px; font-size: 24px; font-weight: 500; line-height: 1.2; letter-spacing: -0.01em; word-break: keep-all; }
 .tiles:has(> :nth-child(6):last-child) > .tile:not(.hero) .value { font-size: 22px; }
 .tile .value small { margin-left: 2px; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
 .tile .note, .tile .delta { margin-top: 6px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
@@ -382,7 +378,7 @@ a:hover { text-decoration: underline; }
 /* 有主角的一排：主角宽一些、字大一些 */
 .tiles:has(> .hero) > .tile { flex: 1 1 140px; }
 .tiles > .tile.hero { flex: 1.5 1 200px; }
-.tile.hero .value { margin-top: 2px; font-size: 34px; line-height: 1.25; }
+.tile.hero .value { margin-top: 2px; font-size: 30px; line-height: 1.25; }
 /* 一排放不下时主角自己占一排，别的排在下面，不留一个落单 */
 @media (max-width: 900px) { .tiles > .tile.hero { flex-basis: 100%; } }
 
@@ -394,17 +390,20 @@ a:hover { text-decoration: underline; }
 .tag.solo { margin-left: 0; }
 .tag.red { background: var(--red-bg); color: var(--bad); }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
-.tag.good { background: var(--good-bg); color: var(--good); }
+.tag.done { padding: 0; background: none; color: var(--text-3); }
 
 /* 提醒并成一块，一条一行，要去的地方靠右 */
 .alerts { list-style: none; margin: 0 0 var(--gap); padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card); overflow: hidden; }
 .alerts li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 10px; padding: 9px 16px; border-bottom: 1px solid var(--grid); font-size: 13px; line-height: 20px; }
 .alerts li:last-child { border-bottom: 0; }
 .alerts li > span:nth-child(2) { flex: 1 1 calc(100% - 28px - 140px); min-width: min(240px, calc(100% - 28px)); }
-.alerts .icon { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--info-bg); color: var(--accent); font-size: 12px; font-weight: 700; line-height: 1; }
+.alerts .icon { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--surface-3); color: var(--text-2); font-size: 12px; font-weight: 500; line-height: 1; }
 .alerts li.red .icon { background: var(--red-bg); color: var(--bad); }
 .alerts li.warn .icon { background: var(--warn-bg); color: var(--warn); }
 .alerts .btn.link { line-height: 20px; white-space: nowrap; }
+/* 待办超过 3 条，其余收起：和上面的字对齐 */
+.alerts li.more { padding-left: 44px; }
+.alerts li.more .btn.link { margin-left: 0; }
 
 /* ⓘ：怎么算的放在这里，指到或点开才出来，不占页面 */
 .info-btn { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); vertical-align: -3px; cursor: help; transition: color 0.12s; }
@@ -417,7 +416,7 @@ a:hover { text-decoration: underline; }
 
 /* ---------- 表 ---------- */
 table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 20px; }
-th, td { padding: 10px var(--cell-x); text-align: left; border-bottom: 1px solid var(--grid); vertical-align: top; white-space: nowrap; }
+th, td { padding: 8px var(--cell-x); text-align: left; border-bottom: 1px solid var(--grid); vertical-align: top; white-space: nowrap; }
 th { padding-block: 8px; border-bottom-color: var(--line); color: var(--text-3); font-size: 12px; font-weight: 500; line-height: 18px; }
 td.wrap, tr.detail > td, .dialog td { white-space: normal; }
 .dialog td:is(.num, .nw) { white-space: nowrap; }
@@ -464,9 +463,9 @@ tr.dim td { color: var(--text-3); }
 tr.sub td { background: var(--bg); }
 tr.sub td:first-child { padding-left: 28px; }
 tr[tabindex]:focus { outline: none; }
-tr[tabindex]:focus-visible td { background: var(--info-bg); }
+tr[tabindex]:focus-visible td { background: var(--accent-soft); }
 tr[id] { scroll-margin-top: 12px; }
-tr.total td, tfoot tr.total td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+tr.total td, tfoot tr.total td { font-weight: 500; border-top: 1px solid var(--line-strong); }
 tfoot td { border-bottom: none; }
 /* 点开的行：名称前一个小箭头，打开了朝下 */
 .chev { display: inline-block; width: 16px; color: var(--text-3); }
@@ -505,7 +504,7 @@ table.fill .inline.cur { width: 104px; min-width: 0; }
 /* ---------- 对话框、表单 ---------- */
 .dialog { position: relative; min-width: 0; padding: 22px 24px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); }
 .dialog .mantine-Modal-header { position: static; min-height: 0; margin: 0 0 18px; padding: 0 32px 0 0; background: none; }
-.dialog .mantine-Modal-title { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.dialog .mantine-Modal-title { font-size: 15px; font-weight: 500; line-height: 1.4; }
 .dialog .mantine-Modal-close { position: absolute; top: 18px; right: 18px; }
 .dialog .mantine-Modal-body { padding: 0; }
 .dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -588,9 +587,9 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .gain-bars .track { position: relative; display: block; background: none; border-radius: 0; overflow: visible; }
 .gain-bars .track::before { content: ""; position: absolute; top: -10px; bottom: -10px; left: var(--zero); width: 1px; background: var(--line-strong); }
 .gain-bars .track > span { position: absolute; top: 50%; height: clamp(10px, 40%, 20px); min-width: 2px; border-radius: 3px; translate: 0 -50%; }
-.gain-bars .track > .up { background: var(--up-soft); }
-.gain-bars .track > .down { background: var(--down-soft); }
-.gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.gain-bars .track > .up { background: var(--up-fill); }
+.gain-bars .track > .down { background: var(--down-fill); }
+.gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 500; }
 .gain-bars .val .hint { font-weight: 400; }
 .card > .grid2:last-child { margin-bottom: 0; }
 
@@ -665,7 +664,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .composer-wrap { position: sticky; bottom: 0; z-index: 2; width: 100%; max-width: 780px; margin: 0 auto; padding: 12px 0 16px; background: linear-gradient(to bottom, transparent, var(--bg) 16px); }
 /* 照 Gemini 一行：左边说的话，右边挑模型、发出去；一行的时候两头是圆的。字多了框往上长，右边那组贴着底；
    窄的时候（说的话不到 280 宽）右边那组挪到下一行靠右。
-   只有外面这一圈框：说的话那格不画自己的框（浏览器自带的聚焦框也去掉），在打字时外圈变成主色；
+   只有外面这一圈框：说的话那格不画自己的框（浏览器自带的聚焦框也去掉），在打字时外圈变紫；
    挑模型、发出去聚焦时画它们自己的圈，外圈不跟着亮，不套两层 */
 .composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; padding: 8px 8px 8px 20px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: var(--shadow-card); transition: border-color 0.12s, box-shadow 0.12s; }
 .composer:has(> textarea:focus) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
@@ -700,7 +699,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 
 /* 还没说话：大字一句、几句例子（点了放进输入框） */
 .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 640px; margin: 0 auto; padding: 32px 0; text-align: center; }
-.welcome h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: 0.02em; }
+.welcome h2 { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: 0.02em; }
 .welcome p { margin: 0; color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
 .chip { padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface); color: var(--text-2); font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.12s, color 0.12s; }
@@ -723,7 +722,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .import-account > * + * { margin-top: 10px; }
 .import-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 13px; }
 .import-head .t { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
-.import-head b { font-weight: 600; }
+.import-head b { font-weight: 500; }
 .import-result { font-size: 13px; overflow-wrap: anywhere; }
 /* 导出的文件名很长又没有空格：能折，不把起止、删挤到右边看不见的地方 */
 .import-account td.file { min-width: 120px; white-space: normal; overflow-wrap: anywhere; }
@@ -741,23 +740,27 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1400px) { :root { --cell-x: 9px; } }
 @media (max-width: 1100px) { :root { --cell-x: 8px; } }
-/* 矮窗口：导航、设置都留在一屏里，不藏进侧栏的滚动 */
-@media (max-height: 760px) and (min-width: 769px) {
+/* 矮窗口：菜单、设置都留在一屏里，不藏进侧栏的滚动 */
+@media (max-height: 640px) and (min-width: 768px) {
   .rail { padding-block: 8px; }
-  .rail .logo { margin-bottom: 6px; }
-  .rail hr { margin-block: 3px; }
-  .rail a.item { gap: 2px; padding: 5px 0 3px; }
+  .rail .logo { margin-bottom: 4px; }
+  .rail hr { margin-block: 4px; }
+  .rail a.item { height: 32px; }
 }
-/* 窄窗口：左边的导航挪到最上面，横着一行拖 */
+/* 窄窗口：菜单收进顶栏的抽屉，顶栏左边写当前页名 */
+@media (max-width: 767px) {
+  .shell { display: block; }
+  .shell > .rail { display: none; }
+  .topbar {
+    position: sticky; top: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 8px 0 16px;
+    background: var(--rail-bg); color: var(--rail-on-text);
+  }
+  .topbar b { font-size: 16px; font-weight: 500; }
+  .topbar .icon-btn { width: 36px; height: 36px; color: var(--rail-text); }
+  .topbar .icon-btn:hover { color: var(--rail-on-text); background: var(--rail-hover); }
+}
 @media (max-width: 768px) {
   :root { --page-x: 16px; --gap: 16px; --pad: 16px; }
-  .shell { display: flex; flex-direction: column; }
-  .rail { flex-direction: row; width: 100%; height: auto; gap: 2px; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--rail-line); overflow-x: auto; overflow-y: hidden; }
-  .rail .logo { margin: 0 6px 0 2px; }
-  .rail hr { display: none; }
-  .rail .end { margin-top: 0; }
-  .rail a.item { width: 52px; padding: 6px 0 4px; }
-  .rail a.item.on::before { left: 12px; right: 12px; top: auto; bottom: -6px; width: auto; height: 2px; border-radius: 2px 2px 0 0; }
   /* 分段按钮放不下就折行，不藏在横向滚动里 */
   .seg { flex-wrap: wrap; height: auto; min-height: var(--seg-h, var(--h-md)); overflow: visible; }
   .seg > button { min-height: calc(var(--seg-h, var(--h-md)) - 6px); padding-inline: 10px; }
@@ -766,7 +769,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .chat-side.open { transform: none; }
   .chat-scrim { position: fixed; inset: 0; z-index: 14; background: var(--overlay); }
   .chat-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-  .chat-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-weight: 600; }
+  .chat-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-weight: 500; }
   .chat-item .ops { opacity: 1; }
   .welcome h2 { font-size: 22px; }
 }

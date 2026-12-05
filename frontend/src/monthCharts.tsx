@@ -4,8 +4,8 @@ import { niceTicks, useWidth } from './charts'
 import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
 import { cls, compact, money, num, signed } from './fmt'
 
-// down：这一块是负数（往下）时用的颜色，不填和往上一样；hatch：斜纹的颜色，不是真的涨跌的那一块（新纳入账户）铺斜纹
-export type BarSeries = { key: string; label: string; color: string; down?: string; hatch?: string }
+// down：这一块是负数（往下）时用的颜色，不填和往上一样
+export type BarSeries = { key: string; label: string; color: string; down?: string }
 // 图例分几行写（比如「涨」一行、「跌」一行），不填就一块一个
 export type LegendRow = { label: string; items: { color: string; label: string }[] }
 
@@ -135,8 +135,7 @@ export function MonthBars(props: {
         ...series.map((s, k) => ({
           type: 'bar', name: s.label, stack: 'm', barWidth: bw, z: 2, emphasis: { disabled: true },
           data: months.map((_, i) => v(s.key, i) || null),
-          itemStyle: { color: (p: { value: number }) => fill(s, p.value), borderColor: c.surface, borderWidth: 1, borderRadius: 2,
-            ...(s.hatch ? { decal: { symbol: 'rect', symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [1.5, 3], rotation: -Math.PI / 4, color: c.css(s.hatch) } } : {}) },
+          itemStyle: { color: (p: { value: number }) => fill(s, p.value), borderColor: c.surface, borderWidth: 1, borderRadius: 2 },
           ...(k === 0 ? { markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 0 }], lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } } } : {}),
         })),
         // 净变化是每个月各算各的，不连成线（连起来像是月和月之间也在变）；横线比柱子宽一点，底下垫一圈底色，压在柱子上也看得清
@@ -160,9 +159,8 @@ export function MonthBars(props: {
       ],
     }
   }, [signature])
-  if (!months.length) return <div ref={ref} className="muted">还没有数</div>
-  const sq = (color: string, hatch?: string, size = 10) => <span style={{ width: size, height: size, borderRadius: 2, display: 'inline-block',
-    background: hatch ? `repeating-linear-gradient(-45deg, ${hatch} 0 1.5px, ${color} 1.5px 4px)` : color }} />
+  if (!months.length) return <div ref={ref} className="muted">暂无数据</div>
+  const sq = (color: string, size = 10) => <span style={{ width: size, height: size, borderRadius: 2, background: color, display: 'inline-block' }} />
   const netKey = net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变动'}</span>
   const rows = props.legendRows
   return (
@@ -175,7 +173,7 @@ export function MonthBars(props: {
         </div>
       )) : (
         <div className="legend">
-          {series.map((s) => <span className="key" key={s.key}>{sq(s.color, s.hatch)}{s.label}</span>)}
+          {series.map((s) => <span className="key" key={s.key}>{sq(s.color)}{s.label}</span>)}
           {netKey}
         </div>
       )}
@@ -185,7 +183,7 @@ export function MonthBars(props: {
 }
 
 // 瀑布：「每月」页净资产从期初一类一类加减到期末。合计的柱子从 0 起，别的柱子接着上一步
-export function Waterfall(props: { steps: { label: string; value: number; total?: boolean }[]; currency: string; label: string }) {
+export function Waterfall(props: { steps: { label: string; value: number; total?: boolean; color?: string }[]; currency: string; label: string }) {
   const { currency } = props
   const steps = props.steps.filter((s) => s.total || s.value !== 0)
   const [ref, width] = useWidth()
@@ -207,7 +205,7 @@ export function Waterfall(props: { steps: { label: string; value: number; total?
   const build = useCallback((c: ChartColors) => {
     const ticks = niceTicks(Math.min(0, ...bars.flatMap((b) => [b.from, b.to])), Math.max(1, ...bars.flatMap((b) => [b.from, b.to])), 4)
     const bw = Math.max(8, Math.min(36, slot * 0.55))
-    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--asset-2)' : b.value >= 0 ? 'var(--gain)' : 'var(--loss)')
+    const fill = (b: (typeof bars)[number]) => c.css(b.total ? 'var(--text-3)' : b.color ?? 'var(--text-3)')  // 每一步用它那一类的颜色，增减看柱子往上还是往下
     return {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
@@ -234,7 +232,7 @@ export function Waterfall(props: { steps: { label: string; value: number; total?
       }],
     }
   }, [signature])
-  if (!steps.length) return <div ref={ref} className="muted">还没有数</div>
+  if (!steps.length) return <div ref={ref} className="muted">暂无数据</div>
   return (
     <div className="chart" ref={ref}>
       <EChart build={build} height={240} label={props.label} />
