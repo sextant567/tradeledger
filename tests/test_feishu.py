@@ -491,7 +491,7 @@ def test_files_ask_which_account_then_import(setup):
     assert wait(lambda: len(patched) == 1)
     mid, done = patched[0]
     assert mid == "om_card" and done["header"]["title"]["content"] == f"已导入{schwab['name']}"
-    assert "history.csv：4 笔成交、2 条资金流水，新增 4 笔、2 条" in text_of(done) and "在重算交易日志" in text_of(done)
+    assert "history.csv：新增 4 笔成交、2 条资金流水" in text_of(done) and "在重算交易日志" in text_of(done)
     assert got == [("om_file", "file_v3_csv", "file")] and rebuilt == [schwab["id"]] and model.sent == []
     with bot.open_conn() as conn:
         [f] = store.files(conn, schwab["id"])

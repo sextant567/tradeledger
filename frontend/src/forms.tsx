@@ -84,7 +84,7 @@ export function balanceFields(what: string): Field[] {
     { key: 'on_date', label: '日期', type: 'date', required: true },
     { key: 'amount', label: what, type: 'money', required: true,
       unit: { key: 'currency', label: '币种', type: 'currency', required: true } },
-    { key: 'is_opening', label: '期初（首次记账）', type: 'check' },
+    { key: 'is_opening', label: '期初', type: 'check' },
     { key: 'opening_invested', label: '期初投入', type: 'money', show: (v) => v.is_opening, placeholder: '不填按余额' },
   ]
 }
