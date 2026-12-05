@@ -577,6 +577,7 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
           <label><span>日期</span><DateInput value={day} onChange={setDay} required /></label>
           <div className="check" style={{ alignSelf: 'end' }}>
             <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初（这个账户第一次记）" />
+            {a.balances.length === 0 && <span className="hint">以前的流水没记全才勾；照对账单从开户记全了的不勾，填的数只用来对一下</span>}
           </div>
         </div>
         <div className="scroll"><table className="fill">
