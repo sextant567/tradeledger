@@ -311,6 +311,9 @@ a:hover { text-decoration: underline; }
 :is(.grid2.even, .split) > .card { display: flex; flex-direction: column; }
 :is(.grid2.even, .split) > .card > :is(table, .scroll) { flex: 1 1 auto; }
 :is(.grid2.even, .split) > .card > .scroll > table { height: 100%; }
+/* 并排的是一行一项的列表（总览的按币种）：不撑行距，比旁边矮的下面空着 */
+:is(.grid2.even, .split) > .card > .scroll.keep-rows { flex: 0 0 auto; }
+:is(.grid2.even, .split) > .card > .scroll.keep-rows > table { height: auto; }
 :is(.grid2.even, .split) > .card > table td, :is(.grid2.even, .split) > .card > .scroll > table td, .share-wrap > table td { vertical-align: middle; }
 
 /* 一排数字块：一排几个按个数定，放不下换行，换行以后这一排撑满，不留洞；数字不折、不出框，比格子长的那块自己变宽 */

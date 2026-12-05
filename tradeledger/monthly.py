@@ -19,9 +19,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from . import transfers
-from .assets import BALANCE_CLASS, Tags, account_items
+from .assets import BALANCE_CLASS, Tags, account_items, allocation, breakdown, targets_of
 from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
-                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, month_end, month_key, move_kind,
+                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, money, month_end, month_key, move_kind,
                    polaris_as_of, remaining_as_of, start_day)
 
 from .journal.journal import parse_option
@@ -31,6 +31,8 @@ FILL_WAIT_UNTIL_DAY = 10  # 过完的月份，月底余额没填的等到下个�
 CHECK_UNTIL_DAY = 7  # 每月 1–7 号飞书上每天推上个月底按流水算的余额，对一下（第 26 节，11-28 定的）
 FULL_SHARE = Decimal("0.05")  # 一个月新记的超过月底资产的 5% 算大笔新记的：那以前还有没记的账户（full_from）
 COMPONENTS = ["income", "other_in", "spend", "invest", "fx", "interest", "costs"]
+SPEND_MONTHS = 6  # 现金够付几个月：每月的花销按记全以后最近几个整月算
+SPEND_MIN_MONTHS = 3  # 不到 3 个整月不算花销：一两个月里买了大件，中位数就是它
 # 投资涨跌拆开（第 22 节）：导入账户的几项（价格涨跌是减出来的）、手记账户的股票、没记的，加起来正好是投资涨跌。
 # price_* 是价格涨跌里的落袋和浮盈的变化，stock_* 是手记股票里的，是「其中」，不再加一次
 INVEST_FLOWS = ["dividend", "interest", "other", "fees", "margin_interest", "tax"]  # fees、margin_interest、tax 是负的
@@ -57,9 +59,37 @@ def missing_fills(ix: dict, me: date) -> list[dict]:
     return out
 
 
+def usual_spend(report: dict) -> tuple[Decimal | None, int]:
+    """每月的花销按多少算（现金够付几个月用，12-05）：记全以后最近 SPEND_MONTHS 个整月的花销（倒算的，第 10 节）取中位数，
+    哪个月买了大件不把它拉高；钱少了才算花销，多出来的月份算 0。第二个数是用了几个月；
+    记全以后的整月不到 SPEND_MIN_MONTHS 个的不算（回 None 和有几个整月）。"""
+    ff = report["full_from"]
+    done = [m for m in report["months"] if not m["partial"] and (ff is None or m["month"] >= ff)][-SPEND_MONTHS:]
+    if len(done) < SPEND_MIN_MONTHS:
+        return None, len(done)
+    xs = sorted(max(ZERO, -m["components"]["spend"]) for m in done)
+    n = len(xs)
+    return (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2), n
+
+
 def add_to_summary(s: dict, data: dict, today: date) -> dict:
-    """calc.build_summary 以外的提醒：券商出入金没对上的（transfers）。总览、飞书每天推的提醒、对话里看总览都用这一份，三处的提醒一样。
+    """calc.build_summary 以外、要别的几份数的。总览、飞书每天推的提醒、对话里看总览都用这一份，三处一样：
+    - 资产构成、多快能用上（assets.breakdown），和目标配置比差多少（assets.allocation，没定目标的是 None）
+    - 每月要付的：月供加花销（每月的账倒算的，usual_spend），内地的现金够付几个月，不够付 3 个月的提醒。
+      12-05 改的：以前是月供加定投，定投能停、钱还是自己的，不算；花销以前没算
+    - 券商出入金没对上的（transfers）
     上个月底的余额没填、上个月没记收入的 11-28 起都不提醒（月底的余额改在飞书上推着对一下，month_end_check）。"""
+    base = s["base"]
+    s["assets"] = breakdown(data, today, base)
+    s["allocation"] = allocation(s["assets"], targets_of(data["settings"]))
+    out = s["monthly_out"]
+    out["spend"], out["spend_months"] = usual_spend(build_monthly(data, today, base))
+    out["total"] = out["loans"] + (out["spend"] or ZERO)
+    cash = s["cash"]["amount"]
+    s["cash"]["months"] = cash / out["total"] if out["total"] > 0 else None
+    if out["total"] > 0 and cash < out["total"] * 3:
+        what = "月供和花销" if out["spend"] else "月供"
+        s["alerts"].append({"level": "info", "text": f"内地的现金 {money(cash, base)} 不够付 3 个月的{what}（每月 {money(out['total'], base)}）"})
     return transfers.add_to_summary(s, data)
 
 

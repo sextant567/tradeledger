@@ -683,7 +683,7 @@ def test_info_alerts_alone_push_nothing(setup):
                                   "months": 12, "first_due": "2026-12-20", "method": "annuity"}))
     with c.app.state.feishu.open_conn() as conn:
         data = db.load_all(conn)
-        s = calc.build_summary(data, date(2026, 11, 27))
+        s = monthly.add_to_summary(calc.build_summary(data, date(2026, 11, 27)), data, date(2026, 11, 27))
         assert any("不够付 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
         due, alerts, _ = feishu.collect(conn, date(2026, 11, 27), "CNY")
     assert due == [] and alerts == []
