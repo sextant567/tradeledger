@@ -73,8 +73,8 @@
      按账户分得多，用不带涨跌意思的五色（靛紫、金、青、古铜、蓝，按余额从多到少）；
      负债用红色一家，深浅分各笔贷款；
      涨跌绿涨红跌（和表里的数一样），颜色先说涨还是跌，深浅再说从哪来：1 投资、2 汇率、3 工资和花销这些自己的收支。
-     同一档的绿和红一样亮；「净」的都用文字色；K 线的均线、基准用 --series-*（分类色，避开涨跌的红绿）。
-     交易页图上的柱子和面积用柔和的 --up-soft、--down-soft（绿在白底上不到 3:1，读数和表格补足），K 线的影线细，还用 --up-2、--down-2；
+     同一档的绿和红一样亮；「净」的都用文字色；基准这类不分涨跌的线用 --series-*（分类色，避开涨跌的红绿）。
+     交易页图上的柱子和面积用柔和的 --up-soft、--down-soft（绿在白底上不到 3:1，读数和表格补足）；
      --cal-* 是月历格子的底色和边框，赚的淡绿、亏的淡红，不分深浅 */
   --series-1: #2a78d6;
   --series-2: #eb6834;
@@ -565,7 +565,14 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .attr > div > .gain-bars { flex: 1 1 auto; }
 .attr > div > .btn.link { align-self: flex-start; margin-top: 8px; padding-left: 0; }
 .attr:not(.even) > :first-child { position: sticky; top: var(--gap); }
-.page-tools { display: flex; justify-content: flex-end; margin-bottom: 14px; }
+.page-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 14px; }
+/* 报表（pages/Reports.tsx）：第一列钉住，横着拖时看得见是哪个账户；分组那一行带小计，下面的账户往里缩 */
+table.report > * > tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+table.report tr.group > td { font-weight: 600; background: var(--surface-2); }
+table.report tr.group.click:hover > td { background: var(--surface-3); }
+table.report td.in { padding-left: calc(var(--cell-x) + 14px); }
+/* 窄屏：钉住的第一列别占满一屏，账户名折行 */
+@media (max-width: 640px) { table.report > * > tr > :first-child { min-width: 8.5em; max-width: 9.5em; white-space: normal; } }
 .card > .grid2:last-child { margin-bottom: 0; }
 
 /* ---------- 汇率页 ---------- */

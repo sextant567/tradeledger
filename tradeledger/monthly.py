@@ -488,7 +488,7 @@ class _Book:
                              "loans": f["loans"], "opening": f["opening"], "trade": trade, "expected": q0 + known, "end": q1,
                              "cash_end": c1.get(cur, ZERO), "residual": residual,
                              "residual_spend": spend_res, "residual_invest": invest_res,
-                             "end_base": q1 * r1, "filled_on": max(fills, default=None),
+                             "end_base": q1 * r1, "rate_start": r0, "rate_end": r1, "filled_on": max(fills, default=None),
                              "fill_row": {k: fill_me[k] for k in ("id", "version", "amount")} if fill_me else None})
             for it in account_items(acct, st1, ix, self.tags, end):
                 by_class[it["class"]] += it["value"] * self.rate(it["currency"], end)
@@ -514,10 +514,12 @@ class _Book:
 
         # 负债：借的让负债多，还的本金让负债少，利息算「贷款利息」；放款进、还款出扣款账户的那一笔在上面的还贷里
         debt_prev = debt_end = ZERO
+        loans_end = []  # 每笔贷款月底剩多少本金（报表用，report.py）；放款以前是 0
         for loan, s in self.loans:
             cur = loan["currency"]
             r0, r1 = self.rate(cur, pe), self.rate(cur, end)
             R0, R1 = remaining_as_of(loan, s, pe), remaining_as_of(loan, s, end)
+            loans_end.append({"loan_id": loan["id"], "name": loan["name"], "currency": cur, "end": R1, "end_base": R1 * r1})
             paid = sum((amt for when, amt in s["events"] if pe < when <= end), ZERO)
             borrowed = R1 - R0 + paid  # 这个月新借的（放款以前剩余本金算 0）
             comps["fx"] -= R0 * (r1 - r0)
@@ -554,6 +556,7 @@ class _Book:
             "unexplained": net_end - net_prev - opening - change,
             "by_region_end": dict(by_region), "by_account_end": dict(by_account), "by_class_end": dict(by_class),
             "income_items": sorted(income_items.values(), key=lambda x: -x["base"]),
-            "accounts": rows,
+            "accounts": rows, "loans_end": loans_end,
+            "transit_end": {cur: x for cur, x in t1.items() if x},  # 月底还在路上的，按币种（原币）
             "missing_fills": [] if end < me else missing_fills(ix, me),
         }
