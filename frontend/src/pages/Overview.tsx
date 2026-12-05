@@ -13,7 +13,7 @@ const TAB_NAME: Record<string, string> = { monthly: '每月', loans: '贷款', m
 
 const PLACE_OPTIONS: [string, string][] = [['us', '美国'], ['hk', '香港'], ['cn', '内地'], ['sg', '新加坡'], ['other', '其他']]
 const placeName = (k: string) => PLACE_OPTIONS.find(([v]) => v === k)?.[1] ?? k
-// 多快能用上：越好拿出来越显眼，和资产类别一样用靛紫一家
+// 多快能用上：越好拿出来越显眼，和资产类别一样用海军蓝一家
 const LIQUIDITY_COLOR: Record<string, string> = { now: 'var(--asset-1)', days: 'var(--asset-2)', sell: 'var(--asset-4)', locked: 'var(--asset-5)' }
 // 能定目标的几类（assets.TARGET_CLASSES）；「其他」（类型是其他的账户）说不清是什么，不定
 const TARGET_CLASSES: [string, string][] = [['cash', '现金'], ['stock', '股票'], ['fund', '基金'], ['wealth', '理财和保险'], ['option', '期权'], ['futures', '期货权益']]

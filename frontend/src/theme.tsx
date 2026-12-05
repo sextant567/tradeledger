@@ -35,7 +35,7 @@ const theme = createTheme({
   fontFamily: "var(--font-ui)",
   primaryColor: "brand",
   // Mantine 要十档：只用得上中间几档，真正的主色在下面 resolver 里接到 --accent
-  colors: { brand: ["#f0eefb", "#dfdbf6", "#c3bbef", "#a497e6", "#8a79de", "#7460d4", "#5b45c5", "#4d39a9", "#40308d", "#332670"] },
+  colors: { brand: ["#eef6ff", "#d7e9ff", "#b4d2ff", "#8bb8ff", "#6099fd", "#3d7bea", "#1d5fd2", "#144db1", "#0d3e93", "#0c3072"] },
   defaultRadius: "sm",
 });
 

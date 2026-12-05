@@ -24,7 +24,7 @@ export const ICONS: Record<string, ReactNode> = {
 export const IconClose = () => <Icon size={16}><path d="m6 6 12 12M18 6 6 18" /></Icon>
 export const IconInfo = () => <Icon size={14}><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></Icon>
 
-// 左上角的标：三根 K 线往上走，放在紫色的方块里，和浏览器标签页上的图标一个样子（favicon.svg）
+// 左上角的标：三根 K 线往上走，放在蓝色的方块里，和浏览器标签页上的图标一个样子（favicon.svg）
 export function Logo() {
   return (
     <svg width="36" height="36" viewBox="0 0 32 32" role="img" aria-label="TradeLedger">
