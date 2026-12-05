@@ -6,7 +6,7 @@ import { cls, curName, foldDaily, inBase, md, money, moveKind, pct, rate, signed
 import { FormDialog, Tag } from '../ui'
 
 // 费用栏里每项的先后：按钱走的顺序，换汇的点差、汇出行收的、路上扣的、到了收款行扣的
-const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣', '到账多', '收款行', '其他']
+const COST_ORDER = ['点差', '汇出行', '电报费', '中转行', '中途扣费', '到账多出', '收款行', '其他']
 
 // 方案第 7、8 节：在途的在最上面；外币成本和今年的费用并排；下面是全部流水，占满整行（七列，窄了要横着拖）。
 // 每个交易日扣的定投一天一条，同一个月的折成一行，点开看每天
@@ -17,9 +17,9 @@ export default function Moves({ s, reload, open }: PageProps) {
   // 费用折本位币到个位；不到一块的（到账多几分）写到分，不写成 ¥0
   const Bc = (x: number) => money(x, s.base, x !== 0 && Math.round(Math.abs(x)) === 0 ? 2 : 0)
   const acc = Object.fromEntries(s.accounts.map((a: any) => [a.id, a.name]))
-  const side = (id: number | null, cur: string, amt: string | number) => <>{id ? acc[id] : <span className="muted">外面</span>} {money(Number(amt), cur)}</>
+  const side = (id: number | null, cur: string, amt: string | number) => <>{id ? acc[id] : <span className="muted">外部</span>} {money(Number(amt), cur)}</>
   const transit = s.moves.filter((m: any) => m.in_transit)
-  const add = () => edit(open, reload, '记一笔', 'moves', moveFields(s), null, undefined, { on_date: todayBJ(), from_currency: 'CNY', to_currency: 'CNY', fees: [] })
+  const add = () => edit(open, reload, '新增流水', 'moves', moveFields(s), null, undefined, { on_date: todayBJ(), from_currency: 'CNY', to_currency: 'CNY', fees: [] })
   async function arrived(m: any) {
     try {
       const { kind, with_fx, costs, in_transit, transit_overdue, avg_cost_after, realized, id, version, ...row } = m
@@ -33,9 +33,9 @@ export default function Moves({ s, reload, open }: PageProps) {
   const openFlows: any[] = s.transfers.open_flows
   // 没配上的流水点「配一笔」：挑这个账户没配上的那些出入金（金额不一样也能配，人认的）
   const pair = (x: any) => open(
-    <FormDialog title={`配一笔：${x.date} ${x.other} → ${x.account} ${money(Math.abs(x.amount), x.currency)}`} submitLabel="配上"
+    <FormDialog title={`手动匹配：${x.date} ${x.other} → ${x.account} ${money(Math.abs(x.amount), x.currency)}`} submitLabel="匹配"
       initial={{ flow: x.candidates[0]?.id ?? '' }}
-      fields={[{ key: 'flow', label: '券商记录的出入金', type: 'select', required: true,
+      fields={[{ key: 'flow', label: '券商出入金', type: 'select', required: true,
         options: x.candidates.map((f: any): [string, string] => [f.id, `${f.date} ${money(f.amount, x.currency)} ${f.description}`]) }]}
       onSubmit={async (d: any) => { await save('transfer_links', null, { move_id: x.move_id, account_id: x.account_id, flow_id: d.flow }) }}
       onDone={reload} onClose={() => open(null)} />,
@@ -44,24 +44,24 @@ export default function Moves({ s, reload, open }: PageProps) {
     <div className="stack">
       {(openMoves.length > 0 || openFlows.length > 0) && (
         <div className="card">
-          <h2><span className="t">没对上的汇款</span></h2>
+          <h2><span className="t">未匹配的汇款</span></h2>
           <div className="scroll"><table>
-            <thead><tr><th>日期</th><th>是什么</th><th className="num">多少</th><th /></tr></thead>
+            <thead><tr><th>日期</th><th>摘要</th><th className="num">金额</th><th /></tr></thead>
             <tbody>
               {openMoves.map((x) => (
                 <tr key={`m${x.move_id}-${x.account_id}`}>
                   <td className="date">{x.date}</td>
                   <td>{x.amount > 0 ? `${x.other} → ${x.account}` : `${x.account} → ${x.other}`}<span className="muted">（流水）</span></td>
                   <td className="num">{money(x.amount, x.currency)}</td>
-                  <td className="num">{x.candidates.length > 0 ? <button className="btn small" onClick={() => pair(x)}>配一笔</button> : <span className="muted">券商记录里没有</span>}</td>
+                  <td className="num">{x.candidates.length > 0 ? <button className="btn small" onClick={() => pair(x)}>手动匹配</button> : <span className="muted">券商无记录</span>}</td>
                 </tr>
               ))}
               {openFlows.map((f) => (
                 <tr key={`f${f.account_id}-${f.id}`}>
                   <td className="date">{f.date}</td>
-                  <td>{f.account} {f.description}<span className="muted">（券商记录，流水里没记）</span></td>
+                  <td>{f.account} {f.description}<span className="muted">（券商记录，未记流水）</span></td>
                   <td className="num">{money(f.amount, 'USD')}</td>
-                  <td className="num"><button className="btn small" onClick={add}>记一笔</button></td>
+                  <td className="num"><button className="btn small" onClick={add}>新增流水</button></td>
                 </tr>
               ))}
             </tbody>
@@ -77,8 +77,8 @@ export default function Moves({ s, reload, open }: PageProps) {
                 <tr key={m.id}>
                   <td>{m.on_date} 汇出{m.transit_overdue && <Tag kind="warn">超过 5 个工作日</Tag>}</td>
                   <td>{side(m.from_account, m.from_currency, m.from_amount)} → {acc[m.to_account]}</td>
-                  <td className="num"><button className="btn small primary" onClick={() => arrived(m)}>今天到账了</button>{' '}
-                    <button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>填到账</button></td>
+                  <td className="num"><button className="btn small primary" onClick={() => arrived(m)}>标记到账</button>{' '}
+                    <button className="btn small" onClick={() => edit(open, reload, '编辑流水', 'moves', moveFields(s), m)}>填写到账</button></td>
                 </tr>
               ))}
             </tbody>
@@ -90,9 +90,9 @@ export default function Moves({ s, reload, open }: PageProps) {
       <div className="grid2 even">
         <div className="card">
           <h2><span className="t">外币成本</span></h2>
-          {s.fx_pools.length === 0 ? <div className="muted">还没有换过外币</div> : (
+          {s.fx_pools.length === 0 ? <div className="muted">暂无换汇记录</div> : (
             <div className="scroll"><table>
-              <thead><tr><th>币种</th><th className="num">数量</th><th className="num">平均成本</th><th className="num">现在的汇率</th><th className="num">汇兑盈亏</th></tr></thead>
+              <thead><tr><th>币种</th><th className="num">持有量</th><th className="num">平均成本</th><th className="num">当前汇率</th><th className="num">汇兑盈亏</th></tr></thead>
               <tbody>
                 {s.fx_pools.map((p: any) => (
                   <tr key={p.currency}>
@@ -108,13 +108,13 @@ export default function Moves({ s, reload, open }: PageProps) {
           )}
         </div>
         <div className="card">
-          <h2>今年的费用</h2>
+          <h2>今年费用</h2>
           <table>
             <tbody>
               {Object.entries(s.fees_year.by_kind).map(([k, v]: any) => <tr key={k}><td>{k}</td><td className="num">{B(v)}</td></tr>)}
-              <tr><td>中途扣掉的</td><td className="num">{Bc(s.fees_year.deducted_base)}</td></tr>
+              <tr><td>中途扣费</td><td className="num">{Bc(s.fees_year.deducted_base)}</td></tr>
               <tr><td>点差</td><td className="num">{B(s.fees_year.spread_base)}</td></tr>
-              <tr className="total"><td>一共</td><td className="num">{B(s.fees_year.total_base)}</td></tr>
+              <tr className="total"><td>合计</td><td className="num">{B(s.fees_year.total_base)}</td></tr>
               <tr><td>占汇出金额</td><td className="num">{pct(s.fees_year.pct, 2)}</td></tr>
             </tbody>
           </table>
@@ -124,12 +124,12 @@ export default function Moves({ s, reload, open }: PageProps) {
       <div className="card">
         <h2>
           <span className="t">流水</span>
-          <span className="tools"><button className="btn primary" onClick={add} disabled={!s.accounts.length}>记一笔</button></span>
+          <span className="tools"><button className="btn primary" onClick={add} disabled={!s.accounts.length}>新增流水</button></span>
         </h2>
-        {s.moves.length === 0 ? <div className="muted">还没有流水</div> : (
+        {s.moves.length === 0 ? <div className="muted">暂无流水</div> : (
           <div className="scroll">
             <table>
-              <thead><tr><th>日期</th><th>是什么</th><th>从</th><th>到</th><th className="num">成交汇率</th><th className="num">费用</th><th /></tr></thead>
+              <thead><tr><th>日期</th><th>类型</th><th>转出方</th><th>转入方</th><th className="num">成交汇率</th><th className="num">费用</th><th /></tr></thead>
               <tbody>
                 {foldDaily(s.moves, (m: any) => m, (m: any) => `m${m.id}`, s.dca_plans).map((f) => {
                   if (f.items.length === 1) return row(f.items[0])
@@ -164,12 +164,12 @@ export default function Moves({ s, reload, open }: PageProps) {
         <td className="date">{m.on_date}{m.kind === 'remit' && (m.arrived_on
           ? <div className="muted">{m.arrived_on === m.on_date ? '当天到账' : `${md(m.arrived_on)} 到账`}</div>
           : <div><Tag kind="warn" solo>在途</Tag></div>)}</td>
-        <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.realized ? <div className={'muted ' + cls(m.realized)}>实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
+        <td>{moveKind(m)}{m.income_name && <span className="muted"> {m.income_name}</span>}{m.note && <div className="hint">{m.note}</div>}{m.realized ? <div className={'muted ' + cls(m.realized)}>已实现 {signed(m.realized, s.base, 0)}</div> : null}</td>
         <td>{side(m.from_account, m.from_currency, m.from_amount)}</td>
-        <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">之后成本 {rate(m.avg_cost_after)}</div> : null}</td>
+        <td>{side(m.to_account, m.to_currency, m.to_amount)}{m.avg_cost_after && m.to_currency !== s.base ? <div className="muted">平均成本变为 {rate(m.avg_cost_after)}</div> : null}</td>
         <td className="num">{m.costs.deal_rate ? rate(m.costs.deal_rate) : null}{m.costs.mid_rate && <div className="muted">市场价 {rate(m.costs.mid_rate)}</div>}</td>
         <td className="num costs">{costCell(m.costs, m.from_currency)}</td>
-        <td className="num"><button className="btn small" onClick={() => edit(open, reload, '改流水', 'moves', moveFields(s), m)}>改</button></td>
+        <td className="num"><button className="btn small" onClick={() => edit(open, reload, '编辑流水', 'moves', moveFields(s), m)}>编辑</button></td>
       </tr>
     )
   }
@@ -179,7 +179,7 @@ export default function Moves({ s, reload, open }: PageProps) {
   function costCell(c: any, fromCur: string) {
     const items: [string, string, string][] = c.fees.map((f: any) => [f.kind, money(f.amount, f.currency), f.currency])
     if (c.spread_base) items.push(['点差', Bc(c.spread_base), s.base])
-    if (c.deducted) items.push([c.deducted > 0 ? '中途扣' : '到账多', money(Math.abs(c.deducted), fromCur), fromCur])
+    if (c.deducted) items.push([c.deducted > 0 ? '中途扣费' : '到账多出', money(Math.abs(c.deducted), fromCur), fromCur])
     if (items.length === 0) return null
     items.sort((a, b) => COST_ORDER.indexOf(a[0]) - COST_ORDER.indexOf(b[0]))
     const line = (key: string | number, k: string, v: string, main = false) => (
@@ -190,7 +190,7 @@ export default function Moves({ s, reload, open }: PageProps) {
       <>
         {single ? line('total', items[0][0], Bc(c.total_base), true) : Bc(c.total_base)}
         {!single && items.map(([k, v], i) => line(i, k, v))}
-        {c.pct && Math.abs(c.pct) >= 0.005 ? line('pct', '一共', pct(c.pct, 2)) : null}
+        {c.pct && Math.abs(c.pct) >= 0.005 ? line('pct', '占汇出金额', pct(c.pct, 2)) : null}
       </>
     )
   }

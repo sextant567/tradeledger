@@ -83,8 +83,8 @@ export function ShareBar({ items, currency, marks }: { items: Share[]; currency:
 }
 
 const SERIES = [
-  { key: 'assets', label: '资产', color: 'var(--asset-2)' },
-  { key: 'debt', label: '负债', color: 'var(--down-2)' },
+  { key: 'assets', label: '资产合计', color: 'var(--asset-2)' },
+  { key: 'debt', label: '负债合计', color: 'var(--down-2)' },
   { key: 'net', label: '净资产', color: 'var(--text)' },
 ] as const
 
@@ -126,13 +126,13 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         ...tipBox(c), trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: c.muted, type: 'solid' } },
         formatter: (ps: { dataIndex: number }[]) => {
           const p = points[ps[0].dataIndex]
-          return tipHtml(`${p.month}${p.kind === 'future' ? '（按计划）' : p.kind === 'now' ? '（现在）' : ''}`,
+          return tipHtml(`${p.month}${p.kind === 'future' ? '（按计划）' : p.kind === 'now' ? '（今日）' : ''}`,
             SERIES.map((s) => ({ name: s.label, value: money(p[s.key], currency, 0), color: c.css(s.color) })))
         },
       },
       xAxis: { type: 'category', data: points.map((p) => p.month), boundaryGap: points.length === 1, axisLine: { show: false }, axisTick: { show: false },
         axisLabel: { ...axisText(c), interval: (i: number) => i === nowIdx || (i % every === 0 && Math.abs(i - nowIdx) * ((width - m.l - m.r) / Math.max(1, last)) > 36),
-          formatter: (month: string, i: number) => (i === nowIdx ? '现在' : month.slice(2)) } },
+          formatter: (month: string, i: number) => (i === nowIdx ? '今日' : month.slice(2)) } },
       yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
         axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
       series: lines,
@@ -147,7 +147,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
           <span className="key" key={s.key}><span className="swatch" style={{ background: s.color }} />{s.label}</span>
         ))}
       </div>
-      <EChart build={build} height={280} label="负债、资产、净资产的走势" />
+      <EChart build={build} height={280} label="资产合计、负债合计、净资产走势" />
     </div>
   )
 }

@@ -31,4 +31,4 @@ def test_unhandled_actions_are_reported():
     assert [f.action for f in result.cash_flows] == ["Cash Merger", "Qualified Dividend"]
     assert len(result.warnings) == 2
     assert "SOLV" in result.warnings[0] and "Spin-off" in result.warnings[0] and "25 股" in result.warnings[0]
-    assert "Cash Merger" in result.warnings[1] and "持仓股数没有跟着改" in result.warnings[1]
+    assert "Cash Merger" in result.warnings[1] and "持仓股数未随之调整" in result.warnings[1]

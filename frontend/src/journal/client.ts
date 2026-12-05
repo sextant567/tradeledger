@@ -120,10 +120,10 @@ export function useJob(account: number | null, onFinished: () => void): [Job | n
 export function jobNotice(job: Job | null): { tone: 'bad' | 'warn'; text: string } | null {
   const last = job?.last
   if (!last) return null
-  if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}没成：${last.error}` }
+  if (!last.ok) return { tone: 'bad', text: `${last.kind === 'review' ? 'AI 复盘' : '重算'}失败：${last.error}` }
   const sync = last.result?.sync
   if (sync?.synced === false) {
-    return { tone: 'warn', text: `这些导出算出来 ${sync.negative} 的净值是负的，多半没从开户导起：要从开户起导出，账本里这个账户的数才对` }
+    return { tone: 'warn', text: `按这些导出计算，${sync.negative} 净值为负，可能未从开户起导出：需从开户起导出，账本中该账户的数据才准确` }
   }
   return null
 }

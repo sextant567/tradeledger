@@ -454,7 +454,7 @@ def risk_multiples(view: dict) -> dict:
     sign = 1 if view.get("direction") == "long" else -1
     per_share = sign * (first - stop)
     if per_share <= 0:
-        return {"stop_problem": f"止损 {stop:g} 在首日开仓价 {first:g} 的{'上方' if sign > 0 else '下方'}，算不了 R"}
+        return {"stop_problem": f"止损 {stop:g} 在首日开仓价 {first:g} 的{'上方' if sign > 0 else '下方'}，无法计算 R"}
     if "pnl" in view and not view.get("open"):
         return {"r": num(view["pnl"] / (quantity * per_share * multiplier))}
     return {}
@@ -635,7 +635,7 @@ def build_journal(
         option = t.option
         if option and option.expiry < today:
             warnings.append(f"{option.label} 已过到期日，但没有到期作废、行权或被指派的记录，仍按持仓显示。"
-                            "嘉信导出交易历史时类型要选 All Transactions，才会包含这些记录")
+                            "嘉信导出交易历史时类型需选 All Transactions 才包含这些记录")
         last = last_prices.get(t.symbol)
         unrealized = t.unrealized_pnl(last)
         view = {**trade_view(i, t), "open": True, "open_quantity": num(t.open_quantity, 4), "last": num(last),
@@ -695,7 +695,7 @@ def build_journal(
     summary["unrealized_pnl"] = num(sum(p["unrealized"] or 0 for p in positions))
     known = set(ids)
     note_warnings = list((notes or {}).get("errors", []))
-    note_warnings += [f"笔记里的 {key} 找不到对应的交易（编号是 代码-开仓日，同一天第二笔起加 -2）"
+    note_warnings += [f"笔记中的 {key} 无对应交易（编号格式：代码-开仓日，同一天第二笔起加 -2）"
                       for key in noted if key not in known]
     return {
         "as_of": today.isoformat(),

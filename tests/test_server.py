@@ -69,7 +69,7 @@ def test_account_with_history_cannot_be_deleted(client):
     a = ok(client.post("/api/accounts", json=ACCOUNT))
     ok(client.post("/api/balances", json={"account_id": a["id"], "currency": "CNY", "on_date": "2026-10-01", "amount": "1"}))
     r = client.delete(f"/api/accounts/{a['id']}", headers={"content-type": "application/json"})
-    assert r.status_code == 422 and "关掉的日期" in r.json()["detail"]
+    assert r.status_code == 422 and "销户日期" in r.json()["detail"]
 
 
 def test_confirm_and_confirm_through(client):
@@ -139,9 +139,9 @@ def test_importer_all_or_nothing_and_refuses_ids(tmp_path):
 def test_loan_dates_checked(client):
     """放款日要早于第一期，到期日要晚于倒数第二期；按天计息的最后一期是到期日。"""
     r = client.post("/api/loans", json={**LOAN, "disbursed_on": "2026-01-15"})
-    assert r.status_code == 422 and "放款日要早于第一期还款日" in r.text
+    assert r.status_code == 422 and "放款日须早于首期还款日" in r.text
     r = client.post("/api/loans", json={**LOAN, "matures_on": "2026-11-15"})
-    assert r.status_code == 422 and "到期日要晚于倒数第二期的还款日 2026-11-15" in r.text
+    assert r.status_code == 422 and "到期日须晚于倒数第二期还款日 2026-11-15" in r.text
     l = ok(client.post("/api/loans", json={**LOAN, "disbursed_on": "2025-12-20", "matures_on": "2026-12-20",
                                            "interest_basis": "daily"}))
     assert (l["interest_basis"], l["disbursed_on"], l["matures_on"]) == ("daily", "2025-12-20", "2026-12-20")
@@ -180,13 +180,13 @@ def test_paid_on_cannot_be_later_than_today(client, monkeypatch):
     monkeypatch.setattr(calc, "today_bj", lambda now=None: date(2026, 3, 3))
     loan = ok(client.post("/api/loans", json=LOAN))
     r = client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 3, "paid_on": "2026-03-15"})
-    assert r.status_code == 422 and "还没到" in r.text
+    assert r.status_code == 422 and "不能晚于今天" in r.text
     prepay = {"loan_id": loan["id"], "kind": "prepay", "amount": "1000"}
     r = client.post("/api/loan_payments", json={**prepay, "paid_on": "2026-03-04"})
-    assert r.status_code == 422 and "还没到" in r.text
+    assert r.status_code == 422 and "不能晚于今天" in r.text
     p = ok(client.post("/api/loan_payments", json={**prepay, "paid_on": "2026-03-03"}))
     r = client.put(f"/api/loan_payments/{p['id']}", json={**prepay, "paid_on": "2026-03-04", "version": p["version"]})
-    assert r.status_code == 422 and "还没到" in r.text
+    assert r.status_code == 422 and "不能晚于今天" in r.text
     assert ok(client.post(f"/api/loans/{loan['id']}/confirm-through", json={"until": "2026-12-31"}))["confirmed"] == 2
 
 
@@ -195,7 +195,7 @@ def test_payment_principal(client):
     loan = ok(client.post("/api/loans", json=LOAN))
     r = client.post("/api/loan_payments", json={"loan_id": loan["id"], "kind": "prepay", "paid_on": "2026-01-20",
                                                 "amount": "100", "principal": "101"})
-    assert r.status_code == 422 and "其中本金不能比金额多" in r.text
+    assert r.status_code == 422 and "其中本金不能超过金额" in r.text
     p = ok(client.post(f"/api/loans/{loan['id']}/confirm", json={"period": 1, "amount": "8400", "principal": "8200",
                                                                  "paid_on": "2026-01-10"}))
     assert p["principal"] == "8200"

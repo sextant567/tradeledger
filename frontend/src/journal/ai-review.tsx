@@ -18,7 +18,7 @@ export function ReviewCard({ doc, open }: { doc: Review; open: boolean }) {
     <details className="card" open={open}>
       <summary>
         {`${from} – ${to}`}
-        <span className="muted small">{` · ${st.count} 笔，净 ${money(st.net)} · ${doc.model || ""}`}</span>
+        <span className="muted small">{` · ${st.count} 笔，净盈亏 ${money(st.net)} · ${doc.model || ""}`}</span>
       </summary>
       <div className="review-body reading">
         {r.headline ? <p className="review-headline">{r.headline}</p> : null}
@@ -29,7 +29,7 @@ export function ReviewCard({ doc, open }: { doc: Review; open: boolean }) {
           {problems.map((p, i) => <ProblemCard key={i} rank={i + 1} p={p} net={st.net} refs={refs} tradesUrl={tradesUrl} />)}
         </> : null}
         {rules.length ? <>
-          <h4>下一段可以试的规则</h4>
+          <h4>下期规则</h4>
           <ol className="review-rules">
             {rules.map((x, i) => {
               const { rule, check } = typeof x === "string" ? splitRule(x) : x;
@@ -64,11 +64,11 @@ export function ReviewCard({ doc, open }: { doc: Review; open: boolean }) {
 function Numbers({ doc }: { doc: Review }) {
   const st = doc.stats || {}, prev = doc.compare?.previous, base = doc.compare?.baseline;
   const against = (show: (s: ReviewStats) => string) => [
-    prev?.count ? `上一段 ${show(prev)}` : null,
-    base?.count ? `系统前 ${show(base)}` : null,
+    prev?.count ? `上期 ${show(prev)}` : null,
+    base?.count ? `上线前 ${show(base)}` : null,
   ].filter(Boolean).join(" · ") || null;
   const cells: [string, ReactNode, string | null][] = [
-    [`净盈亏 · ${st.count ?? "—"} 笔`, <Pnl value={st.net} />, prev?.count ? `上一段 ${pnlText(prev.net)}（${prev.count} 笔）` : null],
+    [`净盈亏 · ${st.count ?? "—"} 笔`, <Pnl value={st.net} />, prev?.count ? `上期 ${pnlText(prev.net)}（${prev.count} 笔）` : null],
     ["胜率", rate(st.win_rate_pct), against((s) => rate(s.win_rate_pct))],
     ["利润因子", profitFactor(st), against(profitFactor)],
     ["平均 R", <RMultiple value={st.avg_r} />, against((s) => (isNum(s.avg_r) ? num(s.avg_r) : "—"))],
@@ -102,13 +102,13 @@ function ProblemCard({ rank, p, net, refs, tradesUrl }: {
       {share !== null ? (
         <div className="review-share">
           <span className="bar"><i style={{ width: `${Math.min(share, 1) * 100}%` }} /></span>
-          <span className="muted small">{`占本期净亏 ${num(share * 100, 0)}%`}</span>
+          <span className="muted small">{`占本期净亏损 ${num(share * 100, 0)}%`}</span>
         </div>
       ) : null}
       {p.trades?.length ? (
         <div className="review-trades">
           {p.trades.map((label) => (
-            <Link key={label} className="badge" to={tradesUrl(label)} title="看这段时间这个标的的交易">
+            <Link key={label} className="badge" to={tradesUrl(label)} title="查看本期该标的的交易">
               {label}{refs[label] ? <> <Pnl value={refs[label].pnl} />{refs[label].count > 1 ? ` · ${refs[label].count} 笔` : ""}</> : null}
             </Link>
           ))}

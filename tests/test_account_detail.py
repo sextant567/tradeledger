@@ -131,7 +131,7 @@ def test_account_alerts_link_to_account(conn):
     add(conn, "moves", on_date="2026-08-02", from_account=cmb, from_currency="CNY", from_amount="300",
         to_account=None, to_currency="CNY", to_amount="300")
     s = summary(conn)
-    assert any(a.get("account_id") == cmb and "算成了负数" in a["text"] for a in s["alerts"])
+    assert any(a.get("account_id") == cmb and "账面余额为负" in a["text"] for a in s["alerts"])
 
 
 def test_loan_payments_come_out_of_paying_account(conn):

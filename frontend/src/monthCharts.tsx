@@ -99,18 +99,18 @@ export function MonthBars(props: {
         ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex
-          const title = `${months[i]}${props.partialLast && i === last ? '（到今天）' : ''}`
+          const title = `${months[i]}${props.partialLast && i === last ? '（截至今日）' : ''}`
           if (props.cumulative) {
             const step = (now: number, before: number | undefined) => money(now - (i > 0 ? before ?? 0 : 0), currency, 0)
             return tipHtml(title, [
               ...series.filter((s) => v(s.key, i) || (i > 0 && v(s.key, i - 1))).map((s) => ({
                 name: s.label, value: step(v(s.key, i), v(s.key, i - 1)), value2: money(v(s.key, i), currency, 0), color: fill(s, v(s.key, i)) })),
-              ...(net ? [{ name: props.netLabel ?? '净变化', value: step(net[i], net[i - 1]), value2: money(net[i], currency, 0), bold: true }] : []),
-            ], ['这个月', '累计'])
+              ...(net ? [{ name: props.netLabel ?? '净变动', value: step(net[i], net[i - 1]), value2: money(net[i], currency, 0), bold: true }] : []),
+            ], ['本月', '累计'])
           }
           return tipHtml(title, [
             ...series.filter((s) => v(s.key, i)).map((s) => ({ name: s.label, value: money(v(s.key, i), currency, 0), color: fill(s, v(s.key, i)) })),
-            net ? { name: props.netLabel ?? '净变化', value: money(net[i], currency, 0), bold: true }
+            net ? { name: props.netLabel ?? '净变动', value: money(net[i], currency, 0), bold: true }
               : { name: props.totalLabel ?? '合计', value: money(ups[i] + downs[i], currency, 0), bold: true },
           ])
         },
@@ -156,7 +156,7 @@ export function MonthBars(props: {
   }, [signature])
   if (!months.length) return <div ref={ref} className="muted">还没有数</div>
   const sq = (color: string, size = 10) => <span style={{ width: size, height: size, borderRadius: 2, background: color, display: 'inline-block' }} />
-  const netKey = net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变化'}</span>
+  const netKey = net && <span className="key"><span className="swatch" style={{ background: 'var(--text)' }} />{props.netLabel ?? '净变动'}</span>
   const rows = props.legendRows
   return (
     <div className="chart" ref={ref}>
