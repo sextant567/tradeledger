@@ -33,7 +33,8 @@ function tagDialog(open: any, reload: () => Promise<void>, items: any[]) {
   )
 }
 
-// 方案第 10 节：提醒、最上面一排（净资产、今年投资收益率、资产、负债）；净资产走势（近 12 个月）挨着资产构成（类别、地区），
+// 方案第 10 节：提醒、最上面一排（净资产、累计盈亏、资产、负债；今年收益率 12-05 去掉了：按月连乘的时间加权，本金小的月份涨得多就能
+// 和亏钱的盈亏同时是正的，看不出钱赚没赚）；净资产走势（近 12 个月）挨着资产构成（类别、地区），
 // 按币种挨着钱多快能用上（每月要付多少、现金够付几个月）；这个月占满一排。目标配置 12-05 晚上去掉了（方案第 10 节）
 // 今年的费用在「流水」里，现在的汇率在「汇率」里，这里不再写一遍（10-25 定的）；这个月应还、汇兑盈亏 12-05 从最上面一排挪进下面的卡片。
 // 总览只看现在和最近一年（12-05 定的）：走势固定画近 12 个月，记了几年也不压扁；按日期挑一段、归因、更早的走势都在「报表」，
@@ -49,19 +50,14 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const loanById = Object.fromEntries(s.loans.map((l: any) => [l.id, l]))
   const planById = Object.fromEntries(s.dca_plans.map((p: any) => [p.id, p]))
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
-  // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）。三样另取的数都记在 api.ts 的 useData 里，
+  // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）。两样另取的数都记在 api.ts 的 useData 里，
   // 换页签回来不用再等；每月的账和「每月」页签是同一份
   const monthly = useData(`/api/monthly?base=${s.base}`, s)
   const months: any[] = monthly.data?.months ?? []
   const fullFrom: string | null | undefined = monthly.data ? monthly.data.full_from : monthly.err ? null : undefined  // undefined：每月的账还没取到
-  // 今年投资收益率：所有投资账户合起来、按月连乘（不含汇率，方案第 22 节）；undefined 是还没取到，null 是没有投资账户或者取不到
-  const invest = useData(`/api/invest?base=${s.base}`, s)
-  const inv = invest.data ? (invest.data.empty ? null : invest.data) : invest.err ? null : undefined
   // 走势另取（12-05 从整页的数里拆出来的：要算每个过去的月底，上面的卡片不用等它）
   const trendData = useData<{ trend: any[] }>(`/api/trend?base=${s.base}`, s)
   const tr = trendData.data ?? null
-  const ytdInv = inv?.periods.ytd
-  const benchEnd: number | null = ytdInv?.series.length ? ytdInv.series[ytdInv.series.length - 1].bench : null
   const month = months.find((m: any) => m.partial) ?? null
   const full = months.slice(Math.max(0, months.findIndex((m: any) => m.month === fullFrom)))  // 记全以后的月份
   const notFull = full.length < months.length  // 记全以前还有月份：那时有没开始记的账户
@@ -221,27 +217,13 @@ export default function Overview({ s, reload, open, go }: PageProps) {
             {ytd.length > 1 && <> · <span className="nw">{ytdLabel} <span className={cls(ytdChange)}>{signed(ytdChange, s.base, 0)}</span></span></>}
           </div>
         </div>
-        {inv !== null && (
-          <div className="tile">
-            <div className="label">今年收益率</div>
-            <div className={'value ' + cls(ytdInv?.return_pct ?? 0)}>
-              {ytdInv?.return_pct == null ? '—' : `${ytdInv.return_pct >= 0 ? '+' : ''}${Number(ytdInv.return_pct).toFixed(1)}%`}
-            </div>
-            {ytdInv && (
-              <div className="note">
-                <span className="nw">盈亏 <span className={cls(ytdInv.gain)}>{signed(ytdInv.gain, s.base, 0)}</span></span>
-                {benchEnd !== null && <> · <span className="nw">{inv.bench} {benchEnd >= 1 ? '+' : ''}{((benchEnd - 1) * 100).toFixed(1)}%</span></>}
-              </div>
-            )}
-          </div>
-        )}
-        {/* 累计盈亏（12-05 加的，叫法照 docs/ui.md 第 8.2 节）：账户页「各账户累计盈亏」的合计，从开户起、销户的也算；今年收益率看今年，这个看累计。
-            不写其中汇率：和按币种的汇兑盈亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
+        {/* 累计盈亏（12-05 加的，叫法照 docs/ui.md 第 8.2 节）：账户页「各账户累计盈亏」的合计，从开户起、销户的也算。
+            不写其中汇率：和按币种的汇兑盈亏口径不一样（那边是手里全部的外币，这边只算投进账户的钱）。
+            每个账户的在账户页，卡片上不放「查看」（12-05 定的） */}
         {s.gains.rows.length > 0 && (
           <div className="tile">
             <div className="label">累计盈亏</div>
             <div className={'value ' + cls(s.gains.total.gain)}>{signed(s.gains.total.gain, s.base, 0)}</div>
-            <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>查看</button></div>
           </div>
         )}
         <div className="tile">
