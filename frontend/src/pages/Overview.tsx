@@ -141,6 +141,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <div className="value">{B(t.month_due)}</div>
           <div className="note">已还 {B(t.month_paid)}</div>
         </div>
+        {/* 总盈亏（12-05 加的）：账户页「各账户赚亏」的合计，从开户起、销户的也算；不写其中汇率，和右边的汇兑盈亏口径不一样，
+            放一起看着像对不上（那边是手里全部的外币，这边只算投进账户的钱）。点了去账户页最下面看每个账户的 */}
+        {s.gains.rows.length > 0 && (
+          <div className="tile">
+            <div className="label">总盈亏<Info>各账户从开户起的赚亏加起来，销户的也算</Info></div>
+            <div className={'value ' + cls(s.gains.total.gain)}>{signed(s.gains.total.gain, s.base, 0)}</div>
+            <div className="note"><button className="btn link" onClick={() => go('accounts#gains')}>看各账户 →</button></div>
+          </div>
+        )}
         {/* 大数字写还没换回本位币的外币按现在的汇率赚亏多少；今年换回来已经实现的，大多数时候是 0，写在下面 */}
         <div className="tile">
           <div className="label">汇兑盈亏<Info>手里的外币按现在的汇率算，赚亏多少</Info></div>
