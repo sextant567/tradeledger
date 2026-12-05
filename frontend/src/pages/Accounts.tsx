@@ -39,7 +39,7 @@ function Gains({ g, base }: { g: any; base: string }) {
   )
 }
 
-// 开了多久：不到一个月、几个月、几点几年（一年以上才写年化）
+// 开了多久：不到一个月、几个月、几点几年（一年以上、钱还在里面的才有年化）
 function held(years: number): string {
   const months = Math.round(years * 12)
   if (years >= 1) return `${years.toFixed(1)} 年`
