@@ -20,9 +20,9 @@ from decimal import Decimal
 
 from . import transfers
 from .assets import BALANCE_CLASS, Tags, account_items
-from .calc import (ONE, ZERO, Converter, D, Market, account_first_date, account_flow_events, account_state,
-                   add_months, arrival_day, cash_word, cents, day, first_record_day, has_holdings, index, loan_schedule,
-                   loan_start, month_end, month_key, move_kind, polaris_as_of, remaining_as_of)
+from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
+                   cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, month_end, month_key, move_kind,
+                   polaris_as_of, remaining_as_of, start_day)
 
 from .journal.journal import parse_option
 
@@ -95,19 +95,6 @@ def month_end_check(data: dict, today: date, base: str = "CNY") -> dict | None:
 
 
 # ---------- 每月的账 ----------
-
-def start_day(acct: dict, ix: dict) -> date | None:
-    """账户从哪天起算：第一次填余额或持仓那天（那天的数当期初，那天和以前的流水在填的数里）；嘉信是净值记录的
-    第一天；没填过、只有流水的，从第一笔流水的前一天起（第一笔就算进来的钱）。"""
-    if acct["method"] == "polaris":
-        ds = [day(r["day"]) for r in ix["polaris_reads"]]
-        return min(ds) if ds else None
-    floor = first_record_day(acct["id"], ix)
-    if floor:
-        return floor
-    first = account_first_date(acct["id"], ix)
-    return first - timedelta(days=1) if first else None
-
 
 def loan_payments(loans: list[tuple[dict, dict]]) -> list[dict]:
     """确认过的每一次还款：多少、其中本金和利息。"""

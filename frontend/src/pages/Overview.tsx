@@ -78,12 +78,16 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const daysTo = (d: string) => Math.round((Date.parse(d) - Date.parse(s.today)) / 86400000)
   // 比上月底：和「每月」页签同一个数（这个月才开始记的账户不算涨，另外写「新记的」）
   const [months, setMonths] = useState<any[]>([])
-  const [fullFrom, setFullFrom] = useState<string | null>(null)
+  const [fullFrom, setFullFrom] = useState<string | null | undefined>(undefined)  // undefined：每月的账还没取到
   useEffect(() => {
-    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => { setMonths(r.months); setFullFrom(r.full_from) }, () => setMonths([]))
+    api('GET', `/api/monthly?base=${s.base}`).then((r: any) => { setMonths(r.months); setFullFrom(r.full_from) },
+      () => { setMonths([]); setFullFrom(null) })
   }, [s])
   const month = months.find((m: any) => m.partial) ?? null
   const full = months.slice(Math.max(0, months.findIndex((m: any) => m.month === fullFrom)))  // 记全以后的月份
+  const notFull = full.length < months.length  // 记全以前还有月份：那时有没开始记的账户
+  // 走势过去的点也从记全的那个月起画，和「净资产从哪来」一样（12-05 改的）；每月的账没取到的照样全画
+  const trend = s.trend.filter((p: any) => (showFuture || p.kind !== 'future') && (p.kind !== 'past' || !notFull || p.month >= fullFrom!))
   // 资产构成：按资产类别、币种、钱放在哪、资产在哪四种分法，合计都是资产合计（含在途）
   const transit: Share[] = t.in_transit > 0 ? [{ key: 'transit', label: '在途', value: t.in_transit, color: 'var(--line-strong)' }] : []
   const shares: Record<typeof by, Share[]> = {
@@ -147,10 +151,15 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       {/* 走势默认只画到现在；点「以后每个月」才把以后那段虚线和下面的表一起展开（10-26 定的） */}
       <div className="card main">
         <h2>
-          <span className="t">走势<Info>{showFuture ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）' : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天'}</Info></span>
+          <span className="t">走势<Info>{[
+            showFuture ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）' : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天',
+            '过去的月底只算那时已经开始记的账户，和「每月」页的月底净资产是同一个数',
+            notFull && `从 ${fullFrom} 起画，和「净资产从哪来」一样：在那以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商），资产、净资产都不全，不画`,
+          ].filter(Boolean).join('。') + '。'}</Info></span>
           <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
         </h2>
-        <TrendChart points={showFuture ? s.trend : s.trend.filter((p: any) => p.kind !== 'future')} currency={s.base} />
+        {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去 */}
+        {fullFrom !== undefined && <TrendChart points={trend} currency={s.base} />}
       </div>
       <div className="card side">
         <h2>
