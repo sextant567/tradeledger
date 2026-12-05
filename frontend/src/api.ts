@@ -10,7 +10,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     })
   } catch {
     // 浏览器只给一句 Failed to fetch：多半是服务没在跑，或者改了代码正在重启
-    throw new Error('连不上 TradeLedger 的服务（没在跑，或者正在重启）。起来以后刷新一下页面')
+    throw new Error('连不上服务，稍后刷新页面')
   }
   if (!r.ok) {
     let detail: unknown = r.statusText

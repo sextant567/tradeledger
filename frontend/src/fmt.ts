@@ -69,15 +69,24 @@ export const REGION: Record<string, string> = { cn: '内地', hk: '香港', us: 
 // 账户还没有余额时，填余额先给的币种（挑了机构的先用机构常用的）
 export const REGION_CURRENCY: Record<string, string> = { cn: 'CNY', hk: 'HKD', us: 'USD', sg: 'SGD' }
 export const ACCOUNT_KIND: Record<string, string> = { bank: '银行', broker: '券商', futures: '期货', fund: '基金', wealth: '理财 / 保险', other: '其他' }
-// 账户的标签（方案第 28 节，代号和名字跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：常用、归档最多一个；
-// 扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改
+// 账户的标签（方案第 28 节，代号、名字、哪组跟 tradeledger/tags.py 一样，tests/test_frontend_text.py 对着查）：常用、归档最多一个；
+// 扣还款、扣定投是自动的（看贷款、定投的扣款账户），不能改。页面上只写名字，说明只给模型
+export const TAG_GROUPS: [string, string][] = [['state', '状态'], ['use', '用途'], ['trait', '性质']]
 export const ACCOUNT_TAGS: [string, string, string][] = [
-  ['frequent', '常用', '每周维护时核对余额（嘉信为导入交易记录）；新增流水、更新余额时排在前面'],
-  ['archived', '归档', '停用、未销户：账户表收进最后一行，问数时不列出，仍计入资产'],
-  ['transit', '中转', '资金过路（购汇用的内地卡、Wise）：收进最后一行；每周检查留存的余额'],
-  ['salary', '工资卡', '记录收入时的默认入账账户'],
-  ['emergency', '应急金', '现金覆盖月数只计这些账户；都未标记时计内地全部现金'],
-  ['to_close', '待销户', '计划销户：列在「本周账户核对」底部，销户后填写销户日期'],
+  ['frequent', '常用', 'state'],
+  ['archived', '归档', 'state'],
+  ['to_close', '待销户', 'state'],
+  ['salary', '工资卡', 'use'],
+  ['spending', '日常消费', 'use'],
+  ['savings', '储蓄', 'use'],
+  ['emergency', '应急金', 'use'],
+  ['transit', '中转', 'use'],
+  ['retirement', '养老', 'use'],
+  ['education', '教育金', 'use'],
+  ['term', '定期', 'trait'],
+  ['tax_favored', '税优', 'trait'],
+  ['high_risk', '高风险', 'trait'],
+  ['family', '家人名下', 'trait'],
 ]
 export const TAG_NAME: Record<string, string> = { ...Object.fromEntries(ACCOUNT_TAGS.map(([k, n]) => [k, n])), loan_debit: '扣还款', dca_debit: '扣定投' }
 export const TAG_STATUS = ['frequent', 'archived']

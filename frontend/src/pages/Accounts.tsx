@@ -402,7 +402,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
               <dt>更新时间</dt><dd>{whenBJ(last.updated_at, s.today)}</dd>
             </>}
             {Number(a.pending) !== 0 && <>
-              <dt>待导入转账</dt><dd><span className="num">{money(Number(a.pending), 'USD')}</span> <span className="muted">暂计入净值和净投入，导入后以券商数据为准</span></dd>
+              <dt>待导入转账</dt><dd><span className="num">{money(Number(a.pending), 'USD')}</span></dd>
             </>}
             {unmatched && <>
               <dt>入金匹配</dt><dd><Tag kind="warn" solo>有流水未匹配，见「流水」页</Tag></dd>
@@ -613,7 +613,6 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
           <label><span>日期</span><DateInput value={day} onChange={setDay} required /></label>
           <div className="check" style={{ alignSelf: 'end' }}>
             <Checkbox size="xs" checked={opening} onChange={(e) => setOpening(e.currentTarget.checked)} label="期初（首次记账）" />
-            {a.balances.length === 0 && <span className="hint">此前流水未记全时勾选；从开户起按对账单记全的不勾，余额仅用于核对</span>}
           </div>
         </div>
         <div className="scroll"><table className="fill">
@@ -644,13 +643,11 @@ function BalancesDialog({ a, inst, reload, close }: { a: any; inst: Institution 
           </tbody>
         </table></div>
         <button type="button" className="btn small" onClick={() => setRows([...rows, { currency: '', amount: '', invested: '', fixed: false, saved: false }])}>新增币种</button>
-        <div className="hint" style={{ marginTop: 8 }}>
-          填当日日终的数；不填的币种本次不记录，仍按账面余额。账面余额 = 上次实际余额 + 此后流水{a.has_holdings ? '和买卖' : ''}（无记录的为流水合计）；差额是未记流水的利息、收益、收入、支出，保存后以实际余额为准{day !== today && '（日期不是今天，不计算差额）'}。
-          {withInvested && (a.has_holdings
-            ? '期初投入含持仓，不填按当日现金加持仓市值计，此前盈亏不计。'
-            : '期初投入不填按余额计，此前盈亏不计。')}
-          {a.has_holdings && `只填${what}，不含持仓：持仓在「调整持仓」中核对，买卖在「买入」「卖出」中记录。`}
-        </div>
+        {(a.has_holdings || day !== today) && (
+          <div className="hint" style={{ marginTop: 8 }}>
+            {[a.has_holdings && `只填${what}，不含持仓`, day !== today && '日期不是今天，不算差额'].filter(Boolean).join('；')}
+          </div>
+        )}
         {err && <div className="error">{err}</div>}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>取消</button>
@@ -706,8 +703,7 @@ function PositionsDialog({ a, reload, close, next }: { a: any; reload: () => Pro
     <Dialog title={`${a.name}：调整持仓`} onClose={close}>
       <form onSubmit={submit}>
         <div className="hint" style={{ marginBottom: 8 }}>
-          {'与 App 核对股数和平均成本（每股），记账前已有的持仓在此添加；新的买卖在「买入」「卖出」中记录，'}{a.cash_word ?? '余额'}随之变动。
-          {'平均成本不填按当日收盘价计（此前盈亏不计）。代码：港股 00700.HK 或 0700.HK，A 股 510300.SS / 000001.SZ，美股 AAPL'}
+          代码：港股 0700.HK，A 股 510300.SS / 000001.SZ，美股 AAPL
         </div>
         <div className="form"><label><span>日期</span><DateInput value={day} onChange={setDay} required /></label></div>
         <div className="scroll"><table className="fill">

@@ -487,7 +487,8 @@ table.fill .inline.cur { width: 104px; min-width: 0; }
 .form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
 .form .full { grid-column: 1 / -1; }
 .form .error, .form .actions { margin-top: 0; }
-.form label, .form .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
+/* 勾选块（Mantine Chip）的 label 不套这条：竖排会把勾和字上下叠起来 */
+.form label:not(.mantine-Chip-label), .form .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
 .form .check { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: var(--h-md); font-size: 13px; }
 .form .check .mantine-Checkbox-label { font-size: 13px; }
 /* 输入框、下拉、日期、文本框：一样高、一样的边、一样的聚焦样子；不用浏览器自带的下拉箭头、日历图标、拖拽角 */
@@ -504,6 +505,8 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .cards input { outline: none; }
 .cards b { font-weight: 500; }
 .cards small { grid-column: 2; font-size: 12px; color: var(--text-2); }
+/* 改账户里的标签：左边维度名，右边一排小勾选块 */
+.tag-pick { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px 12px; }
 .number-in .mantine-Input-input { font-variant-numeric: tabular-nums; }
 /* 金额前面挑币种：两个框拼成一个；币种写中文名，按最长的「新加坡元」宽 */
 .amount { display: flex; }

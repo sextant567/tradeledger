@@ -5,7 +5,7 @@ import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
-import { ConfirmDialog, Dialog, Info, Loading } from '../ui'
+import { ConfirmDialog, Dialog, Loading } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -203,7 +203,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
 
   function clearSecret() {
     open(
-      <ConfirmDialog title="清除 App Secret" okLabel="清除" text="清除后断开飞书：账房不再接收消息，也不推送提醒；需重新填写。"
+      <ConfirmDialog title="清除 App Secret" okLabel="清除" text="清除后断开飞书。"
         onOk={async () => { await call('PUT', '/api/settings/feishu', { secret: null }) }} onClose={() => open(null)} />,
     )
   }
@@ -221,7 +221,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
             <label>
               <span>App ID</span>
               <TextInput value={appId} onChange={(e) => { edited.current = true; setAppId(e.currentTarget.value) }} required spellCheck={false}
-                placeholder="飞书开放平台「凭证与基础信息」中获取，以 cli_ 开头" />
+                placeholder="cli_ 开头" />
             </label>
             <label>
               <span>App Secret</span>
@@ -232,8 +232,8 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
             <div className="full settings-save">
               <button type="submit" className="btn primary" disabled={saving || (!secret && appId.trim() === (fs.app_id ?? ''))}>保存</button>
               {fs.has_secret && <button type="button" className="btn danger" onClick={clearSecret}>清除 App Secret</button>}
-              {!fs.running ? <span className="muted">当前服务不连接飞书，仅常驻服务连接</span>
-                : !ready ? <span className="muted">填写 App ID 和 App Secret 后自动连接</span>
+              {!fs.running ? <span className="muted">本服务不连接飞书</span>
+                : !ready ? <span className="muted">未连接</span>
                 : fs.state === 'on' ? <span>{FEISHU_STATE.on}{fs.since && <span className="muted nw">（{when(fs.since)} 起）</span>}</span>
                 : fs.error ? <span className="neg">{FEISHU_STATE[fs.state]}：{fs.error}{fs.since && <span className="muted nw">（{when(fs.since)} 起）</span>}</span>
                 : <span className="muted">{FEISHU_STATE[fs.state]}</span>}
@@ -251,14 +251,14 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                   ))}
                 </span>
                 {fs.push && (fs.user
-                  ? <span className="muted">推送给最近与账房对话的用户（{fs.user}…）{fs.pushed === ymd(s.today) && '，今日已推送'}</span>
-                  : <span className="muted">需先在飞书上给账房发一条消息，以确定推送对象</span>)}
+                  ? <span className="muted">推送给 {fs.user}…{fs.pushed === ymd(s.today) && '，今日已推送'}</span>
+                  : <span className="muted">先在飞书上给账房发一条消息</span>)}
               </dd>
               {fs.push && fs.user && <>
-                <dt>本周账户核对<Info>本周余额都已更新、嘉信也已导入的不推送</Info></dt>
+                <dt>本周账户核对</dt>
                 <dd>
                   {fs.week_next ? <>下次推送 {fs.week_next}</> : <span className="muted">未排期</span>}
-                  {fs.holidays_missing && <span className="muted">（未获取到今年的节假日安排，暂按周六、周日计算）</span>}
+                  {fs.holidays_missing && <span className="muted">（无今年节假日，按周末算）</span>}
                 </dd>
               </>}
               {fs.last_error && <><dt>消息回复</dt><dd className="neg">{fs.last_error}</dd></>}
@@ -428,7 +428,6 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
   }
   return (
     <Dialog title="修改记录" wide onClose={onClose}>
-      <div className="hint" style={{ marginBottom: 'var(--pad)' }}>每改一行记一条。「还原」：新增的删除、修改的改回、删除的恢复（还原本身也记一条）</div>
       <div className="scroll" style={{ maxHeight: '60vh' }}>
         <table>
           <thead><tr><th>时间</th><th>表</th><th>操作</th><th>记录</th><th /></tr></thead>

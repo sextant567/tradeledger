@@ -82,7 +82,7 @@ function targetDialog(open: any, reload: () => Promise<void>, alloc: any, now: R
     <FormDialog title="目标配置" submitLabel="保存"
       initial={{ ...Object.fromEntries(TARGET_CLASSES.map(([k]) => [k, alloc ? (had[k] ?? 0) : ''])), band: alloc?.band ?? '' }}
       fields={fields}
-      extra={<div className="hint">各类合计须为 100，留空算 0；全部留空即不设目标</div>}
+      extra={<div className="hint">合计须为 100；全部留空为不设</div>}
       onSubmit={(d: any) => api('PUT', '/api/settings/targets', d)}
       onDone={reload} onClose={() => open(null)} />,
   )
