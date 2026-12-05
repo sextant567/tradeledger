@@ -100,7 +100,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">模型<Info>「对话」页签把你说的话、账户和贷款的名称发给这个接口；「交易」页签点了 AI 复盘才发那段时间的交易和笔记</Info></span>
+        <span className="t">模型<Info>对话和 AI 复盘的内容会发给这个接口</Info></span>
       </h2>
       {!llm ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
         <>
@@ -134,7 +134,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
                 <ModelPick models={llm} current={llm.default} pick={(model) => put('/api/settings/llm/model', { model })} down />
                 {llm.default && llm.fetched_at && !llm.models.includes(llm.default) && <span className="neg">取到的模型里没有它，换一个</span>}
               </dd>
-              <dt>看图的模型<Info>飞书上发的截图先交给它把图里的字抄出来，再交给对话的模型记账。下拉里先列名字带 vl、v、ocr 这种看着能看图的，说话的模型有的也看得了图；没挑的用默认模型看，看不了的飞书上会说</Info></dt>
+              <dt>看图的模型<Info>飞书上的截图先给它抄字；没挑的用默认模型</Info></dt>
               <dd className="kv-pick">
                 <ModelPick models={{ ...llm, default: null, models: [...llm.see, ...llm.models.filter((m) => !llm.see.includes(m))] }}
                   current={llm.vision} none="和默认模型一样" pick={(model) => put('/api/settings/llm/vision', { model })} down />
@@ -213,7 +213,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">飞书<Info>在手机飞书上给「账房」说一句就能记账、查账，和「对话」页签一样，点「存」才记；每天早上 9 点把总览上的提醒推一张卡片。r76s 上的服务主动连飞书，不开公网。你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
+        <span className="t">飞书<Info>你说的话、回你的卡片和查到的数都经过飞书的服务器</Info></span>
       </h2>
       {!fs ? (err ? <div className="error">{err}</div> : <div className="muted">读设置中…</div>) : (
         <>
@@ -470,7 +470,7 @@ function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
   return (
     <div className="card">
       <h2>
-        <span className="t">本位币<Info>总览、报表、每月这些页签的合计和折算都按它（交易页签按券商的币种，不跟它）；飞书上问数说了「换算一下」、问每月的账和投资收益时也折成它，说了「以美元展示」的按说的</Info></span>
+        <span className="t">本位币<Info>交易页签按券商的币种，不跟它</Info></span>
         <span className="seg" role="group" aria-label="本位币">
           {BASES.map((b) => <button key={b} aria-pressed={b === (saving ?? s.base)} disabled={!!saving} onClick={() => void pick(b)}>{curName(b)}</button>)}
         </span>

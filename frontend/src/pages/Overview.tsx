@@ -152,11 +152,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       {/* 走势默认只画到现在；点「以后每个月」才把以后那段虚线和下面的表一起展开（10-26 定的） */}
       <div className="card main">
         <h2>
-          <span className="t">走势<Info>{[
-            showFuture ? '实线是过去，虚线是以后（资产按现在的数不动，不假设收益）' : '每月底一个点，按当时的汇率和收盘价折算，最右边是今天',
-            '过去的月底只算那时已经开始记的账户，和「每月」页的月底净资产是同一个数',
-            notFull && `从 ${fullFrom} 起画，和「净资产从哪来」一样：在那以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商），资产、净资产都不全，不画`,
-          ].filter(Boolean).join('。') + '。'}</Info></span>
+          <span className="t">走势{(showFuture || notFull) && <Info>{[showFuture && '虚线是以后，资产按现在的数不动', notFull && `${fullFrom} 以前账户没记全，不画`].filter(Boolean).join('；')}</Info>}</span>
           <span className="tools"><button className="btn small" onClick={() => setShowFuture((x) => !x)}>{showFuture ? '收起' : '以后每个月'}</button></span>
         </h2>
         {/* 每月的账取到了才画：不然先画全的，取到 full_from 又缩回去 */}
@@ -165,10 +161,10 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <div className="card side">
         <h2>
           <span className="t">资产构成
-            {by === 'class' && <Info>按钱是什么分：券商里的现金算现金，银行里的股票算股票，当现金用的短债 ETF 算现金</Info>}
-            {by === 'currency' && <Info>每种货币的资产，不扣贷款；汇率风险看「按币种」</Info>}
+            {by === 'class' && <Info>短债 ETF 算现金，银行里的股票算股票</Info>}
+            {by === 'currency' && <Info>不扣贷款</Info>}
             {by === 'region' && <Info>按账户开在哪分：香港银行里的美股算香港</Info>}
-            {by === 'place' && <Info>跟账户的地区走；股票、ETF、基金、理财能手动标（香港账户里的美股 ETF 标成美国），期权跟着标的</Info>}
+            {by === 'place' && <Info>跟账户的地区走；股票、基金能手动标</Info>}
           </span>
           <span className="tools">
             <span className="seg" role="group" aria-label="怎么分">
@@ -204,19 +200,14 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       )}
       {months.length > 1 && (
         <div className="card main">
-          <h2><span className="t">净资产从哪来<Info>
-            {full.length < months.length
-              ? `从 ${full[0].month} 起累加到每个月底。这是最后一次大笔新记的月份（超过资产的 5%），在那以前还有没开始记的账户（借的钱进了没记的银行、从没记的地方转进券商），净资产不全，不画。`
-              : '从开始记账累加到每个月底。'}
-            柱子是累计的，几块加起来正好是净资产；指到一个月写这个月多少（和「每月」页的数一样）和累计多少。最初记的 = 开始那时的净资产，加上之后新记的账户第一次记的数；攒的 = 收入 + 其他进来的 − 花销；利息和路费是贷款利息、换汇和汇款的费用、点差
-          </Info></span></h2>
+          <h2><span className="t">净资产从哪来<Info>{full.length < months.length ? `${full[0].month} 以前账户没记全，不画；` : ''}柱子是累计的，几块加起来是净资产</Info></span></h2>
           <MonthBars months={full.map((m: any) => m.month)} series={SOURCES} values={sourcesOf(full)} legendRows={SOURCES_LEGEND}
             net={full.map((m: any) => m.net_end)} netLabel="净资产" netPlain cumulative currency={s.base} partialLast={full[full.length - 1].partial}
             label="每月底的净资产拆成最初记的、攒的、投资、汇率、利息和路费" />
         </div>
       )}
       <div className={'card side' + (months.length > 1 ? '' : ' wide')}>
-        <h2><span className="t">每月固定出去多少<Info>先息后本只算利息，到期那笔本金在提醒里单独写。现金只算内地的：银行账户的余额加券商账户里的现金，香港、美国这些地方的不算</Info></span></h2>
+        <h2><span className="t">每月固定出去多少<Info>先息后本只算利息；现金只算内地的</Info></span></h2>
         <table>
           <tbody>
             <tr><td>月供</td><td className="num">{B(s.monthly_out.loans)}</td></tr>
@@ -282,10 +273,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         <h2>
           <span className="t">按币种
             {(s.usd_hkd || s.base === 'USD' || s.base === 'HKD') && (
-              <Info>
-                {s.usd_hkd && `港币和美元挂钩，算汇率风险时合在一起看：美元、港币对${name}一起跌 5%，净资产少约 ${B(s.usd_hkd.per_5pct)}。`}
-                {(s.base === 'USD' || s.base === 'HKD') && `港币和美元挂钩（1 美元在 7.75 到 7.85 港币之间），按${name}看时${s.base === 'USD' ? '港币' : '美元'}那一行几乎不随汇率变。`}
-              </Info>
+              <Info>{s.usd_hkd && `美元、港币一起跌 5%，净资产少约 ${B(s.usd_hkd.per_5pct)}。`}{(s.base === 'USD' || s.base === 'HKD') && `港币和美元挂钩，${s.base === 'USD' ? '港币' : '美元'}那一行几乎不随汇率变`}</Info>
             )}
           </span>
         </h2>

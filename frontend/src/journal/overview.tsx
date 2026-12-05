@@ -104,13 +104,9 @@ function ScoreRadar({ stats }: { stats: TradeStats }) {
       series: [{ type: "radar", symbolSize: 4, data: [{ value: axes.map((a) => a.score ?? 0) }], lineStyle: { color, width: 2 }, itemStyle: { color }, areaStyle: { color: alpha(color, 0.18) } }],
     };
   }, [signature]);
-  const text = (key: string, x: unknown) => (x === "inf" ? "∞" : !isNum(x) ? "—" : key === "profit_factor" || key === "payoff" || key === "recovery" ? num(x) : `${num(x, 1)}%`);
   return (
     <div className="card dash-score">
-      <h3>综合分<Info>
-        六项各打 0 到 100 分，按权重加起来；算不出的项不算，权重按剩下的摊。权重照 TradeZella 公开的，怎么打分是我们自己定的，所以数和它的不一样。
-        <ul>{axes.map((a) => <li key={a.key}>{`${a.name}（权重 ${a.weight}）：现在 ${text(a.key, a.value)}，${a.score == null ? "算不出" : `${num(a.score, 0)} 分`}；${text(a.key, a.zero)} 是 0 分，${text(a.key, a.full)} 是满分`}</li>)}</ul>
-      </Info></h3>
+      <h3>综合分<Info>六项各打 0 到 100 分，按权重加起来</Info></h3>
       <EChart build={build} height={210} label={axes.map((a) => `${a.name} ${a.score == null ? "算不出" : `${num(a.score, 0)} 分`}`).join("，")} />
       <div className="dash-total">
         <b className="num">{isNum(total) ? num(total, 1) : "—"}</b>

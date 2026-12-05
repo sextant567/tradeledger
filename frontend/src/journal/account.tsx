@@ -314,7 +314,7 @@ function Splits({ rows }: { rows?: [string, string, number][] }) {
   if (!rows?.length) return null;
   return (
     <section>
-      <h2><span className="t">拆股<Info>持仓股数按 Yahoo 日线里的比例调的。Yahoo 会把公司分拆也记成拆股，比例不是整数比的要核对。</Info></span></h2>
+      <h2><span className="t">拆股<Info>比例不是整数比的要核对</Info></span></h2>
       <div className="card">
         <div className="table-wrap">
           <table>

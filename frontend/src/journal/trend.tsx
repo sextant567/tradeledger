@@ -131,9 +131,7 @@ export function TrendTab({ filters }: { filters: Filters }) {
   return (
     <section>
       <h2 className="trend-title">
-        <span>指标走势<Info>
-          交易的数按平仓日归到那一段，跟着筛选。回撤、净值、夏普、索提诺是整个账户按市值逐日算的，只跟时间范围，取那一段最后一天的值。累计、最长连胜连亏、最大回撤、平均回撤、夏普、索提诺是到这一段为止的；夏普、索提诺不满 20 个交易日不算。下面一排是整段时间当成一段算的数。
-        </Info></span>
+        <span>指标走势<Info>交易的数按平仓日归到那一段；夏普、索提诺不满 20 个交易日不算</Info></span>
       </h2>
       <div className="trend-grid">
         {chosen.map((c, i) => <TrendCard key={i} chosen={c} onChange={(next) => update(i, next)} filters={filters} />)}

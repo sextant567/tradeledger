@@ -110,7 +110,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <div className="note">{head.income_items.length ? <Names items={head.income_items.map((i: Row) => i.name)} /> : '没记收入'}</div></div>
           <div className="tile"><div className="label">{when}花销</div><div className="value">{b(-head.components.spend)}</div>
             <div className="note">{head.partial ? '月底填了余额才算得全' : '从银行余额倒算，含没记的利息'}</div></div>
-          <div className="tile"><div className="label">{when}投资涨跌<Info>投资账户市值的变化：卖掉落袋的 + 还拿着的浮盈涨跌 + 股息利息 − 费用，不含汇率。交易页的盈亏按平仓算，只有落袋的那块，所以和这里不一样；点下面一个月看拆开的</Info></div>
+          <div className="tile"><div className="label">{when}投资涨跌<Info>含还拿着的浮盈，不含汇率</Info></div>
             <div className={'value ' + cls(head.components.invest)}>{signed(head.components.invest, base, 0)}</div>
             <div className="note">汇率 {signed(head.components.fx, base, 0)}</div></div>
         </div>
@@ -120,7 +120,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
         <div className="grid2 even">
           <div className="card">
             <h2>
-              <span className="t">每月底手里有多少<Info>按月底的汇率和收盘价折{curName(base)}，这个月是到今天；只算资产，不扣贷款{by === 'kind' ? '；按账户的类型分，券商账户里的现金算在券商' : ''}</Info></span>
+              <span className="t">每月底手里有多少<Info>只算资产，不扣贷款</Info></span>
               <span className="tools">
                 <span className="seg" role="group" aria-label="怎么分">
                   {BY.map(([k, label]) => <button key={k} className={by === k ? 'on' : ''} aria-pressed={by === k} onClick={() => setBy(k)}>{label}</button>)}
@@ -134,10 +134,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
           <div className="card">
             <h2>
               <span className="t">每月净资产涨跌从哪来
-                <Info>
-                  {'花销 = 银行月底的余额比「月初 + 收入 + 转进转出 + 贷款进出」少的部分；借进来、还掉的本金不算（钱多了少了，欠的也多了少了同样多）。'}
-                  {'月中才开始记的账户，那天的数是新记的，不算增长；借的钱进了还没开始记的账户，也是新记的'}
-                </Info>
+                <Info>花销是银行余额倒算的；借、还的本金不算</Info>
               </span>
             </h2>
             <MonthBars months={labels} series={COMP} values={compValues} legendRows={COMP_LEGEND} net={months.map((m) => m.change)}
@@ -149,7 +146,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
       {months.length > 0 && (
         <div className="card">
           <h2>
-            <span className="t">{year ? '每年' : '每个月'}<Info>{year ? '点一年，最上面的几个数和投资涨跌都换成那一年；每一块是那年每个月的合计，各按那个月底的汇率' : '点一个月，最上面的几个数和下面每个账户的账都换成那个月'}</Info></span>
+            <span className="t">{year ? '每年' : '每个月'}</span>
             <span className="tools">
               <span className="seg" role="group" aria-label="按月还是按年">
                 {([['month', '按月'], ['year', '按年']] as const).map(([k, label]) => (
@@ -221,7 +218,7 @@ function InvestDetail({ m, title, base }: { m: Row; title: string; base: string 
     <div className="grid2 even">
       <div className="card">
         <h2><span className="t"><span>{label} 投资涨跌</span>
-          <Info>{'价格涨跌是投资涨跌减去股息、利息、费用这些算出来的；手记账户的买卖金额含佣金、股息不单独记，拆不开，只分落袋和浮盈。没记的是基金、理财这些账户余额的变化'}</Info>
+          <Info>没拆开的是手记账户的买卖，没记的是基金、理财余额的变化</Info>
         </span></h2>
         <table>
           <tbody>
@@ -295,11 +292,7 @@ function MonthDetail({ m, s, base, open, reload }: { m: Row; s: PageProps['s']; 
       {/* 标题两头对齐：「（到今天）」和标题包在一起，不然会被挤到中间 */}
       <h2>
         <span className="t"><span>{m.month} 每个账户的账{m.partial && <span className="muted">（到今天）</span>}</span>
-          <Info>
-            {'点一行看这个账户这个月的明细和每条从哪来。'}
-            {'应剩 = 月初 + 收入 + 其他进来的 + 转进转出 + 贷款进出 + 记了的花出去；月底 − 应剩是没记的：银行的余额是花销、利息这些，股票（在银行里的也算）、券商、基金、嘉信是投资涨跌；买卖股票是现金换股票，不算花销。'}
-            没填月底余额的按流水算，没记的是 0，挪到下次填的那个月。折{curName(base)}按 {md(m.to)} 的汇率
-          </Info>
+          <Info>没记的 = 月底 − 应剩：银行的是花销，投资账户的是涨跌</Info>
         </span>
         <span className="tools">
           <button className="btn small" onClick={() => incomeDialog(open, reload, s, null, m.partial ? todayBJ() : m.to)}>记 {m.month.slice(5)} 月的收入</button>
@@ -421,7 +414,7 @@ function Income({ s, open, reload }: { s: PageProps['s']; open: PageProps['open'
   const names = Object.fromEntries(s.accounts.map((a: Row) => [a.id, a.name]))
   return (
     <div className="card">
-      <h2><span className="t">收入<Info>只记税后到手的；「流水」里记一笔从外面进来的也列在这里，名目空着的是其他进来的，不算收入，点「改」填上名目才算</Info></span><span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记一笔收入</button></span></h2>
+      <h2><span className="t">收入<Info>只记税后到手的；名目空着的不算收入</Info></span><span className="tools"><button className="btn small" onClick={() => incomeDialog(open, reload, s, null)} disabled={!s.accounts.length}>记一笔收入</button></span></h2>
       {rows.length === 0 ? (
         <div className="muted">工资、奖金这些到手的钱，到一次记一次税后的数，每月多少不一样没关系；每月对账按记的算收入</div>
       ) : (

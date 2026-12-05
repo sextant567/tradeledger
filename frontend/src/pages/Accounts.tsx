@@ -21,22 +21,21 @@ const hashId = () => {
 const clean = (x: string) => x.replace(/,/g, '').trim()
 
 // 各账户赚亏（12-05 加的）：每个投资账户从开户起赚亏多少，收起来的、销户的也算，以前的盈亏在这里看，不进净资产。
-// 上面一排合计，下面按赚亏排的条；每个账户投进去、拿回来、现在值的表点「明细」才出来（下面的图和账户表已经各列一遍账户）
+// 上面一排合计，下面按赚亏排的条；每个账户的数不另列表（下面的图和账户表已经各列一遍账户，12-05 去掉了「明细」）。
+// ⓘ 只写一句看数时会疑惑的，怎么算的细节在方案第 5 节
 function Gains({ g, base }: { g: any; base: string }) {
   const t = g.total
-  const [detail, setDetail] = useState(false)
   const m = (v: number) => money(v, base, 0)
   const note = (r: any) => (r.closed ? '销户的' : r.tucked ? '收起来的' : undefined)
-  const fxNote = (r: any) => Math.round(r.fx_gain) !== 0 && Math.round(r.investment_gain) !== 0
   return (
     <>
       <div className="tiles">
-        <div className="tile"><div className="label">一共投进去<Info>期初投入加上转进来的，转出去的不减；外币按换汇的平均成本折。账户之间转的钱两边都算</Info></div>
+        <div className="tile"><div className="label">一共投进去<Info>期初投入 + 转进来的</Info></div>
           <div className="value">{m(t.put_in)}</div><div className="note">拿回来 {m(t.taken_out)}</div></div>
-        <div className="tile"><div className="label">现在值<Info>投资账户的现值，加上银行里的股票；银行的现金不算</Info></div><div className="value">{m(t.value)}</div></div>
+        <div className="tile"><div className="label">现在值<Info>银行的现金不算</Info></div><div className="value">{m(t.value)}</div></div>
         <div className="tile"><div className="label">赚亏<Info>现在值 + 拿回来 − 投进去</Info></div>
           <div className={'value ' + cls(t.gain)}>{signed(t.gain, base, 0)}</div><div className="note">收益率 {pct(t.gain_pct)}</div></div>
-        <div className="tile"><div className="label">投资赚的<Info>外币账户赚的拆成两块：投资赚的按现在的汇率折，汇率赚的是投入按现在的汇率和换汇时的平均成本差多少</Info></div>
+        <div className="tile"><div className="label">投资赚的</div>
           <div className={'value ' + cls(t.investment_gain)}>{signed(t.investment_gain, base, 0)}</div>
           <div className="note">汇率 <span className={cls(t.fx_gain)}>{signed(t.fx_gain, base, 0)}</span></div></div>
         <div className="tile"><div className="label">赚的 {t.won} 个</div>
@@ -44,30 +43,9 @@ function Gains({ g, base }: { g: any; base: string }) {
           <div className="note">亏的 {t.lost} 个 <span className={cls(t.lost_sum)}>{signed(t.lost_sum, base, 0)}</span></div></div>
       </div>
       <div className="card">
-        <h2><span className="t">各账户赚亏<Info>{`从开户起算，折${curName(base)}：赚亏 = 现在值 + 拿回来 − 投进去，和账户表里的收益一样；收益率按投进去的算，钱转走了也不会变成 −100%。收起来的、销户的也算（销户的算到销户那天），不进净资产。开始记账以前的盈亏：还在的账户第一次填余额时，期初投入填当初投进去多少；已经没了的，记一个现值 0、期初投入是当初投进去多少的账户，再收起来。银行只算里面的股票。投资页从开始记账起算，和这里不一样`}</Info></span>
-          <span className="tools"><button className="btn small" aria-expanded={detail} onClick={() => setDetail((x) => !x)}>{detail ? '收起明细' : '明细'}</button></span></h2>
-        {/* 图在上、表在下：并排时表放不下，要横着拖 */}
+        <h2><span className="t">各账户赚亏<Info>从开户起算，收起来的、销户的也算</Info></span></h2>
         <GainBars rows={g.rows.map((r: any) => ({ key: String(r.account_id), label: r.name, note: note(r), value: r.gain }))} total={t.gain} totalLabel="合计" currency={base}
           label="各账户从开户起的赚亏，往右是赚，往左是亏" />
-        {detail && <div className="scroll" style={{ marginTop: 'var(--gap)' }}>
-            <table>
-              <thead><tr><th>账户</th><th className="num">投进去</th><th className="num">拿回来</th><th className="num">现在值</th><th className="num">赚亏</th><th className="num">收益率</th></tr></thead>
-              <tbody>
-                {g.rows.map((r: any) => (
-                  <tr key={r.account_id}>
-                    <td>{r.name}{note(r) && <span className="muted">（{note(r)}）</span>}</td>
-                    <td className="num">{m(r.put_in)}</td><td className="num">{m(r.taken_out)}</td><td className="num">{m(r.value)}</td>
-                    <td className={'num ' + cls(r.gain)}>{signed(r.gain, base, 0)}{fxNote(r) && <div className="hint"><span className="nw">其中汇率 {signed(r.fx_gain, base, 0)}</span></div>}</td>
-                    <td className={'num ' + cls(r.gain)}>{pct(r.gain_pct)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="total"><td>合计</td><td className="num">{m(t.put_in)}</td><td className="num">{m(t.taken_out)}</td><td className="num">{m(t.value)}</td>
-                  <td className={'num ' + cls(t.gain)}>{signed(t.gain, base, 0)}</td><td className={'num ' + cls(t.gain)}>{pct(t.gain_pct)}</td></tr>
-              </tfoot>
-            </table>
-        </div>}
       </div>
     </>
   )
@@ -223,7 +201,7 @@ export default function Accounts(props: PageProps) {
       {s.gains.rows.length > 0 && <Gains g={s.gains} base={s.base} />}
       {s.accounts.length > 0 && (
         <div className="card">
-          <h2><span className="t">各账户值多少、赚了多少<Info>折{curName(s.base)}，从大到小排；条的长短是投入和现值里大的那个。银行只看余额，不算收益；外币的投入按换汇的平均成本折，没换过汇的按现在的汇率。收起来的账户不画</Info></span></h2>
+          <h2><span className="t">各账户值多少、赚了多少<Info>银行不算收益，收起来的账户不画</Info></span></h2>
           <div className="legend">
             {kinds.map((k) => <span className="key" key={k}><span className="sq" style={{ background: KIND_COLOR[k], marginRight: 0 }} />{ACCOUNT_KIND[k]}</span>)}
             <span className="key"><span className="sq" style={{ background: 'var(--up-2)', marginRight: 0 }} />赚的</span>
@@ -240,7 +218,7 @@ export default function Accounts(props: PageProps) {
         {s.accounts.length > 0 && (
           <div className="scroll">
             <table>
-              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新<Info>填余额、改持仓、记的流水和买卖里最晚的一天；按交易日志算的写日志算到哪天</Info></th></tr></thead>
+              <thead><tr><th>名称</th><th>地区</th><th>类型</th><th>币种</th><th className="num">现值</th><th className="num">投入</th><th className="num">收益</th><th className="num">折{curName(s.base)}</th><th>上次更新<Info>填余额、记流水、买卖里最晚的一天</Info></th></tr></thead>
               <tbody>
                 {front.map(accountRows)}
                 {back.length > 0 && (
@@ -422,7 +400,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
       {/* 有股票的（银行里的也一样）：现值 = 持仓的市值 + 现金；每只写成本和赚了多少（方案第 5 节「股票」） */}
       {a.has_holdings && (
         <section>
-          <h4>现值怎么来的<Info>成本 = 买的时候一共付了多少（含佣金、印花税这些），卖了按比例减掉；改持仓没填平均成本的按那天的收盘价算（以前赚的不算）</Info></h4>
+          <h4>现值怎么来的<Info>成本含佣金税费；改持仓没填成本的按那天收盘价算</Info></h4>
           {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">股票都卖了，{what}也是 0</div> : (
             <div className="scroll"><table className="mini">
               <thead><tr><th>持仓</th><th className="num">股数</th><th className="num">价格</th><th className="num">市值</th><th className="num">成本</th><th className="num">赚了</th></tr></thead>
@@ -450,7 +428,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       {a.trades.length > 0 && (
         <section>
-          <h4>买卖<Info>买的钱从{what}里减、卖的加进去，和流水一样；落袋 = 卖了到手的 − 卖掉那几股的成本</Info></h4>
+          <h4>买卖<Info>落袋 = 到手的 − 卖掉那几股的成本</Info></h4>
           <div className="scroll"><table className="mini">
             <thead><tr><th>日期</th><th>是什么</th><th className="num">这个账户</th><th className="num">落袋</th><th>算进{what}了没有</th><th /></tr></thead>
             <tbody>{trades.map((t: any) => {
@@ -471,7 +449,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       {a.balances.length > 0 && (
         <section>
-          <h4>{what}记录<Info>按流水算的 = 上次填的 + 之间的流水{a.has_holdings ? '和买卖' : ''}；差的是利息、收益、工资、花销这些没记流水的，也可能是漏记了一笔流水</Info></h4>
+          <h4>{what}记录<Info>差的是利息、花销这些没记流水的</Info></h4>
           <table className="mini">
             <thead><tr><th>日期</th><th>币种</th><th className="num">填的</th><th className="num">按流水算的</th><th className="num">差</th><th /><th /></tr></thead>
             <tbody>{bals.map((b: any) => (
@@ -488,9 +466,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
 
       <section className="wide">
         <h4>流水
-          <Info>{a.method === 'polaris'
-            ? '现值和投入是交易日志算的净值、累计入金；流水只用来对入金，券商记录还没到的那几笔先算进去'
-            : `现值 = ${a.has_holdings ? '持仓的市值 + ' : ''}每种货币最近一次填的${what} + 之后的流水${a.has_holdings ? '、买卖' : ''}和确认过的还款；填那天的算在填的数里，转进来的按到账那天算`}</Info>
+          <Info>{a.method === 'polaris' ? '流水只用来对入金' : `现值 = ${a.has_holdings ? '持仓 + ' : ''}最近一次填的${what} + 之后的流水`}</Info>
         </h4>
         {moves.length === 0 ? <div className="muted">还没有这个账户的流水</div> : (
           <table className="mini">
