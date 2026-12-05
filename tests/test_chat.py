@@ -948,7 +948,7 @@ def test_looking_at_numbers_then_answering(setup):
 
 
 def test_holdings_and_cards_the_model_lays_out(tmp_path):
-    """持仓（和投资页的合并持仓同一个函数）。模型用 show 排的卡片：数照单位存；在这一句看过的账本数里找得到的（照抄、按写的
+    """持仓（invest.holdings）。模型用 show 排的卡片：数照单位存；在这一句看过的账本数里找得到的（照抄、按写的
     位数四舍五入一样）对上，找不到的（自己算的合计）标出来；卡片不能存；show 以后不再问模型；块写错了告诉模型让它改。"""
     path = testdb(tmp_path / "t.db")
     conn = db.connect(path)

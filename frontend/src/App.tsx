@@ -5,7 +5,6 @@ import { ErrorBoundary, Loading } from './ui'
 
 // 图表库大，每个页签用到才加载
 const Overview = lazy(() => import('./pages/Overview'))
-const Invest = lazy(() => import('./pages/Invest'))
 const Loans = lazy(() => import('./pages/Loans'))
 const Accounts = lazy(() => import('./pages/Accounts'))
 const Moves = lazy(() => import('./pages/Moves'))
@@ -23,8 +22,7 @@ const TABS: { path: string; label: string; line?: boolean; end?: boolean }[] = [
   { path: 'accounts', label: '账户' },
   { path: 'moves', label: '流水' },
   { path: 'rates', label: '汇率' },
-  { path: 'invest', label: '投资', line: true },
-  { path: 'journal', label: '交易' },
+  { path: 'journal', label: '交易', line: true },
   { path: 'chat', label: '对话', line: true },
   { path: 'settings', label: '设置', end: true },
 ]
@@ -124,7 +122,6 @@ export default function App() {
               {tab === 'accounts' && <Accounts {...props} />}
               {tab === 'moves' && <Moves {...props} />}
               {tab === 'rates' && <Rates {...props} />}
-              {tab === 'invest' && <Invest {...props} />}
               {tab === 'journal' && <Journal {...props} />}
               {tab === 'chat' && <Chat {...props} />}
               {tab === 'settings' && <Settings {...props} />}

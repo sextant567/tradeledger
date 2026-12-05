@@ -2,12 +2,12 @@
 // 颜色从 CSS 变量读（图画在 canvas 上，var() 用不了），换深浅色时重画。
 
 import { useEffect, useRef } from "react";
-import { BarChart, CustomChart, LineChart, RadarChart, ScatterChart, TreemapChart } from "echarts/charts";
+import { BarChart, CustomChart, LineChart, RadarChart, ScatterChart } from "echarts/charts";
 import { AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([BarChart, CustomChart, LineChart, RadarChart, ScatterChart, TreemapChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([BarChart, CustomChart, LineChart, RadarChart, ScatterChart, AxisPointerComponent, DataZoomInsideComponent, GridComponent, MarkLineComponent, RadarComponent, TooltipComponent, CanvasRenderer]);
 
 export type ChartColors = {
   v: (name: string) => string;   // 任意一个 CSS 变量的值，比如 c.v("--accent")
@@ -32,14 +32,6 @@ export function alpha(color: string, a: number): string {
   if (!m) return color;
   const n = parseInt(m[1], 16);
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
-}
-
-/** 两个 #rrggbb 按比例混：a 占 share */
-export function blend(a: string, b: string, share: number): string {
-  const parts = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16));
-  if (!/^#[0-9a-f]{6}$/i.test(a) || !/^#[0-9a-f]{6}$/i.test(b)) return a;
-  const [x, y] = [parts(a), parts(b)];
-  return `#${x.map((v, i) => Math.round(v * share + y[i] * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** 竖直的渐变，stops 是 [位置 0–1, 颜色] */

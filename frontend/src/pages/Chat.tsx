@@ -642,7 +642,6 @@ function view(s: S, d: Draft, find: Find = () => undefined): View {
           ...('tags' in ch ? line('标签', tagChange(before.tags ?? [], ch.tags ?? [])) : []),
           ...('last4' in ch ? line('尾号', ch.last4) : []),
           ...('note' in ch ? line('备注', ch.note) : []),
-          ...('purpose' in ch ? line('用途', ch.purpose === 'dca' ? '长期定投' : ch.purpose === 'active' ? '主动交易' : '未设置') : []),
           ...('closed_on' in ch ? line('恢复账户', '重新计入资产') : []),
         ],
         go: p.account_id ? [`accounts#a${p.account_id}`, '账户'] : undefined,
@@ -842,7 +841,7 @@ function DraftCard({ d, s, go, find, save, drop, edit }: {
 
 const ANSWER_GO: Record<string, [string, string]> = {
   loans: ['loans', '贷款'], upcoming: ['overview', '总览'], transit: ['moves', '流水'], accounts: ['accounts', '账户'],
-  month: ['monthly', '每月'], trades: ['journal', '交易'], invest: ['invest', '投资'], moves: ['moves', '流水'], rates: ['rates', '汇率'],
+  month: ['monthly', '每月'], trades: ['journal', '交易'], moves: ['moves', '流水'], rates: ['rates', '汇率'],
 }
 // 问流水时只看的那一种（和 chat.MOVE_TOPICS 一样）
 const MOVE_TOPIC: Record<string, string> = {
@@ -1258,7 +1257,7 @@ function editDraft(open: PageProps['open'], s: S, d: Draft, save: (payload: Row)
     }
     case 'account_new':
       // 和账户页「加一个账户」一样的几项
-      fields = accountFields.filter((f) => !['closed_on', 'tags', 'purpose'].includes(f.key))
+      fields = accountFields.filter((f) => !['closed_on', 'tags'].includes(f.key))
       initial = p.row ?? {}
       toPayload = (v) => ({ ...p, row: { ...p.row, ...v } })
       break

@@ -546,8 +546,8 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .hbar { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: "name val" "track track"; gap: 4px 10px; }
 }
 
-/* 投资页：赚亏排名，往右赚、往左亏，都从同一根 0 线出发 */
-/* 旁边的图更高时行距撑开、合计那行不撑；柱子留在行的中间，行高了稍微粗一点 */
+/* 账户页的各账户赚亏：赚亏排名，往右赚、往左亏，都从同一根 0 线出发 */
+/* 行距撑开时合计那行不撑；柱子留在行的中间，行高了稍微粗一点 */
 @media (min-width: 561px) {
   .gain-bars { grid-template-columns: fit-content(42%) minmax(80px, 1fr) max-content; grid-template-rows: repeat(var(--rows), minmax(auto, 1fr)) auto; }
   .gain-bars .hbar { align-self: stretch; }
@@ -560,15 +560,6 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .gain-bars .track > .down { background: var(--down-soft); }
 .gain-bars .hbar.total { position: relative; z-index: 1; padding-top: 10px; border-top: 1px solid var(--line); background: var(--surface); font-weight: 600; }
 .gain-bars .val .hint { font-weight: 400; }
-/* 投资页：持仓分布。底色是类别的颜色淡一点，字还是正文的颜色，深浅两种底上都看得清 */
-.hmap-chart { margin-bottom: 14px; }
-.hmap-neg { margin: 10px 0 0; }
-/* 投资页：每月的图和排名一起。看全部时排名很长，图不跟着拉，往下翻时钉在上面 */
-.attr > div { display: flex; flex-direction: column; min-width: 0; }
-.attr > div > .gain-bars { flex: 1 1 auto; }
-.attr > div > .btn.link { align-self: flex-start; margin-top: 8px; padding-left: 0; }
-.attr:not(.even) > :first-child { position: sticky; top: var(--gap); }
-.page-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 14px; }
 .card > .grid2:last-child { margin-bottom: 0; }
 
 /* ---------- 汇率页 ---------- */

@@ -1396,18 +1396,15 @@ def test_change_old_records(setup):
     assert b["amount"] == "51000"
 
 
-def test_account_purpose_reopen_and_month_confirm(setup):
+def test_account_reopen_and_month_confirm(setup):
     c, model, bot, sent, ids = setup
-    card = run(model, bot, sent, "汇丰是定投用的", fn("edit_account", "a1", account=ids["hsbc"], purpose="dca"))
-    assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**用途改为长期定投**"]
-    says(bot, "存")
     run(model, bot, sent, "汇丰销户了", fn("close_account", "a2", account=ids["hsbc"]))
     says(bot, "存")
     card = run(model, bot, sent, "汇丰又开了", fn("edit_account", "a3", account=ids["hsbc"], reopen=True))
     assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**恢复账户**"]
     says(bot, "存")
     [hsbc] = [a for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["hsbc"]]
-    assert (hsbc["purpose"], hsbc["closed_on"]) == ("dca", None)
+    assert hsbc["closed_on"] is None
 
     # 每月的存档和现在算的不一样：认现在的
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-09-30", "amount": "25000"}))

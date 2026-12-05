@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml, vertical } from './echart'
-import { compact, money, rate } from './fmt'
+import { cls, compact, money, rate, signed } from './fmt'
+import { Tag } from './ui'
 
 // 资产按什么分都用靛紫一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
 // 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
@@ -253,4 +254,36 @@ function niceDates(t0: number, t1: number, n: number): number[] {
     d.setUTCMonth(d.getUTCMonth() + every)
   }
   return out
+}
+
+// 赚亏排名（账户页的各账户赚亏）：一个一行，都从同一根 0 线出发，往右赚、往左亏；数写在最右边，红绿和表里的数一样。
+// tag：名字后面的标签（归档、中转、销户）；sub：数下面再写一行小字（开了多久、年化）
+export type GainRow = { key: string; label: string; tag?: string; value: number; sub?: React.ReactNode }
+
+export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: string; totalSub?: React.ReactNode; currency: string; label: string }) {
+  const { rows, total, totalLabel, currency } = props
+  const up = Math.max(0, ...rows.map((r) => r.value))
+  const down = Math.max(0, ...rows.map((r) => -r.value))
+  const span = up + down || 1
+  const zero = (down / span) * 100
+  return (
+    <div className="hbars gain-bars" role="img" aria-label={props.label} style={{ '--rows': rows.length } as React.CSSProperties}>
+      {rows.map((r) => {
+        const w = (Math.abs(r.value) / span) * 100
+        return (
+          <div className="hbar" key={r.key}>
+            <span className="name" title={r.label}>{r.label}{r.tag && <Tag>{r.tag}</Tag>}</span>
+            <span className="track" style={{ '--zero': `${zero}%` } as React.CSSProperties}>
+              <span className={r.value >= 0 ? 'up' : 'down'} style={{ left: `${r.value >= 0 ? zero : zero - w}%`, width: `${w}%` }} />
+            </span>
+            <span className={'val ' + cls(r.value)}>{signed(r.value, currency, 0)}{r.sub && <div className="hint">{r.sub}</div>}</span>
+          </div>
+        )
+      })}
+      <div className="hbar total">
+        <span className="name">{totalLabel}</span>
+        <span className={'val ' + cls(total)}>{signed(total, currency, 0)}{props.totalSub && <div className="hint">{props.totalSub}</div>}</span>
+      </div>
+    </div>
+  )
 }

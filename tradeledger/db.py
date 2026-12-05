@@ -660,11 +660,25 @@ CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON settings FOR EACH ROW 
     # 平时每月的花销（总览上现金够付几个月用，monthly.usual_spend）三种本位币各一个，补算的时候算好（ledger.py）：
     # 读总览不用把每个月都折一遍。空着的下次补算算上
     (10, "ALTER TABLE ledger_state ADD COLUMN spend jsonb"),
+    # 投资页删了（12-05，方案第 22 节）：用途（purpose）只用来在投资页里分开比定投和主动，跟着删；
+    # 改了不用重算的几列里也去掉它
+    (11, """
+ALTER TABLE accounts DROP COLUMN purpose;
+CREATE OR REPLACE FUNCTION ledger_mark_accounts() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  free text[] := ARRAY['name', 'note', 'last4', 'institution', 'version'];
+BEGIN
+  IF TG_OP = 'DELETE' OR (to_jsonb(OLD) - free) IS DISTINCT FROM (to_jsonb(NEW) - free) THEN
+    PERFORM ledger_touch(NULL);
+  END IF;
+  RETURN NULL;
+END $$;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
 COLUMNS: dict[str, list[str]] = {
-    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "opened_on", "closed_on", "purpose", "tags"],
+    "accounts": ["name", "institution", "region", "kind", "method", "last4", "note", "opened_on", "closed_on", "tags"],
     "loans": ["name", "currency", "principal", "annual_rate_pct", "months", "first_due", "method",
               "contract_payment", "account_id", "note", "settled_on", "disbursed_on", "matures_on", "interest_basis"],
     "loan_payments": ["loan_id", "period", "paid_on", "amount", "kind", "recalc", "note", "principal"],
