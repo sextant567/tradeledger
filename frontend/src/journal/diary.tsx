@@ -17,7 +17,7 @@ const COLORS: [string, string][] = [["var(--bad)", "红"], ["var(--good)", "绿"
 
 export function DiaryEditor({ day }: { day: string }) {
   const doc = useQuery({ queryKey: ["journal-diary", day], queryFn: () => api.diary(day) });
-  if (doc.error) return <p className="error small">{`日记没读到：${doc.error.message}`}</p>;
+  if (doc.error) return <p className="error small">{`日记读取失败：${doc.error.message}`}</p>;
   if (!doc.data) return <Loading />;
   return <Editor key={day} day={day} initial={doc.data.body} />;
 }
@@ -58,13 +58,13 @@ function Editor({ day, initial }: { day: string; initial: Record<string, unknown
         {tool("编号", editor.isActive("orderedList"), () => chain().toggleOrderedList().run())}
         <span className="j-diary-colors">
           {COLORS.map(([color, name]) => (
-            <button key={name} type="button" className="j-diary-color" style={{ background: color }} title={name} aria-label={`字变成${name}色`} aria-pressed={editor.isActive("textStyle", { color })}
+            <button key={name} type="button" className="j-diary-color" style={{ background: color }} title={name} aria-label={`字色：${name}`} aria-pressed={editor.isActive("textStyle", { color })}
               onMouseDown={(e) => e.preventDefault()} onClick={() => (editor.isActive("textStyle", { color }) ? chain().unsetColor().run() : chain().setColor(color).run())} />
           ))}
         </span>
         <span className="j-diary-gap" />
-        <span className="muted small">{status === "saving" ? "存着…" : status === "dirty" ? "还没存" : initial || editor.getText() ? "已存" : ""}</span>
-        <button type="button" className="btn small" disabled={status !== "dirty"} onMouseDown={(e) => e.preventDefault()} onClick={() => save.current()}>存</button>
+        <span className="muted small">{status === "saving" ? "保存中…" : status === "dirty" ? "未保存" : initial || editor.getText() ? "已保存" : ""}</span>
+        <button type="button" className="btn small" disabled={status !== "dirty"} onMouseDown={(e) => e.preventDefault()} onClick={() => save.current()}>保存</button>
       </div>
       {error ? <p className="error small">{error}</p> : null}
       <EditorContent editor={editor} className="j-diary-body" aria-label={`${day} 的日记`} />

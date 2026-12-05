@@ -13,7 +13,7 @@ import { TradeTable } from "./trades";
 import type { DailyDay, DailyDetail, DailyPart, DailySymbol, MacroEvent, Trade } from "./types";
 
 const INCOME_NAMES: Record<string, string> = { dividend: "分红", interest: "利息", margin_interest: "融资利息", tax: "税", other: "其他" };
-export const SCOPES: [string, string][] = [["all", "全部仓位"], ["active", "只看主动仓"]];
+export const SCOPES: [string, string][] = [["all", "全部仓位"], ["active", "仅主动仓"]];
 
 /** 金额；隐私模式下换成百分比（没有百分比时是 •••） */
 function amount(usd: number | null | undefined, pct: number | null | undefined, digits = 2): string {
@@ -44,15 +44,15 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
   const picked = focus && part.details[focus] ? focus : days.at(-1)?.day ?? null;
   const chart = useMemo(() => ({
     days: days.map((d) => d.day),
-    series: [{ name: "每天赚的和亏的", columns: true, values: days.map((d) => (hidden ? d.up_pct : d.up)),
+    series: [{ name: "每日盈亏", columns: true, values: days.map((d) => (hidden ? d.up_pct : d.up)),
       split: days.map((d) => (hidden ? d.down_pct : d.down)), marks: days.map((d) => (hidden ? d.pct : d.pnl)) }],
-    label: "每天赚的和亏的柱状图", tick: hidden ? pctTick : moneyTick, height: 220, zero: true,
+    label: "每日盈亏柱状图", tick: hidden ? pctTick : moneyTick, height: 220, zero: true,
     onOpen: (i: number) => pickDay(days[i].day),
     legend: (i: number) => legend(days[i]),
   }), [days, hidden, pickDay]);
   const cells = useMemo(() => new Map<string, CalendarCell>(days.map((d) => [d.day, {
     pnl: d.pnl, pct: d.pct, note: hidden ? undefined : signed(d.pct, 2),
-    title: `${amount(d.pnl, d.pct)}；赚钱的仓位 ${d.wins} 个、亏钱的 ${d.losses} 个`,
+    title: `${amount(d.pnl, d.pct)}；盈利仓位 ${d.wins} 个、亏损仓位 ${d.losses} 个`,
   }])), [days, hidden]);
   const sum = (key: "up_pct" | "down_pct" | "pct") => days.reduce((total, d) => total + (d[key] ?? 0), 0);
   // 最大盈利日、亏损日：卡片按金额挑（后端的 best、worst），按占本钱挑的不是同一天时下面另写；隐私模式下只按占本钱挑。
@@ -76,55 +76,55 @@ export function DailyTab({ part, events, scope, onScope, byId, focus, pickDay, t
           {part.income_shown ? "" : "不含分红利息"}
         </span>
       </div>
-      {!days.length ? <div className="card"><p className="muted">这个筛选条件下没有有盈亏的日子</p></div> : <>
+      {!days.length ? <div className="card"><p className="muted">当前筛选下无盈亏数据</p></div> : <>
         <section>
           <div className="tiles kpi">
             <Tile label="净盈亏" value={hidden ? <span className={`num ${direction(s.compound ?? sum("pct"), 2)}`}>{signed(s.compound ?? sum("pct"), 2)}</span>
               : <Amount usd={s.net} digits={0} />}
               note={<>
-                {hidden ? `赚的 ${signed(sum("up_pct"), 1)} · 亏的 ${signed(sum("down_pct"), 1)}`
-                  : `赚钱的仓位 ${money(s.up, 0)} · 亏钱的 ${money(s.down, 0)}${part.income_shown ? ` · 分红利息 ${money(s.income, 0)}` : ""}`}
+                {hidden ? `盈利 ${signed(sum("up_pct"), 1)} · 亏损 ${signed(sum("down_pct"), 1)}`
+                  : `盈利仓位 ${money(s.up, 0)} · 亏损仓位 ${money(s.down, 0)}${part.income_shown ? ` · 分红利息 ${money(s.income, 0)}` : ""}`}
                 <br />
-                {isNum(s.compound) ? `这 ${s.days} 天账户的时间加权收益 ${signed(s.compound, 2)}`
-                  + (!hidden && Math.sign(s.compound) !== Math.sign(s.net) ? "（和金额方向相反：账户前后大小不同，同样的百分比金额不一样）" : "") + "；" : ""}
-                {hidden ? "" : `按平仓算 ${money(s.realized, 0)}`}
+                {isNum(s.compound) ? `这 ${s.days} 天时间加权收益率 ${signed(s.compound, 2)}`
+                  + (!hidden && Math.sign(s.compound) !== Math.sign(s.net) ? "（与金额方向相反：期间账户规模有变化）" : "") + "；" : ""}
+                {hidden ? "" : `平仓口径 ${money(s.realized, 0)}`}
               </>} />
             <Tile label="日胜率" value={rate(s.win_rate)} extra={<WinGauge win={s.green} flat={s.flat} loss={s.red} unit="天" />} />
-            <Tile label="按天的利润因子" value={factor(s.profit_factor)}
+            <Tile label="日利润因子" value={factor(s.profit_factor)}
               note={`盈利日合计 ${money(s.green_sum, 0)} · 亏损日合计 ${money(s.red_sum, 0)}`}
               extra={<Meter parts={[[s.green_sum, "--up", "盈利日合计"], [-s.red_sum, "--down", "亏损日合计"]]} />} />
             <Tile label="平均盈利日 / 亏损日" value={<><Amount usd={s.avg_green} pct={s.avg_green_pct} digits={0} />
               <span className="muted"> / </span><Amount usd={s.avg_red} pct={s.avg_red_pct} digits={0} /></>}
-              note={`占本钱 ${signed(s.avg_green_pct, 2)} / ${signed(s.avg_red_pct, 2)} · 两者之比 ${num(s.payoff)}`} />
-            <Tile label={hidden ? "最大盈利日 / 亏损日（占本钱）" : "最大盈利日 / 亏损日"} value={<><Amount usd={best?.pnl} pct={best?.pct} digits={0} />
+              note={`占本金 ${signed(s.avg_green_pct, 2)} / ${signed(s.avg_red_pct, 2)} · 盈亏比 ${num(s.payoff)}`} />
+            <Tile label={hidden ? "最大盈利日 / 亏损日（占本金）" : "最大盈利日 / 亏损日"} value={<><Amount usd={best?.pnl} pct={best?.pct} digits={0} />
               <span className="muted"> / </span><Amount usd={worst?.pnl} pct={worst?.pct} digits={0} /></>}
               note={<>
                 {dayButton(best)}{" · "}{dayButton(worst)}
                 {!hidden && (bestPct?.day !== s.best?.day || worstPct?.day !== s.worst?.day) ? <>
-                  <br />{"按占本钱："}{dayButton(bestPct)}{" · "}{dayButton(worstPct)}
+                  <br />{"按占本金："}{dayButton(bestPct)}{" · "}{dayButton(worstPct)}
                 </> : null}
               </>} />
             <Tile label="最长连续盈利 / 亏损" value={`${s.green_streak} 天 / ${s.red_streak} 天`}
-              note={s.current > 0 ? `到最近一天连续盈利 ${s.current} 天` : s.current < 0 ? `到最近一天连续亏损 ${-s.current} 天` : "最近一天持平"} />
+              note={s.current > 0 ? `截至最近一天连续盈利 ${s.current} 天` : s.current < 0 ? `截至最近一天连续亏损 ${-s.current} 天` : "最近一天持平"} />
           </div>
         </section>
         <section>
-          <Card title="每天赚的和亏的">
+          <Card title="每日盈亏">
             <TimeChart options={chart} />
           </Card>
         </section>
         <section className="grid-2">
-          <MonthCalendar months={part.calendar} cells={cells} events={events} onOpen={pickDay} picked={picked} empty="没有有盈亏的日子" />
+          <MonthCalendar months={part.calendar} cells={cells} events={events} onOpen={pickDay} picked={picked} empty="无盈亏数据" />
           {picked ? <DayDetailCard day={picked} detail={part.details[picked]} stats={days.find((d) => d.day === picked)!}
             events={events.filter((e) => e.day === picked)} tabUrl={tabUrl} /> : null}
         </section>
         {picked ? <DayTrades detail={part.details[picked]} byId={byId} day={picked} /> : null}
         <section className="grid-2">
-          <SymbolTable title="这段时间赚得最多的" rows={part.symbols.gains} empty="没有赚钱的标的" pickDay={pickDay} side="best" />
-          <SymbolTable title="亏得最多的" rows={part.symbols.losses} empty="没有亏钱的标的" pickDay={pickDay} side="worst" />
+          <SymbolTable title="盈利最多的标的" rows={part.symbols.gains} empty="没有盈利的标的" pickDay={pickDay} side="best" />
+          <SymbolTable title="亏损最多的标的" rows={part.symbols.losses} empty="没有亏损的标的" pickDay={pickDay} side="worst" />
         </section>
         {part.estimated.length ? (
-          <p className="muted small">{`这些代码有的日子拿不到收盘价，按最近一次成交价估算（多是已经过期的期权）：${part.estimated.slice(0, 8).join("、")}`
+          <p className="muted small">{`以下代码部分日期无收盘价，按最近一次成交价估算（多为已过期的期权）：${part.estimated.slice(0, 8).join("、")}`
             + (part.estimated.length > 8 ? ` 等 ${part.estimated.length} 个` : "")}</p>
         ) : null}
       </>}
@@ -138,8 +138,8 @@ function legend(d: DailyDay): (Node | null)[] {
     el("b", {}, dayLabel(d.day)),
     el("span", { class: tone(d.pnl) }, signedAmount(d.pnl, d.pct)),
     isPrivate() ? null : el("span", { class: "muted" }, signed(d.pct, 2)),
-    el("span", {}, `赚钱的 ${d.wins} 个 `, el("span", { class: tone(d.up) }, signedAmount(d.up, d.up_pct))),
-    el("span", {}, `亏钱的 ${d.losses} 个 `, el("span", { class: tone(d.down) }, signedAmount(d.down, d.down_pct))),
+    el("span", {}, `盈利仓位 ${d.wins} 个 `, el("span", { class: tone(d.up) }, signedAmount(d.up, d.up_pct))),
+    el("span", {}, `亏损仓位 ${d.losses} 个 `, el("span", { class: tone(d.down) }, signedAmount(d.down, d.down_pct))),
     d.income ? el("span", {}, `分红利息 ${money(d.income)}`) : null,
     d.realized ? el("span", { class: "muted" }, `当天平仓 ${money(d.realized)}`) : null,
   ];
@@ -158,8 +158,8 @@ function DayDetailCard({ day, detail, stats, events, tabUrl }: {
         <li key={symbol}>
           <span className="name" title={symbol}>
             {label}
-            <span className="muted small">{!quantity ? " 当天平仓" : isPrivate() ? ` 收盘还拿着${quantity < 0 ? "（空）" : ""}`
-              : ` 收盘拿着 ${num(Math.abs(quantity), Math.abs(quantity) % 1 ? 2 : 0)}${quantity < 0 ? "（空）" : ""}`}
+            <span className="muted small">{!quantity ? " 当天平仓" : isPrivate() ? ` 收盘持仓${quantity < 0 ? "（空）" : ""}`
+              : ` 收盘持仓 ${num(Math.abs(quantity), Math.abs(quantity) % 1 ? 2 : 0)}${quantity < 0 ? "（空）" : ""}`}
               {estimated ? " · 价格估算" : ""}</span>
           </span>
           <span className="amount"><Amount usd={pnl} pct={pct} />{isPrivate() ? null : <span className="muted small">{` ${signed(pct, 2)}`}</span>}</span>
@@ -174,10 +174,10 @@ function DayDetailCard({ day, detail, stats, events, tabUrl }: {
         <span className="small"><Amount usd={stats.pnl} pct={stats.pct} />{isPrivate() ? null : <span className="muted">{` · ${signed(stats.pct, 2)}`}</span>}</span>
       </div>
       {events.map((e) => <p key={e.kind} className="muted small" style={{ marginTop: -4 }}>{e.text}</p>)}
-      <h4 className="day-part">{`赚钱的仓位（${gains.length}）`}</h4>
-      {list(gains, "没有")}
-      <h4 className="day-part">{`亏钱的仓位（${losses.length}）`}</h4>
-      {list(losses, "没有")}
+      <h4 className="day-part">{`盈利仓位（${gains.length}）`}</h4>
+      {list(gains, "无")}
+      <h4 className="day-part">{`亏损仓位（${losses.length}）`}</h4>
+      {list(losses, "无")}
       {detail.income.length ? <>
         <h4 className="day-part">分红利息</h4>
         <ul className="move-list">
@@ -197,8 +197,8 @@ function DayDetailCard({ day, detail, stats, events, tabUrl }: {
           ))}
           <li><span className="name muted">合计</span><span className="amount"><Amount usd={realized} pct={share(realized, detail.base)} /></span></li>
         </ul>
-      ) : <p className="muted small">这天没有卖出平仓</p>}
-      <p className="chart-note"><Link to={tabUrl("days", day)}>看这天的日记</Link></p>
+      ) : <p className="muted small">当天无平仓</p>}
+      <p className="chart-note"><Link to={tabUrl("days", day)}>查看当天日记</Link></p>
     </div>
   );
 }
@@ -226,7 +226,7 @@ function SymbolTable({ title, rows, empty, pickDay, side }: {
       {rows.length ? (
         <div className="table-wrap">
           <table className="groups">
-            <thead><tr>{["标的", hidden ? "" : "合计", "占比", "赚 / 亏天数", side === "best" ? "最好的一天" : "最差的一天"]
+            <thead><tr>{["标的", hidden ? "" : "合计", "占比", "盈利 / 亏损天数", side === "best" ? "最佳单日" : "最差单日"]
               .map((h, i) => <th key={i} className={i ? "r" : ""}>{h}</th>)}</tr></thead>
             <tbody>
               {rows.map((r) => (

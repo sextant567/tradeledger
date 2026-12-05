@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { alpha, axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml, vertical } from './echart'
-import { compact, money, rate } from './fmt'
+import { cls, compact, money, rate, signed } from './fmt'
+import { Tag } from './ui'
 
 // 资产按什么分都用靛紫一家（styles.css 的 --asset-1..5，越要紧的越显眼），同一个东西在哪张图上都是同一个颜色：
 // 地区按离家远近、类型按钱好不好拿出来（银行最显眼），币种跟着它的地区走（人民币和内地一个颜色）；其他的用灰。
@@ -83,8 +84,8 @@ export function ShareBar({ items, currency, marks }: { items: Share[]; currency:
 }
 
 const SERIES = [
-  { key: 'assets', label: '资产', color: 'var(--asset-2)' },
-  { key: 'debt', label: '负债', color: 'var(--down-2)' },
+  { key: 'assets', label: '资产合计', color: 'var(--asset-2)' },
+  { key: 'debt', label: '负债合计', color: 'var(--down-2)' },
   { key: 'net', label: '净资产', color: 'var(--text)' },
 ] as const
 
@@ -126,13 +127,13 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
         ...tipBox(c), trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: c.muted, type: 'solid' } },
         formatter: (ps: { dataIndex: number }[]) => {
           const p = points[ps[0].dataIndex]
-          return tipHtml(`${p.month}${p.kind === 'future' ? '（按计划）' : p.kind === 'now' ? '（现在）' : ''}`,
+          return tipHtml(`${p.month}${p.kind === 'future' ? '（按计划）' : p.kind === 'now' ? '（今日）' : ''}`,
             SERIES.map((s) => ({ name: s.label, value: money(p[s.key], currency, 0), color: c.css(s.color) })))
         },
       },
       xAxis: { type: 'category', data: points.map((p) => p.month), boundaryGap: points.length === 1, axisLine: { show: false }, axisTick: { show: false },
         axisLabel: { ...axisText(c), interval: (i: number) => i === nowIdx || (i % every === 0 && Math.abs(i - nowIdx) * ((width - m.l - m.r) / Math.max(1, last)) > 36),
-          formatter: (month: string, i: number) => (i === nowIdx ? '现在' : month.slice(2)) } },
+          formatter: (month: string, i: number) => (i === nowIdx ? '今日' : month.slice(2)) } },
       yAxis: { type: 'value', min: ticks[0], max: ticks[ticks.length - 1], interval: ticks[1] - ticks[0],
         axisLabel: { ...axisText(c), formatter: (v: number) => compact(v) }, splitLine: { lineStyle: { color: c.grid } } },
       series: lines,
@@ -147,7 +148,7 @@ export function TrendChart({ points, currency }: { points: TrendPoint[]; currenc
           <span className="key" key={s.key}><span className="swatch" style={{ background: s.color }} />{s.label}</span>
         ))}
       </div>
-      <EChart build={build} height={280} label="负债、资产、净资产的走势" />
+      <EChart build={build} height={280} label="资产合计、负债合计、净资产走势" />
     </div>
   )
 }
@@ -253,4 +254,36 @@ function niceDates(t0: number, t1: number, n: number): number[] {
     d.setUTCMonth(d.getUTCMonth() + every)
   }
   return out
+}
+
+// 赚亏排名（账户页的各账户赚亏）：一个一行，都从同一根 0 线出发，往右赚、往左亏；数写在最右边，红绿和表里的数一样。
+// tag：名字后面的标签（归档、中转、销户）；sub：数下面再写一行小字（开了多久、年化）
+export type GainRow = { key: string; label: string; tag?: string; value: number; sub?: React.ReactNode }
+
+export function GainBars(props: { rows: GainRow[]; total: number; totalLabel: string; totalSub?: React.ReactNode; currency: string; label: string }) {
+  const { rows, total, totalLabel, currency } = props
+  const up = Math.max(0, ...rows.map((r) => r.value))
+  const down = Math.max(0, ...rows.map((r) => -r.value))
+  const span = up + down || 1
+  const zero = (down / span) * 100
+  return (
+    <div className="hbars gain-bars" role="img" aria-label={props.label} style={{ '--rows': rows.length } as React.CSSProperties}>
+      {rows.map((r) => {
+        const w = (Math.abs(r.value) / span) * 100
+        return (
+          <div className="hbar" key={r.key}>
+            <span className="name" title={r.label}>{r.label}{r.tag && <Tag>{r.tag}</Tag>}</span>
+            <span className="track" style={{ '--zero': `${zero}%` } as React.CSSProperties}>
+              <span className={r.value >= 0 ? 'up' : 'down'} style={{ left: `${r.value >= 0 ? zero : zero - w}%`, width: `${w}%` }} />
+            </span>
+            <span className={'val ' + cls(r.value)}>{signed(r.value, currency, 0)}{r.sub && <div className="hint">{r.sub}</div>}</span>
+          </div>
+        )
+      })}
+      <div className="hbar total">
+        <span className="name">{totalLabel}</span>
+        <span className={'val ' + cls(total)}>{signed(total, currency, 0)}{props.totalSub && <div className="hint">{props.totalSub}</div>}</span>
+      </div>
+    </div>
+  )
 }

@@ -41,12 +41,12 @@ export function ShownCard({ payload, problems, when }: { payload: Row; problems:
   return (
     <div className="draft answer shown">
       <div className="draft-head">
-        <b>{payload.title || '账本里的数'}</b>
+        <b>{payload.title || '账本数据'}</b>
         {when && <span className="muted nw">{when}</span>}
       </div>
       {problems.length > 0 ? problems.map((x) => <div key={x} className="draft-problem">{x}</div>)
         : blocks.map((b, i) => <ShownBlock key={i} b={b} />)}
-      {flagged && <div className="hint shown-note">{MARK} 是模型自己算的，这一句看过的账本数里没有这个数</div>}
+      {flagged && <div className="hint shown-note">{MARK} 模型算的：本轮查看的账本数据中没有此数</div>}
     </div>
   )
 }

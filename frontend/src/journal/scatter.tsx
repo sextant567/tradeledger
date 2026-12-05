@@ -17,7 +17,7 @@ const plain = (v: number) => num(v, Math.abs(v) < 10 ? 1 : 0);
 export const SCATTER_METRICS: Metric[] = [
   { key: "nav_pct", label: "盈亏占开仓时净值（%）", value: (t) => t.nav_pct, tick: pct },
   { key: "return_pct", label: "收益率（%）", value: (t) => t.return_pct, tick: pct },
-  { key: "risk", label: "R（写了止损的）", value: (t) => t.r, tick: plain },
+  { key: "risk", label: "R（已设止损）", value: (t) => t.r, tick: plain },
   { key: "days", label: "持仓天数", value: (t) => t.days, tick: plain },
   { key: "share_pct", label: "最大持仓占净值（%）", value: (t) => t.measures?.share_pct, tick: pct },
   { key: "size_ratio", label: "仓位倍数（相对之前 20 笔同类）", value: (t) => t.size_ratio, tick: plain },
@@ -109,9 +109,9 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
     <Pick size="xs" className="j-select wide" required label={label} value={value} options={SCATTER_METRICS.map((m): [string, string] => [m.key, m.label])} onChange={onPick} />
   );
   const [low, high] = found.interval ?? [null, null];
-  const verdict = !isNum(low) || !isNum(high) ? "交易太少（不到 5 周），不给区间"
-    : low <= 0 && high >= 0 ? "区间包含 0：这两项在这批交易里看不出单调关系"
-    : `区间不含 0：这批交易里${low > 0 ? "一项大另一项也偏大" : "一项大另一项反而偏小"}`;
+  const verdict = !isNum(low) || !isNum(high) ? "样本不足（不到 5 周），无区间"
+    : low <= 0 && high >= 0 ? "区间包含 0：无显著单调关系"
+    : `区间不含 0：${low > 0 ? "正相关" : "负相关"}`;
   return (
     <div className="card">
       <h3>散点图：任选两项</h3>
@@ -126,8 +126,8 @@ export function FreeScatter({ trades, sx, sy, onChange }: {
           <span className="muted">{`${x.label} ${axisText(x, t)} · ${y.label} ${axisText(y, t)}`}</span>
         </>} />
       <p className="chart-note">
-        {`${found.n} 笔两项都有。Spearman 秩相关 ${isNum(found.rho) ? signed(found.rho, 2, "") : "—"}`
-          + (isNum(low) && isNum(high) ? `，95% 区间 ${signed(low, 2, "")} ~ ${signed(high, 2, "")}（按开仓那一周整块重抽）` : "")
+        {`${found.n} 笔有效样本。Spearman 秩相关 ${isNum(found.rho) ? signed(found.rho, 2, "") : "—"}`
+          + (isNum(low) && isNum(high) ? `，95% 区间 ${signed(low, 2, "")} ~ ${signed(high, 2, "")}（按开仓周整块重抽）` : "")
           + `：${verdict}`}
       </p>
     </div>

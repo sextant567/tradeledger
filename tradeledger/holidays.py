@@ -73,7 +73,7 @@ def refresh(conn: db.Connection, today: date | None = None, fetch: Fetch = fetch
         try:
             days = fetch(year)
         except Exception as e:  # 一年取不到不影响别的
-            errors.append(f"{year} 年的放假安排：{e}")
+            errors.append(f"{year} 年的节假日安排：{e}")
             continue
         if not days and old and json.loads(old["days"]):
             days = json.loads(old["days"])

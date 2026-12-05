@@ -189,7 +189,7 @@ def test_next_turn_tells_model_what_happened_to_drafts(setup):
     model.replies.append(say("好的"))
     send(c, "算了", cid)
     notes = {m["tool_call_id"]: m["content"] for m in model.sent[2] if m["role"] == "tool"}
-    assert "已经记进账本" in notes["a1"] and "不要了" in notes["a2"]
+    assert "已经记进账本" in notes["a1"] and "放弃" in notes["a2"]
     # 收入记成从外面进来、带名目的流水
     [m] = ok(c.get("/api/summary"))["moves"]
     assert (m["kind"], m["income_name"], m["from_account"]) == ("deposit", "工资", None)
@@ -349,7 +349,7 @@ def test_dca_confirm_and_skip(tmp_path):
     d = draft(conn, today, "confirm_dca", plan=ids["monthly"])
     assert d["problems"] == [] and d["payload"] == {"plan_id": ids["monthly"], "due": "2026-10-08", "amount": "800"}
     assert draft(conn, today, "confirm_dca", plan=ids["monthly"], due="2026-10-09")["problems"] == ["2026-10-09 不是某指数基金扣款的日子"]
-    assert "自动记" in draft(conn, today, "confirm_dca", plan=ids["daily"])["problems"][0]
+    assert "自动入账" in draft(conn, today, "confirm_dca", plan=ids["daily"])["problems"][0]
     from tradeledger.server import _save_draft
     _save_draft(conn, "dca", d["payload"])
     assert draft(conn, today, "confirm_dca", plan=ids["monthly"])["payload"]["due"] == "2026-09-08"
@@ -695,7 +695,7 @@ def test_arrived_remittance_is_found_without_telling_the_model_which(setup):
     save(c, first_draft(send(c, "另一笔也到了", out["chat"]["id"])))
     model.replies += [tools(call("mark_arrived", "r3")), say("在路上的都到了")]
     send(c, "到了", out["chat"]["id"])
-    assert "没有在路上的汇款" in notes(model.sent[-1])["r3"]
+    assert "没有在途汇款" in notes(model.sent[-1])["r3"]
 
 
 def test_fixing_a_draft_changes_the_record_instead_of_adding_one(setup):
@@ -710,7 +710,7 @@ def test_fixing_a_draft_changes_the_record_instead_of_adding_one(setup):
     model.replies.append(tools(call("record_income", "i2", on_date="2026-10-15", to_account=ids["cmb"], currency="CNY",
                                     amount=22000, income_name="工资", replaces=old["id"])))
     new = first_draft(send(c, "不对，是 2 万 2", cid))
-    assert notes(model.sent[1]) == {"i1": f"草稿 {old['id']}：用户点了「存」，已经记进账本"}
+    assert notes(model.sent[1]) == {"i1": f"草稿 {old['id']}：用户点了「保存」，已经记进账本"}
     assert new["payload"]["replaces"] == old["id"] and new["problems"] == []
     saved = save(c, new)
     assert [r["op"] for r in saved["saved"]] == ["insert"]  # 只记这张自己写的，撤掉那张的不算
@@ -895,7 +895,7 @@ def test_prepay_all_pays_off_what_is_left(tmp_path):
     _save_draft(conn, "prepay", {"row": {**row, "amount": str(calc.D(row["principal"]) + calc.D("35.20"))}})
     s = calc.loan_schedule(db.get(conn, "loans", ids["loan"]), db.rows(conn, "SELECT * FROM loan_payments"), today)
     assert s["settled"] and s["prepays"][0]["interest"] == calc.D("35.20")
-    assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True)["problems"] == ["装修贷已经还清了"]
+    assert draft(conn, today, "prepay_loan", loan=ids["loan"], all=True)["problems"] == ["装修贷已经结清了"]
 
 
 def test_looking_at_numbers_then_answering(setup):
@@ -948,7 +948,7 @@ def test_looking_at_numbers_then_answering(setup):
 
 
 def test_holdings_and_cards_the_model_lays_out(tmp_path):
-    """持仓（和投资页的合并持仓同一个函数）。模型用 show 排的卡片：数照单位存；在这一句看过的账本数里找得到的（照抄、按写的
+    """持仓（invest.holdings）。模型用 show 排的卡片：数照单位存；在这一句看过的账本数里找得到的（照抄、按写的
     位数四舍五入一样）对上，找不到的（自己算的合计）标出来；卡片不能存；show 以后不再问模型；块写错了告诉模型让它改。"""
     path = testdb(tmp_path / "t.db")
     conn = db.connect(path)
@@ -1126,7 +1126,7 @@ def test_several_loan_periods_paid_as_planned_at_once(setup):
     model.replies += [tools(call("pay_loan", "c2", loan=loan["id"], until="2025-12-31", amount=3000)), say("好")]
     send(c, "去年的也都还了，每期 3000", out["chat"]["id"])
     got = notes(model.sent[-1])["c2"]
-    assert "不写第几期、金额" in got and "到 2025-12-31 为止没有还没确认的" in got
+    assert "不写第几期、金额" in got and "截至 2025-12-31 没有待确认的期" in got
 
 
 def test_arrival_amount_close_to_recorded_still_matches(setup):
@@ -1140,7 +1140,7 @@ def test_arrival_amount_close_to_recorded_still_matches(setup):
     assert d["problems"] == [] and (d["payload"]["move_id"], d["payload"]["to_amount"]) == (a["id"], "21580")
     model.replies += [tools(call("mark_arrived", "x2", amount=30000)), say("是哪一笔？")]
     send(c, "3 万那笔到了")
-    assert "在路上的 1 笔里没有对得上的" in notes(model.sent[-1])["x2"]
+    assert "在途的 1 笔里没有对得上的" in notes(model.sent[-1])["x2"]
 
 
 def test_arrived_said_but_left_empty_by_model_is_filled(setup):

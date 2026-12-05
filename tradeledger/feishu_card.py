@@ -22,17 +22,16 @@ from . import tags as account_tags
 FREQ = {"monthly": "每月", "weekly": "每周", "biweekly": "每两周", "daily": "每个交易日"}
 WEEKDAY = "一二三四五六日"  # date.weekday() 0 是周一
 PLAN_WEEKDAY = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"]  # 定投计划的 day：1 是周一
-DCA_ACTION = {"pause": "暂停", "resume": "恢复", "stop": "停掉", "amount": "改金额"}
+DCA_ACTION = {"pause": "暂停", "resume": "恢复", "stop": "终止", "amount": "修改金额"}
 MOVE_KINDS = {"deposit": "存入", "withdraw": "取出", "exchange": "换汇", "transfer": "转账", "remit": "跨境汇款"}
 # 写汇率时哪种在前，照习惯的写法（和页面上 fmt.ts 的 quoteRank 一样）
 QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "JPY"]
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "账户"}
 LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_only": "先息后本"}
 RECORD_NAMES = {"move": "流水", "balance": "余额", "trade": "买卖"}
-PURPOSES = {"dca": "长期定投", "active": "主动交易", None: "不写"}
-COMPONENTS = {"income": "收入", "other_in": "其他进来的", "spend": "花销", "invest": "投资涨跌", "fx": "汇率涨跌", "interest": "利息",
+COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出（轧差）", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
               "costs": "费用"}
-SAVE_LABEL = {"review": "开始复盘", "month_accept": "确认"}  # 「存」按钮写什么
+SAVE_LABEL = {"review": "开始复盘", "month_accept": "确认"}  # 「保存」按钮写什么
 MARKS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 MAX_TABLES = 5  # 飞书一张卡片最多 5 张表，再多的写成一行行字
 _FULL = str.maketrans({"*": "＊", "_": "＿", "`": "'", "~": "～", "#": "＃", ">": "＞", "<": "＜", "[": "［", "]": "］",
@@ -48,7 +47,7 @@ class Names:
 
     def account(self, aid) -> str:
         if aid is None:
-            return "外面"
+            return "外部"
         a = self.accounts.get(_int(aid))
         return a["name"] if a else f"账户 {aid}"
 
@@ -84,7 +83,7 @@ class Names:
         today, first = self.today.isoformat(), self.today.replace(day=1).isoformat()
         month_end = ((self.today.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).isoformat()
         if s == first and e in (today, month_end):
-            return "这个月"
+            return "本月"
         if s == f"{self.today.year}-01-01" and e == today:
             return "今年"
         if s == e:
@@ -193,7 +192,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         r = p.get("row") or {}
         k = _move_kind(r, n)
         fx = r.get("from_currency") != r.get("to_currency")
-        title = MOVE_KINDS.get(k, "流水") + ("带换汇" if fx and k in ("transfer", "remit", "deposit", "withdraw") else "")
+        title = move_name(k, fx)
         fa, ta = n.account(r.get("from_account")), n.account(r.get("to_account"))
         famt, tamt = amt(r.get("from_amount"), r.get("from_currency")), amt(r.get("to_amount"), r.get("to_currency"))
         where = None
@@ -206,7 +205,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         else:
             main = f"{fa} → {ta} {famt}" if not fx and famt == tamt else f"{fa} {famt} → {ta} {tamt}"
         fees = "、".join(f"{f.get('kind') or '其他'} {amt(f.get('amount'), f.get('currency'))}" for f in r.get("fees") or [])
-        arrive = (f"{n.day(r['arrived_on'])} 到账" if r.get("arrived_on") else "在路上") if k == "remit" else None
+        arrive = (f"{n.day(r['arrived_on'])} 到账" if r.get("arrived_on") else "在途") if k == "remit" else None
         return View(title, [main], [where, n.when(r.get("on_date")), deal_rate(r), f"费用 {fees}" if fees else None,
                                     arrive, note(r.get("note"))])
     if kind == "income":
@@ -216,7 +215,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
                     [n.when(r.get("on_date")), note(r.get("note"))])
     if kind == "balances":
         rows = p.get("rows") or []
-        return View("填余额", [f"{n.account(r.get('account_id'))} {amt(r.get('amount'), r.get('currency'))}" for r in rows],
+        return View("更新余额", [f"{n.account(r.get('account_id'))} {amt(r.get('amount'), r.get('currency'))}" for r in rows],
                     [f"{n.when(rows[0].get('on_date')) or '今天'}的余额" if rows else None])
     if kind == "pay_loan":
         cur = i.get("currency") or "CNY"
@@ -225,7 +224,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         same = _dec(p.get("amount")) is not None and _dec(p.get("amount")) == _dec(i.get("planned"))
         main = f"第 {p['period']} 期 {amt(p.get('amount'), cur)}" + ("（按计划）" if same else f"（计划 {amt(i.get('planned'), cur)}）")
         return View(named("还款"), [main],
-                    [f"{n.when(p.get('paid_on'))}还的" if n.when(p.get("paid_on")) else None, f"{n.day(i.get('due'))} 应还",
+                    [f"{n.when(p.get('paid_on'))}还款" if n.when(p.get("paid_on")) else None, f"{n.day(i.get('due'))} 应还",
                      f"其中本金 {amt(p['principal'], cur)}" if p.get("principal") is not None else None, note(p.get("note"))])
     if kind == "pay_through":
         cur, periods = i.get("currency") or "CNY", p.get("periods") or []
@@ -234,166 +233,164 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
         which = f"第 {periods[0]['period']} 期" if len(periods) == 1 else f"第 {periods[0]['period']}–{periods[-1]['period']} 期"
         total = sum((_dec(x.get("payment")) or Decimal(0) for x in periods), Decimal(0))
         return View(named("还款"), [f"{which}共 {len(periods)} 期，按计划 {amt(total, cur)}"],
-                    [f"到 {n.day(p.get('until'))} 为止应还的", "还款日按应还日记"])
+                    [f"截至 {n.day(p.get('until'))} 应还的", "还款日按应还日记录"])
     if kind == "prepay":
         r, cur = p.get("row") or {}, i.get("currency") or "CNY"
         if i.get("payoff"):
             interest = (_dec(r.get("amount")) or 0) - (_dec(r.get("principal")) or 0)
             assumed = i.get("assumed") or []
-            warn = (f"第 {'、'.join(map(str, assumed))} 期还没确认，先按已经按计划还了算；存完去「贷款」确认" if assumed
-                    else "扣了多少没说，先按剩的本金写；银行连利息一起扣的，去页面上改一下" if interest <= 0 else None)
-            return View(named("全部还清"), [f"一共扣了 {amt(r.get('amount'), cur)}"],
-                        [n.when(r.get("paid_on")), f"剩的本金 {amt(r.get('principal'), cur)}",
+            warn = (f"第 {'、'.join(map(str, assumed))} 期待确认，暂按已按计划还款计算；保存后到「贷款」确认" if assumed
+                    else "未提供扣款金额，暂按剩余本金记录；银行连同利息扣款的，到网页上编辑" if interest <= 0 else None)
+            return View(named("提前结清"), [f"扣款 {amt(r.get('amount'), cur)}"],
+                        [n.when(r.get("paid_on")), f"剩余本金 {amt(r.get('principal'), cur)}",
                          f"其中利息 {amt(interest, cur)}" if interest > 0 else None, note(r.get("note"))], warn)
         return View(named("提前还款"), [amt(r.get("amount"), cur)],
                     [n.when(r.get("paid_on")),
                      f"其中本金 {amt(r['principal'], cur)}" if r.get("principal") is not None else None,
-                     "之后减少月供" if r.get("recalc") == "reduce" else "之后缩短期限、月供不变", note(r.get("note"))])
+                     "提前还款后减少月供" if r.get("recalc") == "reduce" else "提前还款后缩短期限、月供不变", note(r.get("note"))])
     if kind == "dca":
         if not p.get("due"):
-            return View(named("定投扣了"))
-        return View(named("定投扣了"), [amt(p.get("amount"), i.get("currency") or "CNY")],
-                    [f"{n.day(p['due'])} 那一期", f"{n.account(i.get('from_account'))} → {n.account(i.get('account_id'))}"])
+            return View(named("定投扣款"))
+        return View(named("定投扣款"), [amt(p.get("amount"), i.get("currency") or "CNY")],
+                    [f"{n.day(p['due'])} 期", f"{n.account(i.get('from_account'))} → {n.account(i.get('account_id'))}"])
     if kind == "dca_skip":
-        return View(named("定投没扣"), [n.day_week(p["due"])] if p.get("due") else [])
+        return View(named("定投未扣款"), [n.day_week(p["due"])] if p.get("due") else [])
     if kind == "positions":
         rows, before = p.get("rows") or [], i.get("before") or {}
         main = []
         for r in rows:
             was = before.get(r.get("symbol"))
-            text = f"{r.get('symbol')} {'没有' if was is None else qty(was)} → {qty(r.get('quantity'))} 股"
+            text = f"{r.get('symbol')} {'无' if was is None else qty(was)} → {qty(r.get('quantity'))} 股"
             if r.get("avg_cost") is not None:
                 text += f"（平均成本 {qty(r['avg_cost'])}）"
             main.append(text)
-        title = "改持仓" + (f" · {n.account(rows[0].get('account_id'))}" if rows else "")
+        title = "调整持仓" + (f" · {n.account(rows[0].get('account_id'))}" if rows else "")
         return View(title, main, [f"{n.when(rows[0].get('on_date'))}的持仓" if rows and n.when(rows[0].get("on_date")) else None])
     if kind == "trade":
         r = p.get("row") or {}
         sell = r.get("side") == "sell"
-        title = ("卖了" if sell else "买了") + (f" · {n.account(r.get('account_id'))}" if r.get("account_id") else "")
+        title = ("卖出" if sell else "买入") + (f" · {n.account(r.get('account_id'))}" if r.get("account_id") else "")
         shares = f" {qty(r.get('quantity'))} 股" if r.get("quantity") is not None else ""
-        money = "" if r.get("amount") is None else f"，{'到手' if sell else '付了'} {amt(r.get('amount'), r.get('currency'))}"
-        warn = (f"金额按 {n.day(i['estimate'].get('date'))} 的收盘价估的，照成交记录改一下"
+        money = "" if r.get("amount") is None else f"，{'卖出所得' if sell else '买入金额'} {amt(r.get('amount'), r.get('currency'))}"
+        warn = (f"金额按 {n.day(i['estimate'].get('date'))} 收盘价估算，以成交记录为准"
                 if r.get("amount") is not None and i.get("estimate") else None)
         return View(title, [f"{r.get('symbol')}{shares}{money}"],
-                    [n.when(r.get("on_date")), f"原来 {qty(i['held'])} 股" if i.get("held") is not None else None,
+                    [n.when(r.get("on_date")), f"原持仓 {qty(i['held'])} 股" if i.get("held") is not None else None,
                      note(r.get("note"))], warn)
     if kind == "arrive":
         if not p.get("move_id"):
-            return View("汇款到了")
+            return View("汇款到账")
         changed = p.get("to_amount") is not None and _dec(p["to_amount"]) != _dec(i.get("to_amount"))
         got = amt(p["to_amount"] if changed else i.get("to_amount"), i.get("to_currency"))
         fees = "、".join(amt(f.get("amount"), f.get("currency")) for f in p.get("fees") or [])
-        return View("汇款到了", [f"{n.account(i.get('to_account'))} {got}"],
-                    [f"{n.when(p.get('arrived_on')) or '今天'}到的",
+        return View("汇款到账", [f"{n.account(i.get('to_account'))} {got}"],
+                    [f"{n.when(p.get('arrived_on')) or '今天'}到账",
                      f"{n.day(i.get('on_date'))} 从{n.account(i.get('from_account'))}汇出 {amt(i.get('from_amount'), i.get('from_currency'))}",
-                     f"原来记的到账 {amt(i.get('to_amount'), i.get('to_currency'))}" if changed else None,
-                     f"收款行扣了 {fees}" if fees else None])
+                     f"原记录到账 {amt(i.get('to_amount'), i.get('to_currency'))}" if changed else None,
+                     f"收款行扣费 {fees}" if fees else None])
     if kind == "dca_change":
         if not p.get("action"):
             return View("定投")
         cur, action = i.get("currency") or "CNY", p["action"]
-        main = {"pause": f"从 {n.day_week(p.get('from_date'))} 起不扣",
-                "stop": f"从 {n.day_week(p.get('from_date'))} 起不再扣",
-                "resume": f"{n.day_week(p.get('from_date'))} 起接着扣",
-                "amount": f"每期改成 {amt(p.get('amount'), cur)}，下一次扣起"}.get(action, "")
-        detail = [f"原来{_dca_when(i)} {amt(i.get('amount'), cur)}",
-                  f"{n.day(i.get('paused_on'))} 起暂停的" if action == "resume" else None]
-        warn = "暂停的那几天不补记，也不算没扣" if action == "resume" else None
+        main = {"pause": f"{n.day_week(p.get('from_date'))} 起暂停扣款",
+                "stop": f"{n.day_week(p.get('from_date'))} 起终止",
+                "resume": f"{n.day_week(p.get('from_date'))} 起恢复扣款",
+                "amount": f"每期 {amt(p.get('amount'), cur)}，下一期起生效"}.get(action, "")
+        detail = [f"原计划{_dca_when(i)} {amt(i.get('amount'), cur)}",
+                  f"{n.day(i.get('paused_on'))} 起暂停" if action == "resume" else None]
+        warn = "暂停期间不补记，也不计为未扣款" if action == "resume" else None
         return View(named(f"定投{DCA_ACTION.get(action, '')}"), [main] if main else [], detail, warn)
     if kind == "close_account":
         if not p.get("account_id"):
             return View(named("销户"))
         left = "、".join(amt(r.get("value"), r.get("currency")) for r in i.get("left") or [])
-        return View(named("销户"), [f"{n.when(p.get('closed_on')) or '今天'}关"], [f"里面还有 {left}" if left else None],
-                    "关掉以后这些钱不再算进资产：还在的先转走、记一笔，再关" if left else None)
+        return View(named("销户"), [f"{n.when(p.get('closed_on')) or '今天'}销户"], [f"剩余资产 {left}" if left else None],
+                    "销户后不再计入资产：请先转出并新增流水，再销户" if left else None)
     if kind == "account_new":
         r = p.get("row") or {}
         what = calc.REGION_NAMES.get(r.get("region"), "") + KIND_NAMES.get(r.get("kind"), "")
-        return View("新账户", [r.get("name") or "—"],
+        return View("新增账户", [r.get("name") or "—"],
                     [i.get("institution"), what or None, f"尾号 {r['last4']}" if r.get("last4") else None, note(r.get("note"))])
     if kind == "account_edit":
         ch, before = p.get("changes") or {}, i.get("before") or {}
         main = []
         if "name" in ch:
-            main.append(f"改名 {before.get('name') or ''} → {ch['name']}")
+            main.append(f"名称 {before.get('name') or ''} → {ch['name']}")
         if "tags" in ch:
             had, now = set(before.get("tags") or []), ch["tags"] or []
             plus = [account_tags.NAMES.get(k, k) for k in now if k not in had]
             minus = [account_tags.NAMES.get(k, k) for k in before.get("tags") or [] if k not in now]
-            main.append("；".join(([f"打上「{'」「'.join(plus)}」"] if plus else []) + ([f"去掉「{'」「'.join(minus)}」"] if minus else []))
+            main.append("；".join(([f"添加「{'」「'.join(plus)}」"] if plus else []) + ([f"移除「{'」「'.join(minus)}」"] if minus else []))
                         or "标签不变")
         if "last4" in ch:
-            main.append(f"尾号改成 {ch['last4']}")
+            main.append(f"尾号改为 {ch['last4']}")
         if "note" in ch:
-            main.append(f"备注改成「{ch['note']}」")
-        if "purpose" in ch:
-            main.append(f"用途改成{PURPOSES.get(ch['purpose'], ch['purpose'])}")
+            main.append(f"备注改为「{ch['note']}」")
         if "closed_on" in ch:
-            main.append("重新打开")
-        return View(named("改账户"), main)
+            main.append("恢复账户")
+        return View(named("编辑账户"), main)
     if kind == "loan_new":
         r = p.get("row") or {}
         cur = r.get("currency") or "CNY"
         main = f"{r.get('name') or ''} {amt(r.get('principal'), cur)}，{r.get('months') or '—'} 期，年利率 {r.get('annual_rate_pct') or '—'}%"
-        method = LOAN_METHODS.get(r.get("method"), "") + ("" if i.get("method_said") else "（没说，先按这个算）")
+        method = LOAN_METHODS.get(r.get("method"), "") + ("" if i.get("method_said") else "（未指定，默认此方式）")
         detail = [method, "按天计息" if r.get("interest_basis") == "daily" else None,
-                  f"第一期 {n.day(i['first_due'])} 还 {amt(i['first_payment'], cur)}" if i.get("first_payment") is not None else None,
-                  f"一共利息 {amt(i['interest_total'], cur)}" if i.get("interest_total") is not None else None,
-                  f"{n.day(i['last_due'])} 还完" if i.get("last_due") else None,
-                  f"从{n.account(r['account_id'])}扣" if r.get("account_id") else None, note(r.get("note"))]
-        return View("新贷款", [main], detail)
+                  f"首期 {n.day(i['first_due'])} 应还 {amt(i['first_payment'], cur)}" if i.get("first_payment") is not None else None,
+                  f"利息合计 {amt(i['interest_total'], cur)}" if i.get("interest_total") is not None else None,
+                  f"{n.day(i['last_due'])} 结清" if i.get("last_due") else None,
+                  f"扣款账户 {n.account(r['account_id'])}" if r.get("account_id") else None, note(r.get("note"))]
+        return View("新增贷款", [main], detail)
     if kind == "plan_new":
         r = p.get("row") or {}
         where = f"{n.account(r['from_account'])} → {n.account(r.get('account_id'))}" if r.get("from_account") else n.account(r.get("account_id"))
-        return View(f"新定投 · {r.get('name') or ''}", [f"{_dca_when(r)} {amt(r.get('amount'), r.get('currency') or 'CNY')}"],
+        return View(f"新增定投计划 · {r.get('name') or ''}", [f"{_dca_when(r)} {amt(r.get('amount'), r.get('currency') or 'CNY')}"],
                     [where, r["symbol"] if r.get("symbol") and r.get("symbol") != r.get("name") else None,
-                     f"{n.when(r.get('start_on'))}起" if n.when(r.get("start_on")) else None,
-                     "美股休市那天也不扣" if r.get("skip_us_holidays") else None, note(r.get("note"))])
+                     f"{n.when(r.get('start_on'))}开始" if n.when(r.get("start_on")) else None,
+                     "美股休市日不扣款" if r.get("skip_us_holidays") else None, note(r.get("note"))])
     if kind == "diary":
-        title = "记日记" + (f" · {n.when(p.get('day'))}" if n.when(p.get("day")) else "")
-        return View(title, [], ["接在那天的日记后面" if i.get("exists") else None],
+        title = "日记" + (f" · {n.when(p.get('day'))}" if n.when(p.get("day")) else "")
+        return View(title, [], ["追加到当日日记" if i.get("exists") else None],
                     quote=[x for x in str(p.get("text") or "").splitlines() if x.strip()])
     if kind == "trade_note":
         add = p.get("add") or {}
-        main = [f"笔记：{add['note']}" if add.get("note") else None, f"打法：{add['setup']}" if add.get("setup") else None,
-                f"犯的错：{'、'.join(add['mistakes'])}" if add.get("mistakes") else None,
+        main = [f"笔记：{add['note']}" if add.get("note") else None, f"策略：{add['setup']}" if add.get("setup") else None,
+                f"错误：{'、'.join(add['mistakes'])}" if add.get("mistakes") else None,
                 f"情绪：{add['emotion']}" if add.get("emotion") else None,
                 f"止损 {qty(add['stop'])}" if add.get("stop") else None, f"目标价 {qty(add['target'])}" if add.get("target") else None]
-        when = [f"{n.day(i['entry_date'])} 开" if i.get("entry_date") else None,
-                f"{n.day(i['exit_date'])} 平" if i.get("exit_date") else "还拿着" if i.get("label") else None]
+        when = [f"{n.day(i['entry_date'])} 开仓" if i.get("entry_date") else None,
+                f"{n.day(i['exit_date'])} 平仓" if i.get("exit_date") else "持仓中" if i.get("label") else None]
         return View(f"交易笔记 · {i.get('label') or i.get('symbol') or ''}", [m for m in main if m], [*when, i.get("account_name")])
     if kind == "review":
         result = d.get("result")
         title = "AI 复盘" + (f" · {i['name']}" if i.get("name") else "")
         span = n.span(p.get("start"), p.get("end")) if p.get("start") else ""
         if result:
-            return View(title, [f"{span} 平掉的 {result.get('count') or i.get('count')} 笔"], extra=review_result(result, head=False))
-        return View(title, [f"{span} 平掉的 {i.get('count', '—')} 笔"] if p else [],
-                    ["点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型"] if p else [])
+            return View(title, [f"{span} 已平仓 {result.get('count') or i.get('count')} 笔"], extra=review_result(result, head=False))
+        return View(title, [f"{span} 已平仓 {i.get('count', '—')} 笔"] if p else [],
+                    ["点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型"] if p else [])
     if kind in ("record_edit", "record_delete"):
         r = i.get("row") or {}
         label = RECORD_NAMES.get(r.get("what") or ((i.get("candidates") or [{}])[0]).get("what"), "记录")
-        title = ("改" if kind == "record_edit" else "删掉") + label
+        title = ("编辑" if kind == "record_edit" else "删除") + label
         if not r:
             extra = [f"- {plain(record_line(x, n))}" for x in i.get("candidates") or []]
             if i.get("more"):
                 extra.append(f"- 还有 {i['more']} 条")
-            return View(title, [], extra=(["对上的："] if extra else []) + extra)
+            return View(title, [], extra=(["匹配到的："] if extra else []) + extra)
         ch = p.get("changes") or {}
-        names = {"on_date": "日期", "from_amount": "付出", "to_amount": "到账", "amount": "金额", "quantity": "股数",
+        names = {"on_date": "日期", "from_amount": "转出金额", "to_amount": "到账金额", "amount": "金额", "quantity": "股数",
                  "arrived_on": "到账日期", "note": "备注"}
         cur = lambda k: r.get("from_currency") if k == "from_amount" else r.get("to_currency") if k == "to_amount" else r.get("currency")
         show = lambda k, v: amt(v, cur(k)) if k in ("from_amount", "to_amount", "amount") else qty(v) if k == "quantity" \
             else n.day(v) if k in ("on_date", "arrived_on") else str(v or "")
-        changes = [f"{names.get(k, k)} {show(k, r.get(k)) if r.get(k) not in (None, '') else '没有'} → {show(k, v)}" for k, v in ch.items()]
+        changes = [f"{names.get(k, k)} {show(k, r.get(k)) if r.get(k) not in (None, '') else '无'} → {show(k, v)}" for k, v in ch.items()]
         return View(title, [record_line(r, n)] + changes)
     if kind == "month_accept":
         base = i.get("base") or "CNY"
         comps = [f"{COMPONENTS.get(k, k)} {signed(v, base)}" for k, v in (i.get("components") or {}).items()]
-        detail = comps + [f"那以后改过 {i['records_total']} 条记录" if i.get("records_total") else None,
-                          "那以后导入过交易记录" if i.get("imported") else None]
-        return View(f"确认 {_month_name(str(p.get('month') or ''), n)}的账", [f"月底净资产按现在算的变了 {signed(i.get('net_end'), base)}"],
+        detail = comps + [f"存档后修改了 {i['records_total']} 条记录" if i.get("records_total") else None,
+                          "存档后导入了交易记录" if i.get("imported") else None]
+        return View(f"确认 {_month_name(str(p.get('month') or ''), n)}账目", [f"月末净资产重算后变动 {signed(i.get('net_end'), base)}"],
                     detail)
     if kind == "undo":
         t = find(p.get("draft_id")) if p.get("draft_id") is not None else None
@@ -401,7 +398,7 @@ def view(d: dict, n: Names, find=lambda _id: None) -> View:
             return View("撤销")
         v = view(t, n, find)
         return View("撤销", [v.line()], v.detail)
-    return View("看不懂的一张")
+    return View("无法识别的草稿")
 
 
 def _move_kind(r: dict, n: Names) -> str:
@@ -415,13 +412,19 @@ def _move_kind(r: dict, n: Names) -> str:
     return "remit" if n.region(fa) != n.region(ta) else "transfer"
 
 
+def move_name(kind: str, fx) -> str:
+    """流水类型（和页面上 fmt.ts 的 moveKind 一样）：换了币种的写「（含换汇）」；跨境支付通这类渠道在备注里。"""
+    name = MOVE_KINDS.get(kind, kind)
+    return name + "（含换汇）" if fx and kind in ("transfer", "remit", "deposit", "withdraw") else name
+
+
 def record_line(r: dict, n: Names) -> str:
     """以前记的一条（改、删的那一条，对上的几条）写成一行纯文本。"""
     what = r.get("what")
     if what == "balance":
         return f"{n.day(r.get('on_date'))} {n.account(r.get('account_id'))} 余额 {amt(r.get('amount'), r.get('currency'))}"
     if what == "trade":
-        side = "卖了" if r.get("side") == "sell" else "买了"
+        side = "卖出" if r.get("side") == "sell" else "买入"
         return (f"{n.day(r.get('on_date'))} {n.account(r.get('account_id'))} {side} {r.get('symbol') or ''} "
                 f"{qty(r.get('quantity'))} 股 {amt(r.get('amount'), r.get('currency'))}")
     fa, ta = n.account(r.get("from_account")), n.account(r.get("to_account"))
@@ -445,15 +448,15 @@ def _month_name(month: str, n: Names) -> str:
 
 def review_result(r: dict, head: bool = True) -> list[str]:
     """AI 复盘的结论（数是代码算的，模型只解读）：一句话、问题、下一段可以试的；完整的在交易页。几行 markdown，记号换过了。"""
-    out = ["✅ 复盘好了"] if head else []
+    out = ["✅ 复盘完成"] if head else []
     if r.get("headline"):
         out.append(f"**{plain(r['headline'])}**")
     if r.get("summary"):
         out.append(plain(r["summary"]))
-    for title, items in (("问题", r.get("problems")), ("做得好的", r.get("went_well")), ("下一段可以试的", r.get("rules"))):
+    for title, items in (("问题", r.get("problems")), ("做得好的", r.get("went_well")), ("下期规则", r.get("rules"))):
         if items:
             out += [f"{title}：", *(f"- {plain(x)}" for x in items)]
-    out.append("完整的在「交易」页签的复盘里")
+    out.append("完整内容见「交易」页签的复盘")
     return out
 
 
@@ -638,8 +641,8 @@ def _month_short(month: str, n: Names) -> str:
 
 # ---------- 一张草稿：几块元素 ----------
 
-STATUS = {"saved": "✅ 已存", "dropped": "不要了"}
-STATUS_KIND = {"month_accept": "✅ 确认了"}
+STATUS = {"saved": "✅ 已保存", "dropped": "已放弃"}
+STATUS_KIND = {"month_accept": "✅ 已确认"}
 
 
 def draft(d: dict, n: Names, find=lambda _id: None, mark: str = "", can: bool = False) -> list[dict]:
@@ -660,13 +663,13 @@ def draft(d: dict, n: Names, find=lambda _id: None, mark: str = "", can: bool = 
     if v.extra:  # AI 复盘的结论、对上的几条
         out.append(md("\n".join(v.extra)))
     if d.get("problems"):
-        out.append(md("⚠️ 没填成：" + "；".join(plain(x) for x in d["problems"])))
+        out.append(md("⚠️ 无法保存：" + "；".join(plain(x) for x in d["problems"])))
     elif v.warn and d.get("status") == "pending":
         out.append(md(f"⚠️ {plain(v.warn)}"))
     if can:
         m = mark.strip()
-        out.append(buttons([(f"{SAVE_LABEL.get(d['kind'], '存')}{m}", "save", [d["id"]], "primary"),
-                            (f"不要{m}", "drop", [d["id"]], "default")]))
+        out.append(buttons([(f"{SAVE_LABEL.get(d['kind'], '保存')}{m}", "save", [d["id"]], "primary"),
+                            (f"放弃{m}", "drop", [d["id"]], "default")]))
     return out
 
 
@@ -676,12 +679,12 @@ def answer(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
     """问数的一张：（标题，几块元素）。账本算好的数，和对话页上的问数卡片一样。"""
     p, base = d.get("payload") or {}, (d.get("info") or {}).get("base") or "CNY"
     if d.get("problems"):
-        return "没算成", [md("⚠️ 没算成：" + "；".join(plain(x) for x in d["problems"]))]
+        return "查询失败", [md("⚠️ 查询失败：" + "；".join(plain(x) for x in d["problems"]))]
     fn = ANSWERS.get(p.get("topic"))
-    title, out = fn(p, n, base, t) if fn else ("看不懂", [md("看不懂问的是什么")])
+    title, out = fn(p, n, base, t) if fn else ("无法识别", [md("无法识别查询内容")])
     missing = p.get("missing") or []
     if missing:
-        out.append(md(f"⚠️ 缺{'、'.join(calc.currency_name(c) for c in missing)}的汇率，折成{calc.currency_name(base)}的数不全"))
+        out.append(md(f"⚠️ 缺少{'、'.join(calc.currency_name(c) for c in missing)}汇率，折算为{calc.currency_name(base)}的金额不完整"))
     return title, out
 
 
@@ -695,80 +698,80 @@ def total(p: dict, by: str, based: str, base: str) -> str:
 def _loans(p: dict, n: Names, base: str, t: _Tables):
     rows = p.get("rows") or []
     if not rows:
-        return "贷款", [md("没有没还完的贷款")]
-    out = t.table([("name", "贷款", "left"), ("left", "还欠", "right"), ("next", "下一期", "left"), ("done", "已还", "right")],
+        return "贷款", [md("暂无未结清贷款")]
+    out = t.table([("name", "贷款", "left"), ("left", "剩余本金", "right"), ("next", "下一期", "left"), ("done", "已还", "right")],
                   [[r["name"], amt(r["remaining"], r["currency"]),
-                    f"{n.day(r['next']['due'])} {amt(r['next']['payment'], r['currency'])}" if r.get("next") else "还清了",
+                    f"{n.day(r['next']['due'])} {amt(r['next']['payment'], r['currency'])}" if r.get("next") else "已结清",
                     f"{r['done']}/{r['periods']} 期"] for r in rows])
     if len(rows) > 1:
-        out.append(md(f"一共还欠 **{total(p, 'totals', 'total_base', base)}**"))
+        out.append(md(f"剩余本金合计 **{total(p, 'totals', 'total_base', base)}**"))
     paid = [(r["name"], 100 * (1 - _num(r["remaining"]) / _num(r["principal"]))) for r in rows if _num(r.get("principal")) > 0]
     if paid and t.room():
         spec, height = hbar([(name, x, f"已还 {pct(x, 0)}") for name, x in paid], full=100)
-        out += t.chart(spec, height, "本金已还多少")
-    return "贷款还欠多少", out
+        out += t.chart(spec, height, "本金还款进度")
+    return "贷款剩余本金", out
 
 
 def _upcoming(p: dict, n: Names, base: str, t: _Tables):
     items = p.get("items") or []
-    title = f"{n.span(p.get('from'), p.get('to'))}要还、要扣的"
+    title = f"{n.span(p.get('from'), p.get('to'))}待还款、待扣款"
     if not items:
-        return title, [md("这几天没有要还的贷款、要扣的定投")]
+        return title, [md("期间无待还款、待扣款")]
     rows = []
     for r in items:
         if r["kind"] == "dca_daily":
             rows.append([f"{n.day(r['due'])}–{n.day(r['last'])}", f"{r['name']} 每个交易日", amt(r["amount"], r["currency"]),
-                         f"扣了 {r['done_days']}/{r['days']} 天"])
+                         f"已扣款 {r['done_days']}/{r['days']} 天"])
             continue
-        status = (("还了" if r["kind"] == "loan" else "扣了") if r["done"]
-                  else "还没确认" if str(r["due"]) < n.today.isoformat() else "")
+        status = (("已还" if r["kind"] == "loan" else "已扣款") if r["done"]
+                  else "逾期" if str(r["due"]) < n.today.isoformat() else "")
         rows.append([n.day(r["due"]), f"{r['name']}{'还款' if r['kind'] == 'loan' else '定投'}", amt(r["amount"], r["currency"]), status])
-    out = t.table([("day", "日子", "left"), ("what", "什么", "left"), ("amount", "多少", "right"), ("status", "状态", "left")], rows)
-    out.append(md(f"一共 {total(p, 'totals', 'total_base', base)}，还没还、没扣的 **{total(p, 'lefts', 'left_base', base)}**"))
+    out = t.table([("day", "日期", "left"), ("what", "项目", "left"), ("amount", "金额", "right"), ("status", "状态", "left")], rows)
+    out.append(md(f"合计 {total(p, 'totals', 'total_base', base)}，其中未还款、未扣款 **{total(p, 'lefts', 'left_base', base)}**"))
     return title, out
 
 
 def _transit(p: dict, n: Names, base: str, t: _Tables):
     rows = p.get("rows") or []
     if not rows:
-        return "在路上的汇款", [md("没有，都到了")]
-    out = t.table([("day", "汇出", "left"), ("where", "从哪到哪", "left"), ("amount", "多少", "right")],
+        return "在途汇款", [md("暂无在途汇款")]
+    out = t.table([("day", "汇出日期", "left"), ("where", "转出方 → 转入方", "left"), ("amount", "金额", "right")],
                   [[n.day(r["on_date"]) + ("（超过 5 个工作日）" if r.get("transit_overdue") else ""),
                     f"{n.account(r['from_account'])} → {n.account(r['to_account'])}", amt(r["from_amount"], r["from_currency"])]
                    for r in rows])
     if len(rows) > 1:
-        out.append(md(f"一共 **{total(p, 'totals', 'total_base', base)}**"))
-    return "在路上的汇款", out
+        out.append(md(f"合计 **{total(p, 'totals', 'total_base', base)}**"))
+    return "在途汇款", out
 
 
 def _accounts(p: dict, n: Names, base: str, t: _Tables):
     """账户有多少：按原来的币种列，一种货币一个合计；说了以哪种货币展示的才写净资产、每个账户折成多少。归档、中转的账本那边就没列。"""
     rows, top, converted = p.get("rows") or [], p.get("top"), p.get("converted")
     if not top:  # 点名问的一个账户
-        title = f"{rows[0]['name']}现在有多少" if len(rows) == 1 else "账户现在有多少"
+        title = f"{rows[0]['name']}净值" if len(rows) == 1 else "账户净值"
         out = []
     elif converted:
-        transit = f"（含在路上的 {base_money(top['in_transit'], base)}）" if _dec(top.get("in_transit")) else ""
+        transit = f"（含在途 {base_money(top['in_transit'], base)}）" if _dec(top.get("in_transit")) else ""
         title = f"净资产 {base_money(top['net_worth'], base)}"
-        out = [md(f"资产 {base_money(top['assets'], base)}{transit} · 负债 {base_money(top['debt'], base)}", grey=True)]
+        out = [md(f"资产合计 {base_money(top['assets'], base)}{transit} · 负债合计 {base_money(top['debt'], base)}", grey=True)]
     else:
-        title, out = "账户现在有多少", []
+        title, out = "账户净值", []
     if not rows:
-        return title, out + [md("这个账户里没有钱" if not top else "一个有钱的账户都没有")]
+        return title, out + [md("账户无余额" if not top else "暂无有余额的账户")]
     if len(rows) > 1 and t.room():
         # 一个账户一条，长短按折成本位币的比；条后面写原来的币种（说了以哪种货币展示的写折成它的）
         items = [(r["name"], r["value_base"],
                   base_money(r["value_base"], base) if converted
-                  else "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱") for r in rows]
+                  else "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "无余额") for r in rows]
         spec, height = hbar(items)
         out += t.chart(spec, height)
     else:
         table = []
         for r in rows:
-            money = "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "没有钱"
+            money = "、".join(amt(x["value"], x["currency"]) for x in r["rows"]) or "无余额"
             other = converted and any(x["currency"] != base for x in r["rows"]) and _dec(r.get("value_base"))
             table.append([r["name"], money, base_money(r["value_base"], base) if other else ""])
-        columns = [("name", "账户", "left"), ("money", "有多少", "right")]
+        columns = [("name", "账户", "left"), ("money", "净值", "right")]
         if converted:
             columns.append(("base", f"折{calc.currency_name(base)}", "right"))
         else:
@@ -793,13 +796,13 @@ def _month(p: dict, n: Names, base: str, t: _Tables):
     items = p.get("income_items") or []
     parts = [("收入", get("income"), base_money(get("income"), base))]
     if get("other_in"):
-        parts.append(("其他进来的", get("other_in"), base_money(get("other_in"), base)))
-    parts += [("花销", -get("spend"), base_money(-get("spend"), base)), ("投资涨跌", get("invest"), signed(get("invest"), base)),
-              ("汇率涨跌", get("fx"), signed(get("fx"), base)),
-              ("利息和费用", get("interest") + get("costs"), signed(get("interest") + get("costs"), base))]
+        parts.append(("其他流入", get("other_in"), base_money(get("other_in"), base)))
+    parts += [("支出（轧差）", -get("spend"), base_money(-get("spend"), base)), ("投资盈亏", get("invest"), signed(get("invest"), base)),
+              ("汇兑盈亏", get("fx"), signed(get("fx"), base)),
+              ("利息与费用", get("interest") + get("costs"), signed(get("interest") + get("costs"), base))]
     income = "、".join(i["name"] for i in items)
-    title = f"{name}的账" + (f"（到 {n.day(p.get('to'))}）" if p.get("partial") else "")
-    out = [md(f"净资产 **{signed(p.get('change'), base)}**，{'现在' if p.get('partial') else '月底'} "
+    title = f"{name}账目" + (f"（到 {n.day(p.get('to'))}）" if p.get("partial") else "")
+    out = [md(f"净资产 **{signed(p.get('change'), base)}**，{'当前' if p.get('partial') else '月末'} "
               f"{base_money(p.get('net_end'), base)}")]
     if t.room():  # 进来的绿、出去的红，零在中间
         spec, height = hbar(parts, signed=True)
@@ -807,7 +810,7 @@ def _month(p: dict, n: Names, base: str, t: _Tables):
         if income:
             out.append(md(f"收入：{plain(income)}", size="notation", grey=True))
     else:
-        out += t.table([("what", "哪样", "left"), ("amount", "多少", "right"), ("note", "说明", "left")],
+        out += t.table([("what", "项目", "left"), ("amount", "金额", "right"), ("note", "说明", "left")],
                        [[what, text, income if what == "收入" else ""] for what, _, text in parts])
     return title, out
 
@@ -829,28 +832,28 @@ def _ratio(x) -> str:
 
 
 def _trades(p: dict, n: Names, base: str, t: _Tables):
-    span = n.span(p.get("from"), p.get("to")) + (f"，只看 {p['symbol']}" if p.get("symbol") else "")
+    span = n.span(p.get("from"), p.get("to")) + (f"，仅 {p['symbol']}" if p.get("symbol") else "")
     out = []
     for r in p.get("rows") or []:
         if out:
             out.append(HR)
         if r.get("empty"):
-            out.append(md(f"**{plain(r['name'])}** 还没有交易日志，先在「设置」页签导入"))
+            out.append(md(f"**{plain(r['name'])}** 暂无交易日志，请在「设置」页签导入"))
             continue
         if not r.get("count"):
-            out.append(md(f"**{plain(r['name'])}** {plain(span)}没有平掉的交易" + (f"，还拿着 {r['open']} 笔" if r.get("open") else "")))
+            out.append(md(f"**{plain(r['name'])}** {plain(span)}无已平仓交易" + (f"，持仓中 {r['open']} 笔" if r.get("open") else "")))
             continue
-        out.append(md(f"**{plain(r['name'])}** {plain(span)}平了 {r['count']} 笔，净盈亏 **{usd(r.get('net'), sign=True)}**"))
-        rows = [["胜率", pct(r.get("win_rate")), f"赚 {r['wins']} 笔、亏 {r['losses']} 笔"],
+        out.append(md(f"**{plain(r['name'])}** {plain(span)}已平仓 {r['count']} 笔，净盈亏 **{usd(r.get('net'), sign=True)}**"))
+        rows = [["胜率", pct(r.get("win_rate")), f"盈利 {r['wins']} 笔、亏损 {r['losses']} 笔"],
                 ["盈亏比", _ratio(r.get("payoff")), f"利润因子 {_ratio(r.get('profit_factor'))}"]]
-        for label, x in (("最大的一笔赚", r.get("largest_win")), ("最大的一笔亏", r.get("largest_loss"))):
+        for label, x in (("最大单笔盈利", r.get("largest_win")), ("最大单笔亏损", r.get("largest_loss"))):
             if x:
                 rows.append([label, usd(x["pnl"], sign=True), f"{x['label']}（{n.day(x['exit_date'])}）"])
         if _dec(r.get("fees")):
-            rows.append(["手续费", usd(r["fees"]), ""])
+            rows.append(["交易费", usd(r["fees"]), ""])
         if r.get("open"):
-            rows.append(["还拿着", f"{r['open']} 笔", ""])
-        out += t.table([("what", "看什么", "left"), ("value", "多少", "right"), ("note", "说明", "left")], rows)
+            rows.append(["持仓中", f"{r['open']} 笔", ""])
+        out += t.table([("what", "指标", "left"), ("value", "数值", "right"), ("note", "说明", "left")], rows)
         days = r.get("days") or []
         if len(days) > 1 and t.room():
             out += _pnl_bars(days, n, t)
@@ -861,14 +864,14 @@ def _pnl_bars(days: list[dict], n: Names, t: _Tables) -> list[dict]:
     """每天平仓的盈亏柱子；超过 60 天的按周加起来（一周记在那周一）。"""
     if len(days) <= 60:
         items = [(n.day(d["day"]), d["pnl"], usd(d["pnl"], sign=True)) for d in days]
-        return t.chart(vbar(items, "那天平仓的盈亏"), 180, "每天平仓的盈亏（美元）")
+        return t.chart(vbar(items, "当日平仓盈亏"), 180, "每日平仓盈亏（美元）")
     weeks: dict[date, Decimal] = {}
     for d in days:
         day = date.fromisoformat(str(d["day"])[:10])
         monday = day - timedelta(days=day.weekday())
         weeks[monday] = weeks.get(monday, Decimal(0)) + (_dec(d["pnl"]) or Decimal(0))
     items = [(n.day(w), v, usd(v, sign=True)) for w, v in sorted(weeks.items())]
-    return t.chart(vbar(items, "那周平仓的盈亏"), 180, "每周平仓的盈亏（美元，按周一写）")
+    return t.chart(vbar(items, "当周平仓盈亏"), 180, "每周平仓盈亏（美元，按周一记）")
 
 
 def _invest(p: dict, n: Names, base: str, t: _Tables):
@@ -876,19 +879,19 @@ def _invest(p: dict, n: Names, base: str, t: _Tables):
     rows = [[r["label"], signed(r.get("gain"), base), pct(r.get("return_pct")),
              pct(r["bench_return_pct"]) if bench and r.get("bench_return_pct") is not None else "",
              pct(r.get("max_drawdown"))] for r in p.get("rows") or []]
-    out = t.table([("span", "哪段", "left"), ("gain", "涨跌", "right"), ("ret", "收益率", "right"),
+    out = t.table([("span", "区间", "left"), ("gain", "投资盈亏", "right"), ("ret", "时间加权收益率", "right"),
                    ("bench", bench or "基准", "right"), ("dd", "最大回撤", "right")], rows)
     series = p.get("series") or []
     if len(series) > 1 and t.room():
         # 第一个点是这段开始的时候（从 0% 起），横轴上写成前一个月
         x = lambda k, s: _month_short(calc.month_key(calc.add_months(date.fromisoformat(s["month"] + "-01"), -1)) if k == 0
                                       else s["month"], n)
-        values = [{"x": x(k, s), "y": round(_num(s["ret"]), 2), "s": "收益率", "text": pct(s["ret"])} for k, s in enumerate(series)]
+        values = [{"x": x(k, s), "y": round(_num(s["ret"]), 2), "s": "时间加权收益率", "text": pct(s["ret"])} for k, s in enumerate(series)]
         values += [{"x": x(k, s), "y": round(_num(s["bench"]), 2), "s": bench, "text": pct(s["bench"])}
                    for k, s in enumerate(series) if bench and s.get("bench") is not None]
         label = (p.get("rows") or [{}])[-1].get("label") or ""
-        out += t.chart(lines(values, "{label}%"), LINE_H, f"{label}的收益率" + (f"和{bench}" if values[-1]["s"] == bench else ""))
-    return "投资收益", out
+        out += t.chart(lines(values, "{label}%"), LINE_H, f"{label}的时间加权收益率" + (f"和{bench}" if values[-1]["s"] == bench else ""))
+    return "投资盈亏", out
 
 
 def _moves(p: dict, n: Names, base: str, t: _Tables):
@@ -898,7 +901,7 @@ def _moves(p: dict, n: Names, base: str, t: _Tables):
     title = f"{n.span(p.get('from'), p.get('to'))}{who}的{kind}流水"
     rows = p.get("rows") or []
     if not rows:
-        return title, [md("这段日子没有" + (kind or "流水"))]
+        return title, [md("期间无" + (kind or "流水"))]
     table = []
     for r in rows:
         fa, ta = n.account(r.get("from_account")), n.account(r.get("to_account"))
@@ -913,12 +916,12 @@ def _moves(p: dict, n: Names, base: str, t: _Tables):
         elif k == "exchange":
             what, money = f"换汇 {fa}", f"{famt} → {tamt}"
         else:
-            name = "定投" if k == "dca" else MOVE_KINDS.get(k, k)
+            name = "定投" if k == "dca" else move_name(k, r.get("with_fx"))
             what, money = f"{name} {fa} → {ta}", famt if famt == tamt else f"{famt} → {tamt}"
-        table.append([n.day(r["on_date"]), what + ("（在路上）" if r.get("in_transit") else ""), money])
-    out = t.table([("day", "日子", "left"), ("what", "什么", "left"), ("amount", "多少", "right")], table)
+        table.append([n.day(r["on_date"]), what + ("（在途）" if r.get("in_transit") else ""), money])
+    out = t.table([("day", "日期", "left"), ("what", "类型", "left"), ("amount", "金额", "right")], table)
     if p.get("more"):
-        out.append(md(f"还有 {p['more']} 条，去流水页签看", grey=True))
+        out.append(md(f"还有 {p['more']} 条，前往流水页签查看", grey=True))
     return title, out
 
 
@@ -927,21 +930,21 @@ def _rates(p: dict, n: Names, base: str, t: _Tables):
     for r in p.get("rows") or []:
         name = calc.currency_name(r["currency"])
         if r.get("rate") is None:
-            rows.append([f"1 {name}", "还没取到", ""])
+            rows.append([f"1 {name}", "未获取", ""])
             continue
         # 取到的是好几天以前的才写哪天的（周末、放假没有新的不用说）
         old = r.get("date") and (date.fromisoformat(str(p.get("on_date"))[:10]) - date.fromisoformat(str(r["date"])[:10])).days > 3
-        rows.append([f"1 {name}", f"{_rate(_dec(r['rate']))} 人民币", f"{n.day(r['date'])} 的，好几天没取到新的了" if old else ""])
+        rows.append([f"1 {name}", f"{_rate(_dec(r['rate']))} 人民币", f"{n.day(r['date'])} 的汇率，近几天未更新" if old else ""])
     now = str(p.get("on_date"))[:10] == n.today.isoformat()
-    out = t.table([("cur", "货币", "left"), ("rate", "合", "right"), ("note", "说明", "left")], rows)
+    out = t.table([("cur", "货币", "left"), ("rate", "汇率", "right"), ("note", "说明", "left")], rows)
     for r in p.get("rows") or []:
         history = r.get("history") or []
         if len(history) > 1 and t.room():
             name = calc.currency_name(r["currency"])
             values = [{"x": n.day(h["date"]), "y": round(_num(h["rate"]), 6), "s": f"1 {name}",
                        "text": f"{_rate(_dec(h['rate']))} 人民币"} for h in history]
-            out += t.chart(lines(values, "{label}"), 180, f"1 {name}合多少人民币，近 3 个月")
-    return f"{'现在' if now else n.day(p.get('on_date'))}的汇率", out
+            out += t.chart(lines(values, "{label}"), 180, f"1 {name}兑人民币，近 3 个月")
+    return ("当前汇率" if now else f"{n.day(p.get('on_date'))} 的汇率"), out
 
 
 # ---------- 模型排的卡片（对话里的 show）：照它排的画，数照单位写；对不上看过的账本数的标「模型算的」 ----------
@@ -971,7 +974,7 @@ def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
     from .chat import _number_cells
     p = d.get("payload") or {}
     if d.get("problems"):
-        return "卡片没画成", [md("⚠️ " + "；".join(plain(x) for x in d["problems"]))]
+        return "卡片生成失败", [md("⚠️ " + "；".join(plain(x) for x in d["problems"]))]
     out: list[dict] = []
     for b in p.get("blocks") or []:
         kind, title = b.get("type"), b.get("title") or None
@@ -1021,8 +1024,8 @@ def shown(d: dict, n: Names, t: _Tables) -> tuple[str, list[dict]]:
                 out += t.table([("x", title or "", "left"), ("s", "", "left"), ("y", "", "right")],
                                [[v["x"], v["s"], v["text"]] for v in values])
     if any(c.get("ok") is False for c in _number_cells(p)):
-        out.append(md(f"{CALC_MARK} 是模型自己算的，这一句看过的账本数里没有这个数", size="notation", grey=True))
-    return p.get("title") or "账本里的数", out
+        out.append(md(f"{CALC_MARK} 模型算的：本轮查看的账本数据中没有此数", size="notation", grey=True))
+    return p.get("title") or "账本数据", out
 
 
 def _axis(unit: str) -> str:
@@ -1066,9 +1069,9 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
     if len(can) > 1:
         ids = [d["id"] for d in can]
         elements.append(HR)
-        elements.append(buttons([("全存", "save", ids, "primary"), ("都不要", "drop", ids, "default")]))
+        elements.append(buttons([("全部保存", "save", ids, "primary"), ("全部放弃", "drop", ids, "default")]))
     if looked:
-        elements.append(md("看了账本里的：" + "、".join(dict.fromkeys(looked)), size="notation", grey=True))
+        elements.append(md("已查看账本：" + "、".join(dict.fromkeys(looked)), size="notation", grey=True))
     title, color = _header(drafts, can, answer_titles)
     if title and len(answer_titles) == 1 and len(drafts) == 1:  # 只问了一样：标题栏写它，底下不再写一遍
         elements = [e for e in elements if e != md(f"**{plain(answer_titles[0])}**")]
@@ -1078,15 +1081,15 @@ def turn(message: dict, n: Names, find=lambda _id: None) -> dict:
 def _header(drafts: list[dict], can: list[dict], answer_titles: list[str]) -> tuple[str | None, str]:
     records = [d for d in drafts if d["kind"] not in ("answer", "card")]
     if can:
-        return ("草稿 · 等你存" if len(can) == 1 else f"{len(can)} 张草稿 · 等你存"), "blue"
+        return ("草稿 · 待保存" if len(can) == 1 else f"{len(can)} 张草稿 · 待保存"), "blue"
     if any(d.get("problems") and d["status"] == "pending" for d in records):
-        return "草稿没填好", "orange"
+        return "草稿未填完整", "orange"
     if records:
         if any(d["status"] == "saved" for d in records):
-            return "存好了", "green"
-        return "不要了", "grey"
+            return "已保存", "green"
+        return "已放弃", "grey"
     if answer_titles:
-        return (answer_titles[0] if len(answer_titles) == 1 else "账本算的数"), "indigo"
+        return (answer_titles[0] if len(answer_titles) == 1 else "账本数据"), "indigo"
     return None, "blue"
 
 
@@ -1096,7 +1099,7 @@ LEVEL = {"red": "🔴", "warn": "🟠", "info": "🔵"}
 
 
 REMIND = "remind"
-DONE_LABEL = {"loan": "已还", "dca": "已扣", "through": "到上个月都按计划还了"}
+DONE_LABEL = {"loan": "确认还款", "dca": "确认扣款", "through": "批量确认至上月"}
 
 
 def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
@@ -1106,9 +1109,9 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
     n = Names([], today)
     elements = []
     if due:
-        elements.append(md("**要还、要扣的**"))
+        elements.append(md("**待还款、待扣款**"))
         for r in due:
-            late = "（过了还没确认）" if str(r["due"]) < today.isoformat() and not r.get("done") else ""
+            late = "（逾期）" if str(r["due"]) < today.isoformat() and not r.get("done") else ""
             elements.append(_remind_line(f"{plain(n.day(r['due']))} {plain(r['text'])}{late}", r, today))
     if alerts:
         if elements:
@@ -1117,11 +1120,11 @@ def reminders(today: date, due: list[dict], alerts: list[dict]) -> dict:
             elements.append(_remind_line(f"{LEVEL.get(a.get('level'), '🔵')} {plain(a['text'])}", a, today))
     todo = [x for x in [*due, *alerts] if x.get("act") and not x.get("done")]
     if todo:
-        elements.append(md("按计划还了、扣了的点一下；金额、日子和计划不一样的，在这里直接说一句", size="notation", grey=True))
+        elements.append(md("已按计划还款、扣款的点按钮确认；金额、日期与计划不同的，直接在这里说明", size="notation", grey=True))
     red = any(a.get("level") == "red" and not a.get("done") for a in alerts) or \
         any(str(r["due"]) < today.isoformat() and not r.get("done") for r in due)
     left = todo or [x for x in [*due, *alerts] if not x.get("act") and not x.get("done")]
-    return card(elements, f"今天的提醒 · {n.day_week(today)}", "red" if red else "orange" if left else "green")
+    return card(elements, f"今日提醒 · {n.day_week(today)}", "red" if red else "orange" if left else "green")
 
 
 def _remind_line(text: str, item: dict, today: date) -> dict:
@@ -1140,7 +1143,7 @@ def _remind_line(text: str, item: dict, today: date) -> dict:
 
 
 MONTH_END_OK = "month_end_ok"
-_DONE = {"saved": "✅ 记了", "filled": "填过了，没再记", "gone": "不用对了（归档、中转或者销户了）"}
+_DONE = {"saved": "✅ 已记录", "filled": "已更新过，未重复记录", "gone": "无需核对（已归档、中转或销户）"}
 
 
 IMPORT = "import"
@@ -1150,13 +1153,13 @@ def file_ask(name: str, accounts: list[dict], value: dict) -> dict:
     """飞书上收到一个交易记录的文件（feishu.Bot.ask_file）：不认是哪家的，问是哪个账户的，能导入的账户一个一个按钮
     （pipeline.journal_accounts）；还不能导入的（AMP）写在底下。value 是按钮带回去的消息编号、文件的 key、文件名。"""
     can = [a for a in accounts if a["can_import"]]
-    note = "点了照网页「设置」里「导入交易记录」那样导入：去掉账号存下，已经有的成交跳过，导完重算交易日志"
+    note = "点击后按网页「设置」中「导入交易记录」的方式导入：去除账号后保存，已有的成交跳过，导入后重算交易日志"
     if cannot := [a for a in accounts if not a["can_import"]]:
-        note += f"；{'、'.join(plain(a['name']) for a in cannot)}的导出还不能导入"
+        note += f"；{'、'.join(plain(a['name']) for a in cannot)}的导出暂不支持导入"
     return card([md(f"收到 {plain(name)}，是哪个账户的交易记录？"), md(note, size="notation", grey=True),
                  _button_row([(a["name"] if a["broker"] in a["name"] else f"{a['name']}（{a['broker']}）",
                                {"act": IMPORT, "account": a["id"], **value}, "default") for a in can])],
-                "导进哪个账户", "blue")
+                "选择导入账户", "blue")
 
 
 def thinking(done: list[str], doing: str, seconds: int) -> dict:
@@ -1169,21 +1172,21 @@ def thinking(done: list[str], doing: str, seconds: int) -> dict:
 
 def file_busy(name: str, account: str) -> dict:
     """点了账户、后台在导入：按钮拿掉，免得点两次。"""
-    return card([md(f"{plain(name)} 在导入{plain(account)}，好了换掉这张")], "在导入", "blue")
+    return card([md(f"{plain(name)} 正在导入{plain(account)}，完成后更新此卡片")], "导入中", "blue")
 
 
 def file_done(name: str, account: str, got: dict | None = None, error: str | None = None, rebuilding: bool = False) -> dict:
     """导完了（got 是 pipeline.add_file 回的）或者没导成（error）；写法照网页「导入交易记录」。"""
     if error:
-        return card([md(f"{plain(name)} 没导进{plain(account)}：{plain(error)}")], "没导入", "orange")
+        return card([md(f"{plain(name)} 未能导入{plain(account)}：{plain(error)}")], "导入失败", "orange")
     lines = [f"{plain(name)}：" + (f"{got['executions']} 笔成交、{got['cash_flows']} 条资金流水，新增 {got['added']} 笔、"
-                                   f"{got['flows_added']} 条" if got["new"] else "传过了")]
+                                   f"{got['flows_added']} 条" if got["new"] else "已导入过")]
     lines += [f"⚠️ {plain(w)}" for w in (got.get("warnings") or [])[:3]]
     elements = [md("\n".join(lines))]
     if rebuilding:
-        elements.append(md("在重算交易日志，算完到网页「交易」页签看；导错了到网页「设置」里「导入交易记录」删掉这份",
+        elements.append(md("正在重算交易日志，完成后在网页「交易」页签查看；导错的到网页「设置」的「导入交易记录」删除这份",
                            size="notation", grey=True))
-    return card(elements, f"导进了{account}", "green")
+    return card(elements, f"已导入{account}", "green")
 
 
 def month_end_card(me: date, rows: list[dict]) -> dict:
@@ -1199,26 +1202,26 @@ def month_end_card(me: date, rows: list[dict]) -> dict:
         if st in _DONE:
             line += f" · {_DONE[st]}"
         elif st == "changed":
-            line += f" · ⚠️ 按流水算的变了（刚才是 {amt(r['was'], r['currency'])}），没记，再对一下"
+            line += f" · ⚠️ 账面余额已变动（原为 {amt(r['was'], r['currency'])}），未记录，请再次核对"
         lines.append(line)
     waiting = [r for r in rows if r.get("status") in (None, "changed")]
     elements = [md("\n".join(lines))]
     if waiting:
-        elements.append(md(f"账本按流水算的 {me:%m-%d} 晚上的数，跟 App 里的对一下。对不上的先在这里说一句「{plain(waiting[0]['name'])} "
-                           f"{me.month} 月底是……」或者到网页的「每月」里填，剩下的点「都对上了」，按上面的数记成 {me:%m-%d} 的余额",
+        elements.append(md(f"以上为 {me:%m-%d} 晚的账面余额，请与 App 核对。不一致的直接在这里说「{plain(waiting[0]['name'])} "
+                           f"{me.month} 月末是……」或到网页「每月」更新，其余点「全部一致」，按上面的数记为 {me:%m-%d} 的余额",
                            size="notation", grey=True))
         value = {"act": MONTH_END_OK, "month_end": me.isoformat(),
                  "rows": [[r["account_id"], r["currency"], str(r["amount"])] for r in waiting]}
-        elements.append(_button_row([("都对上了", value, "primary")]))
-        return card(elements, f"{me.month} 月底的余额对一下", "blue")
-    elements.append(md(f"记成了 {me:%m-%d} 的余额，要改到网页的「每月」里改", size="notation", grey=True))
-    return card(elements, f"{me.month} 月底的余额 · 对完了", "green")
+        elements.append(_button_row([("全部一致", value, "primary")]))
+        return card(elements, f"{me.month} 月末余额核对", "blue")
+    elements.append(md(f"已记为 {me:%m-%d} 的余额，如需修改请到网页「每月」", size="notation", grey=True))
+    return card(elements, f"{me.month} 月末余额 · 已核对", "green")
 
 
 # ---------- 每周维护账户（第 28 节） ----------
 
 WEEK_OK = "week_ok"
-_WEEK_DONE = {"saved": "✅ 记了", "filled": "✅ 填过了", "gone": "不用对了（不是常用的了，或者销户了）"}
+_WEEK_DONE = {"saved": "✅ 已记录", "filled": "✅ 已更新", "gone": "无需核对（已取消常用或已销户）"}
 
 
 def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
@@ -1233,11 +1236,11 @@ def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
     s = parts.get("schwab")
     if s:
         if s["done"]:
-            line = f"✅ {plain(s['name'])}导入到 {n.day_week(s['through'] or s['target'])} 了"
+            line = f"✅ {plain(s['name'])}已导入至 {n.day_week(s['through'] or s['target'])}"
         else:
-            got = f"导入到 {n.day_week(s['through'])}" if s["through"] else "还没导入过"
-            line = (f"{plain(s['name'])}{got}，到 {n.day_week(s['target'])} 收盘的还没导：嘉信的网站上导出交易历史（JSON），"
-                    f"直接发给账房")
+            got = f"已导入至 {n.day_week(s['through'])}" if s["through"] else "尚未导入"
+            line = (f"{plain(s['name'])}{got}，截至 {n.day_week(s['target'])} 收盘的交易未导入：在嘉信网站导出交易历史（JSON），"
+                    f"发给账房")
         elements += [md(f"**{plain(s['name'])}**"), md(line)]
     shown = {(a, c) for a, c in spec.get("rows") or []}
     rows = [r for r in parts.get("rows") or [] if not r["filled"] or (r["account_id"], r["currency"]) in shown
@@ -1250,7 +1253,7 @@ def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
             st = status.get((r["account_id"], r["currency"]), {})
             line = f"- {what} {amt(r['amount'], r['currency'])}"
             if st.get("status") == "changed":
-                line += f" · ⚠️ 按流水算的变了（刚才是 {amt(st['was'], r['currency'])}），没记，再对一下"
+                line += f" · ⚠️ 账面余额已变动（原为 {amt(st['was'], r['currency'])}），未记录，请再次核对"
                 waiting.append(r)
             elif st.get("status") in _WEEK_DONE:
                 line += f" · {_WEEK_DONE[st['status']]}"
@@ -1261,35 +1264,35 @@ def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
             lines.append(line)
         if elements:
             elements.append(HR)
-        elements += [md("**常用账户的余额**"), md("\n".join(lines))]
+        elements += [md("**常用账户余额**"), md("\n".join(lines))]
         if waiting:
-            elements.append(md(f"账本按流水算的现在的数，跟 App 里的对一下。对不上的先在这里说一句「{plain(waiting[0]['name'])}是……」"
-                               f"或者到网页上填，剩下的点「都对上了」，按上面的数记成点的那天的余额", size="notation", grey=True))
+            elements.append(md(f"以上为当前账面余额，请与 App 核对。不一致的直接在这里说「{plain(waiting[0]['name'])}是……」"
+                               f"或到网页更新，其余点「全部一致」，按上面的数记为当天的余额", size="notation", grey=True))
             value = {"act": WEEK_OK, "spec": spec,
                      "rows": [[r["account_id"], r["currency"], str(r["amount"])] for r in waiting]}
-            elements.append(_button_row([("都对上了", value, "primary")]))
+            elements.append(_button_row([("全部一致", value, "primary")]))
     end = spec.get("cn", {}).get("end")
     if parts.get("short"):
         lines = []
         for r in parts["short"]:
             items = "、".join(f"{plain(label)} {amt(v, r['currency'])}" for label, v in r["items"])
-            lines.append(f"- {plain(r['name'])}到 {n.day_week(end)} 要扣 {amt(r['total'], r['currency'])}（{items}），"
-                         f"按流水算有 {amt(r['have'], r['currency'])}，差 {amt(r['gap'], r['currency'])}")
+            lines.append(f"- {plain(r['name'])}截至 {n.day_week(end)} 待扣款 {amt(r['total'], r['currency'])}（{items}），"
+                         f"账面余额 {amt(r['have'], r['currency'])}，差额 {amt(r['gap'], r['currency'])}")
         if elements:
             elements.append(HR)
-        elements += [md("**要扣的不够**"), md("\n".join(lines))]
+        elements += [md("**扣款余额不足**"), md("\n".join(lines))]
     if parts.get("transit"):
         lines = [f"- {plain(r['name'])} {amt(r['amount'], r['currency'])}"
-                 + (f"（{n.day(r['since'])} 以后没动）" if r["since"] else "") for r in parts["transit"]]
+                 + (f"（{n.day(r['since'])} 后无变动）" if r["since"] else "") for r in parts["transit"]]
         if elements:
             elements.append(HR)
-        elements += [md("**中转账户剩着钱**"), md("\n".join(lines)),
-                     md("多半是漏记了一笔转出；就是放着的，填一下余额", size="notation", grey=True)]
+        elements += [md("**中转账户余额未清**"), md("\n".join(lines)),
+                     md("多为漏记转出；确为留存的，请更新余额", size="notation", grey=True)]
     if parts.get("to_close"):
-        names = "、".join(plain(r["name"]) + (f"（剩 {'、'.join(amt(v, c) for c, v in r['left'])}）" if r["left"] else "")
+        names = "、".join(plain(r["name"]) + (f"（剩余 {'、'.join(amt(v, c) for c, v in r['left'])}）" if r["left"] else "")
                          for r in parts["to_close"])
-        elements.append(md(f"还没销户：{names}；销了在网页上填销户日期", size="notation", grey=True))
+        elements.append(md(f"待销户：{names}；销户后在网页填写销户日期", size="notation", grey=True))
     pending = bool((s and not s["done"]) or waiting)
     color = "orange" if pending else "blue" if parts.get("short") or parts.get("transit") else "green"
-    title = f"这周的账户 · {n.day_week(today)}" + ("，今天最后一遍" if spec.get("last") and pending else "")
+    title = f"本周账户核对 · {n.day_week(today)}" + ("（今日最后一次）" if spec.get("last") and pending else "")
     return card(elements, title, color)

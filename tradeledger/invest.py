@@ -1,7 +1,7 @@
-"""「投资」页签（方案第 22 节）：所有投资账户合起来。
+"""所有投资账户合起来（方案第 22 节）：总览的「今年投资收益率」，对话、飞书问投资收益、持仓。投资页 12-05 删了。
 
 算哪些钱和每月的「投资涨跌」一样：所有股票，加上非银行账户的余额（monthly.py 就是这么分的），所以这里的总收益等于每月投资涨跌的合计。
-用途只用来分开比定投和主动，不决定算不算。手填账户只有月度真数，合起来的都按月算，不插值。
+手填账户只有月度真数，合起来的都按月算，不插值。
 """
 
 from __future__ import annotations
@@ -11,8 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from . import assets, monthly
-from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, assets_as_of, day, fx_pools,
-                   has_holdings, index, read_as_of, start_day, synced_pending)
+from .calc import ONE, ZERO, Converter, D, Market, add_months, assets_as_of, index
 from .journal.journal import parse_option
 
 PERIODS = {"ytd": "今年", "12m": "近 12 个月", "all": "全部"}
@@ -24,8 +23,8 @@ def in_range(acct: dict, it: dict) -> bool:
 
 
 def holdings(data: dict, today: date, base: str, account_id: int | None = None, states: dict[int, dict] | None = None) -> dict:
-    """合并持仓：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
-    account_id：只算这一个账户的（对话里问某个账户的持仓）。states：今天的账户算好了的（ledger.load_states）。"""
+    """持仓（对话里问的）：同一标的跨账户合起来，期权挂到标的下面；账户的余额（券商的现金、基金、理财、期货权益）一个账户一行。
+    account_id：只算这一个账户的。states：今天的账户算好了的（ledger.load_states）。"""
     ix = index(data)
     market = Market(data["rates"], data["prices"])
     conv = Converter(market, base)
@@ -114,37 +113,21 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
         picked = [m for m in months if m["month"] >= cut]
     else:
         picked = months
-    detail: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    by_group: dict[str, dict] = {}
     by_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
     by_account: dict[tuple, dict] = {}
-    # 选的都是最近的几个月：这段开始时的钱是前一个月底的；前面没有月份的从 0 起，第一次记的数算投进去的
-    before = months[len(months) - len(picked) - 1] if picked and len(picked) < len(months) else None
-    end = principal = _range_end(before) if before else ZERO
-    gained = fx = ZERO
+    gained = ZERO
     # 从这段开始的那一天起算：两条都从 1 出发
     series = [{"month": picked[0]["from"].strftime("%Y-%m"), "index": ONE, "bench": ONE if bench else None, "drawdown": ZERO,
-               "bench_drawdown": ZERO if bench else None, "value": end, "principal": principal, "invest": ZERO, "fx": ZERO}] if picked else []
+               "bench_drawdown": ZERO if bench else None}] if picked else []
     index_ = peak = bench_peak = ONE
     bench_start = _bench_at(bench, picked[0]["from"].isoformat()) if picked and bench else None
     for m in picked:
-        for k, v in m["invest_detail"].items():
-            detail[k] += v
-        month_class: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        month_group: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        month_account: dict[str, Decimal] = defaultdict(lambda: ZERO)
         for it in m["invest_items"].values():
             by_class[it["class"]] += it["value"]
-            month_class[it["class"]] += it["value"]
-            month_group[it["group"]] += it["value"]
-            g = by_group.setdefault(it["group"], {"key": it["group"], "class": it["class"], "value": ZERO, "accounts": set()})
-            g["value"] += it["value"]
-            g["accounts"] |= it["accounts"]
         for r in m["accounts"]:
             if r["invest_base"]:
                 a = by_account.setdefault(r["account_id"], {"account_id": r["account_id"], "name": r["name"], "value": ZERO})
                 a["value"] += r["invest_base"]
-                month_account[str(r["account_id"])] += r["invest_base"]
         ret = _month_return(m)
         if ret is not None:
             index_ *= ONE + ret
@@ -152,144 +135,22 @@ def period(months: list[dict], key: str, today: date, bench: list[tuple[str, Dec
         b = _bench_at(bench, m["to"].isoformat()) if bench else None
         b_index = b / bench_start if b and bench_start else None
         bench_peak = max(bench_peak, b_index) if b_index else bench_peak
-        # 投资的钱的变化拆三块：投进去的（净转入、新记的账户）、投资涨跌、汇率（上个月底的钱换成这个月底的汇率差多少）
-        principal += m["range_flow"] + m["range_new"]
-        fx += m["range_base"] - m["range_new"] - end
         gained += m["components"]["invest"]
-        end = _range_end(m)
         series.append({"month": m["month"], "index": index_, "bench": b_index, "drawdown": index_ / peak - 1,
-                       "bench_drawdown": b_index / bench_peak - 1 if b_index else None, "partial": m["partial"], "value": end, "principal": principal,
-                       "invest": gained, "fx": fx, "gain": m["components"]["invest"], "by_class": dict(month_class), "by_group": dict(month_group),
-                       "by_account": dict(month_account)})
-    gross = detail["price"] + detail["dividend"] + detail["interest"] + detail["other"]
+                       "bench_drawdown": b_index / bench_peak - 1 if b_index else None, "partial": m["partial"]})
     deepest = min(series, key=lambda x: x["drawdown"], default=None)
     bench_dd = [x["bench_drawdown"] for x in series if x["bench_drawdown"] is not None]
     return {"key": key, "label": PERIODS[key], "gain": gained, "return_pct": (index_ - 1) * 100 if picked else None,
-            "max_drawdown": deepest["drawdown"] * 100 if deepest else None, "max_drawdown_month": deepest["month"] if deepest and deepest["drawdown"] else None,
-            "bench_max_drawdown": min(bench_dd) * 100 if bench_dd else None,
-            "gross": gross, "net": gross + detail["fees"] + detail["margin_interest"] + detail["tax"], "detail": dict(detail),
-            "by_group": sorted(by_group.values(), key=lambda g: -abs(g["value"])),
+            "max_drawdown": deepest["drawdown"] * 100 if deepest else None, "bench_max_drawdown": min(bench_dd) * 100 if bench_dd else None,
             "by_class": [{"key": k, "label": assets.CLASSES.get(k, k), "value": by_class[k]} for k in assets.CLASSES if by_class.get(k)],
             "by_account": sorted(by_account.values(), key=lambda a: -abs(a["value"])), "series": series}
 
 
-def fx_split(data: dict, today: date, base: str, states: dict[int, dict] | None = None) -> dict:
-    """本位币拆解：原币的收益折本位币，加纯汇率，减路费。第 8 节的平均成本已经含费用和点差，不能再减一次：
-    另算一份不含它们的（fx_pools 的 pure），纯汇率 − 路费 = 第 5 节的汇率赚的。银行不算（钱进进出出的地方，第 5 节）。"""
-    ix = index(data)
-    market = Market(data["rates"], data["prices"])
-    conv = Converter(market, base)
-    pools, pure = fx_pools(data["moves"], conv)["pools"], fx_pools(data["moves"], conv, pure=True)["pools"]
-    avg = lambda p, c: p[c]["cost"] / p[c]["qty"] if c in p and p[c]["qty"] > 0 else None  # noqa: E731
-    rows: dict[str, dict] = {}
-    for aid, acct in ix["accounts"].items():
-        if acct["kind"] == "bank":
-            continue
-        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
-        for cur, value in st["values"].items():
-            invested = st["invested"].get(cur, ZERO)
-            r = conv.rate(cur, today)
-            if r is None:
-                continue
-            row = rows.setdefault(cur, {"currency": cur, "invested": ZERO, "invested_base": ZERO, "value_base": ZERO, "invest_gain": ZERO,
-                                        "pure_fx": ZERO, "road": ZERO, "avg_cost": None, "pure_cost": None})
-            row["invested"] += invested
-            row["value_base"] += value * r
-            row["invest_gain"] += (value - invested) * r
-            a, b = avg(pools, cur), avg(pure, cur)
-            if cur == base or a is None or b is None:
-                row["invested_base"] += invested * r
-                continue
-            row.update(avg_cost=a, pure_cost=b)
-            row["invested_base"] += invested * a
-            row["pure_fx"] += invested * (r - b)
-            row["road"] += invested * (a - b)
-    out = sorted(rows.values(), key=lambda x: -x["value_base"])
-    total = {k: sum((x[k] for x in out), ZERO) for k in ("invested_base", "value_base", "invest_gain", "pure_fx", "road")}
-    total["gain"] = total["invest_gain"] + total["pure_fx"] - total["road"]
-    return {"rows": out, "total": total}
-
-
-def _purpose(acct: dict, data: dict) -> str:
-    if acct.get("purpose"):
-        return acct["purpose"]
-    return "dca" if any(p["account_id"] == acct["id"] for p in data["dca_plans"]) else "active"
-
-
-def groups(data: dict, today: date, base: str, bench: list[tuple[str, Decimal]], bench_name: str | None,
-           states: dict[int, dict] | None = None) -> list[dict]:
-    """定投、主动分开，和「同样的出入金都买基准」比。银行只算股票那块：买的付的算投入。第一次记的数当第一笔投入。"""
-    ix = index(data)
-    market = Market(data["rates"], data["prices"])
-    conv = Converter(market, base)
-    usd = Converter(market, "USD")
-    out: dict[str, dict] = {}
-    last = bench[-1][1] if bench else None
-
-    def flow(g: dict, amount: Decimal, cur: str, d: date) -> None:
-        g["invested"] += conv(amount, cur, d)
-        price = _bench_at(bench, d.isoformat())
-        if price:
-            g["units"] += usd(amount, cur, d) / price
-
-    for aid, acct in ix["accounts"].items():
-        if acct.get("closed_on") and day(acct["closed_on"]) <= today:
-            continue
-        holds = has_holdings(aid, ix)
-        if acct["kind"] == "bank" and not holds:
-            continue
-        start = start_day(acct, ix)
-        if start is None:
-            continue
-        st = (states or {}).get(aid) or account_state(acct, ix, market, today)
-        key = _purpose(acct, data)
-        g = out.setdefault(key, {"key": key, "label": {"dca": "定投", "active": "主动"}[key], "accounts": [], "invested": ZERO, "value": ZERO, "units": ZERO})
-        g["accounts"].append(acct["name"])
-        if acct["method"] == "journal":
-            prev = ZERO
-            for r in ix["journal_reads"]:
-                delta = D(r["deposits"]) - prev
-                prev = D(r["deposits"])
-                if delta:
-                    flow(g, delta, "USD", day(r["day"]))
-            read = read_as_of(ix["journal_reads"], today)
-            for leg in synced_pending(aid, ix, read, today) if read else []:  # 券商记录还没到的转账：现值算了，投入也要算
-                flow(g, leg["amount"], "USD", leg["date"])
-            g["value"] += conv(st["values"].get("USD", ZERO), "USD", today)
-            continue
-        if acct["kind"] == "bank":  # 只算股票那块
-            s0 = account_state(acct, ix, market, start)
-            for cur, v in s0["values"].items():
-                if v - s0["cash"].get(cur, ZERO):
-                    flow(g, v - s0["cash"].get(cur, ZERO), cur, start)
-            for t in ix["trades_by_account"].get(aid, []):
-                if day(t["on_date"]) > start:
-                    flow(g, D(t["amount"]) if t["side"] == "buy" else -D(t["amount"]), t["currency"], day(t["on_date"]))
-            for cur, v in st["values"].items():
-                g["value"] += conv(v - st["cash"].get(cur, ZERO), cur, today)
-            continue
-        for cur, v in account_state(acct, ix, market, start)["values"].items():
-            if v:
-                flow(g, v, cur, start)
-        for e in account_flow_events(aid, ix):
-            if e["role"] != "trade" and e["date"] is not None and start < e["date"] <= today:
-                flow(g, e["amount"], e["currency"], e["date"])
-        for cur, v in st["values"].items():
-            g["value"] += conv(v, cur, today)
-    rows = []
-    for g in sorted(out.values(), key=lambda g: g["key"] != "dca"):
-        shadow = conv(g["units"] * last, "USD", today) if bench and last else None
-        rows.append({**{k: g[k] for k in ("key", "label", "accounts", "invested", "value")}, "gain": g["value"] - g["invested"], "shadow": shadow,
-                     "diff": g["value"] - shadow if shadow is not None else None, "bench": bench_name})
-    return rows
-
-
-def build(data: dict, today: date, base: str = "CNY", report: dict | None = None, states: dict[int, dict] | None = None) -> dict:
-    """report 是按 base 的整份每月、states 是今天的账户（页面上读入库时算好的，ledger.load_monthly、load_states）；没给的现算。"""
+def build(data: dict, today: date, base: str = "CNY", report: dict | None = None) -> dict:
+    """report 是按 base 的整份每月（页面上读入库时算好的，ledger.load_monthly）；没给的现算。
+    empty：哪个月底都没有投资的钱（没有投资账户），总览不写今年投资收益率。"""
     report = report or monthly.build_monthly(data, today, base)
     bench_name, bench = _benchmark(data)
     months = report["months"]
-    return {"base": base, "today": today, "holdings": holdings(data, today, base, states=states),
-            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "fx": fx_split(data, today, base, states),
-            "groups": groups(data, today, base, bench, bench_name, states), "bench": bench_name,
-            "places": assets.PLACES, "classes": assets.CLASSES, "missing_rates": report["missing_rates"]}
+    return {"base": base, "today": today, "empty": not any(_range_end(m) for m in months),
+            "periods": {k: period(months, k, today, bench) for k in PERIODS}, "bench": bench_name, "missing_rates": report["missing_rates"]}

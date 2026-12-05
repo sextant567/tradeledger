@@ -96,27 +96,27 @@ export function JournalView(props: JournalViewProps) {
   const label = (key: string) => TABS.find(([k]) => k === key)?.[1] ?? key;
   const pending = <Loading page />;  // 换了页签，这个页签的统计还在算
   const loading = props.loadError
-    ? <Alert tone="bad"><TriangleAlert /><div>读不到这个页签的数据：{props.loadError.message}</div></Alert>
+    ? <Alert tone="bad"><TriangleAlert /><div>页签数据加载失败：{props.loadError.message}</div></Alert>
     : <Loading page />;
 
   let content: ReactNode;
   if (!known) {
-    content = <div className="card"><p className="muted">没有这个页签</p></div>;
+    content = <div className="card"><p className="muted">页签不存在</p></div>;
   } else if (tab === "account") {
     content = props.account === undefined ? loading : <AccountTab view={props.account} range={props.accountRange} onRange={props.onAccountRange} />;
   } else if (!stats) {
     content = loading;
   } else if (!closed && !listedOpens && sub !== "review" && tab !== "daily" && tab !== "trades" && tab !== "days") {
-    content = <div className="card"><p className="muted">这个筛选条件下没有已平仓的交易</p></div>;
+    content = <div className="card"><p className="muted">当前筛选下无已平仓交易</p></div>;
   } else if (usesTrades(tab, sub) && !byId) {
     content = loading;
   } else if (tab === "daily") {
     const daily = stats.daily;
     content = daily === undefined
       ? pending
-      : daily === null ? <div className="card"><p className="muted">还没有账户数据</p></div>
+      : daily === null ? <div className="card"><p className="muted">暂无账户数据</p></div>
       : "missing" in daily
-        ? <div className="card"><p className="muted">点「重算」以后才有</p></div>
+        ? <div className="card"><p className="muted">点「重算」后生成</p></div>
         : <DailyTab part={daily} events={head.events ?? []} scope={props.scope} onScope={props.onScope} byId={byId!} focus={focus}
           pickDay={props.pickDay} tabUrl={tabUrl} />;
   } else if (tab === "days") {
@@ -165,14 +165,14 @@ export function JournalView(props: JournalViewProps) {
         </div>
       </header>
       {props.notices}
-      {!ex.count ? <p className="muted">还没有成交记录</p> : <>
+      {!ex.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">
           <nav className="tabs journal-tabs" aria-label="交易日志页签">
             {groups.map(([label, tabs]) => (
               <Link key={label} to={tabUrl(tabs[0])} aria-current={tabs.includes(tab) ? "page" : undefined}>{label}</Link>
             ))}
           </nav>
-          <span className="muted small j-count">{props.statsError ? `没算出来：${props.statsError.message}` : props.computing ? "计算中…" : filterable ? count : `共 ${ex.count} 笔成交 · 数据截至 ${head.as_of}`}</span>
+          <span className="muted small j-count">{props.statsError ? `计算失败：${props.statsError.message}` : props.computing ? "计算中…" : filterable ? count : `共 ${ex.count} 笔成交 · 数据截至 ${head.as_of}`}</span>
         </div>
         {group && group[1].length > 1 ? (
           <nav className="tabs pills journal-subtabs" aria-label={`${group[0]}里的页签`}>

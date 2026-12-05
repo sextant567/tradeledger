@@ -41,12 +41,12 @@ def diffs(a, b, path="", out=None) -> list:
 
 
 def pages(data, today, b, report, past=None, states=None, spend=None) -> dict:
-    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、投资页。"""
+    """读算好的那几页：「每月」、总览的走势、总览的卡片和资产构成、今年投资收益率。"""
     at = datetime.combine(today, time(9), calc.BJ)
     s = calc.build_summary(data, today, at, base=b, trend=False, states=states)
     return {"monthly": report, "trend": calc.summary_trend(data, today, b, past, states),
             "summary": monthly.add_to_summary(s, data, today, None if spend else report, states, spend),
-            "invest": invest.build(data, today, b, report, states)}
+            "invest": invest.build(data, today, b, report)}
 
 
 def live(conn, today=TODAY) -> dict:
@@ -239,7 +239,7 @@ def test_starts_from_nothing_and_from_a_wiped_table(conn):
     conn.execute("UPDATE ledger_state SET spend = NULL")  # 刚升到第 10 版：平时的花销没算过，下次补算算上
     assert ledger.refresh(conn, TODAY)
     same(conn)
-    # 刚升到第 11 版：存着的月份没有第一个月的月初，升级删了 ledger_state，下次补算从头算
+    # 刚升到第 12 版：存着的月份没有第一个月的月初，升级删了 ledger_state，下次补算从头算
     conn.execute("UPDATE ledger_months SET items_start = NULL")
     conn.execute("DELETE FROM ledger_state")
     start = same(conn)["CNY"]["monthly"]["start"]

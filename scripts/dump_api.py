@@ -144,7 +144,7 @@ def compare(first: Path, second: Path) -> int:
 
 def main() -> int:
     if os.environ.get("PYTHONHASHSEED") != "0":
-        # 有几处是集合转成列表（比如投资页每组的账户），先后跟着字符串的哈希变；钉住了两次才比得了
+        # 集合转成列表的（以前投资页每组的账户就是），先后跟着字符串的哈希变；钉住了两次才比得了
         os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", help="库的连接串，没写用 TRADELEDGER_DB")

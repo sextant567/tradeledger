@@ -59,7 +59,7 @@ function timeOption({ days, series, tick = (v) => compact(v), zero = false }: Ti
     const color = c.v(s.color ?? "--accent") || c.accent;
     if (s.columns && s.split) {  // 每日盈亏：向上一截、向下一截，叠在同一根上，净额是一条短横线
       out.push({ type: "bar", name: s.name, stack: "day", data: s.values, barMaxWidth: 14, itemStyle: { color: c.up, borderRadius: [2, 2, 0, 0] } });
-      out.push({ type: "bar", name: `${s.name}（亏）`, stack: "day", data: s.split, barMaxWidth: 14, itemStyle: { color: c.down, borderRadius: [0, 0, 2, 2] } });
+      out.push({ type: "bar", name: `${s.name}（亏损）`, stack: "day", data: s.split, barMaxWidth: 14, itemStyle: { color: c.down, borderRadius: [0, 0, 2, 2] } });
       if (s.marks) out.push({ type: "scatter", data: s.marks, symbol: "rect", symbolSize: days.length > 120 ? [3, 1.5] : [10, 2], itemStyle: { color: c.text2 }, silent: true, z: 5 });
     } else if (s.columns) {
       out.push({ type: "bar", name: s.name, data: s.values, barMaxWidth: 14,
@@ -163,8 +163,8 @@ export function dailyBars(days: { day: string; pnl: number; nav?: number | null;
   onOpen: (day: string) => void, unit: "pnl" | "nav" | "r" = "pnl"): TimeChartOptions {
   const value = (d: (typeof days)[number]) => (unit === "pnl" ? d.pnl : unit === "nav" ? d.nav : d.r);
   return {
-    days: days.map((d) => d.day), series: [{ name: "每天平仓的净盈亏", columns: true, values: days.map(value) }],
-    label: "每天平仓的净盈亏柱状图", tick: unit === "pnl" ? moneyTick : unit === "nav" ? pctTick : (v) => `${trimZeros(fixed(v, 2))}R`, height: 200, onOpen: (i) => onOpen(days[i].day),
+    days: days.map((d) => d.day), series: [{ name: "每日平仓净盈亏", columns: true, values: days.map(value) }],
+    label: "每日平仓净盈亏柱状图", tick: unit === "pnl" ? moneyTick : unit === "nav" ? pctTick : (v) => `${trimZeros(fixed(v, 2))}R`, height: 200, onOpen: (i) => onOpen(days[i].day),
     legend: (i) => [el("b", {}, dayLabel(days[i].day)),
       unit === "pnl" ? pnlNode(days[i].pnl) : el("span", { class: `num ${direction(value(days[i]), 2)}` }, unit === "nav" ? signed(days[i].nav, 2) : fmtR(days[i].r)),
       el("span", {}, `${days[i].count} 笔 · 盈利 ${days[i].wins} / 亏损 ${days[i].losses}`)],

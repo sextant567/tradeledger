@@ -38,23 +38,23 @@ MIN_EQUITY = 1000         # 开户头几天账户里只有几美元，那时的�
 PREP = "上线前"
 
 FACETS = [  # (键, 名字, 值的顺序；None 是按笔数排)
-    ("setup", "A1 打法", None),
+    ("setup", "A1 策略", None),
     ("prep", "A2 下单前准备", ["按交易计划", "做过下单前检查", "临时起意", "检查只管做多正股", "检查记录还没有", PREP]),
     ("source", "A3 想法来源", ["在名单里", "名单外", "当时还没有名单", PREP]),
     ("ai", "A4 和 AI 观点", ["顺着 AI", "逆着 AI", "AI 当时中性", "当时没有 AI 结论"]),
     ("instrument", "B1 品种和方向", ["个股", "ETF", "杠杆 ETF", "反向 ETF（看空）", "做空", "买期权", "卖期权"]),
     ("scaling", "B2 加仓方式", ["一次建仓", "顺势加仓", "摊低成本", "摊低又加仓"]),
     ("size", "B3 仓位（最大持仓占净值）", None),
-    ("risk", "B4 开仓风险（到止损亏净值）", None),
+    ("risk", "B4 开仓风险（止损亏损占净值）", None),
     ("drawdown", "B5 账户回撤（开仓前一天）", None),
-    ("recent", "B6 近况", [f"连亏 {WIN_STREAK} 笔以上", "前一天亏损", f"连赚 {WIN_STREAK} 笔以上", "正常"]),
+    ("recent", "B6 近况", [f"连亏 {WIN_STREAK} 笔以上", "前一天亏损", f"连胜 {WIN_STREAK} 笔以上", "正常"]),
     ("discipline", "C1 违规项数", ["合规", "1 项", "2 项", "3 项以上"]),
     ("horizon", "D1 持有周期", ["日内", "1–5 个交易日", "6–20 个交易日", "20 个交易日以上", "持仓中"]),
-    ("outcome", "D2 结果（占开仓时净值）", ["大赚 ≥1%", "小赚", "持平 ±0.1%", "小亏", "大亏 −3%~−1%", "事故 ≤−3%", "算不出", "持仓中"]),
+    ("outcome", "D2 结果（占开仓时净值）", ["大幅盈利 ≥1%", "小幅盈利", "持平 ±0.1%", "小幅亏损", "大幅亏损 −3%~−1%", "严重亏损 ≤−3%", "无法计算", "持仓中"]),
 ]
 VIOLATIONS = ["摊低成本", "单笔风险超标", "超过单只上限", "总风险超标", "亏损后加大仓位", "连赚后放大仓位", "日内反复做 T",
               "过度交易", "杠杆 ETF 超限", "用了保证金", "回撤期没收手", "没写失效价"]
-OUTCOMES = [(-3, "事故 ≤−3%"), (-1, "大亏 −3%~−1%"), (-0.1, "小亏"), (0.1, "持平 ±0.1%"), (1, "小赚"), (math.inf, "大赚 ≥1%")]
+OUTCOMES = [(-3, "严重亏损 ≤−3%"), (-1, "大幅亏损 −3%~−1%"), (-0.1, "小幅亏损"), (0.1, "持平 ±0.1%"), (1, "小幅盈利"), (math.inf, "大幅盈利 ≥1%")]
 
 
 # ---------- 开仓当天的处境 ----------
@@ -244,7 +244,7 @@ def instrument(t: dict) -> str:
     return "ETF" if t.get("kind") == "ETF" else "个股"
 
 
-def _bucket(value: float | None, edges: list[tuple[float, str]], missing: str = "算不出") -> str:
+def _bucket(value: float | None, edges: list[tuple[float, str]], missing: str = "无法计算") -> str:
     if value is None:
         return missing
     return next((name for edge, name in edges if value <= edge), edges[-1][1])
@@ -264,7 +264,7 @@ def risk_edges(policy: Policy) -> list[tuple[float, str]]:
 def drawdown_zone(depth: float | None, policy: Policy) -> str:
     """B5：开仓前一天收盘账户回撤在账户规矩的哪一档（按回撤线深浅，不看带天数的规则走没走满）。"""
     if depth is None:
-        return "看不出"
+        return "无数据"
     rules = sorted(policy.drawdown, key=lambda r: r.at)
     hit = [r for r in rules if depth >= r.at]
     if not hit:
@@ -282,7 +282,7 @@ def recent(t: dict) -> str:
     if (t.get("previous_day_pnl") or 0) < 0:
         return "前一天亏损"
     if streak >= WIN_STREAK:
-        return f"连赚 {WIN_STREAK} 笔以上"
+        return f"连胜 {WIN_STREAK} 笔以上"
     return "正常"
 
 
@@ -362,7 +362,7 @@ def tag(t: dict, policy: Policy, *, setups: dict | None = None, series: list[lis
     early = bool(system_start) and t["entry_date"] < system_start
     lists = t.get("lists")
     facets = {
-        "setup": setup_of(t) or (PREP if early else "没写打法"),
+        "setup": setup_of(t) or (PREP if early else "未写策略"),
         "prep": prep(t, system_start),
         "source": "在名单里" if lists else "名单外" if lists is not None else PREP if early else "当时还没有名单",
         "ai": t.get("relation") or "当时没有 AI 结论",

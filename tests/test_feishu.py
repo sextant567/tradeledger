@@ -184,9 +184,9 @@ def test_message_becomes_card_and_buttons_save_it(setup):
     assert chat_row["title"] == "飞书 11-27 14:05"
     [draft] = [d for m in ok(c.get(f"/api/chat/{chat_row['id']}"))["messages"] for d in m["drafts"]]
     # 一轮一张卡片：模型说的那句，一张草稿一块（是什么、要点大一号、下面一行灰的），按钮里带着草稿编号
-    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿 · 等你存", "blue")
+    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿 · 待保存", "blue")
     assert texts(card)[1:] == ["记好了，看一眼", "**换汇**", "**¥68,000 → $10,000**", "招行 · 昨天 · 1 美元 = 6.8000 人民币"]
-    assert buttons(card) == [("存", "save", [draft["id"]]), ("不要", "drop", [draft["id"]])]
+    assert buttons(card) == [("保存", "save", [draft["id"]]), ("放弃", "drop", [draft["id"]])]
     assert ok(c.get("/api/summary"))["moves"] == []
     # 记下给账房说话的人，提醒推给他
     assert ok(c.get("/api/settings"))["feishu"]["user"] == ME[:8]
@@ -194,20 +194,20 @@ def test_message_becomes_card_and_buttons_save_it(setup):
     r = click(bot, "save", [draft["id"]])
     assert "toast" not in r
     new = r["card"]["data"]
-    assert (r["card"]["type"], new["header"]["title"]["content"], new["header"]["template"]) == ("raw", "存好了", "green")
-    assert "**换汇**　✅ 已存" in texts(new) and buttons(new) == []
+    assert (r["card"]["type"], new["header"]["title"]["content"], new["header"]["template"]) == ("raw", "已保存", "green")
+    assert "**换汇**　✅ 已保存" in texts(new) and buttons(new) == []
     [m] = ok(c.get("/api/summary"))["moves"]
     assert (m["kind"], m["to_amount"]) == ("exchange", "10000")
     # 网页上已经存过了（手机上还是那张带按钮的）：照库里重画，卡片上写着已存，不弹提示
     r = click(bot, "save", [draft["id"]])
-    assert "toast" not in r and "**换汇**　✅ 已存" in texts(r["card"]["data"])
+    assert "toast" not in r and "**换汇**　✅ 已保存" in texts(r["card"]["data"])
     # 看不懂的按钮
     assert click(bot, "fly", [draft["id"]])["toast"]["type"] == "error"
     # 同一天接着说，还是这个对话；模型看得到上一句和草稿存了
     model.replies.append(say("好的"))
     says(bot, "刚才那笔对的")
     assert len(ok(c.get("/api/chat"))["chats"]) == 1 and "header" not in last(sent)
-    assert any("用户点了「存」" in (m.get("content") or "") for m in model.sent[-1])
+    assert any("用户点了「保存」" in (m.get("content") or "") for m in model.sent[-1])
 
 
 def test_several_drafts_typed_commands_and_problems(setup):
@@ -219,19 +219,19 @@ def test_several_drafts_typed_commands_and_problems(setup):
     chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
     a, b = [d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
     card = last(sent)
-    assert card["header"]["title"]["content"] == "2 张草稿 · 等你存"
-    assert buttons(card) == [("存①", "save", [a]), ("不要①", "drop", [a]), ("存②", "save", [b]), ("不要②", "drop", [b]),
-                             ("全存", "save", [a, b]), ("都不要", "drop", [a, b])]
+    assert card["header"]["title"]["content"] == "2 张草稿 · 待保存"
+    assert buttons(card) == [("保存①", "save", [a]), ("放弃①", "drop", [a]), ("保存②", "save", [b]), ("放弃②", "drop", [b]),
+                             ("全部保存", "save", [a, b]), ("全部放弃", "drop", [a, b])]
     assert "**① 换汇**" in texts(card) and "**② 收入 · 工资**" in texts(card) and "**招行 +¥21,000**" in texts(card)
     assert sum(e["tag"] == "hr" for e in card["body"]["elements"]) == 2  # 两块之间、全存那一行上面
     r = click(bot, "drop", [b])
-    assert "toast" not in r and "**收入 · 工资**　不要了" in texts(r["card"]["data"])
-    assert [x[0] for x in buttons(r["card"]["data"])] == ["存", "不要"]  # 只剩一张能存的，不再标 ①②
+    assert "toast" not in r and "**收入 · 工资**　已放弃" in texts(r["card"]["data"])
+    assert [x[0] for x in buttons(r["card"]["data"])] == ["保存", "放弃"]  # 只剩一张能存的，不再标 ①②
     # 自己打「存」：最近那张卡片里还没存的
     says(bot, "存")
-    assert text_of(last(sent)) == "✅ 存了：换汇 ¥68,000 → $10,000"
+    assert text_of(last(sent)) == "✅ 已保存：换汇 ¥68,000 → $10,000"
     says(bot, "存")
-    assert text_of(last(sent)) == "没有等着存的草稿；要记什么直接说"
+    assert text_of(last(sent)) == "没有待保存的草稿；要记什么直接说"
     # 「存 2000」没有这个编号的草稿：是一句话，交给模型
     model.replies.append(say("存到哪个账户？"))
     says(bot, "存 2000")
@@ -242,15 +242,15 @@ def test_several_drafts_typed_commands_and_problems(setup):
     model.replies += [tools(bad), tools(bad), tools(bad)]
     says(bot, "从不存在的账户转一块钱")
     card = last(sent)
-    assert "⚠️ 没填成" in text_of(card) and buttons(card) == []
-    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿没填好", "orange")
+    assert "⚠️ 无法保存" in text_of(card) and buttons(card) == []
+    assert (card["header"]["title"]["content"], card["header"]["template"]) == ("草稿未填完整", "orange")
     bad_id = max(d["id"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"])
     says(bot, f"存 {bad_id}")
-    assert "还没填好" in text_of(last(sent))
+    assert "未填完整" in text_of(last(sent))
     # 两张都点「全存」：一张已经存过了、一张已经说了不要，卡片上都写着，不弹提示
     r = click(bot, "save", [a, b])
     assert "toast" not in r
-    assert "**换汇**　✅ 已存" in texts(r["card"]["data"]) and "**收入 · 工资**　不要了" in texts(r["card"]["data"])
+    assert "**换汇**　✅ 已保存" in texts(r["card"]["data"]) and "**收入 · 工资**　已放弃" in texts(r["card"]["data"])
 
 
 def test_button_save_refused_says_why(setup):
@@ -265,8 +265,8 @@ def test_button_save_refused_says_why(setup):
 
     bot.save = refuse
     r = click(bot, "save", [draft["id"]])
-    assert r["toast"] == {"type": "warning", "content": "没存成：换汇 ¥68,000 → $10,000，招行那天的余额不够"}
-    assert buttons(r["card"]["data"]) == [("存", "save", [draft["id"]]), ("不要", "drop", [draft["id"]])]
+    assert r["toast"] == {"type": "warning", "content": "保存失败：换汇 ¥68,000 → $10,000，招行那天的余额不够"}
+    assert buttons(r["card"]["data"]) == [("保存", "save", [draft["id"]]), ("放弃", "drop", [draft["id"]])]
 
 
 def test_new_chat_after_4_quiet_hours_and_on_request(setup):
@@ -329,7 +329,7 @@ def test_thinking_card_while_waiting_then_answer(setup):
 
     model.replies += [tools(call("get_accounts", "g1"), call("get_holdings", "g2")), say("招行有 1 万")]
     says(bot, "现在有多少钱")
-    answer = "招行有 1 万\n看了账本里的：账户、持仓"
+    answer = "招行有 1 万\n已查看账本：账户、持仓"
     assert seen() == [("send", "⏳ 在想…"), ("patch", "✓ 看了账户、持仓\n⏳ 在想…"), ("patch", answer)]
     assert len(sent) == 1 and text_of(last(sent)) == answer
     # 填的对不上：让模型改
@@ -346,7 +346,7 @@ def test_thinking_card_while_waiting_then_answer(setup):
     model.replies.append(tools(move(ids)))
     sends(bot, "post", {"content": [[{"tag": "img", "image_key": "img_v3_1"}, {"tag": "img", "image_key": "img_v3_2"}]]})
     assert seen()[:2] == [("send", "⏳ 在看图…"), ("patch", "✓ 看了图（2 张）\n⏳ 在想…")]
-    assert len(shown) == 3 and buttons(shown[-1][1])[0][:2] == ("存", "save") and len(sent) == 3
+    assert len(shown) == 3 and buttons(shown[-1][1])[0][:2] == ("保存", "save") and len(sent) == 3
     # 模型出错：「在想」换成为什么
     shown.clear()
     model.replies.append(chat.LLMError("模型那边太忙"))
@@ -427,7 +427,7 @@ def test_pictures_are_read_then_go_to_the_chat(setup):
     sends(bot, "image", {"image_key": "img_v3_a1"}, mid="om_pic")
     assert got == [("om_pic", "img_v3_a1", "image")] and looked == [[(PNG, "image/png")]]
     assert model.sent[-1][-1] == {"role": "user", "content": f"【图里写的】\n{SEEN}"}
-    assert buttons(last(sent))[0][:2] == ("存", "save")
+    assert buttons(last(sent))[0][:2] == ("保存", "save")
     model.replies.append(say("好"))
     sends(bot, "post", {"title": "", "content": [[{"tag": "text", "text": "存"}, {"tag": "img", "image_key": "img_v3_b"}],
                                                   [{"tag": "img", "image_key": "img_v3_c"}]]})
@@ -481,8 +481,8 @@ def test_files_ask_which_account_then_import(setup):
 
     sends(bot, "file", {"file_key": "file_v3_csv", "file_name": "history.csv"}, mid="om_file")
     card = last(sent)
-    assert got == [] and model.sent == [] and card["header"]["title"]["content"] == "导进哪个账户"
-    assert "收到 history.csv，是哪个账户的交易记录？" in text_of(card) and "AMP的导出还不能导入" in text_of(card)
+    assert got == [] and model.sent == [] and card["header"]["title"]["content"] == "选择导入账户"
+    assert "收到 history.csv，是哪个账户的交易记录？" in text_of(card) and "AMP的导出暂不支持导入" in text_of(card)
     [(label, value)] = file_buttons(card)
     assert schwab["name"] in label
     assert value == {"act": "import", "account": schwab["id"], "msg": "om_file", "file": "file_v3_csv", "name": "history.csv"}
@@ -490,7 +490,7 @@ def test_files_ask_which_account_then_import(setup):
     assert "toast" not in r and "在导入" in text_of(r["card"]["data"]) and file_buttons(r["card"]["data"]) == []
     assert wait(lambda: len(patched) == 1)
     mid, done = patched[0]
-    assert mid == "om_card" and done["header"]["title"]["content"] == f"导进了{schwab['name']}"
+    assert mid == "om_card" and done["header"]["title"]["content"] == f"已导入{schwab['name']}"
     assert "history.csv：4 笔成交、2 条资金流水，新增 4 笔、2 条" in text_of(done) and "在重算交易日志" in text_of(done)
     assert got == [("om_file", "file_v3_csv", "file")] and rebuilt == [schwab["id"]] and model.sent == []
     with bot.open_conn() as conn:
@@ -498,7 +498,7 @@ def test_files_ask_which_account_then_import(setup):
     assert f["name"] == "history.csv" and "XXXX-1234" not in f["content"]  # 账号那行去掉了
 
     # 同一份再传一次：传过了；不是嘉信的、不是 UTF-8 的：没导入，写为什么，不重算
-    for key, name, want in (("file_v3_csv", "history.csv", "history.csv：传过了"), ("file_v3_bad", "x.csv", "不是嘉信"),
+    for key, name, want in (("file_v3_csv", "history.csv", "history.csv：已导入过"), ("file_v3_bad", "x.csv", "不是嘉信"),
                             ("file_v3_gbk", "y.csv", "不是 UTF-8")):
         n = len(patched)
         sends(bot, "file", {"file_key": key, "file_name": name})
@@ -507,7 +507,7 @@ def test_files_ask_which_account_then_import(setup):
         assert wait(lambda: len(patched) == n + 1)
         assert want in text_of(patched[-1][1])
     assert rebuilt == [schwab["id"]] * 2
-    assert patched[-1][1]["header"]["title"]["content"] == "没导入"
+    assert patched[-1][1]["header"]["title"]["content"] == "导入失败"
 
     # 别的文件认不了；按钮被改过的不认
     sends(bot, "file", {"file_key": "file_v3_pdf", "file_name": "账单.pdf"})
@@ -573,8 +573,8 @@ def test_model_errors_and_numbers(setup):
     model.replies.append(tools(call("ask_ledger", "q1", topic="accounts")))
     says(bot, "现在有多少钱")
     card = last(sent)
-    assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("账户现在有多少", "indigo")
-    assert texts(card)[1:] == ["账户 | 有多少", "招行 | ¥12,345.67"]
+    assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("账户净值", "indigo")
+    assert texts(card)[1:] == ["账户 | 净值", "招行 | ¥12,345.67"]
     # 名称里的 markdown 记号换成全角的，不变成格式
     box = ok(c.post("/api/accounts", json={"name": "我的*小金库*", "region": "cn", "kind": "bank"}))["id"]
     ok(c.post("/api/balances", json={"account_id": box, "currency": "CNY", "on_date": "2026-11-20", "amount": "100"}))
@@ -602,16 +602,16 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
         return texts(last(sent))
 
     lines = ask("这个月交易怎么样", topic="trades")
-    assert lines[:2] == ["交易", "**嘉信** 这个月平了 2 笔，净盈亏 **+$500**"] and lines[2] == "看什么 | 多少 | 说明"
+    assert lines[:2] == ["交易", "**嘉信** 本月已平仓 2 笔，净盈亏 **+$500**"] and lines[2] == "指标 | 数值 | 说明"
     # 表底下画每天平仓的盈亏：赚的绿、亏的红
     [bars] = charts(last(sent))
     assert [(v["x"], v["value"], v["text"], v["dir"]) for v in bars["data"][0]["values"]] == \
         [("11-03", 800, "+$800", "up"), ("11-10", -300, "-$300", "down")]
-    assert "每天平仓的盈亏（美元）" in lines
-    assert "胜率 | 50.0% | 赚 1 笔、亏 1 笔" in lines and "手续费 | $1 | " in lines
-    assert "最大的一笔赚 | +$800 | NVDA（11-03）" in lines and "最大的一笔亏 | -$300 | TSLA（11-10）" in lines
+    assert "每日平仓盈亏（美元）" in lines
+    assert "胜率 | 50.0% | 盈利 1 笔、亏损 1 笔" in lines and "交易费 | $1 | " in lines
+    assert "最大单笔盈利 | +$800 | NVDA（11-03）" in lines and "最大单笔亏损 | -$300 | TSLA（11-10）" in lines
     lines = ask("NVDA 一共赚了多少", topic="trades", symbol="nvda", from_date="2026-10-01")
-    assert "**嘉信** 10-01 到 11-27，只看 NVDA平了 2 笔，净盈亏 **+$850**" in lines
+    assert "**嘉信** 10-01 到 11-27，仅 NVDA已平仓 2 笔，净盈亏 **+$850**" in lines
     history = json.dumps(model.sent[-1], ensure_ascii=False)  # 下一轮发给模型的历史里没有上一轮的数
     assert "给用户看了一张问数卡片" in history and "$800" not in history and "800.0" not in history and "NVDA-1" not in history
     assert "招行没有交易日志" in "\n".join(ask("招行的交易", times=3, topic="trades", account=ids["cmb"]))
@@ -623,7 +623,7 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
     ok(c.post("/api/moves", json={"on_date": "2026-10-15", "to_account": ids["cmb"], "to_currency": "CNY", "to_amount": "20000",
                                   "from_currency": "CNY", "from_amount": "20000", "income_name": "工资"}))
     lines = ask("这个月的流水", topic="moves")
-    assert lines[0] == "这个月的流水" and "11-20 | 换汇 招行 | ¥68,000 → $10,000" in lines
+    assert lines[0] == "本月的流水" and "11-20 | 换汇 招行 | ¥68,000 → $10,000" in lines
     assert "11-15 | 工资 → 招行 | +¥21,000" in lines and not any("10-15" in x for x in lines)
     lines = ask("今年的工资", topic="moves", kind="income", from_date="2026-01-01")
     assert "收入流水" in lines[0] and any("10-15" in x for x in lines) and not any("换汇" in x for x in lines)
@@ -632,19 +632,19 @@ def test_trades_invest_moves_and_rates(setup, monkeypatch):
         rate(conn, "2026-11-26", "USD", "7.1234")
         rate(conn, "2026-11-26", "HKD", "0.9150")
     lines = ask("现在汇率多少", topic="rates")
-    assert lines[0] == "现在的汇率" and "1 美元 | 7.1234 人民币" in lines and "1 港币 | 0.9150 人民币" in lines
+    assert lines[0] == "当前汇率" and "1 美元 | 7.1234 人民币" in lines and "1 港币 | 0.9150 人民币" in lines
     assert charts(last(sent)) == []  # 只有一天的不画
-    assert "1 欧元 | 还没取到" in ask("欧元呢", topic="rates", currency="EUR")
+    assert "1 欧元 | 未获取" in ask("欧元呢", topic="rates", currency="EUR")
     with bot.open_conn() as conn:  # 近 3 个月的画折线，一种一张；3 个月以前的不画
         rate(conn, "2026-11-20", "USD", "7.1100")
         rate(conn, "2026-08-01", "USD", "7.0000")
     lines = ask("美元最近怎么样", topic="rates", currency="USD")
     [line] = charts(last(sent))
-    assert "1 美元合多少人民币，近 3 个月" in lines
+    assert "1 美元兑人民币，近 3 个月" in lines
     assert [(v["x"], v["y"], v["text"]) for v in line["data"][0]["values"]] == [("11-20", 7.11, "7.1100 人民币"), ("11-26", 7.1234, "7.1234 人民币")]
 
     lines = ask("投资收益怎么样", topic="invest")
-    assert lines[0] == "投资收益" and lines[1].startswith("哪段 | 涨跌 | 收益率") and "最大回撤" in lines[1]
+    assert lines[0] == "投资盈亏" and lines[1].startswith("区间 | 投资盈亏 | 时间加权收益率") and "最大回撤" in lines[1]
     # 页面上的对话里也是同一张问数的卡片
     chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
     topics = [d["payload"]["topic"] for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"]]
@@ -661,7 +661,7 @@ def test_send_failures_show_on_settings_page(setup):
     bot.send = broken
     model.replies.append(say("好"))
     says(bot, "工资到了")
-    assert "回消息没成" in ok(c.get("/api/settings"))["feishu"]["last_error"]
+    assert "消息回复失败" in ok(c.get("/api/settings"))["feishu"]["last_error"]
 
 
 # ---------- 每天的提醒 ----------
@@ -686,8 +686,8 @@ def test_reminders_are_pushed_once_a_morning(setup):
     assert pusher.tick() is True
     [(to, card)] = pushed
     text = text_of(card)
-    assert to == ME and card["header"]["title"]["content"] == "今天的提醒 · 11-27 周五"
-    assert "11-27 装修贷 第 1 期要还 ¥4,080.62" in text.splitlines() and "（过了还没确认）" not in text
+    assert to == ME and card["header"]["title"]["content"] == "今日提醒 · 11-27 周五"
+    assert "11-27 装修贷 第 1 期应还 ¥4,080.62" in text.splitlines() and "（逾期）" not in text
     assert ok(c.get("/api/settings"))["feishu"]["pushed"] == "2026-11-27"
     # 一天一次
     pusher.tried = 0
@@ -696,7 +696,7 @@ def test_reminders_are_pushed_once_a_morning(setup):
     pusher.now = lambda: datetime(2026, 11, 28, 10, 0)
     pusher.tried = 0
     assert pusher.tick() is True
-    assert "（过了还没确认）" in text_of(pushed[-1][1]) and pushed[-1][1]["header"]["template"] == "red"
+    assert "（逾期）" in text_of(pushed[-1][1]) and pushed[-1][1]["header"]["template"] == "red"
     # 关了不推；推不出去的设置页上写原因
     ok(c.put("/api/settings/feishu", json={"push": False}))
     pusher.now, pusher.tried = (lambda: datetime(2026, 11, 29, 9, 30)), 0
@@ -709,7 +709,7 @@ def test_reminders_are_pushed_once_a_morning(setup):
     pusher.send, pusher.tried = broken, 0
     assert pusher.tick() is False
     s = ok(c.get("/api/settings"))["feishu"]
-    assert "推提醒没成" in s["push_error"] and s["pushed"] == "2026-11-28"
+    assert "提醒推送失败" in s["push_error"] and s["pushed"] == "2026-11-28"
 
 
 def test_reminder_buttons_record_as_planned(setup):
@@ -738,10 +738,10 @@ def test_reminder_buttons_record_as_planned(setup):
     lines = texts(card)
     # 车贷 7–10 月的几期合成提醒里一条，11-15 那期照旧一行
     assert [x for x in lines if "车贷 第" in x] == [
-        "11-15 车贷 第 5 期要还 ¥2,594.83（过了还没确认）",
-        "🔴 车贷 第 1–5 期共 5 期过了还款日还没确认，按计划还了的话在「贷款」里点「到上个月都按计划还了」"]
+        "11-15 车贷 第 5 期应还 ¥2,594.83（逾期）",
+        "🔴 车贷 第 1–5 期共 5 期逾期待确认，如已按计划还款，在「贷款」页点「批量确认至上月」"]
     got = remind_buttons(card)
-    assert [label for label, _ in got] == ["已还", "已扣", "已还", "到上个月都按计划还了"]
+    assert [label for label, _ in got] == ["确认还款", "确认扣款", "确认还款", "批量确认至上月"]
     assert got[1][1] == {"act": "remind", "day": "2026-11-27", "do": {"k": "dca", "id": plan["id"], "due": "2026-11-26"}}
     assert got[3][1]["do"] == {"k": "through", "id": car["id"], "until": "2026-10-31"}
     assert card["header"]["template"] == "red"
@@ -753,8 +753,8 @@ def test_reminder_buttons_record_as_planned(setup):
     out = press(got[1][1])
     assert "toast" not in out
     again = out["card"]["data"]
-    assert "✅ 11-26 定投 沪深300 要扣 ¥1,000" in texts(again)
-    assert [label for label, _ in remind_buttons(again)] == ["已还", "已还", "到上个月都按计划还了"]
+    assert "✅ 11-26 定投 沪深300 待扣款 ¥1,000" in texts(again)
+    assert [label for label, _ in remind_buttons(again)] == ["确认还款", "确认还款", "批量确认至上月"]
     # 到上个月都按计划还了：7–10 月的 4 期按应还日记上；网页上已经点了「已还」的装修贷再点不重复记
     out = press(got[3][1])
     assert "toast" not in out and "card" in out
@@ -767,8 +767,8 @@ def test_reminder_buttons_record_as_planned(setup):
     out = press(got[0][1])
     final = out["card"]["data"]
     assert remind_buttons(final) == [] and final["header"]["template"] == "green"
-    assert all(x.startswith(("✅", "今天的提醒", "**要还")) for x in texts(final))
-    assert "按计划还了、扣了的点一下" not in text_of(final)
+    assert all(x.startswith(("✅", "今日提醒", "**待还款")) for x in texts(final))
+    assert "已按计划还款、扣款的点按钮确认" not in text_of(final)
     # 以前哪天推的那张：只回一句、不重画；按钮被改过的不认
     out = press({"act": "remind", "day": "2026-11-26", "do": {"k": "loan", "id": home["id"], "p": 2}})
     assert out["toast"]["content"] == "记上了" and "card" not in out
@@ -800,7 +800,7 @@ def test_info_alerts_alone_push_nothing(setup):
     with c.app.state.feishu.open_conn() as conn:
         data = db.load_all(conn)
         s = monthly.add_to_summary(calc.build_summary(data, date(2026, 11, 27)), data, date(2026, 11, 27))
-        assert any("不够付 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
+        assert any("现金覆盖月数不足 3 个月" in a["text"] and a["level"] == "info" for a in s["alerts"])  # 总览上有
         due, alerts = feishu.collect(conn, date(2026, 11, 27), "CNY")
     assert due == [] and alerts == []
     pusher = c.app.state.feishu.pusher
@@ -812,10 +812,10 @@ def test_info_alerts_alone_push_nothing(setup):
     assert pusher.tick() is False and pushed == []
     # 有要你做的提醒、没有能点的：推，底下不写「点一下」
     card = feishu_card.reminders(date(2026, 11, 27), [], [{"level": "warn", "text": "定投 沪深300 11-30 要扣 ¥500.00"}])
-    assert "点一下" not in text_of(card) and card["header"]["template"] == "orange"
+    assert "点按钮确认" not in text_of(card) and card["header"]["template"] == "orange"
     card = feishu_card.reminders(date(2026, 11, 27), [{"due": "2026-11-27", "text": "装修贷 第 1 期要还 ¥4,084.48",
                                                        "act": {"k": "loan", "id": 1, "p": 1}}], [])
-    assert "按计划还了、扣了的点一下" in text_of(card)
+    assert "已按计划还款、扣款的点按钮确认" in text_of(card)
 
 
 def schwab_file(conn, uploaded_at: str, to: str | None = None, name: str | None = None):
@@ -854,11 +854,11 @@ def test_weekly_pushes_on_rest_days_until_done(setup):
     assert at(2026, 12, 5, 9, 1) is True
     [card] = pushed
     lines = texts(card)
-    assert lines[0] == "这周的账户 · 12-05 周六" and card["header"]["template"] == "orange"
-    assert "嘉信还没导入过，到 12-04 周五 收盘的还没导：嘉信的网站上导出交易历史（JSON），直接发给账房" in lines
-    assert "**常用账户的余额**" in lines and "- 招行 ¥12,345.67" in lines
+    assert lines[0] == "本周账户核对 · 12-05 周六" and card["header"]["template"] == "orange"
+    assert "嘉信尚未导入，截至 12-04 周五 收盘的交易未导入：在嘉信网站导出交易历史（JSON），发给账房" in lines
+    assert "**常用账户余额**" in lines and "- 招行 ¥12,345.67" in lines
     [(label, value)] = week_buttons(card)
-    assert label == "都对上了" and value["act"] == "week_ok" and value["rows"] == [[ids["cmb"], "CNY", "12345.67"]]
+    assert label == "全部一致" and value["act"] == "week_ok" and value["rows"] == [[ids["cmb"], "CNY", "12345.67"]]
     assert value["spec"]["cn"] == {"since": "2026-11-29", "end": "2026-12-12"} and value["spec"]["us"] == {"target": "2026-12-04"}
     # 同一次看过了不再推；中午服务重启也一样
     assert at(2026, 12, 5, 12, 0) is False and len(pushed) == 1
@@ -873,7 +873,7 @@ def test_weekly_pushes_on_rest_days_until_done(setup):
     assert at(2026, 12, 6, 20, 1) is False and len(pushed) == 2
     # 下周六：上周日填的不算这周的
     assert at(2026, 12, 12, 9, 1) is True
-    assert "- 招行 ¥12,000" in texts(pushed[-1]) and "嘉信导入到 12-04 周五，到 12-11 周五 收盘的还没导" in "\n".join(texts(pushed[-1]))
+    assert "- 招行 ¥12,000" in texts(pushed[-1]) and "嘉信已导入至 12-04 周五，截至 12-11 周五 收盘的交易未导入" in "\n".join(texts(pushed[-1]))
     # 设置页上写下次什么时候看
     pusher.now = lambda: datetime(2026, 12, 12, 9, 2)
     assert ok(c.get("/api/settings"))["feishu"]["week_next"] == "12-13 周日 9:00"
@@ -891,7 +891,7 @@ def test_weekly_last_call_and_late_start(setup):
     pusher.now = lambda: datetime(2026, 12, 6, 21, 0)
     assert pusher.week_tick() is True
     [card] = pushed
-    assert texts(card)[0] == "这周的账户 · 12-06 周日，今天最后一遍"
+    assert texts(card)[0] == "本周账户核对 · 12-06 周日（今日最后一次）"
     pusher.week_tried = 0
     assert pusher.week_tick() is False  # 周日早上那次过了，不补
     with pusher.open_conn() as conn:
@@ -961,8 +961,8 @@ def test_weekly_card_blocks_and_all_match(setup):
     card = feishu_card.weekly_card(spec, parts)
     text = text_of(card)
     assert "- 招行 ¥5,000\n- 汇丰 HK$800\n- 余额宝 ¥3,000" in text
-    assert "- 招行到 12-12 周六 要扣 ¥4,099.36（房贷 12-09 ¥4,099.36），按流水算有 ¥5,000" not in text  # 够的不写
-    assert "- Wise $120（11-20 以后没动）" in text and "还没销户：老银行（剩 ¥200）" in text
+    assert "- 招行截至 12-12 周六 待扣款 ¥4,099.36（房贷 12-09 ¥4,099.36），账面余额 ¥5,000" not in text  # 够的不写
+    assert "- Wise $120（11-20 后无变动）" in text and "待销户：老银行（剩余 ¥200）" in text
     # 点以前：汇丰的港币在网页上填过了；余额宝补记了一笔流水
     ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-12-05", "amount": "790"}))
     ok(c.post("/api/moves", json={"on_date": "2026-12-04", "from_account": ant, "from_currency": "CNY", "from_amount": "100",
@@ -972,8 +972,8 @@ def test_weekly_card_blocks_and_all_match(setup):
     assert "toast" not in r
     redrawn = r["card"]["data"]
     text = text_of(redrawn)
-    assert "- 招行 ¥5,000 · ✅ 记了" in text and "- 汇丰 HK$790 · ✅ 填过了" in text
-    assert "- 余额宝 ¥2,900 · ⚠️ 按流水算的变了（刚才是 ¥3,000），没记，再对一下" in text
+    assert "- 招行 ¥5,000 · ✅ 已记录" in text and "- 汇丰 HK$790 · ✅ 已更新" in text
+    assert "- 余额宝 ¥2,900 · ⚠️ 账面余额已变动（原为 ¥3,000），未记录，请再次核对" in text
     [(_, value2)] = week_buttons(redrawn)
     assert value2["rows"] == [[ant, "CNY", "2900.00"]]
     with c.app.state.feishu.open_conn() as conn:
@@ -987,7 +987,7 @@ def test_weekly_card_blocks_and_all_match(setup):
     with c.app.state.feishu.open_conn() as conn:
         parts = weekly.collect(conn, db.load_all(conn), today, spec)
     [short] = parts["short"]
-    assert "- 招行到 12-12 周六 要扣 ¥4,099.36（房贷 12-09 ¥4,099.36），按流水算有 ¥3,000，差 ¥1,099.36" in \
+    assert "- 招行截至 12-12 周六 待扣款 ¥4,099.36（房贷 12-09 ¥4,099.36），账面余额 ¥3,000，差额 ¥1,099.36" in \
         text_of(feishu_card.weekly_card(spec, parts))
     # 应急金：现金够付几个月只算打了它的
     s = ok(c.get("/api/summary"))
@@ -1018,7 +1018,7 @@ def test_importing_schwab_redraws_the_weekly_card(setup):
     assert patched == []  # 不是嘉信
     bot.week_imported(schwab)
     [(mid, card)] = patched
-    assert mid == "om_week1" and "✅ 嘉信导入到 12-04 周五 了" in texts(card) and card["header"]["template"] == "green"
+    assert mid == "om_week1" and "✅ 嘉信已导入至 12-04 周五" in texts(card) and card["header"]["template"] == "green"
 
 
 def month_end_buttons(card):
@@ -1051,9 +1051,9 @@ def test_all_match_records_month_end_balances(setup):
     assert "toast" not in r  # 记了几个、哪个变了，卡片上一行一行写着
     redrawn = r["card"]["data"]
     text = text_of(redrawn)
-    assert "- 招行 ¥12,345.67 · ✅ 记了" in text and "- 汇丰 $50 · ✅ 记了" in text
-    assert "- 汇丰 HK$800 · 填过了，没再记" in text
-    assert "- 余额宝 ¥2,900 · ⚠️ 按流水算的变了（刚才是 ¥3,000），没记，再对一下" in text
+    assert "- 招行 ¥12,345.67 · ✅ 已记录" in text and "- 汇丰 $50 · ✅ 已记录" in text
+    assert "- 汇丰 HK$800 · 已更新过，未重复记录" in text
+    assert "- 余额宝 ¥2,900 · ⚠️ 账面余额已变动（原为 ¥3,000），未记录，请再次核对" in text
     [(_, _, value)] = month_end_buttons(redrawn)
     assert value["rows"] == [[ant, "CNY", "2900.00"]]
     with c.app.state.feishu.open_conn() as conn:
@@ -1064,11 +1064,11 @@ def test_all_match_records_month_end_balances(setup):
     r = press(bot, redrawn)
     assert "toast" not in r
     done = r["card"]["data"]
-    assert done["header"]["title"]["content"] == "11 月底的余额 · 对完了" and done["header"]["template"] == "green"
-    assert month_end_buttons(done) == [] and "要改到网页的「每月」里改" in text_of(done)
+    assert done["header"]["title"]["content"] == "11 月末余额 · 已核对" and done["header"]["template"] == "green"
+    assert month_end_buttons(done) == [] and "如需修改请到网页「每月」" in text_of(done)
     # 原来那张再点：都填过了，什么都不记
     r = press(bot, card)
-    assert "toast" not in r and "填过了，没再记" in text_of(r["card"]["data"])
+    assert "toast" not in r and "已更新过，未重复记录" in text_of(r["card"]["data"])
     with c.app.state.feishu.open_conn() as conn:
         assert all(r["filled"] for r in monthly.month_end_rows(db.load_all(conn), date(2026, 12, 2), date(2026, 11, 30)))
         assert len(db.rows(conn, "SELECT id FROM balances WHERE on_date = '2026-11-30'")) == 4
@@ -1237,28 +1237,28 @@ def test_original_currencies_archived_accounts_and_account_tools(setup):
     with bot.open_conn() as conn:
         rate(conn, "2026-11-26", "HKD", "0.9")
     # 两个以上的画横条（长短按折成人民币的比），条后面写原来的币种
-    assert ask("现在有多少钱", topic="accounts") == ["账户现在有多少", "招行 → ¥50,000", "汇丰 → HK$10,000",
+    assert ask("现在有多少钱", topic="accounts") == ["账户净值", "招行 → ¥50,000", "汇丰 → HK$10,000",
                                                    "合计 **¥50,000 · HK$10,000**"]
     assert [v["value"] for v in charts(last(sent))[0]["data"][0]["values"]] == [50000, 9000]
     lines = ask("以人民币展示", topic="accounts", show_in="CNY")
     assert lines[0] == "净资产 ¥59,000" and "汇丰 → ¥9,000" in lines
 
     card = run(model, bot, sent, "把汇丰收起来", call("edit_account", "e1", account=ids["hsbc"], add_tags=["archived"]))
-    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**打上「归档」**"]
+    assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**添加「归档」**"]
     says(bot, "存")
-    assert text_of(last(sent)) == "✅ 存了：改账户 · 汇丰 打上「归档」"
+    assert text_of(last(sent)) == "✅ 已保存：编辑账户 · 汇丰 添加「归档」"
     lines = ask("现在有多少钱", topic="accounts")
     assert not any("汇丰" in x for x in lines) and "招行 | ¥50,000" in lines
     assert f"{ids['hsbc']}：汇丰｜—｜香港银行，标签：归档" in model.sent[-1][0]["content"]  # 模型知道它归档了
-    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == ["汇丰现在有多少", "账户 | 有多少", "汇丰 | HK$10,000"]
+    assert ask("汇丰有多少", topic="accounts", account=ids["hsbc"]) == ["汇丰净值", "账户 | 净值", "汇丰 | HK$10,000"]
     assert ask("净资产多少，人民币", topic="accounts", show_in="CNY")[0] == "净资产 ¥59,000"  # 照样算上归档的
     # 设成常用：归档自动去掉
     card = run(model, bot, sent, "汇丰常用", call("edit_account", "e2", account=ids["hsbc"], add_tags=["frequent"]))
-    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**打上「常用」；去掉「归档」**"]
+    assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**添加「常用」；移除「归档」**"]
 
     card = run(model, bot, sent, "新开了一张招行卡，尾号 6789",
                fn("add_account", "n1", institution="招商银行", name="招行储蓄卡", last4="6222 6789"))
-    assert texts(card)[1:] == ["**新账户**", "**招行储蓄卡**", "招商银行 · 内地银行 · 尾号 6789"]
+    assert texts(card)[1:] == ["**新增账户**", "**招行储蓄卡**", "招商银行 · 内地银行 · 尾号 6789"]
     says(bot, "存")
     [new] = [a for a in ok(c.get("/api/summary"))["accounts"] if a["name"] == "招行储蓄卡"]
     assert (new["institution"], new["region"], new["kind"], new["last4"]) == ("cmb", "cn", "bank", "6789")
@@ -1274,8 +1274,8 @@ def test_new_loan_and_dca_plan(setup):
     c, model, bot, sent, ids = setup
     card = run(model, bot, sent, "借了车贷 10 万，年利率 3.6，12 期，12 月 15 号第一期，招行扣",
                fn("add_loan", "l1", loan_name="车贷", principal=100000, rate=3.6, months=12, first_due="2026-12-15", account=ids["cmb"]))
-    assert texts(card)[1:] == ["**新贷款**", "**车贷 ¥100,000，12 期，年利率 3.6%**",
-                               "等额本息（没说，先按这个算） · 第一期 12-15 还 ¥8,496.73 · 一共利息 ¥1,960.71 · 2027-11-15 还完 · 从招行扣"]
+    assert texts(card)[1:] == ["**新增贷款**", "**车贷 ¥100,000，12 期，年利率 3.6%**",
+                               "等额本息（未指定，默认此方式） · 首期 12-15 应还 ¥8,496.73 · 利息合计 ¥1,960.71 · 2027-11-15 结清 · 扣款账户 招行"]
     says(bot, "存")
     [loan] = ok(c.get("/api/summary"))["loans"]
     assert (loan["name"], loan["principal"], loan["months"], loan["method"], loan["account_id"]) == ("车贷", "100000", 12, "annuity", ids["cmb"])
@@ -1286,7 +1286,7 @@ def test_new_loan_and_dca_plan(setup):
     card = run(model, bot, sent, "开个定投，每月 8 号从招行扣 1000 买沪深300，放在汇丰",
                fn("add_dca_plan", "p1", plan_name="沪深300", account=ids["hsbc"], from_account=ids["cmb"], amount=1000, currency="CNY",
                   freq="monthly", day=8))
-    assert texts(card)[1:] == ["**新定投 · 沪深300**", "**每月 8 号 ¥1,000**", "招行 → 汇丰"]
+    assert texts(card)[1:] == ["**新增定投计划 · 沪深300**", "**每月 8 号 ¥1,000**", "招行 → 汇丰"]
     says(bot, "存")
     [plan] = ok(c.get("/api/summary"))["dca_plans"]
     assert (plan["name"], plan["amount"], plan["freq"], plan["day"], plan["from_account"]) == ("沪深300", "1000", "monthly", 8, ids["cmb"])
@@ -1299,10 +1299,10 @@ def test_diary_and_trade_notes(setup, monkeypatch):
     """交易日记照原话接在那天后面；交易笔记按代码找那一笔，接在以前的笔记后面，存完排一次重算。"""
     c, model, bot, sent, ids = setup
     card = run(model, bot, sent, "日记：今天追高了 NVDA，下次等回调", fn("write_diary", "d1", text="今天追高了 NVDA\n下次等回调"))
-    assert texts(card)[1:] == ["**记日记**", "今天追高了 NVDA\n下次等回调"]
+    assert texts(card)[1:] == ["**日记**", "今天追高了 NVDA\n下次等回调"]
     says(bot, "存")
     card = run(model, bot, sent, "再记一句", fn("write_diary", "d2", text="收盘前别再开新仓", on_date="2026-11-27"))
-    assert "接在那天的日记后面" in text_of(card)
+    assert "追加到当日日记" in text_of(card)
     says(bot, "存")
     doc = ok(c.get("/api/journal/diary/2026-11-27"))["body"]
     assert [x["content"][0]["text"] for x in doc["content"]] == ["今天追高了 NVDA", "下次等回调", "收盘前别再开新仓"]
@@ -1313,7 +1313,7 @@ def test_diary_and_trade_notes(setup, monkeypatch):
     rebuilt = []
     monkeypatch.setattr("tradeledger.journal.pipeline.update_journal", lambda conn, aid: rebuilt.append(aid))
     card = run(model, bot, sent, "NVDA 那笔是追高，有点急", fn("note_trade", "t1", symbol="nvda", note="追高了", mistakes=["追高"], emotion="急躁"))
-    assert texts(card)[1:] == ["**交易笔记 · NVDA**", "- 笔记：追高了\n- 犯的错：追高\n- 情绪：急躁", "11-18 开 · 11-20 平 · 嘉信"]
+    assert texts(card)[1:] == ["**交易笔记 · NVDA**", "- 笔记：追高了\n- 错误：追高\n- 情绪：急躁", "11-18 开仓 · 11-20 平仓 · 嘉信"]
     says(bot, "存")
     assert rebuilt == [schwab]
     run(model, bot, sent, "NVDA 再补一句", fn("note_trade", "t3", symbol="NVDA", note="下次等回调"))
@@ -1341,7 +1341,7 @@ def test_ai_review_runs_only_when_started(setup, monkeypatch):
         chat.save_llm(conn, base="https://llm.example.com/v1", key="k-made-up")
         db.set_setting(conn, "chat_model", "m-1")
     card = run(model, bot, sent, "复盘一下这周", fn("ai_review", "r1"))
-    assert texts(card)[1:4] == ["**AI 复盘 · 嘉信**", "**11-20 到 11-26 平掉的 2 笔**", "点「开始复盘」才把这段交易的代码、盈亏、标签和笔记发给模型"]
+    assert texts(card)[1:4] == ["**AI 复盘 · 嘉信**", "**11-20 到 11-26 已平仓 2 笔**", "点「开始复盘」后才把这段时间交易的代码、盈亏、标签和笔记发给模型"]
     label, act, draft_ids = buttons(card)[0]
     assert (label, act) == ("开始复盘", "save") and asked == []
     bot.patch = lambda message_id, card: patched.append((message_id, card))
@@ -1351,8 +1351,8 @@ def test_ai_review_runs_only_when_started(setup, monkeypatch):
     assert asked == [(schwab, "2026-11-20", "2026-11-26")]
     [(message_id, new)] = patched
     text = text_of(new)
-    assert message_id == "om_review" and new["header"]["title"]["content"] == "存好了" and buttons(new) == []
-    assert "**追高太多**\n这周两笔，一赚一亏\n问题：\n- 追高\n下一段可以试的：\n- 等回调再进" in text
+    assert message_id == "om_review" and new["header"]["title"]["content"] == "已保存" and buttons(new) == []
+    assert "**追高太多**\n这周两笔，一赚一亏\n问题：\n- 追高\n下期规则：\n- 等回调再进" in text
     chat_id = ok(c.get("/api/chat"))["chats"][0]["id"]
     [d] = [d for m in ok(c.get(f"/api/chat/{chat_id}"))["messages"] for d in m["drafts"] if d["kind"] == "review"]
     assert d["status"] == "saved" and d["result"]["headline"] == "追高太多"
@@ -1368,18 +1368,18 @@ def test_change_old_records(setup):
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "50000"}))
     card = run(model, bot, sent, "删掉招行那笔", fn("change_record", "x1", what="move", action="delete", account=ids["cmb"]), times=3)
     text = text_of(card)
-    assert texts(card)[1] == "**删掉流水**" and "对得上 2 条流水" in text
+    assert texts(card)[1] == "**删除流水**" and "对得上 2 条流水" in text
     assert "- 11-20 换汇 招行 ¥68,000 → $10,000" in text and "- 11-21 招行 ¥5,000 → 汇丰 HK$5,400" in text
     assert "68,000" not in json.dumps(model.sent[-1], ensure_ascii=False)  # 对上的是哪几条模型看不到
 
     card = run(model, bot, sent, "11-20 那笔换汇其实是 6 万 9",
                fn("change_record", "x2", what="move", action="edit", on_date="2026-11-20", amount=68000, new_from_amount=69000))
-    assert texts(card)[1:3] == ["**改流水**", "- 11-20 换汇 招行 ¥68,000 → $10,000\n- 付出 ¥68,000 → ¥69,000"]
+    assert texts(card)[1:3] == ["**编辑流水**", "- 11-20 换汇 招行 ¥68,000 → $10,000\n- 转出金额 ¥68,000 → ¥69,000"]
     says(bot, "存")
     assert {m["on_date"]: m for m in ok(c.get("/api/summary"))["moves"]}["2026-11-20"]["from_amount"] == "69000"
 
     card = run(model, bot, sent, "删掉 11-21 那笔", fn("change_record", "x3", what="move", action="delete", on_date="2026-11-21"))
-    assert texts(card)[1:3] == ["**删掉流水**", "**11-21 招行 ¥5,000 → 汇丰 HK$5,400**"]
+    assert texts(card)[1:3] == ["**删除流水**", "**11-21 招行 ¥5,000 → 汇丰 HK$5,400**"]
     says(bot, "存")
     assert [m["on_date"] for m in ok(c.get("/api/summary"))["moves"]] == ["2026-11-20"]
     # 撤销刚才那张：删掉的放回来
@@ -1390,24 +1390,21 @@ def test_change_old_records(setup):
 
     card = run(model, bot, sent, "招行 11-20 的余额其实是 51000",
                fn("change_record", "x4", what="balance", action="edit", account=ids["cmb"], on_date="2026-11-20", new_amount=51000))
-    assert texts(card)[1:3] == ["**改余额**", "- 11-20 招行 余额 ¥50,000\n- 金额 ¥50,000 → ¥51,000"]
+    assert texts(card)[1:3] == ["**编辑余额**", "- 11-20 招行 余额 ¥50,000\n- 金额 ¥50,000 → ¥51,000"]
     says(bot, "存")
     [b] = [b for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["cmb"] for b in a["balances"]]
     assert b["amount"] == "51000"
 
 
-def test_account_purpose_reopen_and_month_confirm(setup):
+def test_account_reopen_and_month_confirm(setup):
     c, model, bot, sent, ids = setup
-    card = run(model, bot, sent, "汇丰是定投用的", fn("edit_account", "a1", account=ids["hsbc"], purpose="dca"))
-    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**用途改成长期定投**"]
-    says(bot, "存")
     run(model, bot, sent, "汇丰销户了", fn("close_account", "a2", account=ids["hsbc"]))
     says(bot, "存")
     card = run(model, bot, sent, "汇丰又开了", fn("edit_account", "a3", account=ids["hsbc"], reopen=True))
-    assert texts(card)[1:] == ["**改账户 · 汇丰**", "**重新打开**"]
+    assert texts(card)[1:] == ["**编辑账户 · 汇丰**", "**恢复账户**"]
     says(bot, "存")
     [hsbc] = [a for a in ok(c.get("/api/summary"))["accounts"] if a["id"] == ids["hsbc"]]
-    assert (hsbc["purpose"], hsbc["closed_on"]) == ("dca", None)
+    assert hsbc["closed_on"] is None
 
     # 每月的存档和现在算的不一样：认现在的
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-09-30", "amount": "25000"}))
@@ -1419,9 +1416,9 @@ def test_account_purpose_reopen_and_month_confirm(setup):
                      ("2026-10", json.dumps({"net_end": "20000", "change": "0", "opening": "0", "components": {"income": "0", "spend": "0"}}),
                       "2026-11-05T10:00:00+08:00"))
     card = run(model, bot, sent, "确认 10 月的账", fn("accept_month", "m2", month="2026-10"))
-    assert texts(card)[1:3] == ["**确认 10 月的账**", "**月底净资产按现在算的变了 +¥10,000**"] and buttons(card)[0][0] == "确认"
+    assert texts(card)[1:3] == ["**确认 10 月账目**", "**月末净资产重算后变动 +¥10,000**"] and buttons(card)[0][0] == "确认"
     r = click(bot, "save", buttons(card)[0][2])
-    assert "toast" not in r and "**确认 10 月的账**　✅ 确认了" in texts(r["card"]["data"])
+    assert "toast" not in r and "**确认 10 月账目**　✅ 已确认" in texts(r["card"]["data"])
     with bot.open_conn() as conn:
         saved = json.loads(conn.execute("SELECT body FROM monthly_archive WHERE month = '2026-10' AND base = 'CNY'").fetchone()[0])
     assert saved["net_end"].startswith("30000")
@@ -1439,7 +1436,7 @@ def test_answers_draw_charts(setup):
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-09-10", "amount": "30000"}))
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-11-20", "amount": "50000"}))
     lines, [trend] = ask("现在有多少钱", topic="accounts")
-    assert lines == ["账户现在有多少", "账户 | 有多少", "招行 | ¥50,000", "近 3 个月的净资产（折成人民币）", "（area 图）"]
+    assert lines == ["账户净值", "账户 | 净值", "招行 | ¥50,000", "近 3 个月的净资产（折成人民币）", "（area 图）"]
     assert [(v["x"], v["y"], v["text"]) for v in trend["data"][0]["values"]] == \
         [("9月", 3.0, "¥30,000"), ("10月", 3.0, "¥30,000"), ("11月", 5.0, "¥50,000")]
     assert trend["axes"][1]["label"]["formatter"] == "¥{label}万"
@@ -1449,14 +1446,14 @@ def test_answers_draw_charts(setup):
                                   "from_currency": "CNY", "from_amount": "21000", "income_name": "工资"}))
     lines, [month] = ask("这个月的账", topic="month", month="2026-11")
     bars = month["data"][0]["values"]
-    assert [b["name"] for b in bars] == ["收入", "花销", "投资涨跌", "汇率涨跌", "利息和费用"] and bars[0]["text"] == "¥21,000"
+    assert [b["name"] for b in bars] == ["收入", "支出（轧差）", "投资盈亏", "汇兑盈亏", "利息与费用"] and bars[0]["text"] == "¥21,000"
     assert all(b["dir"] == ("up" if b["value"] >= 0 else "down") for b in bars) and month["seriesField"] == "dir"
     assert lines[-1] == "收入：工资" and not any(" | " in x for x in lines)  # 表换成了图
 
     ok(c.post("/api/loans", json={"name": "装修贷", "currency": "CNY", "principal": "48000", "annual_rate_pct": "3.7",
                                   "months": 12, "first_due": "2026-12-27", "method": "annuity", "account_id": ids["cmb"]}))
     lines, [loans] = ask("贷款还欠多少", topic="loans")
-    assert "装修贷 | ¥48,000 | 12-27 ¥4,080.62 | 0/12 期" in lines and "本金已还多少" in lines
+    assert "装修贷 | ¥48,000 | 12-27 ¥4,080.62 | 0/12 期" in lines and "本金还款进度" in lines
     assert [(v["name"], v["value"], v["text"]) for v in loans["data"][0]["values"]] == [("装修贷", 0, "已还 0%")]
     assert loans["axes"][1]["max"] == 100 and loans["barBackground"] == {"visible": True}
 
@@ -1478,7 +1475,7 @@ def test_cards_the_model_lays_out(setup):
     assert buttons(card) == [] and (card["header"]["title"]["content"], card["header"]["template"]) == ("账户", "indigo")
     lines = texts(card)
     assert "招行最多" in lines and "账户 | 有多少" in lines and "招行 | ¥12,345.67" in lines and "合计 | ¥99,999 ※" in lines
-    assert any(x.startswith("※ 是模型自己算的") for x in lines) and lines[-1] == "看了账本里的：账户"
+    assert any(x.startswith("※ 模型算的") for x in lines) and lines[-1] == "已查看账本：账户"
     bar, line = charts(card)
     assert [(v["name"], v["text"]) for v in bar["data"][0]["values"]] == [("招行", "¥12,345.67")]
     assert [(v["x"], v["text"]) for v in line["data"][0]["values"]] == [("10月", "¥12,000 ※"), ("11月", "¥12,345.67")]
@@ -1525,15 +1522,15 @@ def test_chart_pieces():
     got = card(invest)
     [line] = charts(got)
     assert [(v["x"], v["s"], v["text"]) for v in line["data"][0]["values"]] == \
-        [("25-12", "收益率", "0.0%"), ("1月", "收益率", "1.5%"), ("2月", "收益率", "2.0%"), ("25-12", "标普 500", "0.0%"), ("1月", "标普 500", "2.2%")]
-    assert "今年的收益率和标普 500" in texts(got) and line["legends"]["visible"]
+        [("25-12", "时间加权收益率", "0.0%"), ("1月", "时间加权收益率", "1.5%"), ("2月", "时间加权收益率", "2.0%"), ("25-12", "标普 500", "0.0%"), ("1月", "标普 500", "2.2%")]
+    assert "今年的时间加权收益率和标普 500" in texts(got) and line["legends"]["visible"]
 
     days = [{"day": (date(2026, 1, 5) + timedelta(days=k)).isoformat(), "pnl": 10} for k in range(70)]
     trades = {"topic": "trades", "from": "2026-01-01", "to": "2026-11-27",
               "rows": [{"name": "嘉信", "count": 70, "net": 700, "wins": 70, "losses": 0, "win_rate": 100, "days": days}]}
     got = card(trades)
     [weeks] = charts(got)
-    assert "每周平仓的盈亏（美元，按周一写）" in texts(got) and len(weeks["data"][0]["values"]) == 10
+    assert "每周平仓盈亏（美元，按周一记）" in texts(got) and len(weeks["data"][0]["values"]) == 10
     assert weeks["data"][0]["values"][0] == {"x": "01-05", "value": 70.0, "text": "+$70", "dir": "up"}
 
     month = {"topic": "month", "month": "2026-10", "components": {"income": 100, "spend": 50}, "change": 50, "net_end": 1000}

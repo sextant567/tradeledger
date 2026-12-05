@@ -144,7 +144,7 @@ def _real_day(day: str) -> str:
     try:
         return date.fromisoformat(day).isoformat()
     except ValueError as e:
-        raise HTTPException(422, f"没有 {day} 这一天") from e
+        raise HTTPException(422, f"日期无效：{day}") from e
 
 
 # ---------- 写的时候带的字段 ----------
@@ -257,7 +257,7 @@ def save_diary(c, day: str, body: dict | None) -> dict:
     row = c.execute("SELECT * FROM journal_days WHERE day = %s", (day,)).fetchone()
     text = json.dumps(body, ensure_ascii=False) if body else None
     if text and len(text) > DIARY_MAX:
-        raise db.Refused("这一天的日记太长了，存不下")
+        raise db.Refused("日记过长，无法保存")
     now = db.now_bj().isoformat(timespec="seconds")
     if row is None:
         if text:
@@ -273,7 +273,7 @@ def save_setup(c, name: str, body: SetupIn) -> None:
     """改名时写了旧名字的笔记跟着改，一起成、一起不成。"""
     name = name.strip()
     if not name:
-        raise db.Refused("策略要有名字")
+        raise db.Refused("策略名称不能为空")
     values = {"rules": (body.rules or "").strip() or None, "hold_days": body.hold_days, "stop": (body.stop or "").strip() or None,
               "risk_pct": str(body.risk_pct) if body.risk_pct is not None else None,
               "entry": (body.entry or "").strip() or None, "exit": (body.exit or "").strip() or None}
@@ -282,12 +282,12 @@ def save_setup(c, name: str, body: SetupIn) -> None:
     with c.transaction():
         if row is None:
             if c.execute("SELECT 1 FROM setups WHERE name = %s", (name,)).fetchone():
-                raise db.Refused(f"已经有叫「{name}」的策略了")
+                raise db.Refused(f"策略「{name}」已存在")
             last = c.execute("SELECT COALESCE(MAX(position), 0) FROM setups").fetchone()[0]
             db.insert_in_tx(c, "setups", {"name": name, **values, "position": last + 1})
             return
         if name != previous and c.execute("SELECT 1 FROM setups WHERE name = %s", (name,)).fetchone():
-            raise db.Refused(f"已经有叫「{name}」的策略了")
+            raise db.Refused(f"策略「{name}」已存在")
         db.update_in_tx(c, "setups", row["id"], {"name": name, **values, "position": row["position"]}, row["version"])
         if name != previous:
             for n in db.rows(c, "SELECT * FROM trade_notes WHERE setup = %s ORDER BY id", (previous,)):
@@ -314,7 +314,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         _has_account(c, account)
         data = store.load_journal(c, account)
         if data is None:
-            raise HTTPException(404, "这个账户还没有交易日志的数据，先导入一份导出")
+            raise HTTPException(404, "该账户暂无交易日志数据，请先导入交易记录")
         built = data.get("built_at")
         current = data.get("stats_code") == journal_stats.STATS_CODE
 
@@ -424,7 +424,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         _has_account(c, body.account)
         llm = chat.chosen(c)
         if ask_review is None and not (llm.base and llm.key and llm.model):
-            raise db.Refused("模型还没填好，去「设置」页签填接口地址和 key、挑默认模型")
+            raise db.Refused("模型未配置：请在「设置」页签填写接口地址和 key，并选择默认模型")
         ask = ask_review or (lambda payload: review.ask_review(payload, llm))
         jobs.add("review", body.account, lambda conn_: pipeline.trade_review(conn_, body.account, ask, llm.model, body.start, body.end))
         return jobs.view(body.account)
@@ -451,7 +451,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
         data = store.load_journal(c, body.account)
         view = next((t for t in [*((data or {}).get("trades") or []), *((data or {}).get("open_trades") or [])] if t["id"] == trade_id), None)
         if view is None:
-            raise HTTPException(404, f"交易日志里没有 {trade_id} 这笔交易")
+            raise HTTPException(404, f"交易日志中没有交易 {trade_id}")
         view.update(save_score(c, trade_id, body))
         store.update_journal_body(c, body.account, data)
         return {"rating": view["rating"], "reviewed": view["reviewed"]}
@@ -486,7 +486,7 @@ def add_routes(app: FastAPI, open_conn: Callable, background: bool, ask_review: 
     def journal_delete_setup(name: str, c=Depends(conn)):
         row = c.execute("SELECT id FROM setups WHERE name = %s", (name,)).fetchone()
         if row is None:
-            raise db.NotFound(f"没有叫「{name}」的策略")
+            raise db.NotFound(f"策略「{name}」不存在")
         db.delete(c, "setups", row["id"])
         return _setups(c)
 

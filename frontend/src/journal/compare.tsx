@@ -32,9 +32,9 @@ export function CompareTab({ stats, trades, systemStart, choice, onChoice }: {
     systemStart ? ["period", "上线前", "上线后", `系统上线前 vs 后（${systemStart}）`] : null,
     ["discipline", "合规", "1 项", "合规 vs 违规 1 项"],
     ["scaling", "一次建仓", "摊低成本", "一次建仓 vs 摊低成本"],
-    ["hold", "当天平仓", "4–14 天", "当天平仓 vs 持有 4–14 天"],
+    ["hold", "日内平仓", "4–14 天", "日内平仓 vs 持有 4–14 天"],
     ["asset", "股票", "期权", "股票 vs 期权"],
-    ["previous", "前一个交易日盈利", "前一个交易日亏损", "前一天赚 vs 前一天亏"],
+    ["previous", "前一个交易日盈利", "前一个交易日亏损", "前一日盈利 vs 前一日亏损"],
   ].filter((p): p is string[] => !!p);
   const current = [c.key, c.a, c.b].join("|");
   const groups = c.options.map((v): [string, string] => [v.value, `${v.value}（${v.count}）`]);
@@ -69,7 +69,7 @@ export function CompareTab({ stats, trades, systemStart, choice, onChoice }: {
 
 function CompareBody({ compare }: { compare: ComparePart }) {
   const body = compare.body;
-  if (!body) return <p className="muted">两组里至少有一组没有交易</p>;
+  if (!body) return <p className="muted">至少有一组没有交易</p>;
   return (
     <div>
       <div className="table-wrap">
@@ -95,8 +95,8 @@ function CompareBody({ compare }: { compare: ComparePart }) {
       <p className="chart-note">
         {(body.intervals ? `每笔平均占净值的 95% 区间：A ${span(body.intervals[0])}，B ${span(body.intervals[1])}。` : "")
           + (body.test && isNum(body.test.p) ? `B − A 每笔占净值差 ${signed(body.test.diff, 3)}，p = ${num(body.test.p, 3)}`
-            + `（按开仓那一周聚类的 t 检验）：${body.test.p < 0.05 ? "差别站得住" : "差别和 0 分不开"}。` : "差别算不了（不到 5 周）。")
-          + (body.counts.some((n) => n < MIN_SAMPLE) ? `有一组不到 ${MIN_SAMPLE} 笔，只能描述。` : "")}
+            + `（按开仓周聚类的 t 检验）：${body.test.p < 0.05 ? "差异显著" : "差异不显著"}。` : "无法检验（不到 5 周）。")
+          + (body.counts.some((n) => n < MIN_SAMPLE) ? `有一组不足 ${MIN_SAMPLE} 笔，仅供描述。` : "")}
       </p>
       <h3 style={{ margin: "16px 0 8px" }}>按交易顺序的累计占净值</h3>
       <SeriesChart series={[{ name: `A：${compare.a}`, color: "--accent", values: body.series[0] }, { name: `B：${compare.b}`, color: "--bench", values: body.series[1] }]}
@@ -105,7 +105,7 @@ function CompareBody({ compare }: { compare: ComparePart }) {
   );
 }
 
-const span = ([low, high]: [number | null, number | null]) => (isNum(low) && isNum(high) ? `${signed(low, 2)} ~ ${signed(high, 2)}` : "笔数太少");
+const span = ([low, high]: [number | null, number | null]) => (isNum(low) && isNum(high) ? `${signed(low, 2)} ~ ${signed(high, 2)}` : "样本不足");
 
 /** 透视表：格子的颜色按每笔平均占净值，灰色的格子不到 5 笔 */
 function Pivot({ compare, metric, onChoice }: { compare: ComparePart; metric: string; onChoice: (patch: Partial<CompareChoice>) => void }) {
@@ -122,7 +122,7 @@ function Pivot({ compare, metric, onChoice }: { compare: ComparePart; metric: st
     const tint = thin ? undefined : `color-mix(in srgb, var(${shade >= 0 ? "--up" : "--down"}) ${Math.round(6 + (34 * Math.min(Math.abs(shade) / p.max_abs, 1)))}%, transparent)`;
     return (
       <td key={key} className={`r num${thin ? " muted" : ""}${total ? " total" : ""}`} style={tint ? { background: tint } : undefined}
-        title={`${g.count} 笔 · 每笔占净值 ${signed(g.nav_avg, 3)} · 净 ${money(g.pnl)} · 胜率 ${rate(g.win_rate)} · 利润因子 ${factor(g.profit_factor)}`}>
+        title={`${g.count} 笔 · 每笔占净值 ${signed(g.nav_avg, 3)} · 净盈亏 ${money(g.pnl)} · 胜率 ${rate(g.win_rate)} · 利润因子 ${factor(g.profit_factor)}`}>
         {show(g)}
         {metric !== "count" ? <div className="muted small">{`${g.count} 笔`}</div> : null}
       </td>
@@ -135,11 +135,11 @@ function Pivot({ compare, metric, onChoice }: { compare: ComparePart; metric: st
     <div className="card">
       <h3>透视表</h3>
       <div className="controls-row">
-        <span className="muted small">行</span>{select(p.rows_key, compare.dimensions, "行的维度", (rows) => onChoice({ rows }))}
-        <span className="muted small">列</span>{select(p.cols_key, compare.dimensions, "列的维度", (cols) => onChoice({ cols }))}
-        <span className="muted small">看</span>{select(metric, METRICS, "指标", (m) => onChoice({ metric: m }))}
+        <span className="muted small">行</span>{select(p.rows_key, compare.dimensions, "行维度", (rows) => onChoice({ rows }))}
+        <span className="muted small">列</span>{select(p.cols_key, compare.dimensions, "列维度", (cols) => onChoice({ cols }))}
+        <span className="muted small">指标</span>{select(metric, METRICS, "指标", (m) => onChoice({ metric: m }))}
       </div>
-      {!p.rows.length || !p.cols.length ? <p className="muted">这两个维度下没有数据</p> : (
+      {!p.rows.length || !p.cols.length ? <p className="muted">这两个维度下暂无数据</p> : (
         <div className="table-wrap">
           <table className="pivot">
             <thead>

@@ -35,11 +35,11 @@ export function MarkBadges({ t }: { t: Trade }) {
 
 /** 开仓前的下单前检查：查过的写哪一次、记下的决定、「要停下来想一想」几条；不知道查没查过的这一行不写 */
 function CheckCell({ c }: { c: TradeCheck }) {
-  if (!c.done) return <span>没做：开仓日当天和前一个交易日收盘以后都没查过这只</span>;
+  if (!c.done) return <span>未检查：开仓日及前一个交易日收盘后均未检查</span>;
   return (
     <span>
-      <Time iso={c.at} /> 查过
-      {` · ${c.decision ? `记下「${c.decision}」` : "没记决定"} · 要停下来想一想 ${c.warnings} 条${c.times > 1 ? ` · 一共查了 ${c.times} 次` : ""}`}
+      <Time iso={c.at} /> 已检查
+      {` · ${c.decision ? `决定「${c.decision}」` : "未记决定"} · 要停下来想一想 ${c.warnings} 条${c.times > 1 ? ` · 共检查 ${c.times} 次` : ""}`}
     </span>
   );
 }
@@ -51,7 +51,7 @@ function Facts({ t, accountName, onScore }: { t: Trade; accountName: string; onS
       ["方向", strategy(t)],
       ["账户", accountName],
       [t.asset === "option" ? "张数" : "股数", amount(t, t.quantity)],
-      ...(t.open ? [["还拿着", amount(t, t.open_quantity ?? 0)], ["现价", num(t.last)], ["浮动盈亏", <Pnl value={t.unrealized} />], ["已实现", <Pnl value={t.realized} />]] as [string, React.ReactNode][] : []),
+      ...(t.open ? [["持仓数量", amount(t, t.open_quantity ?? 0)], ["现价", num(t.last)], ["浮动盈亏", <Pnl value={t.unrealized} />], ["已实现盈亏", <Pnl value={t.realized} />]] as [string, React.ReactNode][] : []),
       ["手续费", money(t.fees)],
       ["收益率", <Delta value={t.return_pct} />],
       ["占开仓时净值", <Delta value={t.nav_pct} digits={2} />],
@@ -66,14 +66,14 @@ function Facts({ t, accountName, onScore }: { t: Trade; accountName: string; onS
       ["出场均价", num(t.avg_exit)],
       ["开仓日", t.entry_date],
       ["平仓日", t.exit_date ?? null],
-      ["持仓", `${t.days} 天`],
+      ["持仓天数", `${t.days} 天`],
     ]} />
     {note?.problems.map((p, i) => <p key={i} className="muted small">{p}</p>)}
     {t.stop_problem ? <p className="muted small">{t.stop_problem}</p> : null}
     <div className="tp-rating">
       <span className="muted">评分</span>
       <Rating size="sm" fractions={2} value={t.rating ?? 0} onChange={(v) => onScore(v)} aria-label="评分" />
-      {t.rating ? <button type="button" className="tp-clear" onClick={() => onScore(null)}>去掉</button> : null}
+      {t.rating ? <button type="button" className="tp-clear" onClick={() => onScore(null)}>清除</button> : null}
     </div>
   </>;
 }
@@ -86,15 +86,15 @@ function Setup({ t, head }: { t: Trade; head: JournalHead }) {
   const f = t.facets ?? {};
   return <>
     <div className="tp-side-row">
-      <b>{note?.setup ?? "没写策略"}</b>
-      <button type="button" className="btn small" onClick={() => open(<NoteDialog tradeId={t.id} />)}>{note ? "改" : "写"}</button>
+      <b>{note?.setup ?? "未写策略"}</b>
+      <button type="button" className="btn small" onClick={() => open(<NoteDialog tradeId={t.id} />)}>{note ? "编辑" : "填写"}</button>
     </div>
     {rules ? <p className="small">{rules}</p> : null}
-    <Kv rows={[["错误", note?.mistakes.join("、") ?? null], ["情绪", note?.emotion ?? null], ["加仓 / 平仓", `${t.scaling} · ${t.exit_style}`]]} />
+    <Kv rows={[["错误", note?.mistakes.join("、") ?? null], ["情绪", note?.emotion ?? null], ["加仓 / 平仓方式", `${t.scaling} · ${t.exit_style}`]]} />
     {Object.keys(f).length ? FACET_GROUPS.map(([group, items]) => (
       <div key={group}>
         <h4>{group}</h4>
-        <Kv rows={items.map(([key, name]): [string, React.ReactNode] => [name, f[key] && f[key] !== "算不出"
+        <Kv rows={items.map(([key, name]): [string, React.ReactNode] => [name, f[key] && f[key] !== "无法计算"
           ? <span style={GOOD_VALUES.has(f[key]) ? { color: "var(--good-text)" } : undefined}>{f[key]}</span> : null])} />
       </div>
     )) : null}
@@ -102,16 +102,16 @@ function Setup({ t, head }: { t: Trade; head: JournalHead }) {
     <Kv rows={[
       ["账户净值", isNum(t.account_equity) ? `约 ${money(t.account_equity)}（前一个交易日收盘）` : null],
       ["当天开仓", isNum(t.day_entries) ? `账户 ${t.day_entries} 笔${t.same_symbol_day && t.same_symbol_day.total > 1 ? `，${t.underlying} ${t.same_symbol_day.total} 笔` : ""}` : null],
-      ["前一个交易日", isNum(t.previous_day_pnl) ? `${t.previous_day} ${money(t.previous_day_pnl)}` : "前几天没有平仓"],
+      ["前一个交易日", isNum(t.previous_day_pnl) ? `${t.previous_day} ${money(t.previous_day_pnl)}` : "无平仓"],
       ["连胜连亏", streakLabel(t)],
-      ["仓位", isNum(t.measures?.share_pct) ? `最多占净值 ${num(t.measures.share_pct, 1)}%${isNum(t.size_ratio) ? `；开仓当天是之前 20 笔同类中位数的 ${num(t.size_ratio)} 倍` : ""}` : null],
-      ["开仓风险", isNum(t.measures?.risk_pct) ? `净值的 ${num(t.measures.risk_pct, 2)}%（按${t.measures.risk_basis}）` : null],
-      ["总风险", isNum(t.measures?.heat_pct) ? `开仓那天所有持仓加这笔，净值的 ${num(t.measures.heat_pct, 1)}%` : null],
-      ["交易计划", t.plan ? `${t.plan.id}（${t.plan.since} 写的，失效价 ${num(t.plan.stop)}${t.plan.setup ? `，打法 ${t.plan.setup}` : ""}）` : null],
-      ["连成的仓位", t.assignment ? <span>{`${t.assignment.kind}：${t.assignment.option_id ? `期权 ${t.assignment.option_id}` : `股票 ${t.assignment.stock_id}`}，两笔合计 `}
-        <Pnl value={t.assignment.combined_pnl} />{t.assignment.open ? <span className="muted">（还有一笔拿着，按收盘估值）</span> : null}
-        <span className="muted">。期权按那天标的收盘价的内在价值平掉、股票按收盘价成交，两边分账，合计不变</span></span> : null],
-      ["同一标的", t.reentry_days != null ? `亏损平仓 ${t.reentry_days} 天后再进` : null],
+      ["仓位", isNum(t.measures?.share_pct) ? `最大占净值 ${num(t.measures.share_pct, 1)}%${isNum(t.size_ratio) ? `；开仓当天为此前 20 笔同类中位数的 ${num(t.size_ratio)} 倍` : ""}` : null],
+      ["开仓风险", isNum(t.measures?.risk_pct) ? `占净值 ${num(t.measures.risk_pct, 2)}%（按${t.measures.risk_basis}）` : null],
+      ["总风险", isNum(t.measures?.heat_pct) ? `开仓当天全部持仓含这笔，占净值 ${num(t.measures.heat_pct, 1)}%` : null],
+      ["交易计划", t.plan ? `${t.plan.id}（${t.plan.since} 起，失效价 ${num(t.plan.stop)}${t.plan.setup ? `，策略 ${t.plan.setup}` : ""}）` : null],
+      ["关联仓位", t.assignment ? <span>{`${t.assignment.kind}：${t.assignment.option_id ? `期权 ${t.assignment.option_id}` : `股票 ${t.assignment.stock_id}`}，两笔合计 `}
+        <Pnl value={t.assignment.combined_pnl} />{t.assignment.open ? <span className="muted">（另一笔持仓中，按收盘估值）</span> : null}
+        <span className="muted">。期权按当天标的收盘价的内在价值平仓，股票按收盘价成交，合计不变</span></span> : null],
+      ["同一标的", t.reentry_days != null ? `亏损平仓 ${t.reentry_days} 天后再入场` : null],
       ["下单前检查", t.check ? <CheckCell c={t.check} /> : null],
     ]} />
   </>;
@@ -146,7 +146,7 @@ export function TradePage({ id, byId, order, head, accountName, tabUrl }: {
 }) {
   const t = byId.get(id);
   const back = <Link to={tabUrl("trades")} className="tp-back">← 交易记录</Link>;
-  if (!t) return <div className="card"><p className="muted">交易记录里没有这笔</p>{back}</div>;
+  if (!t) return <div className="card"><p className="muted">交易记录中没有这笔交易</p>{back}</div>;
   return <TradeBody key={id} t={t} order={order} head={head} accountName={accountName} tabUrl={tabUrl} back={back} />;
 }
 
@@ -187,7 +187,7 @@ function TradeBody({ t, order, head, accountName, tabUrl, back }: {
       <MarkBadges t={t} />
       <div className="tp-grid">
         <aside className="card tp-side">
-          <div className="seg" role="group" aria-label="左边看什么">
+          <div className="seg" role="group" aria-label="视图">
             {SIDE_TABS.map(([key, text]) => <button key={key} type="button" aria-pressed={side === key} onClick={() => setSide(key)}>{text}</button>)}
           </div>
           {side === "facts" ? <Facts t={t} accountName={accountName} onScore={(rating) => score({ rating })} /> : null}
@@ -198,9 +198,9 @@ function TradeBody({ t, order, head, accountName, tabUrl, back }: {
           <div className="card">
             <div className="tp-side-row">
               <h3>笔记</h3>
-              <button type="button" className="btn small" onClick={() => open(<NoteDialog tradeId={t.id} />)}>{t.note ? "改笔记" : "写笔记"}</button>
+              <button type="button" className="btn small" onClick={() => open(<NoteDialog tradeId={t.id} />)}>{t.note ? "编辑笔记" : "写笔记"}</button>
             </div>
-            {t.note?.text ? <p className="tp-note">{t.note.text}</p> : <p className="muted small">还没写</p>}
+            {t.note?.text ? <p className="tp-note">{t.note.text}</p> : <p className="muted small">暂无笔记</p>}
           </div>
         </div>
       </div>

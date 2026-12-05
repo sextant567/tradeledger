@@ -29,7 +29,7 @@ from .journal import api as journal_api, pipeline as journal_pipeline, review as
 
 PORT = int(os.environ.get("TRADELEDGER_PORT", "8100"))
 DIST = db.ROOT / "frontend" / "dist"
-TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "invest", "journal", "chat", "settings"]
+TABS = ["overview", "monthly", "loans", "accounts", "moves", "rates", "journal", "chat", "settings"]
 # 汇率、价格一小时取一次（开着的服务在后台取，页面没开也取）；上次有没取到的，5 分钟以后再试
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300
@@ -53,7 +53,6 @@ class AccountIn(BaseModel):
     note: str | None = None
     opened_on: date | None = None  # 开户日期（12-05）：可以不填，填了期初投入算那天投进去的（各账户赚亏的年化）
     closed_on: date | None = None
-    purpose: Literal["dca", "active"] | None = None  # 投资页里分开比定投和主动（第 22 节），空着的按有没有定投计划定
     tags: list[str] = []  # 标签（第 28 节）：常用、归档、中转……，代号在 tags.py；归档、中转的账户页折在最下面，照样算进资产
 
     # 挑了机构的，没写的名称、地区、类型按机构填（导入清单里只写 institution 就行）
@@ -83,7 +82,7 @@ class AccountIn(BaseModel):
     @model_validator(mode="after")
     def _open_before_close(self):
         if self.opened_on and self.closed_on and self.opened_on > self.closed_on:
-            raise ValueError("开户日期要在关掉的日期以前")
+            raise ValueError("开户日期不能晚于销户日期")
         return self
 
 
@@ -106,11 +105,11 @@ class LoanIn(BaseModel):
     @model_validator(mode="after")
     def _dates(self):
         if self.disbursed_on and self.disbursed_on >= self.first_due:
-            raise ValueError("放款日要早于第一期还款日")
+            raise ValueError("放款日须早于首期还款日")
         if self.matures_on:
             prev = calc.due_date(self.first_due, self.months - 1) if self.months > 1 else self.disbursed_on
             if prev and self.matures_on <= prev:
-                raise ValueError(f"到期日要晚于倒数第二期的还款日 {prev}" if self.months > 1 else "到期日要晚于放款日")
+                raise ValueError(f"到期日须晚于倒数第二期还款日 {prev}" if self.months > 1 else "到期日须晚于放款日")
         return self
 
 
@@ -127,9 +126,9 @@ class LoanPaymentIn(BaseModel):
     @model_validator(mode="after")
     def _period(self):
         if (self.kind == "scheduled") != (self.period is not None):
-            raise ValueError("按期还款要写第几期，提前还款不写")
+            raise ValueError("按期还款须填期数，提前还款不填")
         if self.principal is not None and self.principal > self.amount:
-            raise ValueError("其中本金不能比金额多")
+            raise ValueError("其中本金不能超过金额")
         return self
 
 
@@ -195,13 +194,13 @@ class DcaPlanIn(BaseModel):
         if self.freq == "daily":
             self.day = None
         elif self.day is None:
-            raise ValueError("写哪天扣：每月几号，或者每周、每两周的星期几")
+            raise ValueError("请填扣款日：每月填几号，每周、每两周填星期几")
         elif self.freq != "monthly" and self.day > 7:
-            raise ValueError("每周、每两周的定投写星期几（1 是周一，7 是周日）")
+            raise ValueError("每周、每两周的定投扣款日填星期几（1 为周一，7 为周日）")
         if self.freq != "daily":
             self.skip_us_holidays = False
         if self.from_account is not None and self.from_account == self.account_id:
-            raise ValueError("从哪扣和定投账户是同一个；从这个账户自己的余额里扣的不用记流水")
+            raise ValueError("扣款账户与定投账户相同；从定投账户余额扣款的，扣款账户留空")
         return self
 
 
@@ -231,11 +230,11 @@ class MoveIn(BaseModel):
     @model_validator(mode="after")
     def _sides(self):
         if self.from_account is None and self.to_account is None and not self.is_opening:
-            raise ValueError("从、到至少有一边是账户")
+            raise ValueError("转出方、转入方至少一方是账户")
         if self.from_account is not None and self.from_account == self.to_account and self.from_currency == self.to_currency:
-            raise ValueError("同一个账户同一种货币，不是一条流水")
+            raise ValueError("转出方、转入方是同一账户同一币种，不能记为流水")
         if self.arrived_on and self.arrived_on < self.on_date:
-            raise ValueError("到账日期早于汇出日期")
+            raise ValueError("到账日期不能早于汇出日期")
         name = (self.income_name or "").strip()
         self.income_name = name if name and self.from_account is None and not self.is_opening else None
         return self
@@ -554,15 +553,14 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         finally:
             c.close()
 
-    # 「投资」页签（第 22 节）：所有投资账户合起来
+    # 所有投资账户合起来（第 22 节）：总览的「今年投资收益率」
     @app.get("/api/invest")
     def invest_report(base: str | None = None):
         c = conn()
         try:
             base, today = base_of(c, base), calc.today_bj()
-            months = ledger.load_monthly(c, today, base)  # 先读算好的每月、今天的账户（换了一天会先记上定投），再读整份的数
-            states = ledger.load_states(c, today)
-            return page_json(invest.build(db.load_all(c), today, base, months, states))
+            months = ledger.load_monthly(c, today, base)  # 先读算好的每月（换了一天会先记上定投），再读整份的数
+            return page_json(invest.build(db.load_all(c), today, base, months))
         finally:
             c.close()
 
@@ -754,7 +752,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
         p = d["payload"]
         llm = chat.chosen(c)
         if ask_review is None and not (llm.base and llm.key and llm.model):
-            raise db.Refused("模型还没填好，去「设置」页签填接口地址和 key、挑默认模型")
+            raise db.Refused("模型未配置：请在「设置」页签填写接口地址和 key，并选择默认模型")
         ask = ask_review or (lambda payload: journal_review.ask_review(payload, llm))
         doc = journal_pipeline.trade_review(c, p["account_id"], ask, llm.model, date.fromisoformat(p["start"]), date.fromisoformat(p["end"]))
         chat.mark_draft(c, d["id"], "saved", saved=[])
@@ -960,7 +958,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
             # 每个交易日扣的：先按改以前的记到今天，改的金额、扣款账户从下一个交易日起算，已经记了的不变
             before = db.get(c, "dca_plans", id)
             if before and (before["freq"] == "daily") != (row["freq"] == "daily"):
-                raise db.Refused("每个交易日扣的和按月、按周扣的不能互相改；结束这个计划（填结束日期）再加一个")
+                raise db.Refused("每个交易日扣款与按月、按周扣款不能互换；请填结束日期结束本计划，再新增定投计划")
             today = calc.today_bj()
             dca.sync(c, today)
             out = db.update(c, table, id, row, version)
@@ -978,12 +976,12 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 m = db.get(c, "moves", id)
                 plan = db.get(c, "dca_plans", m["dca_plan_id"]) if m and m["dca_plan_id"] else None
                 if plan and plan["freq"] == "daily":
-                    raise db.Refused("这是每个交易日的定投自动记的；那天没扣的话，在账户里点「没扣的日子」标出来")
+                    raise db.Refused("每个交易日扣款的定投自动入账，流水不能删除；当天未扣款的，在账户页点「未扣款日」标记")
             if table == "dca_plans":
                 plan = db.get(c, "dca_plans", id)
                 if plan and plan["freq"] == "daily" and (version is None or plan["version"] == version):
                     if db.rows(c, "SELECT id FROM moves WHERE dca_plan_id = %s AND version != 1", (id,)):
-                        raise db.Refused("这个计划有单改过金额的流水，删不了；不用了填「结束」的日期")
+                        raise db.Refused("本计划有单独修改过金额的流水，不能删除；停用请填结束日期")
                     # 自动记的流水（没改过的）跟着删，不进修改记录；把计划放回去时会再记上
                     with c.transaction():
                         for m in dca.auto_moves(c, id):
@@ -1033,28 +1031,28 @@ def check_holding(c, table: str, row: dict, id: int | None = None) -> None:
     if a is None:
         raise db.NotFound(f"没有编号 {row['account_id']} 的账户")
     if a["method"] == "journal":
-        raise db.Refused(f"{a['name']}的净值从交易日志算，不记持仓、买卖")
+        raise db.Refused(f"{a['name']}的净值取自交易日志，不记持仓、买卖")
     if a["kind"] == "futures":
-        raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货的赚亏都在权益里，照结算单填余额")
+        raise db.Refused(f"{a['name']}是期货户，不记股票的持仓、买卖；期货盈亏计入权益，按结算单更新余额")
     if table != "trades":
         return
     p = db.rows(c, "SELECT currency FROM prices WHERE symbol = %s ORDER BY on_date DESC LIMIT 1", (row["symbol"],))
     if p and p[0]["currency"] != row["currency"]:
         cur = calc.currency_name(p[0]["currency"])
-        raise db.Refused(f"{row['symbol']}是用{cur}买卖的，金额写{cur}")
+        raise db.Refused(f"{row['symbol']}以{cur}计价，金额请填{cur}")
     if row["side"] == "sell":
         data = db.load_all(c)
         data["trades"] = [t for t in data["trades"] if t["id"] != id]
         held = calc.holdings_book(row["account_id"], calc.index(data), None, calc.day(row["on_date"])).get(row["symbol"])
         have = held["quantity"] if held else Decimal(0)
         if Decimal(row["quantity"]) > have:
-            raise db.Refused(f"卖的比 {row['on_date']} 那天有的多：那天{row['symbol']}有 {format(have.normalize(), 'f')} 股")
+            raise db.Refused(f"卖出数量超过 {row['on_date']} 的持仓：当日{row['symbol']}持有 {format(have.normalize(), 'f')} 股")
 
 
 def check_paid_on(row: dict) -> None:
     """还款是已经发生的事。记成以后的日子，那天到了又从余额里减一次（在那以前填的余额里已经扣过了），剩余本金却马上就少了。"""
     if row["paid_on"] > calc.today_bj().isoformat():
-        raise db.Refused(f"{row['paid_on']} 还没到：还款记真正还的那天，还了再记")
+        raise db.Refused(f"还款日期 {row['paid_on']} 不能晚于今天，按实际还款日记录")
 
 
 def confirm_due(c, act: dict) -> int:
@@ -1068,7 +1066,7 @@ def confirm_due(c, act: dict) -> int:
         return 1
     n = confirm_loan_through(c, act["id"], min(date.fromisoformat(act["until"]), calc.today_bj()))
     if n == 0:
-        raise db.Conflict("都确认过了")
+        raise db.Conflict("已全部确认")
     return n
 
 
@@ -1095,7 +1093,7 @@ def loan_payment_row(c, id: int, body: ConfirmLoanIn) -> dict:
     if p is None:
         raise HTTPException(422, f"没有第 {body.period} 期")
     if p["confirmed"]:
-        raise db.Conflict(f"第 {body.period} 期已经确认过了")
+        raise db.Conflict(f"第 {body.period} 期已确认")
     row = to_row("loan_payments", {
         "loan_id": id, "period": body.period, "paid_on": body.paid_on or min(calc.today_bj(), p["due"]),
         "amount": body.amount if body.amount is not None else p["payment"], "kind": "scheduled",
@@ -1110,7 +1108,7 @@ def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
         return db.insert(c, "moves", dca_move_row(c, id, body))
     except db.IntegrityError as e:
         if isinstance(e, db.UniqueViolation):
-            raise db.Conflict("这一期已经确认过了")
+            raise db.Conflict("该期已确认")
         raise
 
 
@@ -1119,9 +1117,9 @@ def dca_move_row(c, id: int, body: ConfirmDcaIn) -> dict:
     if plan is None:
         raise db.NotFound(f"没有编号 {id} 的定投计划")
     if plan["freq"] == "daily":
-        raise HTTPException(422, "每个交易日扣的定投自动记，不用点「已扣」；没扣的那天在账户里标出来")
+        raise HTTPException(422, "每个交易日扣款的定投自动入账，无需点「确认扣款」；未扣款的在账户页点「未扣款日」标记")
     if body.due not in calc.dca_dues(plan, body.due, body.due):
-        raise HTTPException(422, f"{body.due} 不是这个计划的扣款日")
+        raise HTTPException(422, f"{body.due} 不是本计划的扣款日")
     amount = str(body.amount if body.amount is not None else plan["amount"])
     return {"on_date": (body.on_date or body.due).isoformat(), "from_account": plan["from_account"],
             "from_currency": plan["currency"], "from_amount": amount, "to_account": plan["account_id"],
@@ -1135,13 +1133,13 @@ def skip_dca_day(c, id: int, body: SkipDcaIn) -> None:
     if plan is None:
         raise db.NotFound(f"没有编号 {id} 的定投计划")
     if plan["freq"] != "daily":
-        raise HTTPException(422, "只有每个交易日扣的定投标没扣；别的没扣就别点「已扣」")
+        raise HTTPException(422, "只有每个交易日扣款的定投可标记未扣款；其他定投未扣款时不点「确认扣款」即可")
     due = body.due.isoformat()
     row = next(iter(db.rows(c, "SELECT * FROM dca_skips WHERE plan_id = %s AND due = %s", (id, due))), None)
     if body.skipped and row is None:
         cal = calc.trading_days(db.load_all(c))
         if body.due not in calc.dca_dues(plan, body.due, body.due, cal):
-            raise HTTPException(422, f"{body.due} 不是这个计划扣款的日子")
+            raise HTTPException(422, f"{body.due} 不是本计划的扣款日")
         db.insert(c, "dca_skips", {"plan_id": id, "due": due, "note": None})
     elif not body.skipped and row is not None:
         db.delete(c, "dca_skips", row["id"])
@@ -1406,7 +1404,7 @@ def _save_skip(c, d: dict, p: dict, target: dict | None, edited: dict | None, ef
     """每个交易日扣的定投标没扣、撤销标的没扣：标完要按计划把扣款重新记到今天，不在事务里（和页面上一样）。"""
     if d["kind"] == "dca_skip":
         if target is not None:
-            raise db.Refused("没扣的日子改不了，撤销那一张再说一次")
+            raise db.Refused("未扣款日改不了，撤销那一张再说一次")
         skip_dca_day(c, p["plan_id"], _parse(SkipDcaIn, {"due": p.get("due")}))
         refs = [{"table": "dca_skips", "plan_id": p["plan_id"], "due": p["due"]}]
     else:
