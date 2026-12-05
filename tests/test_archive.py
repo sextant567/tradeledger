@@ -24,7 +24,7 @@ def started(conn, month="2026-10"):
 
 
 def sync(conn, today):
-    return archive.sync(conn, db.load_all(conn), today)
+    return archive.sync(conn, today)
 
 
 def report(conn, today, base="CNY"):
@@ -131,10 +131,10 @@ def test_accept_stores_what_it_is_now(conn):
     add(conn, "moves", on_date="2026-10-15", from_account=None, from_currency="CNY", from_amount="1000",
         to_account=a, to_currency="CNY", to_amount="1000", income_name="工资")
     assert "archive" in month(report(conn, NOV_11), "2026-10")
-    archive.accept(conn, db.load_all(conn), NOV_11, "2026-10")
+    archive.accept(conn, NOV_11, "2026-10")
     assert "archive" not in month(report(conn, NOV_11), "2026-10")
     with pytest.raises(db.NotFound):
-        archive.accept(conn, db.load_all(conn), NOV_11, "2026-09")
+        archive.accept(conn, NOV_11, "2026-09")
 
 
 def test_each_base_compares_with_its_own(conn):

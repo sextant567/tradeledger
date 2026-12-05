@@ -160,7 +160,7 @@ def test_daily_records_each_trading_day(app):
     p = next(p for p in s["dca_plans"] if p["id"] == plan["id"])
     assert (p["done_count"], p["done_amount"], p["next_due"]) == (6, 1200, "2026-10-13")
     assert [d["date"] for d in p["days"] if d["status"] == "done"] == days
-    assert s["future"][0]["dca"] == 3400
+    assert j(client.get("/api/trend"))["future"][0]["dca"] == 3400  # 走势、以后每个月另取（12-05 拆的）
     assert not any("纳斯达克" in a["text"] for a in s["alerts"])  # 自动记，不提醒哪天要扣
 
     assert client.post(f"/api/dca_plans/{plan['id']}/confirm", json={"due": "2026-10-13"}).status_code == 422
