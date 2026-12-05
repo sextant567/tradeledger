@@ -188,6 +188,27 @@ def test_loan_paid_before_the_account_starts_is_opening(conn):
     adds_up(oct_)
 
 
+def test_full_from_is_the_last_month_with_a_big_opening(conn):
+    """刚开始用：招行 06-30 起记，08-10 借的钱进了还没开始记的中信，中信 10-18 才开始记。8 月、10 月都是大笔新记的，
+    那以前净资产不全，从 10 月起记全了；11 月新记一个很小的账户、没有大笔新记的不算。"""
+    cmb = bank(conn)
+    citic = bank(conn, "中信")
+    boa = bank(conn, "美国银行", "us")
+    add(conn, "balances", account_id=cmb["id"], currency="CNY", on_date="2026-06-30", amount="50000", is_opening=True)
+    r = report(conn)
+    assert r["full_from"] == r["months"][0]["month"] == "2026-07"
+    add(conn, "loans", name="装修贷", currency="CNY", principal="80000", annual_rate_pct="3.6", months=24,
+        disbursed_on="2026-08-10", first_due="2026-09-10", method="linear", account_id=citic["id"])
+    add(conn, "balances", account_id=citic["id"], currency="CNY", on_date="2026-10-18", amount="78000", is_opening=True)
+    rate(conn, "2026-11-01", "USD", "7.0")
+    add(conn, "balances", account_id=boa["id"], currency="USD", on_date="2026-11-02", amount="100", is_opening=True)
+    r = report(conn)
+    assert month(r, "2026-08")["opening"] == -80000 and month(r, "2026-10")["opening"] == 78000
+    assert month(r, "2026-11")["opening"] == 700 and month(r, "2026-11")["new_accounts"] == ["美国银行"]
+    assert r["full_from"] == "2026-10"
+    assert monthly.full_from([]) is None
+
+
 def test_new_account_transit_and_fx(conn):
     cmb = bank(conn)
     hsbc = bank(conn, "汇丰", "hk")

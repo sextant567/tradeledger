@@ -27,6 +27,8 @@ export function MonthBars(props: {
   label: string
   // 净的那条线不是涨跌（累计图上是净资产）：头上不写加号、不分红绿
   netPlain?: boolean
+  // 累计图：提示框写两列，这个月（比上一根多了多少，第一根就是它自己）和累计，这个月的和「每月」页的数对得上
+  cumulative?: boolean
   // 点一个月：挑中的那个月底下铺一层底色
   picked?: number | null
   onPick?: (i: number) => void
@@ -37,7 +39,7 @@ export function MonthBars(props: {
   // 和旁边的卡片等高时图比自己的高度高，头上的数写不写得下要按真实的高度算
   const [drawn, setDrawn] = useState(0)
   const H = Math.max(own, drawn)
-  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.picked, props.partialLast, width, H, currency])
+  const signature = JSON.stringify([months, series, values, net, props.showTotals, props.netPlain, props.cumulative, props.picked, props.partialLast, width, H, currency])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const build = useCallback((c: ChartColors) => {
     const m = { l: 56, r: 12, t: 12, b: 28 }
@@ -92,11 +94,21 @@ export function MonthBars(props: {
     return {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t + padTop, bottom: m.b + padBottom },
+      // 指到的那个月铺的底色画在柱子下面（z 1，柱子是 2）：ECharts 默认 50，不透明的底色盖住柱子，指到哪个月哪个月就没了
       tooltip: {
-        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
+        ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex
-          return tipHtml(`${months[i]}${props.partialLast && i === last ? '（到今天）' : ''}`, [
+          const title = `${months[i]}${props.partialLast && i === last ? '（到今天）' : ''}`
+          if (props.cumulative) {
+            const step = (now: number, before: number | undefined) => money(now - (i > 0 ? before ?? 0 : 0), currency, 0)
+            return tipHtml(title, [
+              ...series.filter((s) => v(s.key, i) || (i > 0 && v(s.key, i - 1))).map((s) => ({
+                name: s.label, value: step(v(s.key, i), v(s.key, i - 1)), value2: money(v(s.key, i), currency, 0), color: fill(s, v(s.key, i)) })),
+              ...(net ? [{ name: props.netLabel ?? '净变化', value: step(net[i], net[i - 1]), value2: money(net[i], currency, 0), bold: true }] : []),
+            ], ['这个月', '累计'])
+          }
+          return tipHtml(title, [
             ...series.filter((s) => v(s.key, i)).map((s) => ({ name: s.label, value: money(v(s.key, i), currency, 0), color: fill(s, v(s.key, i)) })),
             net ? { name: props.netLabel ?? '净变化', value: money(net[i], currency, 0), bold: true }
               : { name: props.totalLabel ?? '合计', value: money(ups[i] + downs[i], currency, 0), bold: true },
@@ -240,7 +252,7 @@ export function Waterfall(props: { steps: { label: string; value: number; total?
     return {
       ...baseOption(c),
       grid: { left: m.l, right: m.r, top: m.t, bottom: m.b },
-      tooltip: { ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
+      tooltip: { ...tipBox(c), trigger: 'axis', axisPointer: { type: 'shadow', z: 1, shadowStyle: { color: c.v('--surface-2'), opacity: 1 } },
         formatter: (ps: { dataIndex: number }[]) => tipHtml('', [{ name: bars[ps[0].dataIndex].label, value: money(bars[ps[0].dataIndex].value, currency, 0) }]) },
       xAxis: { type: 'category', data: bars.map((b) => b.label), axisLine: { show: false }, axisTick: { show: false },
         axisLabel: { ...axisText(c), interval: 0, margin: 22, formatter: (name: string, i: number) => (!narrow || bars[i].total ? name : '') } },
