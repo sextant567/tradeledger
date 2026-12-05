@@ -410,7 +410,7 @@ function InstitutionPicker({ v, set, id }: { v: string; set: (v: any, picked?: a
   }
   return (
     <div className="picker">
-      <Combobox store={combobox} withinPortal zIndex={300} onOptionSubmit={(picked) => {
+      <Combobox store={combobox} withinPortal zIndex={300} width="target" onOptionSubmit={(picked) => {
         set(picked, list.find((i) => i.id === picked))
         combobox.closeDropdown()
         input.current?.blur()
@@ -460,7 +460,8 @@ export function ConfirmDialog(props: { title: string; text: ReactNode; okLabel?:
 }
 
 // solo：格子里只有这一个标签，前面没有字，不留左边的空
-// 标签的颜色照 docs/ui.md 第 6.1 节：red 出了问题，warn 要处理，不写是正常状态（灰底），done 是做完了的（不上色、不带底）
+// 标签的颜色照 docs/ui.md 第 13 节：red 已经出事或今天不处理就出事，warn 有期限、不处理会出事或数确定错了，
+// 不写是正常状态和等你点一下的待处理（灰底），done 是做完了的（不上色、不带底）
 export function Tag(props: { kind?: 'red' | 'warn' | 'done'; solo?: boolean; children: ReactNode }) {
   return <span className={'tag' + (props.kind ? ' ' + props.kind : '') + (props.solo ? ' solo' : '')}>{props.children}</span>
 }

@@ -9,16 +9,19 @@ import { api as call } from '../api'
 import type { PageProps } from '../App'
 import { api, clearCache, clearErrors, type Job, jobNotice, type JournalAccount, keepPreviousData, useJob, useQuery } from '../journal/client'
 import { AccountEmpty, JournalGuide } from '../journal/empty'
-import { DEFAULT_FILTERS, hasTab, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
+import { FuturesView, type FuturesHead } from '../journal/futures'
+import { DEFAULT_FILTERS, hasTab, JournalTop, JournalView, REPORT_PARTS, reportSub, UNFILTERED, usesTrades as needsTrades } from '../journal/journal-view'
 import { usePrivacy } from '../journal/lib/privacy'
 import { useNavigate, useParams, useSearchParams } from '../journal/router'
 import type { Filters, Unit } from '../journal/types'
 import { Alert } from '../journal/ui'
-import { Bar, JournalBodySkeleton, PageSkeleton } from '../skeleton'
+import { Wait } from '../busy'
 import '../journal/journal.css'
 
 const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]
 const LAST_ACCOUNT = 'tradeledger.journal.account' // 上次看的账户，记在这个浏览器里
+// 取过的账户列表：再切回交易日志先画它，不用再等一次，取到新的再换上
+let keptAccounts: JournalAccount[] | null = null
 
 function lastAccount(): number | null {
   try {
@@ -49,9 +52,12 @@ export default function Journal({ reload, go }: PageProps) {
   const { tab: rawTab, focus } = useParams()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const [accounts, setAccounts] = useState<JournalAccount[] | null>(null)
+  const [accounts, setAccounts] = useState<JournalAccount[] | null>(keptAccounts)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const loadAccounts = useCallback(() => call<JournalAccount[]>('GET', '/api/journal/accounts').then(setAccounts, (e) => setLoadError(e.message)), [])
+  const loadAccounts = useCallback(() => call<JournalAccount[]>('GET', '/api/journal/accounts').then((list) => {
+    keptAccounts = list
+    setAccounts(list)
+  }, (e) => setLoadError(e.message)), [])
   useEffect(() => { void loadAccounts() }, [loadAccounts])
   useEffect(() => clearErrors(), []) // 上次来时还没算好、这次算好了的，再取一次
 
@@ -69,7 +75,7 @@ export default function Journal({ reload, go }: PageProps) {
   const [job, poke] = useJob(account, finished)
 
   if (loadError) return <Alert tone="bad">{loadError}</Alert>
-  if (!accounts) return <PageSkeleton tab="journal" />
+  if (!accounts) return <Wait />
   // 哪个账户都没传过：给引导，不落在某一个账户上
   if (!current || !accounts.some((a) => a.files || a.built_at)) return <JournalGuide go={go} />
   return (
@@ -95,7 +101,8 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const extra = changed(filters)
   const [accountRange, setAccountRange] = useState('all') // 业绩页签自己的时间范围，切页签时留着
 
-  const head = useQuery({ queryKey: ['journal', id], queryFn: () => api.journal(id) })
+  // 没算出过数据的账户（built_at 是空的）取页头一定是「没有数据」：不取，直接写这个账户怎么了（AMP 这种以前先等一下才出提示）
+  const head = useQuery({ queryKey: ['journal', id], queryFn: () => api.journal(id), enabled: !!account.built_at })
   // 地址里的页签这个账户没有时打开默认页签，地址不改：切回有这个页签的账户还在原来的页签
   const tab = rawTab && (!head.data || hasTab(rawTab, head.data)) ? rawTab : 'overview'
   const sub = tab === 'reports' ? reportSub(focus) : null
@@ -104,7 +111,8 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   const query: Record<string, string> = { ...extra, ...(parts.length ? { tab: parts.join(',') } : {}) }
   const compute = Object.keys(extra).length > 0
   const [privacy, setPrivacy] = usePrivacy()
-  const ready = !!head.data
+  const futures = head.data?.kind === 'futures' // 期货账户另一套页签，下面股票的统计不取
+  const ready = !!head.data && !futures
   const usesStats = !UNFILTERED.has(tab)
   const usesTrades = needsTrades(tab)
   const stats = useQuery({
@@ -162,13 +170,16 @@ function Loaded({ account, accounts, job, rawTab, focus, params, setParams, navi
   if (!head.data) {
     return (
       <div className="report journal">
-        <header className="page-title j-top"><div className="t"><h1>交易</h1><div className="j-head">{switcher}</div></div>{toolbar}</header>
+        <JournalTop switcher={switcher}>{toolbar}</JournalTop>
         {notices}
-        {!head.error ? <><div className="skel-nav"><Bar h={38} /></div><JournalBodySkeleton /></>
-          : account.built_at ? <Alert tone="bad">{head.error.message}</Alert>
-          : <AccountEmpty account={account} running={!!running} rebuild={rebuild} go={go} />}
+        {!account.built_at ? <AccountEmpty account={account} running={!!running} rebuild={rebuild} go={go} />
+          : head.error ? <Alert tone="bad">{head.error.message}</Alert> : <Wait />}
       </div>
     )
+  }
+  if (futures) {
+    return <FuturesView head={head.data as unknown as FuturesHead} account={id} tab={rawTab} params={params} setParams={setParams}
+      tabUrl={(key) => tabUrl(key)} switcher={switcher} toolbar={toolbar} notices={notices} />
   }
   return (
     <JournalView head={head.data} stats={stats.data} trades={trades.data} account={accountView.data}

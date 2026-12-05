@@ -71,11 +71,6 @@
   --rail-on-bg: rgba(134, 168, 240, 0.22);
   --rail-on-text: #ffffff;
   --rail-logo: #1f4fa8; /* 侧栏顶上的标的底，和 favicon 一个色；侧栏深色、浅色都一样，不跟 --accent 变浅 */
-  /* 骨架（等数时）的灰条和扫过去的光；图那一大块浅一档 */
-  --skel: var(--surface-3);
-  --skel-hi: var(--surface-2);
-  --skel-area: var(--surface-2);
-  --skel-area-hi: var(--bg-2);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235f6b7a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 图的颜色（对应关系在 charts.tsx，docs/ui.md 第 6.3 节）：
@@ -141,8 +136,6 @@
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
   --shadow-tip: 0 6px 20px rgba(0, 0, 0, 0.4);
   --rail-bg: #0a0f16;
-  --skel-hi: var(--line-strong);
-  --skel-area-hi: var(--surface-3);
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b96a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   /* 深色底上反过来：越要紧的越亮 */
@@ -184,23 +177,18 @@ a:hover { text-decoration: underline; }
 .stack { display: flex; flex-direction: column; gap: var(--gap); }
 .stack > :is(.card, .grid2, .split, .tiles, .alerts) { margin-bottom: 0; }
 
-/* 等数（skeleton.tsx）：画这一页的骨架，卡片、表格的框马上画在最后的位置，里面的灰条晚 0.15 秒淡出来、一道光慢慢扫过；
-   数到了原地填进去。读得快的只看到框，不闪。灰条在字的地方高 1em（跟着那一行的字号），图的地方是一整块。
-   系统里关了动画的（最后的 prefers-reduced-motion）不淡不扫，直接是灰条 */
-.skel {
-  display: inline-block; width: 100%; max-width: 100%; height: 1em; border-radius: 4px; vertical-align: middle;
-  background: linear-gradient(90deg, var(--skel) 40%, var(--skel-hi) 50%, var(--skel) 60%) 100% 0 / 300% 100%;
-  animation: skel-in 0.3s ease-out 0.15s both, skel-wave 1.6s ease-in-out 0.15s infinite;
-}
-.skel.block { display: block; border-radius: var(--r-md); }
-.skel.area { background-image: linear-gradient(90deg, var(--skel-area) 40%, var(--skel-area-hi) 50%, var(--skel-area) 60%); }
-.skel-lines { display: flex; flex-direction: column; gap: 12px; padding: 6px 0; }
-.skel-lines > .skel { height: 12px; }
-.skel-lines > .skel:nth-child(3n + 2) { width: 86%; }
-.skel-lines > .skel:nth-child(3n) { width: 62%; }
-.skel-nav { margin-bottom: var(--gap); }
-@keyframes skel-in { from { opacity: 0; } }
-@keyframes skel-wave { to { background-position: 0 0; } }
+/* 等数（busy.tsx）：等的地方不画东西，内容区顶上一条 2px 的主色细线，一段亮的从左往右扫；等了 0.2 秒才出，取到了走满、淡掉。
+   线钉在内容区顶上，往下翻了也看得到；窄屏在顶栏下面。数到了的卡片、数字块、页头淡入、往上浮一点（换页签也是）。
+   系统里关了动画的（最后的 prefers-reduced-motion）不扫不淡，等数时是一整条浅一点的线 */
+.busy-wait { flex: none; }
+.busy-line { position: fixed; z-index: 7; top: 0; left: var(--rail-w); right: 0; height: 2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.3s 0.15s; }
+.busy-line::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; background: var(--accent); transition: width 0.2s ease-out; }
+.busy-line.run { opacity: 1; transition: opacity 0.15s; }
+.busy-line.run::before { animation: busy-sweep 1s ease-in-out infinite; }
+.busy-line.done::before { width: 100%; }
+@keyframes busy-sweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.page :is(.card, .tiles, .page-title) { animation: page-in 0.2s ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
 
 /* ---------- 外壳：左边深色的菜单（深色、浅色都是它），右边是内容（docs/ui.md 第 8.5、9 节） ----------
    1280 及以上文字侧栏 104（菜单名都是两个字，顶上只放标、不写 TradeLedger；上边距跟着 --gap，标和页标题对齐）；768–1279 图标栏 64，指到图标出名称；767 及以下收进顶栏 48 的抽屉 */
@@ -316,6 +304,8 @@ a:hover { text-decoration: underline; }
   background: var(--seg-on); color: var(--accent); font-weight: 500; box-shadow: var(--seg-on-shadow);
 }
 .seg > button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus); }
+/* 挑币种的下拉（本位币、汇率走势图）：选项多、放不下分段按钮的用它，最长的「新加坡元」放得下 */
+.cur-pick { width: 112px; }
 
 /* ---------- 卡片 ---------- */
 .card { position: relative; margin-bottom: var(--gap); padding: var(--pad); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
@@ -362,6 +352,8 @@ a:hover { text-decoration: underline; }
 @media (max-width: 1240px) { .tiles:has(> :nth-child(6):last-child) { --cols: 3; } }
 @media (max-width: 560px) { .tiles:has(> :nth-child(6):last-child) { --cols: 2; } }
 @media (max-width: 900px) { .tiles:has(> :nth-child(5):last-child) { --cols: 3; } }
+/* 四个并列的（贷款、交易日志）窄了排成两行两个，不排成 3 + 1 留一个撑满一排；有主角的那排主角自己占一排，不走这条 */
+@media (max-width: 900px) { .tiles:not(:has(> .hero)):has(> :nth-child(4):last-child) { --cols: 2; } }
 .tile {
   flex: 1 1 max(var(--tile-min, 160px), calc((100% - (var(--cols) - 1) * 14px) / var(--cols))); min-width: min-content; padding: 14px 16px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-card);
@@ -544,11 +536,13 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .fees .row { display: grid; grid-template-columns: 1.2fr 0.8fr 1fr auto; gap: 8px; align-items: center; }
 .picker { display: flex; gap: 8px; align-items: center; }
 .picker > .mantine-InputBase-root, .picker > .mantine-Input-wrapper { flex: 1; min-width: 0; }
-/* 一个机构一行，三列对齐：中文名不折、按最长的那个宽，英文放不下打省略号，右边地区和类型 */
-.picker-list { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 10px; align-content: start; max-height: 300px; overflow-y: auto; font-size: 13px; }
+/* 一个机构一行，三列对齐：中文名不折、按最长的那个宽，英文放不下打省略号，右边地区和类型。
+   列间距写在英文名、标签自己身上：窄屏英文那列挤没了，间距跟着没，中文名和标签还放得下；再放不下中文名打省略号，都不折行 */
+.picker-list { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content; align-content: start; max-height: 300px; overflow-y: auto; font-size: 13px; }
 .picker-list .mantine-Combobox-option { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; padding: 6px 12px; font-size: 13px; }
-.picker-list .muted { overflow: hidden; text-overflow: ellipsis; }
-.picker-list .tag { margin-left: 0; justify-self: end; }
+.picker-list .mantine-Combobox-option > :first-child, .picker-list .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-list .muted { padding-left: 10px; }
+.picker-list .tag { margin-left: 10px; justify-self: end; }
 .picker-list .mantine-Combobox-empty { grid-column: 1 / -1; padding: 6px 12px; color: var(--text-3); text-align: left; }
 
 /* ---------- 图 ---------- */
@@ -688,7 +682,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 .model-item .from { flex: none; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .model-item .tick { flex: none; color: var(--accent); }
 .model-none { padding: 8px 10px; color: var(--text-3); font-size: 13px; }
-.model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--warn); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
+.model-note { flex: none; margin: 6px -6px -6px; padding: 8px 16px 10px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }
 /* 指着的时候和别的主按钮一样亮一点，不再画一圈（外圈正亮着，圈里套圈） */
 .send { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); cursor: pointer; transition: box-shadow 0.12s, filter 0.12s; }
 .send:hover:not(:disabled) { filter: brightness(1.1); }
@@ -752,6 +746,7 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
   .topbar b { font-size: 16px; font-weight: 500; }
   .topbar .icon-btn { width: 36px; height: 36px; color: var(--rail-text); }
   .topbar .icon-btn:hover { color: var(--rail-on-text); background: var(--rail-hover); }
+  .busy-line { left: 0; top: 48px; }
 }
 @media (max-width: 768px) {
   :root { --page-x: 16px; --gap: 16px; --pad: 16px; }
@@ -778,4 +773,5 @@ input[type="checkbox"], input[type="radio"] { width: 15px; height: 15px; margin:
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .busy-line.run::before { width: 100%; opacity: 0.5; }
 }

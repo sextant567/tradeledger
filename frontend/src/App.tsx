@@ -2,7 +2,7 @@ import { Fragment, lazy, ReactNode, Suspense, useCallback, useEffect, useState, 
 import { Drawer } from '@mantine/core'
 import { api, Summary } from './api'
 import { ICONS, IconMenu, Logo } from './icons'
-import { PageSkeleton } from './skeleton'
+import { BusyLine, Wait } from './busy'
 import { ErrorBoundary } from './ui'
 
 // 图表库大，每个页签用到才加载；打开的页签画好了，空下来再把别的页签也取回来，换页签不用再等（12-05 加的）
@@ -53,7 +53,7 @@ function currentTab(): string {
 }
 
 export default function App() {
-  // 侧栏点了马上亮；内容换页签放在 transition 里：新页签的代码还没到时先留着旧的，不先闪一下骨架（12-05 加的）
+  // 侧栏点了马上亮；内容换页签放在 transition 里：新页签的代码还没到时先留着旧的，不先空一下（12-05 加的）
   const [tab, setTab] = useState(currentTab)
   const [shown, setShown] = useState(currentTab)
   const [, startTransition] = useTransition()
@@ -144,13 +144,14 @@ export default function App() {
       <Drawer opened={menu} onClose={() => setMenu(false)} size={240} padding={0} withCloseButton={false} zIndex={300} classNames={{ body: 'nav-drawer' }}>
         <nav className="rail" aria-label="菜单">{items}</nav>
       </Drawer>
+      <BusyLine />
       <main className="page">
         {/* 最上面只写出错（取不到数这种）；缺哪种货币的汇率不写（12-05 去掉的：按 0 算，问数的卡片上会说折的数不全） */}
         {err && <div className="error" style={{ marginBottom: 'var(--gap)' }}>{err}</div>}
-        {/* 等数、等页签的代码都画这个页签的骨架：和页签自己等数时画的一个样子，换的时候不跳 */}
-        {!props ? <PageSkeleton tab={shown} /> : (
+        {/* 等数、等页签的代码都不画东西，顶上走细线（busy.tsx） */}
+        {!props ? <Wait /> : (
           <ErrorBoundary resetKeys={[shown]}>
-            <Suspense fallback={<PageSkeleton tab={shown} />}>
+            <Suspense fallback={<Wait />}>
               {shown === 'overview' && <Overview {...props} />}
               {shown === 'monthly' && <Monthly {...props} />}
               {shown === 'loans' && <Loans {...props} />}

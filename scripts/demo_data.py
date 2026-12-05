@@ -9,6 +9,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import math
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from tradeledger import calc, db, importer
-from tradeledger.journal import fake_market, pipeline
+from tradeledger.journal import amp, fake_amp, fake_market, pipeline, store
 
 CHECKLIST = {
     "accounts": [
@@ -141,6 +142,11 @@ CHECKLIST = {
          "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
         {"on_date": "2026-10-02", "from_account": "chase", "from_currency": "USD", "from_amount": "260",
          "to_account": None, "to_currency": "USD", "to_amount": "260"},
+        # 汇到 AMP 的：和编的月结单里 10-22 那笔入金配对（汇款配对，期货账户的出入金也对）
+        {"on_date": "2026-10-21", "from_account": None, "from_currency": "USD", "from_amount": "1500",
+         "to_account": "chase", "to_currency": "USD", "to_amount": "1500", "income_name": "工资"},
+        {"on_date": "2026-10-22", "from_account": "chase", "from_currency": "USD", "from_amount": "1500",
+         "to_account": "amp", "to_currency": "USD", "to_amount": "1500"},
         {"on_date": "2026-08-20", "from_account": "gone", "from_currency": "HKD", "from_amount": "39800",
          "to_account": "hsbc", "to_currency": "HKD", "to_amount": "39800", "note": "以前的券商转回汇丰"},
         {"on_date": "2026-09-01", "from_account": None, "from_currency": "CNY", "from_amount": "272000",
@@ -223,6 +229,18 @@ def main(target: str = DEMO, journal: bool = True) -> None:
             for cur, v in (("USD", round(usd, 4)), ("HKD", round(usd / (7.83 + 0.01 * math.sin(k / 23)), 5))):
                 conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'yahoo')",
                              ((first + timedelta(days=k)).isoformat(), cur, str(v)))
+        # 10-28 起外汇交易中心报的（编的）：常用的几种每天一个，接着上面的美元往下走，港币跟着美元；欧元这些 10-28 以前没有
+        # （和真库一样），汇率页签的走势从这天画起，本位币切成它们时更早的日子按这天的折
+        majors = {"EUR": 7.78, "GBP": 9.02, "JPY": 0.0463, "SGD": 5.21, "AUD": 4.43, "CAD": 4.86}
+        cf = date(2026, 10, 28)
+        for k in range((date.today() - cf).days + 1):
+            usd = 6.70 - 0.05 * k / 40 + 0.012 * math.sin(k / 4)
+            day = {"USD": round(usd, 4), "HKD": round(usd / 7.79, 5)}
+            for i, (cur, level) in enumerate(majors.items()):
+                day[cur] = round(level * (1 - 0.006 * k / 40 + 0.004 * math.sin(k / 5 + i)), 6 if cur == "JPY" else 4)
+            for cur, v in day.items():
+                conn.execute("INSERT INTO rates (on_date, currency, quote, rate, source) VALUES (%s, %s, 'CNY', %s, 'cfets')",
+                             ((cf + timedelta(days=k)).isoformat(), cur, str(v)))
         # 手记账户的股票：港股每周一个编的收盘价；汇丰港币里还买了美股（和嘉信有同一只），落袋、合并持仓才看得到
         start = date(2026, 8, 31)
         for k in range(0, (date.today() - start).days + 1, 7):
@@ -261,6 +279,13 @@ def main(target: str = DEMO, journal: bool = True) -> None:
                                                "Quantity": "2", "Price": "$6.40", "Fees & Comm": "$1.30", "Amount": "-$1,281.30"})
     pipeline.add_file(conn, schwab, "编的导出.json", json.dumps(export, ensure_ascii=False))
     print(pipeline.update_journal(conn, schwab))
+    # AMP 以前的成交：编的月结单（PDF）一次存进去，和 scripts/import_amp.py 一样；9 月没有月结单（当月没动过）
+    amp_id = conn.execute("SELECT id FROM accounts WHERE institution = 'amp'").fetchone()[0]
+    for name, raw in fake_amp.statements():
+        text = amp.read_pdf(raw)
+        store.add_file(conn, amp_id, name, hashlib.sha256(text.encode()).hexdigest(), text)
+    pipeline.import_inbox(conn, amp_id)
+    pipeline.update_journal(conn, amp_id)
     # 比券商记录新的转账（编的导出只到昨天）：净值还没算，先算进嘉信的现值和投入（calc.synced_pending），账户和每月的页面上写明
     today = calc.today_bj().isoformat()
     from_hsbc = conn.execute("SELECT id FROM accounts WHERE name = '汇丰港币'").fetchone()[0]

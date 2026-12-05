@@ -5,8 +5,8 @@ import { BASES, curName, money, rate, whenBJ, ymd } from '../fmt'
 import { clearCache, jobNotice, type JournalAccount, useJob } from '../journal/client'
 import { TextInput } from '@mantine/core'
 import { ModelPick, type Models } from '../modelPick'
-import { SkelLines } from '../skeleton'
-import { ConfirmDialog, Dialog, PageHead } from '../ui'
+import { Wait } from '../busy'
+import { ConfirmDialog, Dialog, PageHead, Pick } from '../ui'
 
 type Llm = Models & { base: string | null; has_key: boolean; key_tail: string | null; reasoning: 'low' | 'high' | null }
 type Feishu = {
@@ -104,7 +104,7 @@ function ModelCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">模型</span>
       </h2>
-      {!llm ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
+      {!llm ? (err ? <div className="error">{err}</div> : <Wait h={96} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -217,7 +217,7 @@ function FeishuCard({ s, open }: Pick<PageProps, 's' | 'open'>) {
       <h2>
         <span className="t">飞书</span>
       </h2>
-      {!fs ? (err ? <div className="error">{err}</div> : <SkelLines n={4} />) : (
+      {!fs ? (err ? <div className="error">{err}</div> : <Wait h={96} />) : (
         <>
           <form className="form" autoComplete="off" onSubmit={save}>
             <label>
@@ -285,7 +285,7 @@ function ImportCard({ reload }: Pick<PageProps, 'reload'>) {
     <div className="card import-card" ref={card}>
       <h2>导入交易记录</h2>
       {err ? <div className="error">{err}</div>
-        : !accounts ? <SkelLines n={3} />
+        : !accounts ? <Wait h={72} />
         : !accounts.length ? <div className="muted">暂无可导入的券商账户</div>
         : <div className="import-list">{accounts.map((a) => <ImportAccount key={a.id} account={a} reload={reload} />)}</div>}
     </div>
@@ -455,7 +455,7 @@ function Changes({ onClose, reload }: { onClose: () => void; reload: () => Promi
 
 // 浅色是默认的，深色只是看的偏好，记在这个浏览器里（第一屏的那一下在 index.html）；图表读 data-theme 跟着换
 // 本位币（第 9 节，12-05 从侧栏挪过来）：总览、每月、投资的汇总和折算按它，飞书问数要换算、推的提醒也按它；存在库里，
-// 换了马上重读整页的数
+// 换了马上重读整页的数。人民币和常用的八种外币（12-05 晚上从三种加的），放不下分段按钮，在下拉里挑
 function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
   const [saving, setSaving] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -476,9 +476,7 @@ function BaseCard({ s, reload }: Pick<PageProps, 's' | 'reload'>) {
     <div className="card">
       <h2>
         <span className="t">本位币</span>
-        <span className="seg" role="group" aria-label="本位币">
-          {BASES.map((b) => <button key={b} aria-pressed={b === (saving ?? s.base)} disabled={!!saving} onClick={() => void pick(b)}>{curName(b)}</button>)}
-        </span>
+        <Pick size="xs" className="cur-pick" required label="本位币" value={saving ?? s.base} options={BASES.map((b): [string, string] => [b, curName(b)])} onChange={(b) => void pick(b)} />
       </h2>
       {err && <div className="error">{err}</div>}
     </div>

@@ -24,20 +24,19 @@ def test_alerts(conn):
     add(conn, "balances", account_id=bank["id"], currency="CNY", on_date="2026-09-01", amount="20000")
     s = page_summary(conn)
     texts = [a["text"] for a in s["alerts"]]
-    # 车贷 1–10 期都过了日期没确认：合成一行
-    assert "车贷 第 1–10 期逾期" in texts
-    # 先息后本 6 个月内到期要一次还的本金
-    assert any(t == "2026-11 经营贷到期还本 ¥100,000.00" for t in texts)
-    assert all(a["kind"] != "upkeep" for a in s["alerts"] if "逾期" in a["text"] or "到期还本" in a["text"])  # 要掏钱的不收起来
+    # 车贷 1–10 期都过了日期没确认：合成一行待确认。账本只知道没确认、不知道没还，不说逾期；等你点一下的，不上色（docs/ui.md 第 13 节）
+    late = next(a for a in s["alerts"] if a.get("loan_id") == car["id"])
+    assert (late["text"], late["level"]) == ("车贷 第 1–10 期待确认", "info")
+    # 先息后本到期还本是预告（贷款页写着），不提醒
+    assert not any("到期还本" in t for t in texts)
     assert not any("没更新" in t for t in texts)  # 很久没填余额不提醒（11-28 拿掉的）
     # 现金 ¥20,000 不够付 3 个月：车贷月供 8,496.73 + 经营贷只算利息 300；记全以后只有 9 月一个整月，花销不算
     assert s["monthly_out"]["loans"] == Decimal("8796.73")
     assert (s["monthly_out"]["spend"], s["monthly_out"]["spend_months"]) == (None, 1)
-    # 花销没算出来：不拿月供当每月刚性支出，够付几个月是空的；只按月供算也不够 3 个月，照样提醒
+    # 花销没算出来：不拿月供当每月刚性支出，够付几个月是空的；只按月供算也不够 3 个月，是指标，不提醒
     assert s["monthly_out"]["total"] is None and s["cash"]["months"] is None
     assert s["cash"]["months_max"] == Decimal(20000) / Decimal("8796.73")
-    assert "内地现金不足 3 个月月供（2.3 个月）" in texts
-    assert next(a for a in s["alerts"] if "月供（" in a["text"])["kind"] == "liquidity"  # 总览上标在流动性里
+    assert not any("个月" in t for t in texts)
     # 这个月：过了日期没确认的也列出来，能直接点「已还」
     rows = [r for r in s["this_month"]["loans"] if r["loan_id"] == car["id"]]
     assert [r["period"] for r in rows] == list(range(1, 11))
@@ -79,16 +78,21 @@ def test_cash_only_mainland(conn):
 
 
 def test_debt_cost(conn):
-    """负债的平均年利率按剩余本金加权，一年利息按现在的剩余本金估（12-05）。"""
+    """负债的平均年利率按剩余本金加权（12-05）；剩余利息是还款计划里没确认的期的利息合计，最晚结清是没还清的里最晚一期。"""
     add(conn, "loans", name="消费贷", first_due="2026-11-15", method="annuity", **LOAN)
     add(conn, "loans", name="装修贷", first_due="2026-11-20", method="annuity", **(LOAN | {"principal": "50000", "annual_rate_pct": "4.8"}))
-    top = summary(conn)["top"]
+    s = summary(conn)
+    top = s["top"]
     assert top["debt"] == 150000
-    assert top["debt_interest_year"] == 100000 * Decimal("0.036") + 50000 * Decimal("0.048")
-    assert top["debt_rate"] == top["debt_interest_year"] / 150000 * 100 == 4
+    assert top["debt_rate"] == (100000 * Decimal("0.036") + 50000 * Decimal("0.048")) / 150000 * 100 == 4
+    left = sum((p["interest"] for loan in s["loans"] for p in loan["schedule"] if not p["confirmed"]), Decimal(0))
+    assert top["debt_interest_left"] == left
+    assert 0 < left < 100000 * Decimal("0.036") + 50000 * Decimal("0.048")  # 一年还完，本金越还越少，利息不到一整年的
+    assert top["debt_payoff"] == date(2027, 10, 20)  # 装修贷 12 期，第一期 2026-11-20
     for x in db.load_all(conn)["loans"]:
         conn.execute("DELETE FROM loans WHERE id = %s", (x["id"],))
-    assert summary(conn)["top"]["debt_rate"] is None  # 没欠钱的不写
+    top = summary(conn)["top"]
+    assert top["debt_rate"] is None and top["debt_interest_left"] == 0 and top["debt_payoff"] is None  # 没欠钱的不写
 
 
 def test_cash_months_count_spending_not_dca(conn):
@@ -120,21 +124,31 @@ def test_cash_months_count_spending_not_dca(conn):
     assert s["cash"]["months_max"] == s["cash"]["amount"] / Decimal("8496.73")
 
 
-def test_alerts_leave_this_month_rows_to_the_table(conn):
-    """「这个月」表里有的（这个月的、以前过了日期没确认的）不再写进提醒；下个月头几天要还的表里没有，写进提醒。"""
+def test_alerts_only_when_funds_fall_short(conn):
+    """「这个月」表里有的（这个月的、以前过了日期没确认的）不再写进提醒；3 天内要扣的，扣款账户按流水算够的不提醒，
+    不够的写「扣款不足」：3 天内的黄，今天要扣的红（docs/ui.md 第 13 节）。"""
     late = add(conn, "loans", name="消费贷", first_due="2026-09-10", method="annuity", **LOAN)
-    car = add(conn, "loans", name="车贷", first_due="2026-08-01", method="annuity", **LOAN)
+    bank = add(conn, "accounts", name="招行", region="cn", kind="bank", method="balance")
+    car = add(conn, "loans", name="车贷", first_due="2026-08-01", method="annuity", account_id=bank["id"], **LOAN)
     for k in (1, 2, 3):
         conn.execute("INSERT INTO loan_payments (loan_id, period, paid_on, amount, kind) VALUES (%s, %s, %s, '8496.73', 'scheduled')",
                      (car["id"], k, f"2026-{7 + k:02d}-01"))
     conn.commit()
+    add(conn, "balances", account_id=bank["id"], currency="CNY", on_date="2026-10-02", amount="5000")
     s = summary(conn, date(2026, 10, 30))
     texts = [a["text"] for a in s["alerts"]]
     # 消费贷第 1、2 期过了没确认：在表里，不进提醒
     assert [r["period"] for r in s["this_month"]["loans"] if r["loan_id"] == late["id"]] == [1, 2]
     assert not any("消费贷" in t for t in texts)
-    # 车贷第 4 期 11-01 要还：这个月的表里没有，三天内到期写进提醒
-    assert "车贷 第 4 期 11-01 应还 ¥8,496.73" in texts
+    # 车贷第 4 期 11-01 要还，招行只有 ¥5,000：3 天内的黄，总览「本月」表按 short_funds 标那一期
+    assert [(a["level"], a["text"]) for a in s["alerts"]] == [("warn", "扣款不足 · 招行人民币 差 ¥3,496.73")]
+    assert s["short_funds"][0]["due"] == {f"l{car['id']}-4": date(2026, 11, 1)}
+    # 当天还没确认：红
+    assert [a["level"] for a in summary(conn, date(2026, 11, 1))["alerts"]] == ["red"]
+    # 够扣的不提醒：到期、今天到期本身都不是提醒
+    add(conn, "balances", account_id=bank["id"], currency="CNY", on_date="2026-10-29", amount="10000")
+    s = summary(conn, date(2026, 10, 30))
+    assert s["alerts"] == [] and s["short_funds"] == []
 
 
 def test_trend_and_future(conn):

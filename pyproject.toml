@@ -15,6 +15,7 @@ dependencies = [
     "curl-cffi>=0.7",
     "psycopg[binary]>=3.2",
     "lark-oapi>=1.9,<2",  # 飞书的长连接（方案第 26 节）；它要 websockets<16
+    "pdfminer-six>=20240706",
 ]
 
 [dependency-groups]

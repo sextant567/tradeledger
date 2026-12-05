@@ -34,8 +34,10 @@ def test_rates_all_from_cfets(conn):
     fetch = fake_fetch({})
     rates = fake_rates("6.6650", "0.84985", more={("EUR", "CNY"): "7.4190", ("CNY", "MOP"): "1.2120"})
     r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0, fetch_rates=rates)
-    assert r["ok"] == ["USD/CNY", "HKD/CNY", "EUR/CNY", "CNY/MOP"] and not r["errors"] and fetch.calls == []
-    assert db.rows(conn, "SELECT currency, quote, rate, source FROM rates ORDER BY currency, quote") == [
+    assert r["ok"] == ["USD/CNY", "HKD/CNY", "EUR/CNY", "GBP/CNY", "JPY/CNY", "SGD/CNY", "AUD/CNY", "CAD/CNY", "CNY/MOP"]
+    assert not r["errors"] and fetch.calls == []
+    assert db.rows(conn, "SELECT currency, quote, rate, source FROM rates WHERE 'CNY' IN (currency, quote) AND 'MOP' IN (currency, quote) "
+                         "OR currency IN ('EUR', 'HKD', 'USD') ORDER BY currency, quote") == [
         {"currency": "CNY", "quote": "MOP", "rate": "1.212", "source": "cfets"},
         {"currency": "EUR", "quote": "CNY", "rate": "7.419", "source": "cfets"},
         {"currency": "HKD", "quote": "CNY", "rate": "0.84985", "source": "cfets"},
@@ -88,13 +90,15 @@ def test_rates_down_keeps_old_and_no_yahoo(conn):
     assert r["ok"] == [] and r["errors"] == ["外汇交易中心：连不上"] and fetch.calls == []
     assert db.setting(conn, "market_error") == "外汇交易中心：连不上"
     assert summary(conn)["rates_now"] == [
-        {"currency": "USD", "quote": "CNY", "rate": Decimal("6.70"), "date": date(2026, 10, 20), "source": "yahoo"}]
+        {"currency": "USD", "quote": "CNY", "unit": 1, "rate": Decimal("6.70"), "date": date(2026, 10, 20), "source": "yahoo"}]
 
     def usd_only():
         return {"at": datetime(2026, 10, 24, 10, 0), "rates": {("USD", "CNY"): Decimal("6.66")}}
 
     r = market.refresh(conn, date(2026, 10, 24), fetch=fetch, pause=0, fetch_rates=usd_only)
-    assert r["ok"] == ["USD/CNY"] and r["errors"] == ["外汇交易中心：没报港币"]
+    # 常用的几种（能当本位币）没报的都写出来
+    assert r["ok"] == ["USD/CNY"] and r["errors"] == [f"外汇交易中心：没报{calc.CURRENCY_NAMES[c]}" for c in calc.MAJORS[1:]]
+    assert r["errors"][:2] == ["外汇交易中心：没报港币", "外汇交易中心：没报欧元"]
 
 
 def test_parse_rates_takes_middle_of_bid_and_ask():

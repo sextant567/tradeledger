@@ -1,10 +1,10 @@
-// 交易日志页的骨架：标题、页签、顶部筛选、提醒、各页签的内容。页头的数据和正在看的页签要的几份（统计、交易明细、业绩）
+// 交易日志页的架子：标题、页签、顶部筛选、提醒、各页签的内容。页头的数据和正在看的页签要的几份（统计、交易明细、业绩）
 // 由 pages/Journal.tsx 从接口分开取好传进来，还没取到的是 undefined；这里和各页签只负责显示。
 
 import { type ReactNode, useMemo } from "react";
 import { goTo, Link } from "./router";
 import { Alert, TriangleAlert } from "./ui";
-import { JournalBodySkeleton } from "../skeleton";
+import { Wait } from "../busy";
 import { ErrorBoundary } from "../ui";
 import { usePrivacy } from "./lib/privacy";
 import { AccountTab } from "./account";
@@ -29,6 +29,16 @@ export const hasTab = (key: string, head: JournalHead) => TABS.some(([k]) => k =
 /** 要交易明细的页面：概览列最近交易，交易记录列全部 */
 export const usesTrades = (tab: string) => tab === "overview" || tab === "trades";
 export { DEFAULT_FILTERS };
+
+/** 页头：标题、看哪个账户，右边是这个页签的筛选和隐私、重算。股票、期货、还没数据的账户都用这一个，切账户时顶栏不变样 */
+export function JournalTop({ switcher, children }: { switcher: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="page-title j-top">
+      <div className="t"><h1>交易</h1><div className="j-head">{switcher}</div></div>
+      <div className="j-controls">{children}</div>
+    </header>
+  );
+}
 
 export type JournalViewProps = {
   head: JournalHead;
@@ -72,10 +82,10 @@ export function JournalView(props: JournalViewProps) {
   const single = tab === "trades" && !!focus;  // 单笔页：筛选不显示，还带着（上一笔、下一笔在筛选以内走）
   const filterable = !UNFILTERED.has(tab) && known && !single;
   const count = `${closed} 笔已平仓` + (listedOpens ? `，另有 ${listedOpens} 笔持仓中` : "");
-  const pending = <JournalBodySkeleton />;  // 换了页签，这个页签的统计还在算
+  const pending = <Wait />;  // 换了页签，这个页签的统计还在算
   const loading = props.loadError
     ? <Alert tone="bad"><TriangleAlert /><div>页签数据加载失败：{props.loadError.message}</div></Alert>
-    : <JournalBodySkeleton />;
+    : <Wait />;
 
   let content: ReactNode;
   if (!known) {
@@ -91,7 +101,7 @@ export function JournalView(props: JournalViewProps) {
   } else if (tab === "trades") {
     content = focus
       ? <TradePage id={focus} byId={byId!} order={[...opens, ...trades]} accountName={props.accountName} tabUrl={tabUrl} />
-      : <TradesTab trades={trades} opens={opens} stats={stats} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
+      : <TradesTab trades={trades} opens={opens} filters={props.filters} onFilters={props.onFilters} all={[...byId!.values()]} />;
   } else if (tab === "reports") {
     content = !stats.report || (sub === "risk" && !stats.distribution) ? pending : <>
       <ReportPage key={sub} part={stats.report} tab={sub ?? "symbol"} unit={unit} />
@@ -105,19 +115,16 @@ export function JournalView(props: JournalViewProps) {
 
   return (
     <div className="report journal">
-      <header className="page-title j-top">
-        <div className="t"><h1>交易</h1><div className="j-head">{props.switcher}</div></div>
-        <div className="j-controls">
-          {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
-          {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
-          {tab === "overview" || tab === "reports" ? (
-            <div className="seg" role="group" aria-label="显示单位">
-              {UNITS.map(([key, text]) => <button key={key} type="button" aria-pressed={unit === key} onClick={() => props.onUnit(key)}>{text}</button>)}
-            </div>
-          ) : null}
-          {props.toolbar}
-        </div>
-      </header>
+      <JournalTop switcher={props.switcher}>
+        {filterable ? <RangePeriod filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
+        {filterable ? <FilterButton filters={props.filters} stats={stats} onFilters={props.onFilters} /> : null}
+        {tab === "overview" || tab === "reports" ? (
+          <div className="seg" role="group" aria-label="显示单位">
+            {UNITS.map(([key, text]) => <button key={key} type="button" aria-pressed={unit === key} onClick={() => props.onUnit(key)}>{text}</button>)}
+          </div>
+        ) : null}
+        {props.toolbar}
+      </JournalTop>
       {props.notices}
       {!ex.count ? <p className="muted">暂无成交记录</p> : <>
         <div className="j-nav">
