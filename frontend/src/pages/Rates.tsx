@@ -59,9 +59,6 @@ export default function Rates({ s, reload }: PageProps) {
   const change = (tail.rate / head.rate - 1) * 100
   const when = span ? `${SPANS.find(([, d]) => d === span)![0]}里` : `${head.date} 以来`
   const day = (d: string) => (span ? md(d) : d)
-  // 从外汇交易中心取的是从哪天起；那以前存的是从 Yahoo 取的每天收盘价，留着没动
-  const since = cur.points.find((p) => p.source === 'cfets')?.date
-  const before = cur.points.some((p) => p.source !== 'cfets')
   // 手里这种外币换汇的平均成本（「流水」的外币成本，按本位币算）：本位币是人民币时才和图上「合多少人民币」对得上
   const pool = s.base === 'CNY' ? s.fx_pools.find((p: any) => p.currency === cur.currency && p.qty > 0 && p.avg_cost) : null
   const mark = pool ? { value: pool.avg_cost, label: `你的平均成本 ${rate(pool.avg_cost)}` } : undefined
@@ -87,12 +84,7 @@ export default function Rates({ s, reload }: PageProps) {
         </h2>
         <div className="legend">
           <span>1 {name}合多少人民币</span>
-          <Info>
-            {mark && `虚线是你换汇的平均成本，汇率在虚线上面，手里的${name}按现在的汇率算是赚的。`}
-            {'汇率都从中国外汇交易中心取：服务开着时每小时取一次，用它现在的买价和卖价的中间，一天存那天最后取到的；没取到的日子用之前最近的一个，写明是哪天的。'}
-            {before && `美元、港币${since ? ` ${since} 以前的` : '以前的'}是从 Yahoo 取的每天收盘价，留着没动。`}
-            本位币切成美元、港币时，美元和港币之间用这两个相除（1 美元合多少港币 = 美元 ÷ 港币），不另外取
-          </Info>
+          {mark && <Info>虚线是你换汇的平均成本，在它上面是赚的</Info>}
         </div>
         <RateChart key={`${cur.currency}-${span}`} points={cur.points} label={`1 ${name}`} unit="人民币" span={span} mark={mark} />
         <div className="rate-stats">
@@ -117,7 +109,7 @@ export default function Rates({ s, reload }: PageProps) {
       </div>
       {(s.rates_market ?? []).length > 0 && (
         <div className="card">
-          <h2><span className="t">外汇交易中心报的全部汇率<Info>写法和外汇交易中心一样：前面那种 1 个（日元是 100 个）合多少后面那种，用买价和卖价的中间。记了这些货币的账户和流水就按它折</Info></span></h2>
+          <h2><span className="t">外汇交易中心报的全部汇率<Info>前面那种 1 个（日元 100 个）合多少后面那种</Info></span></h2>
           <div className="rate-grid">
             {s.rates_market.map((p: any) => (
               <div key={p.currency + p.quote}>

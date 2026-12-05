@@ -1,7 +1,7 @@
 import { Fragment, ReactNode, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, Row } from '../api'
-import { cls, curName, md, money, signed, syncName } from '../fmt'
+import { cls, curName, md, money, signed } from '../fmt'
 import { Info, Tag } from '../ui'
 
 // 方案第 27 节：月度、年度报表。数都是「每月」页算好的（tradeledger/report.py 只换个摆法、按年加起来）：
@@ -72,22 +72,14 @@ export default function Reports({ s }: PageProps) {
 
       <div className="card">
         <h2><span className="t">{view === 'month' ? `${y.key} 年每月底的账户和负债` : '每年底的账户和负债'}（{unitName}）
-          <Info>
-            {view === 'month' ? '每月底' : '每年底'}各账户、各笔贷款有多少；这个月的是到今天。有股票的是现金加市值，{syncName(s)}是交易日志算的净值。
-            {unit === 'base' ? `折${curName(base)}按那天的汇率和收盘价。` : '原币各写各的币种，合计那几行还是折' + curName(base) + '。'}
-            「—」是那时候还没开始记、没有在途，或者贷款还没借、已经还清{view === 'year' ? '。比上年底含这一年新记的账户' : ''}
-          </Info>
+          <Info>「—」是那时还没开始记，或者贷款还没借、已经还清</Info>
         </span></h2>
         <Balances r={r} cols={balanceCols} unit={unit} base={base} change={view === 'year'} />
       </div>
 
       <div className="card">
         <h2><span className="t">{view === 'month' ? `${y.key} 年每月的收支` : '每年的收支'}（折{curName(base)}）
-          <Info>
-            {'净资产的涨跌拆成几块，和「每月」页一样：花销是银行的余额倒算的（月初 + 记了的进出 − 月底），含没记的利息；投资涨跌含股票、基金、券商、理财这些的涨跌和收益；'}
-            {'利息和手续费是贷款利息、换汇和汇款的费用、点差。新记的是那时候才开始记的账户第一天的数，和还没开始记的账户之间进出的钱，不算涨跌。'}
-            {view === 'month' ? '上月底' : '上年底'} + 新记的 + 净资产变化 = {view === 'month' ? '月底' : '年底'}净资产
-          </Info>
+          <Info>新记的是刚开始记的账户第一天的数，不算涨跌</Info>
         </span></h2>
         <Flows cols={flowCols} base={base} end={view === 'month' ? '月底净资产' : '年底净资产'} />
       </div>
@@ -95,11 +87,7 @@ export default function Reports({ s }: PageProps) {
       {view === 'year' && (
         <div className="card">
           <h2><span className="t">{yLabel}每个账户的账（{unitName}）
-            <Info>
-              {'年初 + 新记的 + 收入 + 其他进来的 + 转进转出 + 贷款进出 + 记了的花出去 + 没记的 = 年末。新记的是年中才开始记的账户开始那天的数，这些账户的年初写「—」，合计的年初就是上年底的数（不含在途）。'}
-              {'没记的是月底的数和记了的进出差的：银行的现金算花销等，股票、基金、券商、理财算投资涨跌。转进转出含换汇、汇款和定投，路上的费用也在里面。'}
-              {unit === 'base' ? `折${curName(base)}的进出按每个月底的汇率，汇率那一列是手里的外币因为汇率变了多少，加起来也正好等于年末` : ''}
-            </Info>
+            <Info>没记的是余额和记了的进出差的：银行算花销，投资账户算涨跌</Info>
           </span></h2>
           <YearAccounts r={r} rows={r.year_accounts[y.key] ?? []} unit={unit} base={base} />
         </div>

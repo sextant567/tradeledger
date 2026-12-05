@@ -40,15 +40,11 @@ function LoanPlan({ s, active }: { s: any; active: any[] }) {
   const series = active.map((l, i) => ({ key: String(l.id), label: l.name, color: debtColor(i) }))
   const names = keys.map((k, i) => (byYear ? k : i === 0 ? '本月' : k.slice(2)))
   const unit = byYear ? '年' : '月'
-  const foreign = active.some((l) => l.currency !== s.base)
   return (
     <div className="card">
       <h2>
         <span className="t">{show === 'pay' ? `以后每个${unit}要还多少` : `每${unit}底还剩多少本金`}
-          <Info>
-            {show === 'pay' ? '按还款计划算，先息后本到期那个月连本金一起还，特别高的那根截断了、头上写着一共多少' : '按计划每期按时还，每个月底还剩多少本金'}
-            {foreign ? `；外币贷款按现在的汇率折${curName(s.base)}` : ''}
-          </Info>
+          {show === 'pay' && <Info>特别高的那根截断了，头上写着一共多少</Info>}
         </span>
         <span className="tools">
           <span className="seg" role="group" aria-label="看什么">
@@ -159,12 +155,7 @@ function LoanDetail({ l, acc, reload, open, s, setErr }: any) {
           `利息合计 ${money(l.interest_total, l.currency)}`]
           .filter(Boolean).map((t, i) => <Fragment key={i}>{i > 0 && ' · '}<span className="nw">{t}</span></Fragment>)}
         {' '}
-        <Info>
-          {l.interest_basis === 'daily'
-            ? '利息按天算：剩余本金 × 年利率 ÷ 360 × 这一期的天数，算到分。'
-            : '利息按月利率算到分，最后一期把尾差一起还掉。' + (l.disbursed_on || l.matures_on ? '第一期从放款日起、最后一期到到期日不是正好一个月的，按实际天数算。' : '')}
-          {'和银行的计划对不上时，在「改这笔贷款」里看看放款日、到期日和计息填对了没有。'}
-        </Info>
+        {l.interest_basis === 'daily' && <Info>利息 = 剩余本金 × 年利率 ÷ 360 × 天数</Info>}
         {Math.abs(l.planned_remaining - l.remaining) > 0.005 && (
           <div>要是每期都按时还，现在该剩 {money(l.planned_remaining, l.currency)}；差在第 {l.behind.map((b: any) => b.period).join('、')} 期</div>
         )}
