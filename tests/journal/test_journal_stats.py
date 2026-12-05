@@ -119,7 +119,7 @@ def test_account_view_ranges_drawdowns_and_risk():
     assert (spy["shadow_end"], spy["shadow_pnl"], spy["gap"]) == (pytest.approx(1290), pytest.approx(290), pytest.approx(150))
     assert whole["mwr"] == pytest.approx(44) and spy["shadow_mwr"] == pytest.approx(29)
     assert not {"beta", "alpha_bp", "tracking_error", "info_ratio", "up_capture"} & set(spy)
-    assert whole["risk"]["annual"] is None and whole["risk"]["calmar"] is None  # 不满一年不年化
+    assert whole["risk"]["annual"] is None and not {"sortino", "calmar"} & set(whole["risk"])  # 不满一年不年化
     assert whole["risk"]["sharpe_low"] < whole["risk"]["sharpe"] < whole["risk"]["sharpe_high"]
     assert view["holdings"][-1]["name"] == "现金" and view["last"]["day"] == "2026-09-30"
     assert len(view["notices"]["warnings"]) == 2  # 有缺口、导出不是最新

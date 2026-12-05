@@ -1418,6 +1418,12 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     debt_interest_year = sum((conv(x["s"]["remaining"], x["loan"]["currency"], today) * D(x["loan"]["annual_rate_pct"]) / 100
                               for x in loans if x["s"]["remaining"] > 0), ZERO)
     debt_rate = debt_interest_year / debt_base * 100 if debt_base > 0 else None
+    # 贷款页的剩余利息、最晚结清（12-05 换掉「年利息」：那个是负债合计 × 平均年利率，乘得出来）：
+    # 还款计划里没确认的期的利息加起来，逾期没确认的也算（还是要付的）；最晚结清是没还清的里最晚的那一期
+    owing = [x for x in loans if x["s"]["remaining"] > 0 and not x["s"]["settled"]]
+    debt_interest_left = sum((conv(p["interest"], x["loan"]["currency"], today)
+                              for x in owing for p in x["s"]["periods"] if not p["confirmed"]), ZERO)
+    debt_payoff = max((x["s"]["payoff_due"] or x["s"]["periods"][-1]["due"] for x in owing if x["s"]["periods"]), default=None)
 
     # 流水、外币成本：按流水那天的汇率折的，补算时算好了（hist）
     fx = hist if hist is not None else fx_history(data, today, conv, ix)
@@ -1620,7 +1626,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         "market_error": data["settings"].get("market_error"),
         "journal_last": journal_last,
         "top": {"net_worth": assets_base - debt_base, "assets": assets_base, "debt": debt_base, "in_transit": transit_base,
-                "debt_rate": debt_rate, "debt_interest_year": debt_interest_year,
+                "debt_rate": debt_rate, "debt_interest_left": debt_interest_left, "debt_payoff": debt_payoff,
                 "month_due": month_due, "month_paid": month_paid,
                 "fx_realized_year": realized_year, "fx_unrealized": unrealized},
         "alerts": alerts,

@@ -33,7 +33,7 @@ QUOTE_ORDER = ["EUR", "GBP", "AUD", "USD", "CAD", "SGD", "HKD", "MOP", "CNY", "J
 KIND_NAMES = {"bank": "银行", "broker": "券商", "futures": "期货", "fund": "基金", "wealth": "理财 / 保险", "other": "账户"}
 LOAN_METHODS = {"annuity": "等额本息", "linear": "等额本金", "interest_only": "先息后本"}
 RECORD_NAMES = {"move": "流水", "balance": "余额", "trade": "买卖"}
-COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出（轧差）", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
+COMPONENTS = {"income": "收入", "other_in": "其他流入", "spend": "支出", "invest": "投资盈亏", "fx": "汇兑盈亏", "interest": "利息",
               "costs": "费用"}
 SAVE_LABEL = {"month_accept": "确认"}  # 「保存」按钮写什么
 MARKS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
@@ -540,7 +540,7 @@ class _Tables:
 # 轴上的数用模板加单位（万、%）。颜色照 docs/ui.md 第 6 节（和网页一套，一种颜色只代表一件事），写死浅色的值
 # （飞书的图分不了深色浅色，挑的这几个在深色底上也看得见）：
 # - 涨跌（--up-fill、--down-fill）只给盈亏：每天平仓的盈亏、模型画的有正有负的
-# - 并列的类别用分类色（--cat-1…）：收支归因按第 6.3 节那一行（收入天蓝、投资盈亏青、汇兑盈亏金、其他流入紫、支出（轧差）珊瑚），
+# - 并列的类别用分类色（--cat-1…）：收支归因按第 6.3 节那一行（收入天蓝、投资盈亏青、汇兑盈亏金、其他流入紫、支出珊瑚），
 #   账户按余额排第几，几条线、几组柱子按先后；一张图最多 5 个分类色，再多的用中性
 # - 负债用石板灰（--debt-…）：利息与费用、各笔贷款
 # - 中性（--text-3）：基准线、第 6 笔起的贷款、净资产走势（网页上是 --text 的近黑，飞书深色下看不见，用它）
@@ -549,7 +549,7 @@ UP, DOWN = "#03a26b", "#e5484d"  # --up-fill、--down-fill
 CAT = ["#4a9dc5", "#008d89", "#c1983a", "#8467bd", "#ee8f63", "#762e61"]  # --cat-1…6：天蓝、青、金、紫、珊瑚、梅
 DEBT = ["#3e4a5a", "#5d6b7e", "#7f8b9b", "#a3adb9", "#c5ccd5"]  # --debt-1…5
 NEUTRAL = "#5f6b7a"  # --text-3
-FLOW_COLORS = {"收入": CAT[0], "投资盈亏": CAT[1], "汇兑盈亏": CAT[2], "其他流入": CAT[3], "支出（轧差）": CAT[4],
+FLOW_COLORS = {"收入": CAT[0], "投资盈亏": CAT[1], "汇兑盈亏": CAT[2], "其他流入": CAT[3], "支出": CAT[4],
                "利息与费用": DEBT[2], "新纳入账户": NEUTRAL}
 MAX_CHARTS = 5  # 飞书建议一张卡片最多放 5 张图
 ROW_H = 30  # 横条一行多高（px）
@@ -827,7 +827,7 @@ def _month(p: dict, n: Names, base: str, t: _Tables):
     parts = [("收入", get("income"))]
     if get("other_in"):
         parts.append(("其他流入", get("other_in")))
-    parts += [("支出（轧差）", -get("spend")), ("投资盈亏", get("invest")), ("汇兑盈亏", get("fx")),
+    parts += [("支出", -get("spend")), ("投资盈亏", get("invest")), ("汇兑盈亏", get("fx")),
               ("利息与费用", get("interest") + get("costs"))]
     parts = [(what, v, signed(v, base)) for what, v in parts]
     income = "、".join(i["name"] for i in items)

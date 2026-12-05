@@ -213,7 +213,6 @@ export default function Overview({ s, reload, open, go }: PageProps) {
           <div className="value">{B(t.net_worth)}</div>
           <div className="note">
             {month && <span className="nw">较上月末 <span className={cls(month.change)}>{signed(month.change, s.base, 0)}</span></span>}
-            {month?.opening ? <> · <span className="nw">新纳入账户 {B(month.opening)}</span></> : null}
             {ytd.length > 1 && <> · <span className="nw">{ytdLabel} <span className={cls(ytdChange)}>{signed(ytdChange, s.base, 0)}</span></span></>}
           </div>
         </div>

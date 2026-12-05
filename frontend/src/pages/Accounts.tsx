@@ -201,15 +201,15 @@ export default function Accounts(props: PageProps) {
       <PageHead title="账户" sub={asOf(s)}>
         <button className="btn primary" onClick={addAccount}>新增账户</button>
       </PageHead>
-      {/* 指标行（docs/ui.md 第 8.3 节）：投资资产、净投入、累计盈亏是各账户累计盈亏那张的合计（投资账户，销户的也算） */}
+      {/* 指标行（docs/ui.md 第 8.3 节，12-05 改的）：三张并列，不放大。投资资产、累计盈亏是各账户累计盈亏那张的合计（投资账户，销户的也算）；
+          净投入去掉了（= 投资资产 − 累计盈亏）。收益率和那张每个账户底下的一个算法：累计盈亏 ÷ 累计投入，和盈亏同正同负 */}
       <div className="tiles">
-        <div className="tile hero"><div className="label">资产合计</div><div className="value">{B(s.top.assets)}</div>
+        <div className="tile"><div className="label">资产合计</div><div className="value">{B(s.top.assets)}</div>
           {s.top.in_transit > 0 && <div className="note">含在途 {B(s.top.in_transit)}</div>}</div>
         <div className="tile"><div className="label">投资资产</div><div className="value">{B(g.value)}</div>
           {s.top.assets > 0 && <div className="note">占资产 {pct((g.value / s.top.assets) * 100)}</div>}</div>
-        <div className="tile"><div className="label">净投入</div><div className="value">{B(g.put_in - g.taken_out)}</div></div>
         <div className="tile"><div className="label">累计盈亏</div><div className={'value ' + cls(g.gain)}>{signed(g.gain, s.base, 0)}</div>
-          {Math.round(g.fx_gain) !== 0 && <div className="note">汇兑盈亏 <span className={cls(g.fx_gain)}>{signed(g.fx_gain, s.base, 0)}</span></div>}</div>
+          {g.put_in > 0 && <div className="note">收益率 <span className={cls(g.gain)}>{g.gain >= 0 ? '+' : ''}{pct((g.gain / g.put_in) * 100)}</span></div>}</div>
       </div>
       <div className="card">
         <h2><span className="t">账户</span></h2>

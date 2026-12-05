@@ -1401,7 +1401,7 @@ def test_answers_draw_charts(setup):
                                   "from_currency": "CNY", "from_amount": "21000", "income_name": "工资"}))
     lines, [month] = ask("这个月的账", topic="month", month="2026-11")
     bars = month["data"][0]["values"]
-    assert [b["name"] for b in bars] == ["收入", "支出（轧差）", "投资盈亏", "汇兑盈亏", "利息与费用"] and bars[0]["text"] == "+¥21,000"
+    assert [b["name"] for b in bars] == ["收入", "支出", "投资盈亏", "汇兑盈亏", "利息与费用"] and bars[0]["text"] == "+¥21,000"
     # 收支不是盈亏，不用红绿：一类一种颜色，和网页的收支归因一样（docs/ui.md 第 6.3、6.4 节）
     cat, debt = feishu_card.CAT, feishu_card.DEBT
     assert month["seriesField"] == "k" and month["color"]["range"] == [cat[0], cat[4], cat[1], cat[2], debt[2]]

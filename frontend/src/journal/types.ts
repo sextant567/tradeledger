@@ -84,7 +84,7 @@ export type ReportRow = {
 export type ReportCell = { count: number; win_rate: number | null; pnl: number; nav: number | null };
 export type ReportDim = {
   rows: ReportRow[];
-  cards: Record<Unit, { best: string | null; worst: string | null }> & { active: string | null; win: string | null };
+  cards: Record<Unit, { best: string | null; worst: string | null }>;
   cross: { symbols: string[]; cells: ReportCell[][] };
 };
 export type ReportPart = { tabs: { key: string; name: string; dims: { key: string; name: string }[] }[]; dims: Record<string, ReportDim> };
@@ -155,8 +155,6 @@ export type AccountRange = {
     sharpe: number | null;
     sharpe_low: number | null;
     sharpe_high: number | null;
-    sortino: number | null;
-    calmar: number | null;
     worst_day: number;
     worst_5pct: number;
   } | null;
