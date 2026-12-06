@@ -954,7 +954,7 @@ def test_rest_days_follow_two_calendars(conn):
 
 def test_weekly_card_blocks_and_all_match(setup):
     """常用账户按流水算的数（有股票的只算现金），「都对上了」：没填过、数没变的记成今天的余额，填过的不再记，
-    补记了流水、数变了的写新的数再对一下；要扣的不够、中转剩着钱、还没销户的一起写。"""
+    补记了流水、数变了的写新的数再对一下；要扣的不够、还没销户的一起写；中转的剩多少都不写（12-05 删的）。"""
     c, model, bot, sent, ids = setup
     ant = ok(c.post("/api/accounts", json={"name": "余额宝", "region": "cn", "kind": "fund", "tags": ["frequent", "emergency"]}))["id"]
     wise = ok(c.post("/api/accounts", json={"name": "Wise", "region": "other", "kind": "other", "tags": ["transit"]}))["id"]
@@ -978,7 +978,7 @@ def test_weekly_card_blocks_and_all_match(setup):
     text = text_of(card)
     assert "- 招行 ¥5,000.00\n- 汇丰 HK$800.00\n- 余额宝 ¥3,000.00" in text
     assert "扣款余额不足" not in text and "房贷" not in text  # 够的不写
-    assert "- Wise $120.00 · 11-20 起无变动" in text and "待销户：老银行（剩余 ¥200.00）" in text
+    assert "Wise" not in text and "中转" not in text and "待销户：老银行（剩余 ¥200.00）" in text
     # 点以前：汇丰的港币在网页上填过了；余额宝补记了一笔流水
     ok(c.post("/api/balances", json={"account_id": ids["hsbc"], "currency": "HKD", "on_date": "2026-12-05", "amount": "790"}))
     ok(c.post("/api/moves", json={"on_date": "2026-12-04", "from_account": ant, "from_currency": "CNY", "from_amount": "100",
@@ -998,7 +998,7 @@ def test_weekly_card_blocks_and_all_match(setup):
     assert got == {(ids["cmb"], "CNY"): d("5000"), (ids["hsbc"], "HKD"): d("790")}
     r = bot.click({"open_id": ME, "value": json.loads(json.dumps(value2)), "message_id": "om_week"})
     done = r["card"]["data"]
-    assert week_buttons(done) == [] and done["header"]["template"] == "blue"  # 只剩中转账户余额未清（Wise）：多半漏记，等你处理
+    assert week_buttons(done) == [] and done["header"]["template"] == "grey"  # 只剩待销户的灰字：办完了
     # 要扣的不够：招行只剩 ¥3,000
     ok(c.post("/api/balances", json={"account_id": ids["cmb"], "currency": "CNY", "on_date": "2026-12-05", "amount": "3000"}))
     with c.app.state.feishu.open_conn() as conn:

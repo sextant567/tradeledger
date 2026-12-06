@@ -42,7 +42,7 @@ CHECKLIST = {
         {"ref": "chase", "institution": "chase"},
         {"ref": "schwab2", "institution": "schwab", "name": "嘉信第二个户头"},  # 能导入但还没传的
         {"ref": "gone", "name": "以前用的香港券商账户（已转走）", "region": "hk", "kind": "broker", "opened_on": "2021-06-01", "closed_on": "2026-08-31"},
-        # 打了中转、归档的：和关掉的一起收在账户表最下面一行。中银香港剩着 HK$300 没动，每周那张「中转账户剩着钱」列它
+        # 打了中转、归档的：和关掉的一起收在账户表最下面一行。中银香港剩着 HK$300 没动（中转的剩着钱不提醒）
         {"ref": "bochk", "institution": "bochk", "tags": ["transit"]},
         {"ref": "wise", "institution": "wise", "tags": ["transit"]},
         # 账户页「各账户赚亏」：开始记以前就亏掉的钱记成一个现值 0、期初投入是当初投进去多少的账户，归档
