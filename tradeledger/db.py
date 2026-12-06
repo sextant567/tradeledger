@@ -695,6 +695,8 @@ UPDATE accounts SET tags = tags - ARRAY['frequent', 'archived'] WHERE tags ? 'to
 """),
     # 目标配置去掉了（12-05 晚上，方案第 10 节）：定过的清掉
     (15, "DELETE FROM settings WHERE key = 'targets'"),
+    # 外币成本加了累计换入（12-05，总览按币种下面的外币成本表）：存着的 fx 没有这一块，删掉让下次补算算上
+    (16, "DELETE FROM ledger_past"),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串

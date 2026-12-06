@@ -88,6 +88,10 @@ export default function Overview({ s, reload, open, go }: PageProps) {
   const pool = Object.fromEntries(s.fx_pools.map((p: any) => [p.currency, p]))
   const fxOf = (c: string) => pool[c]?.unrealized ?? null
   const pegFx = ['USD', 'HKD'].some((c) => pool[c]) ? (fxOf('USD') ?? 0) + (fxOf('HKD') ?? 0) : null
+  // 外币成本：换过的外币，照按币种的先后；全换走了、账户里没有了的也列（累计换入还在），排在后面
+  const order = (c: string) => { const i = s.by_currency.findIndex((x: any) => x.currency === c); return i < 0 ? 99 : i }
+  const costs = s.fx_pools.filter((p: any) => Number(p.bought_qty) || p.avg_cost !== null)
+    .sort((a: any, b: any) => order(a.currency) - order(b.currency))
   // 状态（docs/ui.md 第 13 节）：只有扣款账户按流水算不够的上色，今天要扣的红、3 天内的黄（后端 funding_short 算的那几期，期 → 哪天扣）；
   // 过了日期没确认的写「待确认」不写逾期（账本只知道没确认，不知道没还），到期了钱够的都不上色
   const shortDue: Record<string, string> = Object.assign({}, ...s.short_funds.map((x: any) => x.due))
@@ -278,7 +282,8 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         )}
       </div>
       {/* 汇兑盈亏 12-05 从最上面一排挪进来：一种货币一行写换来的外币按平均成本算赚亏多少，和敞口、汇率变 1% 放在一起看；
-          外币成本（平均成本）12-05 从流水页挪来：不跟期间走（docs/ui.md 第 8.2 节） */}
+          外币成本 12-05 从流水页挪来，不跟期间走（docs/ui.md 第 8.2 节）。累计换入、换入成本（12-05）是一共换进来多少、付了多少本位币（第 8 节），换出、花掉的不减；
+          1440 宽十列挤一张表要横着拖，所以和平均成本放在下面另一张表 */}
       <div className="card main">
         <h2>
           <span className="t">按币种</span>
@@ -286,7 +291,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
         {s.by_currency.length === 0 ? <div className="muted">暂无账户</div> : <div className="scroll keep-rows">
           <table>
             <thead><tr><th>币种</th><th className="num">资产</th><th className="num">负债</th><th className="num">净额（折{name}）</th><th className="num">资产占比</th><th className="num">汇率变动 1%</th>
-              <th className="num">平均成本</th><th className="num">汇兑盈亏</th></tr></thead>
+              <th className="num">汇兑盈亏</th></tr></thead>
             <tbody>
               {s.by_currency.map((c: any) => (
                 <tr key={c.currency}>
@@ -296,20 +301,37 @@ export default function Overview({ s, reload, open, go }: PageProps) {
                   <td className="num">{B(c.net_base)}</td>
                   <td className="num">{pct(c.pct_of_assets)}</td>
                   <td className="num">{c.currency === s.base ? '' : c.per_1pct === null ? '—' : B(c.per_1pct)}</td>
-                  <td className="num">{pool[c.currency] ? rate(pool[c.currency].avg_cost) : ''}</td>
                   <td className={'num ' + cls(fxOf(c.currency) ?? 0)}>{fxOf(c.currency) === null ? '' : signed(fxOf(c.currency), s.base, 0)}</td>
                 </tr>
               ))}
               {s.usd_hkd && (
                 <tr>
                   <td>美元 + 港币</td><td className="num">{B(s.usd_hkd.assets_base)}</td><td className="num">{s.usd_hkd.liabilities_base ? B(s.usd_hkd.liabilities_base) : ''}</td>
-                  <td className="num">{B(s.usd_hkd.net_base)}</td><td /><td className="num">{B(s.usd_hkd.per_1pct)}</td><td />
+                  <td className="num">{B(s.usd_hkd.net_base)}</td><td /><td className="num">{B(s.usd_hkd.per_1pct)}</td>
                   <td className={'num ' + cls(pegFx ?? 0)}>{pegFx === null ? '' : signed(pegFx, s.base, 0)}</td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>}
+        {costs.length > 0 && <>
+          <h3>外币成本</h3>
+          <div className="scroll keep-rows">
+            <table>
+              <thead><tr><th>币种</th><th className="num">累计换入</th><th className="num">换入成本</th><th className="num">平均成本</th></tr></thead>
+              <tbody>
+                {costs.map((p: any) => (
+                  <tr key={p.currency}>
+                    <td>{curName(p.currency)}</td>
+                    <td className="num">{Number(p.bought_qty) ? money(p.bought_qty, p.currency, 0) : ''}</td>
+                    <td className="num">{Number(p.bought_qty) ? B(p.bought_cost) : ''}</td>
+                    <td className="num">{p.avg_cost === null ? '' : rate(p.avg_cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>}
       </div>
       {/* 多快能用上（12-05）；每月要付的是月供加花销，定投能停、钱还是自己的，不算进去 */}
       <div className="card side">

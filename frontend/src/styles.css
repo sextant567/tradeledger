@@ -320,6 +320,8 @@ a:hover { text-decoration: underline; }
 }
 .card > :is(h2, h3) .t { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .card > :is(h2, h3) .tools { font-weight: normal; }
+/* 一张卡片里第二张表的小标题（总览按币种下面的外币成本） */
+.card > .scroll + :is(h2, h3) { margin-top: var(--pad); }
 /* 标题下面一行要紧的数（这个月的收入、开始记的账户），不是说明 */
 .card-note { margin: -6px 0 10px; color: var(--text-2); font-size: 13px; }
 /* 格子默认不比里面的表窄，宽表会把整页撑出去；让它能缩，表在自己的 .scroll 里横着拖 */
