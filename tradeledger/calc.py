@@ -755,7 +755,8 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
     """本位币以外的每种货币：换进来、还没换走的数量和它们的本位币成本，按日期顺序走一遍全部流水。
 
     本位币是人民币时就是第 8 节说的外币成本；切成美元时，人民币、港币是「外币」，成本按美元算。
-    返回 pools（币种 -> qty、cost）、realized（实现的汇兑盈亏，一次一条）、after（每条流水之后到账币种的平均成本）。
+    返回 pools（币种 -> qty、cost）、realized（实现的汇兑盈亏，一次一条）、after（每条流水之后到账币种的平均成本）、
+    bought（累计换入：换汇换进来的数量和本位币成本，换出、花掉的不减；外面进来的、花到外面的不算）。
 
     pure 是另算一份不含费用和点差的（第 22 节本位币拆解）：换汇按当天市场价，数量和正常的一样，
     和正常那份平均成本的差就是路费。期初是自己写的大概的成本，两份一样。
@@ -764,6 +765,7 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
     pools: dict[str, dict] = defaultdict(lambda: {"qty": ZERO, "cost": ZERO})
     realized: list[dict] = []
     after: dict[int, Decimal] = {}
+    bought: dict[str, dict] = defaultdict(lambda: {"qty": ZERO, "cost": ZERO})
 
     def rate(c, d):
         r = conv.rate(c, d)
@@ -793,10 +795,13 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
             continue  # 本位币的期初没有成本可记（比如按美元看时，嘉信美元的期初）
         gain = None  # 换回本位币的实现汇兑盈亏（还没减费用）
         spent = False  # 外币直接花到外面：成本跟着钱走掉，没换成本位币，不算实现
+        swapped = None  # 换汇换进来的这一笔付出的成本（累计换入），费用后面加
         if fc == home:
             if tc != home:  # 本位币换外币：数量加到账金额，成本加付出的本位币和费用（期初也走这里）
                 pools[tc]["qty"] += t_amt
                 pools[tc]["cost"] += t_amt * rate(tc, d) if pure and not m.get("is_opening") else f_amt
+                if ta is not None:  # 本位币的卡在外面花外币（按美元看时美元卡在国内刷）不算换进来
+                    swapped = f_amt
         elif outside_in or (m.get("is_opening") and fc == tc):
             if tc != home:  # 外面进来的外币，成本按当天估值汇率
                 pools[tc]["qty"] += t_amt
@@ -817,6 +822,7 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
                 if pure and rate(tc, d) and rate(fc, d):  # 点差不进成本：按两边的市场价折
                     out = out * (t_amt * rate(tc, d)) / (f_amt * rate(fc, d))
                 pools[tc]["cost"] += out
+                swapped = out
         # 另外付的费用：本位币的按金额；外币的从那种货币里按比例转出成本，数量跟着少（汇出行收的港币、收款行扣的美元），
         # 到账的钱先进池子再扣，扣到账币种的就是数量少、成本不变
         fees = sum((f["amount"] if f["currency"] == home else take(f["currency"], f["amount"], d)
@@ -827,9 +833,12 @@ def fx_pools(moves: list[dict], conv: Converter, pure: bool = False) -> dict:
             continue  # 花到外面的费用就是花掉的；到账那种的池子没进钱，平均成本没变
         elif tc != home and not pure:
             pools[tc]["cost"] += fees
+        if swapped is not None and not pure:
+            bought[tc]["qty"] += t_amt
+            bought[tc]["cost"] += swapped + fees
         if tc != home and pools[tc]["qty"] > 0:
             after[m.get("id")] = pools[tc]["cost"] / pools[tc]["qty"]
-    return {"pools": dict(pools), "realized": realized, "after": after}
+    return {"pools": dict(pools), "realized": realized, "after": after, "bought": dict(bought)}
 
 
 # ---------- 账户（第 5 节） ----------
@@ -1390,7 +1399,7 @@ def fx_history(data: dict, today: date, conv: Converter, ix: dict | None = None)
             at = day(a["closed_on"])
             st = account_state({**a, "closed_on": None}, ix, conv.market, at)
             closed[a["id"]] = {c: conv.rate(c, at) for c in sorted(set(st["values"]) | set(st["invested"]))}
-    return {"pools": fx["pools"], "realized": fx["realized"], "after": fx["after"],
+    return {"pools": fx["pools"], "realized": fx["realized"], "after": fx["after"], "bought": fx["bought"],
             "moves": rates, "fees_year": fees_year,
             "closed": closed, "missing": set(conv.missing)}
 
@@ -1453,8 +1462,9 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         avg = p["cost"] / p["qty"] if p["qty"] > 0 else None
         u = p["qty"] * (r - avg) if (r is not None and avg is not None) else ZERO
         unrealized += u
+        got = fx["bought"].get(cur)
         pools_out.append({"currency": cur, "qty": p["qty"], "cost": p["cost"], "avg_cost": avg, "rate": r,
-                          "unrealized": u,
+                          "unrealized": u, "bought_qty": got["qty"] if got else ZERO, "bought_cost": got["cost"] if got else ZERO,
                           "realized_year": sum((x["amount"] for x in fx["realized"]
                                                 if x["currency"] == cur and x["date"].year == year), ZERO)})
     realized_year = sum((x["amount"] for x in fx["realized"] if x["date"].year == year), ZERO)

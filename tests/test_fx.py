@@ -175,3 +175,24 @@ def test_opening_lot(setup):
     s = summary(conn)
     assert s["moves"][0]["kind"] == "opening"
     assert s["fees_year"]["total_base"] == 0  # 期初不算费用
+
+
+def test_bought_totals(setup):
+    """累计换入（总览按币种，12-05）：换汇换进来的数量和本位币成本，费用算进成本；港币换成美元的，美元的成本是那些港币的成本。
+    换回人民币、花掉的不减；外面进来的、花到外面的、同币种转账不算；记账前换的期初算。"""
+    conn, cmb, hsbc, schwab = setup
+    add(conn, "moves", on_date="2026-10-01", from_account=None, from_currency="CNY", from_amount="68000",
+        to_account=schwab, to_currency="USD", to_amount="10000", is_opening=True)
+    mv(conn, "2026-10-02", cmb, "CNY", "100000", hsbc, "HKD", "117600", fees=[{"kind": "汇出行", "currency": "CNY", "amount": "50"}])
+    mv(conn, "2026-10-03", hsbc, "HKD", "58800", hsbc, "USD", "7500")
+    mv(conn, "2026-10-04", hsbc, "HKD", "400", cmb, "CNY", "340")
+    mv(conn, "2026-10-05", None, "USD", "1000", hsbc, "USD", "1000")
+    mv(conn, "2026-10-06", hsbc, "USD", "100", None, "USD", "100")
+    mv(conn, "2026-10-07", hsbc, "USD", "500", schwab, "USD", "500")
+    mv(conn, "2026-10-08", hsbc, "USD", "20", None, "CNY", "133")
+    b = pools(conn)["bought"]
+    assert (b["HKD"]["qty"], b["HKD"]["cost"]) == (117600, 100050)
+    assert (b["USD"]["qty"], b["USD"]["cost"]) == (17500, 68000 + Decimal("50025"))
+    assert set(b) == {"HKD", "USD"}
+    usd = next(p for p in summary(conn)["fx_pools"] if p["currency"] == "USD")
+    assert (usd["bought_qty"], usd["bought_cost"]) == (17500, Decimal("118025"))
