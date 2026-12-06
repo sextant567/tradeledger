@@ -21,14 +21,15 @@ type Bucket = { key: string; label: string; axis: string; months: Row[]; p: Row 
 type Book = { day: string; net: number; assets: number; debt: number; by_region: Record<string, number>; by_account: Record<string, number>; by_class: Record<string, number>; by_loan: Record<string, number> }
 
 // 收支归因的颜色照 docs/ui.md 第 6.3 节：收入、支出是收支不是盈亏，用分类色、数字不上涨跌色；只有投资盈亏、汇兑盈亏（pnl）上涨跌色。
+// 有正有负的类别不用青、珊瑚（像涨跌色，投资亏了的那块是青的，看着像赚了）：青给只会是正的其他流入，珊瑚给只会是负的支出（12-05 改的，第 6.4 节）
 // 收入的各个名目在页面最下面的「收入」里分开列，这里合成一类。新纳入账户是记账范围变了，紧跟期初（12-05 从最后挪来）
 const CATS: Cat[] = [
   { key: 'opening', label: '新纳入账户', color: 'var(--text-3)', v: (p) => p.opening },
   { key: 'income', label: '收入', color: 'var(--cat-1)', v: (p) => p.components.income },
-  { key: 'other_in', label: '其他流入', color: 'var(--cat-4)', v: (p) => p.components.other_in },
+  { key: 'other_in', label: '其他流入', color: 'var(--cat-2)', v: (p) => p.components.other_in },
   { key: 'spend', label: '支出', color: 'var(--cat-5)', v: (p) => p.components.spend },
   { key: 'interest', label: '利息与费用', color: 'var(--debt-3)', v: (p) => p.components.interest + p.components.costs },
-  { key: 'invest', label: '投资盈亏', color: 'var(--cat-2)', pnl: true, v: (p) => p.components.invest },
+  { key: 'invest', label: '投资盈亏', color: 'var(--cat-4)', pnl: true, v: (p) => p.components.invest },
   { key: 'fx', label: '汇兑盈亏', color: 'var(--cat-3)', pnl: true, v: (p) => p.components.fx },
 ]
 const RECENT = 12 // 表里先列最近这么多行，更早的点开
