@@ -45,7 +45,7 @@ export const TABS: { path: string; label: string; line?: boolean; end?: boolean 
 const RELOAD_MS = 10 * 60 * 1000
 
 // go('accounts#a3')：换到那个页签，# 后面是页签里要打开的那一条
-export type PageProps = { s: Summary; reload: () => Promise<void>; open: (el: ReactNode | null) => void; go: (path: string) => void }
+export type PageProps = { s: Summary; reload: () => Promise<Summary | undefined>; open: (el: ReactNode | null) => void; go: (path: string) => void }
 
 function currentTab(): string {
   const p = window.location.pathname.split('/')[1] ?? '' // 交易日志的页签也在地址里（/journal/behavior）
@@ -63,10 +63,13 @@ export default function App() {
   const [menu, setMenu] = useState(false) // 窄屏（767 及以下）的抽屉菜单
 
   // 汇总、折算按设置页上挑的本位币（s.base），各页签取数时带上它
-  const reload = useCallback(async () => {
+  // 返回新取的汇总：开着的对话框（扣款明细）拿它换掉自己手里的
+  const reload = useCallback(async (): Promise<Summary | undefined> => {
     try {
-      setS(await api('GET', '/api/summary'))
+      const next: Summary = await api('GET', '/api/summary')
+      setS(next)
       setErr(null)
+      return next
     } catch (e: any) {
       setErr(e.message)
     }

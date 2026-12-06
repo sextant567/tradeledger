@@ -2,8 +2,8 @@ import { Fragment, useEffect, useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save } from '../api'
 import { GainBars } from '../charts'
-import { accountFields, balanceFields, dcaDaysDialog, dcaFields, del, edit, editSync, moveFields } from '../forms'
-import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_IN_TABLE, TAG_NAME, TAG_STATUS, todayBJ, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
+import { accountFields, balanceFields, dcaDaysDialog, dcaDaysLabel, dcaFields, del, edit, editSync, moveFields } from '../forms'
+import { ACCOUNT_KIND, cls, curName, type Fold, foldDaily, FREQ, inBase, md, money, moveKind, normSymbol, num, pct, rate, REGION, REGION_CURRENCY, signed, span, symbolCurrency, TAG_IN_TABLE, TAG_NAME, TAG_STATUS, todayBJ, units, WEEKDAY, weekdayOf, whenBJ } from '../fmt'
 import { Autocomplete, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { asOf, CurrencySelect, DateInput, Dialog, FormDialog, Institution, Names, PageHead, Pick, Tag, useInstitutions } from '../ui'
 
@@ -264,7 +264,7 @@ export default function Accounts(props: PageProps) {
                   <td className="date">{p.next_due ?? ''}</td>
                   <td className="num">{p.done_count} 期</td>
                   <td className="num">
-                    {p.freq === 'daily' && <><button className="btn small" onClick={() => dcaDaysDialog(open, reload, p)}>未扣款日</button>{' '}</>}
+                    {p.freq === 'daily' && <><button className="btn small" onClick={() => dcaDaysDialog(open, reload, p)}>{dcaDaysLabel(p)}</button>{' '}</>}
                     <button className="btn small" onClick={() => edit(open, reloadPlans, `编辑 ${p.name}`, 'dca_plans', dcaFields(s, p), p)}>编辑</button>
                   </td>
                 </tr>
@@ -339,6 +339,9 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
   const folded = foldDaily(moves, (g) => g.m, (g) => g.key, s.dca_plans)
   const shownMoves = allMoves ? folded : folded.slice(0, FIRST)
   const cashRows = a.rows.filter((r: any) => r.cash !== null && r.cash !== undefined && r.cash !== 0)
+  // 全是场外基金的写份额、单位净值，和股票混着的写数量、价格
+  const funds = a.positions.filter((p: any) => p.fund).length
+  const [qtyHead, priceHead] = funds === 0 ? ['股数', '价格'] : funds === a.positions.length ? ['份额', '单位净值'] : ['数量', '价格']
   const trades = allTrades ? a.trades : a.trades.slice(0, FIRST)
   const tradeDialog = (side: string, row?: any) => open(<TradeDialog a={a} side={side} row={row} reload={reload} close={close} open={open} />)
   // 归档、取消归档：改账户里的状态，一下改好（状态最多一个，归档换掉常用、待销户；取消归档是一般）；归档的这一行收进最下面，点开的跟着合上
@@ -455,9 +458,17 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
           <h4>净值构成</h4>
           {a.positions.length === 0 && cashRows.length === 0 ? <div className="muted">无持仓，{what}为 0</div> : (
             <div className="scroll"><table className="mini">
-              <thead><tr><th>持仓</th><th className="num">股数</th><th className="num">价格</th><th className="num">市值</th><th className="num">成本</th><th className="num">浮动盈亏</th></tr></thead>
+              <thead><tr><th>持仓</th><th className="num">{qtyHead}</th><th className="num">{priceHead}</th><th className="num">市值</th><th className="num">成本</th><th className="num">浮动盈亏</th></tr></thead>
               <tbody>
-                {a.positions.map((p: any) => (
+                {/* 定投买的场外基金：写名称、份额和单位净值，没到确认日的份额写在下面（第 7 节「场外基金」） */}
+                {a.positions.map((p: any) => p.fund ? (
+                  <tr key={p.symbol}><td>{p.name ?? p.code}<div className="hint">{p.code}</div></td>
+                    <td className="num">{units(p.quantity)}{p.unconfirmed > 0 && <div className="hint nw">确认中 {units(p.unconfirmed)}</div>}</td>
+                    <td className="num">{p.price === null ? <Tag kind="warn">无净值</Tag> : <>{rate(p.price)}<div className="hint">{md(p.price_date)} 净值</div></>}</td>
+                    <td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td>
+                    <td className="num">{p.cost === null ? <span className="muted">—</span> : <>{money(p.cost, p.currency)}<div className="hint"><span className="nw">每份 {rate(p.avg_cost)}</span></div></>}</td>
+                    <td className={'num ' + cls(p.gain)}>{p.gain === null ? <span className="muted">—</span> : <>{signed(p.gain, p.currency)}{p.gain_pct !== null && <div className="hint">{pct(p.gain_pct)}</div>}</>}</td></tr>
+                ) : (
                   <tr key={p.symbol}><td>{p.symbol}</td><td className="num">{num(p.quantity, 4)}</td>
                     <td className="num">{p.price === null ? <Tag kind="warn">无报价</Tag> : <>{money(p.price, p.currency, 3)}<div className="hint">{md(p.price_date)} 收盘</div></>}</td>
                     <td className="num">{p.value === null ? '—' : money(p.value, p.currency)}</td>
@@ -534,7 +545,7 @@ function AccountDetail({ a, inst, s, reload, open, go, onTucked }: PageProps & {
             const role = <Tag>{p.account_id === a.id ? '定投账户' : '扣款账户'}</Tag>
             return p.freq === 'daily' ? (
               <div key={p.id}>定投 {p.name}{role}：每个交易日 {money(Number(p.amount), p.currency)}；本月已扣 {p.month_done_days} 天 {money(p.month_done_amount, p.currency)}，累计 {p.done_count} 天 {money(p.done_amount, p.currency)}
-                <button className="btn link" onClick={() => dcaDaysDialog(open, reload, p)}>未扣款日</button></div>
+                <button className="btn link" onClick={() => dcaDaysDialog(open, reload, p)}>{dcaDaysLabel(p)}</button></div>
             ) : (
               <div key={p.id}>定投 {p.name}{role}：每期金额 {money(Number(p.amount), p.currency)}，下次扣款 {p.next_due ? md(p.next_due) : '—'}</div>
             )

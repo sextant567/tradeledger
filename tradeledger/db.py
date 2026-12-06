@@ -697,6 +697,14 @@ UPDATE accounts SET tags = tags - ARRAY['frequent', 'archived'] WHERE tags ? 'to
     (15, "DELETE FROM settings WHERE key = 'targets'"),
     # 外币成本加了累计换入（12-05，总览按币种下面的外币成本表）：存着的 fx 没有这一块，删掉让下次补算算上
     (16, "DELETE FROM ledger_past"),
+    # 定投买场外基金（12-06，方案第 7 节「场外基金」）：扣的钱按单位净值换成份额（calc.fund_buys），单位净值存在 prices（xxxxxx.OF）。
+    # fund_status 是天天基金写的申购状态，只存暂停申购的日子：那天每个交易日扣的定投不扣，自动入账的删掉（dca.sync），
+    # 它自己不改账（扣了的写进 moves）。定投计划的代码、定投账户定了扣款换不换成份额，改了从计划开始那天重算
+    (17, """
+CREATE TABLE fund_status (symbol text NOT NULL, on_date text NOT NULL, status text NOT NULL, PRIMARY KEY (symbol, on_date));
+CREATE TRIGGER ledger AFTER INSERT OR UPDATE OR DELETE ON dca_plans FOR EACH ROW EXECUTE FUNCTION ledger_mark('start_on');
+DELETE FROM ledger_state;
+"""),
 ]
 
 # 页面上能增改删的表和它们的列（除了 id、version）；表名、列名只从这里来，不拼用户给的字符串
@@ -862,6 +870,7 @@ def load_all(conn: psycopg.Connection, recent: date | None = None) -> dict[str, 
     out["journal_reads"] = rows(conn, "SELECT s.day, s.equity, s.net_deposits AS deposits, s.updated_at FROM account_snapshots s "
                                 "JOIN accounts a ON a.id = s.account_id WHERE a.method = 'journal' ORDER BY s.day")
     out["cn_holidays"] = rows(conn, "SELECT * FROM cn_holidays ORDER BY year")
+    out["fund_status"] = rows(conn, "SELECT * FROM fund_status ORDER BY symbol, on_date")  # 场外基金暂停申购的日子
     # 资产类别、资产在哪（第 22 节）：嘉信的现金和持仓在快照里，股票的类别和所在国在 symbol_profiles
     out["symbol_profiles"] = rows(conn, "SELECT symbol, type, name, country FROM symbol_profiles ORDER BY symbol")
     out["journal_snapshots"] = rows(conn, "SELECT account_id, day, cash, positions FROM account_snapshots ORDER BY account_id, day")

@@ -41,6 +41,12 @@ export function num(x: number | null | undefined, digits = 4): string {
   return x.toLocaleString('en-US', { maximumFractionDigits: digits })
 }
 
+// 基金份额：一律写 2 位小数（基金公司按 0.01 份确认）
+export function units(x: number | null | undefined): string {
+  if (x === null || x === undefined) return '—'
+  return x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
 // 汇率、平均成本：一律写 4 位小数，一列上下对得齐（6.6920，不写成 6.692）；不到 0.1 的（日元）写 6 位
 export function rate(x: number | null | undefined): string {
   if (x === null || x === undefined) return '—'

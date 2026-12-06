@@ -126,7 +126,18 @@ def world(conn) -> dict:
                first_due="2026-02-15", method="annuity", account_id=cmb)["id"]
     for period, d in ((6, "2026-07-15"), (7, "2026-08-15"), (8, "2026-09-15"), (9, "2026-10-15")):
         add(conn, "loan_payments", loan_id=loan, period=period, paid_on=d, amount="8496.73", kind="scheduled")
-    return {"cmb": cmb, "futu": futu, "hsbc": hsbc, "schwab": schwab, "loan": loan, "move": move, "to_schwab": to_schwab}
+    # 基金账户每月从招行定投一只场外基金（编的代码）：扣的钱按那天的单位净值换成份额，10-15 的净值还没取到
+    nf = add(conn, "accounts", name="南方基金", region="cn", kind="fund", method="balance")["id"]
+    plan = add(conn, "dca_plans", account_id=nf, name="纳指", symbol="100001", amount="1000", currency="CNY", from_account=cmb,
+               freq="monthly", day=15, start_on="2026-07-01")["id"]
+    for d, nav in (("2026-07-15", "1.25"), ("2026-08-15", "1.2"), ("2026-09-15", "1.31"), ("2026-10-15", None)):
+        add(conn, "moves", on_date=d, from_account=cmb, from_currency="CNY", from_amount="1000", to_account=nf, to_currency="CNY",
+            to_amount="1000", dca_plan_id=plan, dca_due=d)
+        if nav:
+            price(conn, d, "100001.OF", "CNY", nav)
+    price(conn, "2026-10-30", "100001.OF", "CNY", "1.36")
+    return {"cmb": cmb, "futu": futu, "hsbc": hsbc, "schwab": schwab, "loan": loan, "move": move, "to_schwab": to_schwab,
+            "nf": nf, "plan": plan}
 
 
 def flow(conn, schwab, day, amount):
@@ -165,6 +176,9 @@ EDITS = {
     "账户换类型": lambda c, w: c.execute("UPDATE accounts SET kind = 'fund' WHERE id = %s", (w["cmb"],)),
     "账户销户": lambda c, w: c.execute("UPDATE accounts SET closed_on = '2026-09-30' WHERE id = %s", (w["futu"],)),
     "开始对汇款的日子": lambda c, w: db.set_setting(c, pipeline.CHECK_FROM, "2026-11-01"),
+    # 定投买的场外基金：出了那天的净值，扣的钱才换成份额；计划去掉代码，以前扣的都不再换（定投计划改了从计划开始那天算）
+    "基金出了那天的净值": lambda c, w: price(c, "2026-10-15", "100001.OF", "CNY", "1.33"),
+    "定投计划去掉基金代码": lambda c, w: c.execute("UPDATE dca_plans SET symbol = NULL WHERE id = %s", (w["plan"],)),
     "改账户名": lambda c, w: c.execute("UPDATE accounts SET name = '招商银行' WHERE id = %s", (w["cmb"],)),  # 读的时候取，不用重算
     # 下面两样只变今天的账户：开户日期是期初投入算哪天投的（各账户赚亏的年化），今天的价格是持仓的市值
     "改开户日期": lambda c, w: c.execute("UPDATE accounts SET opened_on = '2025-01-01' WHERE id = %s", (w["futu"],)),
@@ -283,7 +297,8 @@ def test_every_table_is_watched_or_has_a_reason(conn):
         "symbol_profiles": "类别读的时候按它定（monthly.Ctx.tags）",
         # 「每月」不用的
         "asset_tags": "资产在哪，只有总览的资产构成用", "cn_holidays": "定投的交易日，扣了的写进 moves",
-        "dca_plans": "扣了的写进 moves", "dca_skips": "只是不再提醒", "transfer_links": "汇款配对",
+        "dca_skips": "只是不再提醒", "transfer_links": "汇款配对",
+        "fund_status": "暂停申购的日子不扣定投，扣了的写进 moves（dca.sync 跟着删）",
         "executions": "交易日志的原料，算出来的在 account_snapshots、journal_cache", "journal_bars": "交易日志的行情",
         "journal_files": "导入的文件", "symbol_renames": "交易日志的改名，算出来的在 account_snapshots",
         "journal_days": "交易日记", "trade_notes": "交易笔记", "trade_reviews": "交易复盘", "setups": "交易的打法",

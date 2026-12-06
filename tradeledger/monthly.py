@@ -20,7 +20,7 @@ from decimal import Decimal
 
 from . import tags as account_tags, transfers
 from .assets import BALANCE_CLASS, Tags, account_items, breakdown
-from .calc import (ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
+from .calc import (FUND_SUFFIX, ONE, ZERO, Converter, D, Market, account_flow_events, account_state, add_months, arrival_day,
                    cash_word, cents, day, has_holdings, index, loan_schedule, loan_start, market_of, month_end, month_key, move_kind,
                    read_as_of, remaining_as_of, start_day)
 
@@ -196,6 +196,9 @@ def account_detail(data: dict, today: date, month: str, aid: int, currency: str,
         if e["role"] == "loan":
             what = ("放款 " if e["loan_kind"] == "disburse" else "还款 ") + loans.get(e["loan_id"], "")
             src = "手动录入"
+        elif e["role"] == "trade" and e.get("dca_move_id"):  # 定投扣款换成的场外基金份额
+            what = f"申购 {e['symbol'].removesuffix(FUND_SUFFIX)} {e['quantity']:f} 份"
+            src = "自动入账"
         elif e["role"] == "trade":
             what = f"{'买入' if e['side'] == 'buy' else '卖出'} {e['symbol']} {e['quantity']:f} 股"
             src = source("trades", {"id": e["trade_id"]})

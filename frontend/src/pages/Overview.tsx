@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { PageProps } from '../App'
 import { api, save, useData } from '../api'
 import { CLASS_COLOR, PLACE_COLOR, Share, ShareBar, TrendChart } from '../charts'
-import { dcaDaysDialog, edit, moveFields, payDialog, quickDca, quickPay } from '../forms'
+import { dcaDaysDialog, dcaDaysLabel, edit, moveFields, payDialog, quickDca, quickPay } from '../forms'
 import { cls, curName, FREQ, inBase, money, pct, rate, signed, todayBJ } from '../fmt'
 import { Wait } from '../busy'
 import { asOf, ConfirmDialog, Field, FormDialog, Info, PageHead, RowMenu, Tag } from '../ui'
@@ -178,7 +178,7 @@ export default function Overview({ s, reload, open, go }: PageProps) {
       <td className="num">{money(r.month_amount, r.currency)}</td>
       <td><span className="nw">已扣款 {r.done_days} 期</span>{r.skipped_days > 0 && <Tag>未扣款 {r.skipped_days} 期</Tag>}
         {short(`d${r.plan_id}`)}</td>
-      <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>未扣款日</button></td>
+      <td className="num"><button className="btn small" onClick={() => dcaDaysDialog(open, reload, planById[r.plan_id], true)}>{dcaDaysLabel(planById[r.plan_id])}</button></td>
     </tr>
   )
   // 一个月扣几期的（每周、每两周）：写下一期没扣的，按钮确认这一期；都扣了的写最后一期

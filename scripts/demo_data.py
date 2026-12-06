@@ -90,7 +90,6 @@ CHECKLIST = {
         {"account": "futu", "currency": "HKD", "on_date": "2026-10-05", "amount": "25000"},
         {"account": "dbs", "currency": "SGD", "on_date": "2026-10-01", "amount": "8000", "is_opening": True},
         {"account": "misc", "currency": "CNY", "on_date": "2026-10-01", "amount": "30000", "is_opening": True},
-        {"account": "nf", "currency": "CNY", "on_date": "2026-10-09", "amount": "3200", "is_opening": True},
         {"account": "icbc", "currency": "CNY", "on_date": "2026-06-30", "amount": "3000", "is_opening": True},
         {"account": "icbc", "currency": "USD", "on_date": "2026-06-30", "amount": "1500", "is_opening": True},
         {"account": "icbc", "currency": "HKD", "on_date": "2026-06-30", "amount": "8000", "is_opening": True},
@@ -124,9 +123,10 @@ CHECKLIST = {
     "dca_plans": [
         {"ref": "hs300", "account": "ant", "name": "沪深300", "symbol": "510300.SS", "amount": "1000", "currency": "CNY",
          "from_account": "cmb", "freq": "monthly", "day": 8, "start_on": "2026-09-01"},
-        # 每个交易日扣的：打开页面时自动记到今天（放假安排、上证指数的日线联网取）
-        {"ref": "ndq", "account": "nf", "name": "纳斯达克", "amount": "200", "currency": "CNY", "from_account": "cmb",
-         "freq": "daily", "skip_us_holidays": True, "start_on": "2026-10-12"},
+        # 每个交易日扣的：打开页面时自动记到今天（放假安排、上证指数的日线联网取）。买的是场外基金（编的代码）：份额按扣的钱和
+        # 那天的单位净值算，没有月末余额；净值、暂停申购的日子是编的（fake_market.fetch_fund），检查页面不连天天基金
+        {"ref": "ndq", "account": "nf", "name": "纳斯达克", "symbol": "100001", "amount": "200", "currency": "CNY",
+         "from_account": "cmb", "freq": "daily", "skip_us_holidays": True, "start_on": "2026-10-12"},
         {"ref": "gold", "account": "ant", "name": "黄金ETF", "amount": "500", "currency": "CNY", "from_account": "cmb",
          "freq": "weekly", "day": 3, "start_on": "2026-09-02", "paused_on": "2026-09-15"},
         # 每周二从中信扣 ¥500，中信只剩 ¥300：从造库那天开始，过去的不用确认
