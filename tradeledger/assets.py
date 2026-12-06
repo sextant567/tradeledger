@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from .calc import ZERO, Converter, D, assets_as_of, has_holdings, index, market_of, read_as_of
+from .calc import FUND_SUFFIX, ZERO, Converter, D, assets_as_of, has_holdings, index, market_of, read_as_of
 from .journal.etfs import CASH_LIKE, all_etfs
 from .journal.journal import parse_option
 
@@ -46,6 +46,8 @@ class Tags:
     def symbol_class(self, symbol: str) -> str:
         if parse_option(symbol) is not None:
             return "option"
+        if symbol.endswith(FUND_SUFFIX):  # 定投买的场外基金
+            return "fund"
         if symbol in CASH_LIKE:
             return "cash"
         if self.profile(symbol).get("type") == "ETF" or _is_listed_etf(symbol):
@@ -111,7 +113,7 @@ def liquidity_of(it: dict, acct: dict, ix: dict) -> str:
     """多快能用上：内地的现金（内地的银行、券商的余额，别的账户有持仓的现金那一块，和 calc.build_summary 的 cash 一样）随时能用；
     别的现金（境外的、嘉信的、短债 ETF）几天能到；理财和保险、期货权益（保证金）、类型是其他的账户锁住的。"""
     if (it.get("balance") and acct["region"] == "cn" and acct["method"] != "journal"
-            and (acct["kind"] in ("bank", "broker") or has_holdings(acct["id"], ix))):
+            and (acct["kind"] in ("bank", "broker") or has_holdings(acct["id"], ix, own=True))):
         return "now"
     cls = it["class"]
     if cls == "cash":

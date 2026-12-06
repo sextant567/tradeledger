@@ -1,7 +1,7 @@
 // 各张表的对话框。加、改都用这里的字段，存的时候带版本，同一条在别处改过了不覆盖
-import { ReactNode, useState } from 'react'
+import { Fragment, ReactNode, useState } from 'react'
 import { api, Row, save, Summary, remove } from './api'
-import { ACCOUNT_KIND, FREQ, INTEREST_BASIS, LOAN_METHOD, md, money, REGION, REGION_CURRENCY, todayBJ, weekdayOf } from './fmt'
+import { ACCOUNT_KIND, cls, FREQ, INTEREST_BASIS, LOAN_METHOD, md, money, rate, REGION, REGION_CURRENCY, signed, todayBJ, units, weekdayOf } from './fmt'
 import { ConfirmDialog, Dialog, Field, FormDialog, institution, Tag, Vals } from './ui'
 
 type Open = (el: ReactNode | null) => void
@@ -188,31 +188,38 @@ export async function quickDca(planId: number, due: string, reload: () => Promis
 
 // 每个交易日扣的定投：上个月和这个月每天扣了没有，没扣成的那天点「没扣」（流水删掉、以后不再记），点错了点「扣了」。
 // 总览「这个月」里点开的只看这个月；还没到的日子折成一行，知道哪天要暂停的点开先标
-export function dcaDaysDialog(open: Open, reload: () => Promise<void>, plan: Row, thisMonth = false) {
+export function dcaDaysDialog(open: Open, reload: () => Promise<Summary | undefined>, plan: Row, thisMonth = false) {
   open(<DcaDays plan={plan} reload={reload} thisMonth={thisMonth} close={() => open(null)} />)
 }
 
-function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => Promise<void>; thisMonth: boolean; close: () => void }) {
+// 买场外基金的计划一天一行写单位净值、确认份额、确认日，叫扣款明细；别的叫未扣款日
+export const dcaDaysLabel = (plan: Row) => (plan.fund ? '扣款明细' : '未扣款日')
+
+function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => Promise<Summary | undefined>; thisMonth: boolean; close: () => void }) {
   const [days, setDays] = useState<Row[]>(plan.days)
+  const [f, setFund] = useState<Row | null>(plan.fund ?? null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [showLater, setShowLater] = useState(false)
+  const [toggled, setToggled] = useState<string[]>([])
   const today = todayBJ()
   const shown = thisMonth ? days.filter((d) => d.date.startsWith(today.slice(0, 7))) : days
   const months = [...new Set(shown.map((d) => d.date.slice(0, 7)))].sort().reverse()
   // 标了没扣的照常列出来，只折还没到、也没标的
   const later = (d: Row) => d.date > today && d.status !== 'skipped'
   const toggleLater = () => setShowLater(!showLater)
-
-  const line = (d: Row, sub = false) => (
-    <tr key={d.date} className={sub ? 'sub' : undefined}>
-      <td>{md(d.date)} {weekdayOf(d.date)}</td>
-      <td>{d.status === 'done' ? `已扣款 ${money(d.amount, plan.currency)}`
-        : d.status === 'skipped' ? <Tag solo>未扣款</Tag>
-        : <span className="muted">{d.date > today ? '未到期' : '未入账'}</span>}</td>
-      <td className="num"><button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '标为已扣款' : '标为未扣款'}</button></td>
+  const laterRow = (folded: Row[], cols: number, sub = false) => (
+    <tr className={'click' + (sub ? ' sub' : '') + (showLater ? ' open' : '')} onClick={toggleLater} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggleLater()}>
+      <td colSpan={cols}><span className="chev" />未到期 {folded.length} 天 <span className="muted nw">{md(folded[folded.length - 1].date)}{folded.length > 1 && ` 至 ${md(folded[0].date)}`}</span></td>
     </tr>
   )
+  const button = (d: Row) => d.status !== 'suspended' && (
+    <button className="btn small" disabled={busy} onClick={() => toggle(d)}>{d.status === 'skipped' ? '标为已扣款' : '标为未扣款'}</button>)
+  const state = (d: Row) => d.status === 'skipped' ? <Tag solo>未扣款</Tag>
+    : d.status === 'suspended' ? <Tag solo>暂停申购</Tag>
+    : d.status !== 'done' ? <span className="muted">{d.date > today ? '未到期' : '未入账'}</span>
+    : !f ? `已扣款 ${money(d.amount, plan.currency)}`
+    : d.confirmed ? '已确认' : <Tag solo>确认中</Tag>
 
   async function toggle(d: Row) {
     const skipped = d.status !== 'skipped'
@@ -221,7 +228,12 @@ function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => 
     try {
       await api('POST', `/api/dca_plans/${plan.id}/skip`, { due: d.date, skipped })
       setDays((ds) => ds.map((x) => (x.date === d.date ? { ...x, status: skipped ? 'skipped' : x.date <= today ? 'done' : 'later' } : x)))
-      await reload()
+      // 基金的份额、净值、确认日跟着这一天变，用重算后的换掉
+      const fresh = (await reload())?.dca_plans.find((x: Row) => x.id === plan.id)
+      if (fresh && plan.fund) {
+        setDays(fresh.days)
+        setFund(fresh.fund)
+      }
     } catch (x: any) {
       setErr(x.message)
     } finally {
@@ -229,12 +241,76 @@ function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => 
     }
   }
 
+  // 买场外基金的：从计划开始列起，一张表，每月一行加起来的，本月、上月点开，更早的点了才看每天
+  const fundTable = () => {
+    const line = (d: Row) => (
+      <tr key={d.date} className="sub">
+        <td className="date nw">{md(d.date)} {weekdayOf(d.date)}</td>
+        <td className="num">{d.status === 'done' ? money(d.amount, plan.currency) : ''}</td>
+        <td className="num">{d.nav == null ? '' : <>{rate(d.nav)}{d.nav_date !== d.date && <div className="hint">{md(d.nav_date)}</div>}</>}</td>
+        <td className="num">{d.shares == null ? '' : units(d.shares)}</td>
+        <td className="date nw">{d.status === 'done' ? md(d.confirm_on) : ''}</td>
+        <td className="nw">{state(d)}</td>
+        <td className="num">{button(d)}</td>
+      </tr>
+    )
+    return (
+      <div className="scroll" style={{ marginTop: 12 }}><table className="mini">
+        <thead><tr><th>扣款日</th><th className="num">金额</th><th className="num">单位净值</th><th className="num">确认份额</th><th>确认日</th><th>状态</th><th /></tr></thead>
+        <tbody>{months.map((mo, i) => {
+          const ds = shown.filter((d) => d.date.startsWith(mo)).reverse()
+          const done = ds.filter((d) => d.status === 'done')
+          const folded = ds.filter(later)
+          const isOpen = (i < 2) !== toggled.includes(mo)
+          const flip = () => setToggled(toggled.includes(mo) ? toggled.filter((x) => x !== mo) : [...toggled, mo])
+          return (
+            <Fragment key={mo}>
+              <tr className={'click' + (isOpen ? ' open' : '')} onClick={flip} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && flip()}>
+                <td className="nw"><span className="chev" />{Number(mo.slice(5))} 月</td>
+                <td className="num">{money(done.reduce((x, d) => x + d.amount, 0), plan.currency)}</td>
+                <td />
+                <td className="num">{units(done.reduce((x, d) => x + (d.shares ?? 0), 0))}</td>
+                <td />
+                <td className="nw">已扣款 {done.length} 天</td>
+                <td />
+              </tr>
+              {isOpen && <>
+                {folded.length > 0 && laterRow(folded, 7, true)}
+                {showLater && folded.map(line)}
+                {ds.filter((d) => !later(d)).map(line)}
+              </>}
+            </Fragment>
+          )
+        })}</tbody>
+      </table></div>
+    )
+  }
+
+  const line = (d: Row, sub = false) => (
+    <tr key={d.date} className={sub ? 'sub' : undefined}>
+      <td>{md(d.date)} {weekdayOf(d.date)}</td>
+      <td>{state(d)}</td>
+      <td className="num">{button(d)}</td>
+    </tr>
+  )
+
   return (
-    <Dialog title={`${plan.name}：未扣款日`} onClose={close}>
+    <Dialog title={`${plan.name}：${dcaDaysLabel(plan)}`} wide={!!f} onClose={close}>
       <div className="hint">
         {`每个交易日自动入账 ${money(Number(plan.amount), plan.currency)}，没扣成的点「标为未扣款」`}
       </div>
-      {months.map((mo) => {
+      {f && (
+        <dl className="kv" style={{ marginTop: 12 }}>
+          <dt>基金</dt><dd>{f.name ?? plan.name} <span className="muted">{f.code}</span></dd>
+          <dt>单位净值</dt><dd className="num">{f.nav == null ? '—' : <>{rate(f.nav)} <span className="muted">{md(f.nav_date)}</span></>}</dd>
+          <dt>已确认份额</dt><dd className="num">{units(f.confirmed_shares)} <span className="muted">{f.confirmed_count} 笔</span></dd>
+          <dt>确认中</dt><dd className="num">{f.waiting_count} 笔 {money(f.waiting_amount, plan.currency)}</dd>
+          <dt>平均成本</dt><dd className="num">{rate(f.avg_cost)}</dd>
+          <dt>浮动盈亏</dt><dd className={'num ' + cls(f.gain)}>{f.gain == null ? '—' : signed(f.gain, plan.currency)}</dd>
+        </dl>
+      )}
+      {f && months.length > 0 && fundTable()}
+      {!f && months.map((mo) => {
         const ds = shown.filter((d) => d.date.startsWith(mo)).reverse()
         const folded = ds.filter(later)
         return (
@@ -242,11 +318,7 @@ function DcaDays({ plan, reload, thisMonth, close }: { plan: Row; reload: () => 
             <h4>{Number(mo.slice(5))} 月</h4>
             <table className="mini">
               <tbody>
-                {folded.length > 0 && (
-                  <tr className={'click' + (showLater ? ' open' : '')} onClick={toggleLater} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && toggleLater()}>
-                    <td colSpan={3}><span className="chev" />未到期 {folded.length} 天 <span className="muted nw">{md(folded[folded.length - 1].date)}{folded.length > 1 && ` 至 ${md(folded[0].date)}`}</span></td>
-                  </tr>
-                )}
+                {folded.length > 0 && laterRow(folded, 3)}
                 {showLater && folded.map((d) => line(d, true))}
                 {ds.filter((d) => !later(d)).map((d) => line(d))}
               </tbody>

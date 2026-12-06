@@ -348,13 +348,13 @@ class BaseSettingIn(BaseModel):
 
 def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: Path | None = DIST,
                fetch_chart=None, fetch_holidays=None,
-               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None,
+               auto_refresh: bool = False, ask_llm=None, fetch_models=None, fetch_rates=None, fetch_fund=None,
                journal_background: bool | None = None, feishu_options: dict | None = None, feishu_start: bool | None = None,
                see_images=None) -> FastAPI:
     """auto_refresh：起来以后在后台每小时取一次汇率、价格、放假安排，一天取一次模型列表，每个美股交易日收盘后重算一次交易日志
     （常驻的服务开着，测试不开）。
     journal_background：交易日志的导入、重算放到后台跑（没给的跟着 auto_refresh，测试里当场跑完）。
-    fetch_chart、fetch_rates：取价格、汇率的（测试换成编好的）。
+    fetch_chart、fetch_rates、fetch_fund：取价格、汇率、场外基金净值的（测试换成编好的）。
     ask_llm：对话页签问模型用的（测试换成编好的回答）；没给就用这个对话换过的模型、没换过的用默认模型，接口地址和 key
     在设置页上填、存在库里。
     fetch_models：取模型列表的（测试换成编好的）。see_images：飞书上发的截图交给看图的模型抄成字的（测试换成编好的）。
@@ -384,7 +384,8 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                     if time.time() - last_refresh["t"] < (RETRY_SECONDS if failed else REFRESH_SECONDS):
                         return {**prev, "cached": True}
                 m = market.refresh(c, calc.today_bj(), **({"fetch": fetch_chart} if fetch_chart else {}),
-                                   **({"fetch_rates": fetch_rates} if fetch_rates else {}))
+                                   **({"fetch_rates": fetch_rates} if fetch_rates else {}),
+                                   **({"fetch_fund": fetch_fund} if fetch_fund else {}))
                 h = holidays.refresh(c, calc.today_bj(), **({"fetch": fetch_holidays} if fetch_holidays else {}),
                                      weekly=feishu.pushing(c))
                 if not fetch_chart:  # 手记账户的代码也要类别和所在国（第 22 节）；取不到不影响别的，隔天再试
@@ -1344,13 +1345,15 @@ def _parse(model: type[BaseModel], body: dict) -> BaseModel:
         raise HTTPException(422, "；".join(_err(x) for x in e.errors()))
 
 
-if os.environ.get("TRADELEDGER_FAKE_MARKET"):  # 检查页面：交易日志的行情也用编的，不联网
+_fake = {}
+if os.environ.get("TRADELEDGER_FAKE_MARKET"):  # 检查页面：交易日志的行情、场外基金的净值也用编的，不联网
     from .journal import fake_market
 
     fake_market.install()
+    _fake = {"fetch_fund": fake_market.fetch_fund}
 
 # 检查页面（编的库）不连飞书：编的 App ID 不往飞书发；真的 App ID 两处连着，飞书随便挑一条推，会被检查页面截走
-app = create_app(auto_refresh=True, feishu_start=not os.environ.get("TRADELEDGER_FAKE_MARKET"))
+app = create_app(auto_refresh=True, feishu_start=not os.environ.get("TRADELEDGER_FAKE_MARKET"), **_fake)
 
 
 if __name__ == "__main__":

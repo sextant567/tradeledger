@@ -239,10 +239,63 @@ def normalize_symbol(s: str | None) -> str:
     return s
 
 
+FUND_SUFFIX = ".OF"  # 场外基金存价格（单位净值）用的写法：6 位代码 + .OF（第 7 节「场外基金」）
+
+
+def fund_code(symbol: str | None) -> str | None:
+    """6 位数字的基金代码（写没写 .OF 都行）存成 xxxxxx.OF；别的写法不是场外基金。"""
+    s = re.sub(r"\s+", "", symbol or "").upper().removesuffix(FUND_SUFFIX)
+    return s + FUND_SUFFIX if re.fullmatch(r"\d{6}", s) else None
+
+
+def fund_symbol(plan: dict, accounts: dict[int, dict]) -> str | None:
+    """定投计划买的场外基金：定投账户是基金类型、代码是 6 位数字的（12-06 加的）。券商里定投的场内 ETF 照旧按股票记。"""
+    acct = accounts.get(plan["account_id"])
+    return fund_code(plan.get("symbol")) if acct and acct["kind"] == "fund" else None
+
+
+def fund_confirm_lag(name: str | None) -> int:
+    """申购以后第几个交易日确认份额：QDII 两个，别的一个。只写在扣款明细上，不影响份额和净值。"""
+    return 2 if name and "QDII" in name.upper() else 1
+
+
+def fund_buys(data: dict, accounts: dict[int, dict]) -> list[dict]:
+    """定投扣的钱换成份额（第 7 节「场外基金」）：每一笔自动入账（或单改过）的定投流水，按扣款那天的单位净值换，扣款那天不是
+    交易日的（按月、按周扣的）按下一个有净值的日子。份额 = 金额 ÷ 单位净值，四舍五入到 0.01 份；申购费按 0（I 类、C 类没有）。
+    还没出净值的不换，钱留在账户的现金里（确认中）。返回的和买卖（trades）一样的样子，id 是负的流水编号，dca_move_id 是流水。"""
+    plans = {p["id"]: (p, sym) for p in data["dca_plans"] if (sym := fund_symbol(p, accounts))}
+    if not plans:
+        return []
+    wanted = {sym for _, sym in plans.values()}
+    navs: dict[str, list[tuple[date, Decimal]]] = defaultdict(list)
+    for r in data["prices"]:
+        if r["symbol"] in wanted:
+            navs[r["symbol"]].append((day(r["on_date"]), D(r["close"])))
+    for series in navs.values():
+        series.sort()
+    days = {s: [t[0] for t in series] for s, series in navs.items()}
+    out = []
+    for m in data["moves"]:
+        got = plans.get(m.get("dca_plan_id"))
+        if not got or m.get("to_account") != got[0]["account_id"] or m["to_currency"] != "CNY":
+            continue
+        sym = got[1]
+        paid = day(m["on_date"])
+        i = bisect.bisect_left(days.get(sym, []), paid)
+        if i == len(days.get(sym, [])) or days[sym][i] > paid + timedelta(days=14):
+            continue
+        nav_day, nav = navs[sym][i]
+        amount = D(m["to_amount"])
+        out.append({"id": -m["id"], "account_id": m["to_account"], "on_date": nav_day.isoformat(), "symbol": sym, "side": "buy",
+                    "quantity": str((amount / nav).quantize(CENT, ROUND_HALF_UP)), "amount": m["to_amount"], "currency": "CNY",
+                    "note": None, "version": 1, "dca_move_id": m["id"], "dca_plan_id": m["dca_plan_id"], "nav": nav})
+    return out
+
+
 def symbol_currency(symbol: str) -> str:
     """还没取到价格时，按代码猜是用什么货币买卖的：港股港币、A 股人民币、新加坡新加坡元、东京日元，别的美元。
     取到价格以后以 Yahoo 给的为准。"""
-    for suffix, cur in ((".HK", "HKD"), (".SS", "CNY"), (".SZ", "CNY"), (".SI", "SGD"), (".T", "JPY")):
+    for suffix, cur in ((".HK", "HKD"), (".SS", "CNY"), (".SZ", "CNY"), (FUND_SUFFIX, "CNY"), (".SI", "SGD"), (".T", "JPY")):
         if symbol.endswith(suffix):
             return cur
     return "USD"
@@ -513,8 +566,9 @@ class TradingDays:
     """
 
     def __init__(self, cn_off: dict[int, set[date]] | None = None, sse: list[date] = (), us: list[date] = (),
-                 cn_years: set[int] | None = None, cn_work: set[date] = frozenset()):
+                 cn_years: set[int] | None = None, cn_work: set[date] = frozenset(), fund_off: dict[str, set[date]] | None = None):
         self.cn_off = cn_off or {}
+        self.fund_off = fund_off or {}  # 场外基金暂停申购的日子（天天基金的申购状态，第 7 节）
         self.cn_work = set(cn_work)  # 调休上班的周末
         self.cn_years = set(self.cn_off) if cn_years is None else cn_years  # 取到了放假安排的年份
         self.sse, self.us = set(sse), set(us)
@@ -544,6 +598,16 @@ class TradingDays:
             self._us_holidays[d.year] = us_market_holidays(d.year)
         return d.weekday() < 5 and d not in self._us_holidays[d.year]
 
+    def fund_closed(self, symbol: str | None, d: date) -> bool:
+        return bool(symbol) and d in self.fund_off.get(symbol, ())
+
+    def cn_after(self, d: date, n: int) -> date:
+        """d 以后第 n 个内地交易日。"""
+        while n > 0:
+            d += timedelta(days=1)
+            n -= self.cn_open(d)
+        return d
+
 
 def trading_days(data: dict) -> TradingDays:
     """库里的放假安排（一年一行，days 是空的说明国务院还没发；放假的日子按日期归年，元旦的假可能从上一年放起）
@@ -564,14 +628,18 @@ def trading_days(data: dict) -> TradingDays:
     for p in data["prices"]:
         if p["symbol"] in (SSE_INDEX, US_INDEX):
             bars[p["symbol"]].append(day(p["on_date"]))
-    return TradingDays(dict(off), bars[SSE_INDEX], bars[US_INDEX], years, work)
+    fund_off: dict[str, set[date]] = defaultdict(set)
+    for r in data.get("fund_status") or []:
+        fund_off[r["symbol"]].add(day(r["on_date"]))
+    return TradingDays(dict(off), bars[SSE_INDEX], bars[US_INDEX], years, work, dict(fund_off))
 
 
 # ---------- 定投（第 7 节） ----------
 
 def dca_dues(plan: dict, start: date, end: date, cal: TradingDays | None = None) -> list[date]:
     """一个定投计划在 [start, end] 里的应扣日。暂停那天起不再扣。
-    每个交易日扣的（daily）是内地交易所开盘的日子；勾了「美股休市也不扣」的再去掉美股休市的日子。"""
+    每个交易日扣的（daily）是内地交易所开盘的日子；勾了「美股休市也不扣」的再去掉美股休市的日子；买场外基金的再去掉
+    那只基金暂停申购的日子（12-06 加的，天天基金的申购状态，出了净值才知道）。"""
     s = max(day(plan["start_on"]), start)
     e = end
     if plan.get("end_on"):
@@ -583,9 +651,10 @@ def dca_dues(plan: dict, start: date, end: date, cal: TradingDays | None = None)
     out = []
     if plan["freq"] == "daily":
         cal = cal or TradingDays()
+        fund = fund_code(plan.get("symbol"))
         d = s
         while d <= e:
-            if cal.cn_open(d) and not (plan.get("skip_us_holidays") and not cal.us_open(d)):
+            if cal.cn_open(d) and not (plan.get("skip_us_holidays") and not cal.us_open(d)) and not cal.fund_closed(fund, d):
                 out.append(d)
             d += timedelta(days=1)
     elif plan["freq"] == "monthly":
@@ -624,21 +693,27 @@ def dca_active(plan: dict, today: date) -> bool:
     return not (plan.get("end_on") and day(plan["end_on"]) < today)
 
 
-def daily_dca_view(plan: dict, cal: TradingDays, confirmed: dict, skipped: set, today: date) -> tuple[dict, dict]:
+def daily_dca_view(plan: dict, cal: TradingDays, confirmed: dict, skipped: set, today: date,
+                   fund: dict | None = None) -> tuple[dict, dict]:
     """每个交易日扣的计划：「这个月」里的一行，和计划上写的（这个月、开始以来扣了几天多少钱，上个月和这个月每天的情况）。
 
     记了流水的算扣了（自动记到今天，金额以流水为准，单改过哪天的照改的算），标了没扣的不算，以后的按计划的金额。
-    days 的 status：done 扣了、skipped 标了没扣、later 还没到（或者还没记上）。"""
+    days 的 status：done 扣了、skipped 标了没扣、later 还没到（或者还没记上）。
+
+    fund：买场外基金的（fund_view 给的这只的那份）。days 从计划开始那天列起，扣了的写单位净值、确认份额、确认日（confirmed：到了确认日），
+    暂停申购的日子也列出来（status 是 suspended）；extra 多一份 fund：份额、成本、确认中的几笔（第 7 节「场外基金」）。"""
     pid, amt = plan["id"], D(plan["amount"])
     ms, me = today.replace(day=1), month_end(today)
     mine = {d: m for (p, d), m in confirmed.items() if p == pid}
     days = []
-    for d in dca_dues(plan, add_months(ms, -1), me, cal):
+    for d in dca_dues(plan, day(plan["start_on"]) if fund else add_months(ms, -1), me, cal):
         k, m = d.isoformat(), mine.get(d.isoformat())
         status = "skipped" if (pid, k) in skipped else "done" if m else "later"
         days.append({"date": d, "status": status, "amount": D(m["to_amount"]) if m else amt,
                      "move_id": m["id"] if m else None})
-    month = [x for x in days if x["date"] >= ms]
+    if fund is not None:
+        days = _fund_days(plan, cal, days, fund, today)
+    month = [x for x in days if x["date"] >= ms and x["status"] != "suspended"]
     counted = [x for x in month if x["status"] != "skipped"]
     done = [x for x in month if x["status"] == "done"]
     row = {"plan_id": pid, "name": plan["name"], "account_id": plan["account_id"], "daily": True, "due": None,
@@ -652,7 +727,68 @@ def daily_dca_view(plan: dict, cal: TradingDays, confirmed: dict, skipped: set, 
              "skipped_count": sum(1 for p, _ in skipped if p == pid),
              "month_done_days": row["done_days"], "month_done_amount": row["done_amount"],
              "days": days, "next_due": next(nxt, None)}
+    if fund is not None:
+        extra["fund"] = _fund_summary(fund, mine, today)
     return row, extra
+
+
+def fund_view(data: dict, ix: dict, cal: TradingDays, market: Market, today: date) -> dict[str, dict]:
+    """买场外基金的定投计划（按代码）：名称、确认要几个交易日、最新的单位净值，和每一笔换成的份额（按流水编号），
+    每一笔写上确认日（净值那天以后第几个交易日）、到了没有。"""
+    names = {r["symbol"]: r.get("name") for r in data.get("symbol_profiles") or []}
+    out: dict[str, dict] = {}
+    for p in data["dca_plans"]:
+        sym = fund_symbol(p, ix["accounts"])
+        if sym and sym not in out:
+            lag = fund_confirm_lag(names.get(sym))
+            out[sym] = {"symbol": sym, "code": sym.removesuffix(FUND_SUFFIX), "name": names.get(sym), "lag": lag,
+                        "nav": market.price_info(sym, today), "buys": {}}
+    for t in ix.get("fund_buys") or []:
+        f = out.get(t["symbol"])
+        if f is not None:
+            confirm_on = cal.cn_after(day(t["on_date"]), f["lag"])
+            f["buys"][t["dca_move_id"]] = {**t, "confirm_on": confirm_on, "confirmed": confirm_on <= today}
+    return out
+
+
+def _fund_days(plan: dict, cal: TradingDays, days: list[dict], fund: dict, today: date) -> list[dict]:
+    """扣款明细一天一行：扣了的写单位净值（哪天的）、确认份额、确认日；还没出净值的确认日按扣款那天算的，写「预计」。
+    暂停申购的日子（不扣）也列上：从计划开始到今天，内地开盘、计划在扣（没暂停、没结束、美股休市不扣的照样去掉）的那几天。"""
+    out = []
+    for x in days:
+        b = fund["buys"].get(x["move_id"]) if x["status"] == "done" else None
+        if b:
+            x = {**x, "nav_date": day(b["on_date"]), "nav": b["nav"], "shares": D(b["quantity"]), "confirm_on": b["confirm_on"],
+                 "confirmed": b["confirmed"]}
+        elif x["status"] == "done":
+            x = {**x, "nav_date": None, "nav": None, "shares": None, "confirm_on": cal.cn_after(x["date"], fund["lag"]), "confirmed": False}
+        out.append(x)
+    off = sorted(cal.fund_off.get(fund["symbol"], ()))
+    if off:
+        whole = {**plan, "symbol": None}  # 不去掉暂停申购的日子：看那天本来扣不扣
+        for d in dca_dues(whole, day(plan["start_on"]), today, cal):
+            if cal.fund_closed(fund["symbol"], d):
+                out.append({"date": d, "status": "suspended", "amount": D(plan["amount"]), "move_id": None})
+        out.sort(key=lambda x: x["date"])
+    return out
+
+
+def _fund_summary(fund: dict, mine: dict[str, dict], today: date) -> dict:
+    """计划上写的这只基金：换成了多少份（出了净值的都算）、其中到了确认日的、成本和平均成本；确认中的几笔（没到确认日的，
+    包括还没出净值的）多少钱；按最新的单位净值算的市值和浮动盈亏。"""
+    buys = [fund["buys"][m["id"]] for m in mine.values() if m["id"] in fund["buys"]]
+    shares = sum((D(b["quantity"]) for b in buys), ZERO)
+    cost = sum((D(b["amount"]) for b in buys), ZERO)
+    waiting = [m for m in mine.values() if not (fund["buys"].get(m["id"]) or {}).get("confirmed")]
+    nav = fund["nav"]
+    value = shares * nav["close"] if nav else None
+    return {"symbol": fund["symbol"], "code": fund["code"], "name": fund["name"], "lag": fund["lag"],
+            "nav": nav["close"] if nav else None, "nav_date": nav["date"] if nav else None,
+            "shares": shares, "cost": cost, "avg_cost": cost / shares if shares else None,
+            "confirmed_shares": sum((D(b["quantity"]) for b in buys if b["confirmed"]), ZERO),
+            "confirmed_count": sum(1 for b in buys if b["confirmed"]),
+            "waiting_count": len(waiting), "waiting_amount": sum((D(m["to_amount"]) for m in waiting), ZERO),
+            "value": value, "gain": value - cost if value is not None else None}
 
 
 # ---------- 流水（第 7 节） ----------
@@ -924,7 +1060,8 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
     转进来的记在到账那天，跨境汇款还在路上的没有日期。on_date 是流水（或还款）那天，排先后用。
 
     贷款的扣款账户：借的钱在放款那天进来，确认过的还款（按期的、提前还的）在还款那天出去（role 是 loan，第 6 节）。
-    买卖股票（role 是 trade）：买的付出去、卖的收进来，在买卖那天，现金跟着变（第 5 节「股票」）。
+    买卖股票（role 是 trade）：买的付出去、卖的收进来，在买卖那天，现金跟着变（第 5 节「股票」）；定投扣款换成的场外基金份额
+    （fund_buys）也是买入，带 dca_move_id。
     """
     out = []
     for m in ix["moves_by_account"].get(aid, []):
@@ -959,7 +1096,8 @@ def account_flow_events(aid: int, ix: dict) -> list[dict]:
         on, amt = day(t["on_date"]), D(t["amount"])
         out.append({"move_id": None, "role": "trade", "trade_id": t["id"], "side": t["side"], "symbol": t["symbol"],
                     "quantity": D(t["quantity"]), "currency": t["currency"],
-                    "amount": -amt if t["side"] == "buy" else amt, "date": on, "on_date": on})
+                    "amount": -amt if t["side"] == "buy" else amt, "date": on, "on_date": on,
+                    **({"dca_move_id": t["dca_move_id"]} if t.get("dca_move_id") else {})})
     return out
 
 
@@ -1030,9 +1168,11 @@ def fill_checks(aid: int, ix: dict) -> dict[int, dict]:
     return out
 
 
-def has_holdings(aid: int, ix: dict) -> bool:
-    """记过持仓或者买卖的账户（不管哪天、卖光了没有）：现值 = 现金 + 持仓，页面上有持仓表。"""
-    return bool(ix["positions_by_account"].get(aid) or ix["trades_by_account"].get(aid))
+def has_holdings(aid: int, ix: dict, own: bool = False) -> bool:
+    """记过持仓或者买卖的账户（不管哪天、卖光了没有）：现值 = 现金 + 持仓，页面上有持仓表。
+    own：只看自己记的，定投扣款换成的场外基金份额（fund_buys）不算：那种账户的现金是确认中的钱，不是能花的现金。"""
+    trades = ix["trades_by_account"].get(aid) or []
+    return bool(ix["positions_by_account"].get(aid) or any(not (own and t.get("dca_move_id")) for t in trades))
 
 
 def cash_word(acct: dict, ix: dict) -> str:
@@ -1292,7 +1432,8 @@ def start_day(acct: dict, ix: dict) -> date | None:
 
 def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
     """持仓和买卖的代码：没关掉的账户的（任何账户都能有持仓，10-28 起不分记法），从第一次记的那天取；有每个交易日扣的
-    定投时加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，只用来看哪天开了盘。"""
+    定投时加上证指数（勾了「美股休市也不扣」的再加标普 500），从计划开始那天取，只用来看哪天开了盘；定投买场外基金的
+    加那只基金（xxxxxx.OF），从计划开始那天取。"""
     today = today or today_bj()
     accounts = {a["id"]: a for a in data["accounts"]}
     first: dict[str, date] = {}
@@ -1303,10 +1444,13 @@ def symbols_in_use(data: dict, today: date | None = None) -> dict[str, date]:
         d = day(p["on_date"])
         first[p["symbol"]] = min(first.get(p["symbol"], d), d)
     for p in data["dca_plans"]:
+        d = day(p["start_on"])
         if p["freq"] == "daily":
-            d = day(p["start_on"])
             for sym in (SSE_INDEX, US_INDEX) if p.get("skip_us_holidays") else (SSE_INDEX,):
                 first[sym] = min(first.get(sym, d), d)
+        # 买场外基金的定投：单位净值和申购状态从天天基金取（market.fetch_fund），从计划开始那天取；停了的计划已经扣的还要估值，照样取
+        if (sym := fund_symbol(p, accounts)) and not (accounts[p["account_id"]].get("closed_on") and day(accounts[p["account_id"]]["closed_on"]) <= today):
+            first[sym] = min(first.get(sym, d), d)
     return first
 
 
@@ -1321,8 +1465,11 @@ def index(data: dict) -> dict:
     ix["positions_by_account"] = defaultdict(list)
     for p in data["positions"]:
         ix["positions_by_account"][p["account_id"]].append(p)
+    # 定投扣款换成的场外基金份额当成买入（fund_buys），和自己记的买卖一起算持仓、现金
+    ix["fund_buys"] = fund_buys(data, ix["accounts"])
+    ix["trades"] = [*data["trades"], *ix["fund_buys"]]
     ix["trades_by_account"] = defaultdict(list)
-    for t in data["trades"]:
+    for t in ix["trades"]:
         ix["trades_by_account"][t["account_id"]].append(t)
     ix["payments_by_loan"] = defaultdict(list)
     for p in data["loan_payments"]:
@@ -1514,6 +1661,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     cal = trading_days(data)
     confirmed_dca = {(m["dca_plan_id"], m["dca_due"]): m for m in data["moves"] if m.get("dca_plan_id")}
     skipped_dca = {(s["plan_id"], s["due"]) for s in data["dca_skips"]}
+    funds = fund_view(data, ix, cal, market, today)
     month_dca = []
     dca_regular = ZERO
     plans_out = []
@@ -1523,7 +1671,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         if active:
             dca_regular += conv(monthly_amount, plan["currency"], today)
         if plan["freq"] == "daily":
-            row, extra = daily_dca_view(plan, cal, confirmed_dca, skipped_dca, today)
+            row, extra = daily_dca_view(plan, cal, confirmed_dca, skipped_dca, today, funds.get(fund_symbol(plan, accounts)))
             if row["month_days"] or row["done_days"]:
                 month_dca.append(row)
             plans_out.append({**plan, "active": active, "monthly_amount": monthly_amount, **extra})
@@ -1547,7 +1695,7 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
     cash = ZERO
     emergency = [a for a in data["accounts"] if account_tags.has(a, "emergency") and not now_assets["states"][a["id"]].get("closed")]
     for a in emergency or data["accounts"]:
-        if emergency or (a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix))):
+        if emergency or (a["region"] == "cn" and a["method"] != "journal" and (a["kind"] in ("bank", "broker") or has_holdings(a["id"], ix, own=True))):
             for cur, v in now_assets["states"][a["id"]]["cash"].items():
                 cash += conv(v, cur, today)
     cash_name = "应急金" if emergency else "内地现金"
@@ -1596,9 +1744,11 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         trade_status = {e["trade_id"]: e for e in events if e["role"] == "trade"}
         events = sorted((e for e in events if e["role"] != "trade"),
                         key=lambda e: (e["on_date"], e["move_id"] or 0, e.get("payment_id") or 0), reverse=True)
+        # 定投换成的份额不列（在定投的扣款明细里），只列自己记的买卖
         trades = [{**t, "realized": st["realized"].get(t["id"]), "status": trade_status.get(t["id"], {}).get("status"),
                    "since": trade_status.get(t["id"], {}).get("since")}
-                  for t in sorted(ix["trades_by_account"].get(a["id"], []), key=lambda t: (t["on_date"], t["id"]), reverse=True)]
+                  for t in sorted(ix["trades_by_account"].get(a["id"], []), key=lambda t: (t["on_date"], t["id"]), reverse=True)
+                  if not t.get("dca_move_id")]
         checks = fill_checks(a["id"], ix)
         balances = [{**b, "check": checks.get(b["id"])}
                     for b in sorted(ix["balances_by_account"].get(a["id"], []), key=lambda b: (b["on_date"], b["id"]), reverse=True)]
@@ -1610,7 +1760,8 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         accounts_out.append({**a, "rows": rows_, "updated_on": updated, "filled_on": filled,
                              "tags": account_tags.of(a), "auto_tags": [] if closed else account_tags.auto(a, data, today),
                              "folded": account_tags.folded(a),
-                             "closed": closed, "positions": st["positions"], "pending": st["pending"],
+                             "closed": closed, "positions": [_position_out(p, a["id"], funds, today) for p in st["positions"]],
+                             "pending": st["pending"],
                              "has_holdings": has_holdings(a["id"], ix), "cash_word": cash_word(a, ix),
                              "missing_prices": [] if closed else st["missing_prices"],
                              "value_base": ZERO if closed else sum((r["value_base"] for r in rows_), ZERO),
@@ -1665,6 +1816,15 @@ def build_summary(data: dict, today: date, now: datetime | None = None, base: st
         out["trend"], out["future"] = build_trend(ix, loans, market, today, now_assets, debt_base, base, past)
         out["rate_history"] = rate_history(data)
     return out
+
+
+def _position_out(p: dict, aid: int, funds: dict[str, dict], today: date) -> dict:
+    """账户点开的持仓一行：定投买的场外基金加上名称、代码，和还没到确认日的份额（unconfirmed，第 7 节「场外基金」）。"""
+    f = funds.get(p["symbol"])
+    if f is None:
+        return p
+    waiting = sum((D(b["quantity"]) for b in f["buys"].values() if b["account_id"] == aid and not b["confirmed"]), ZERO)
+    return {**p, "fund": True, "code": f["code"], "name": f["name"], "unconfirmed": waiting}
 
 
 def gain_in_base(value: Decimal, invested: Decimal, c: str, fx_avg: dict, conv: Converter, today: date) -> dict | None:

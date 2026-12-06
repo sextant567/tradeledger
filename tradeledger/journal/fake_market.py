@@ -5,6 +5,7 @@ import json
 import random
 import zlib
 from datetime import date, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import numpy as np
@@ -51,6 +52,20 @@ def fetch_prices(symbols: list[str], *, period: str | None = None, start: date |
         elif period == "1mo":
             df = df.tail(22)
         out[symbol] = df if as_traded else df.drop(columns=["Split"])
+    return out
+
+
+def fetch_fund(symbol: str, start: date, end: date, name: bool = False) -> dict:
+    """和 tradeledger.market.fetch_fund 一样的样子：编的单位净值（同一个代码每次都一样，2 块上下），每月 26 号前后的那个工作日
+    暂停申购（扣款明细要看这种样子）。检查页面（TRADELEDGER_FAKE_MARKET）用它，不连天天基金。"""
+    close = bars(symbol, end)["Close"]
+    close = 2 * (close / close[close.index >= "2026-01-01"].iloc[0]) ** 0.5  # 走势减半，2026 年初是 2 块
+    rows = [(d.date(), Decimal(f"{v:.4f}")) for d, v in close.items() if start <= d.date() <= end]
+    paused = {d for d, _ in rows if d.day in (26, 27) and not any(x.day == 26 and x.month == d.month and x < d for x, _ in rows)}
+    out = {"currency": "CNY", "bars": rows, "status": {d: "暂停申购" if d in paused else "开放申购" for d, _ in rows},
+           "price": None, "price_date": None}
+    if name:
+        out["name"] = "某某纳斯达克100指数(QDII)C"
     return out
 
 
