@@ -20,7 +20,7 @@ TAGS: list[dict] = [
     # 用途
     {"key": "salary", "name": "工资卡", "group": "use", "hint": "记收入时默认进这个账户"},
     {"key": "emergency", "name": "应急金", "group": "use", "hint": "现金覆盖月数只算这些；都没打的算内地全部现金"},
-    {"key": "transit", "name": "中转", "group": "use", "hint": "钱只是路过（购汇用的内地卡、Wise）：收进最后一行，每周看剩没剩钱"},
+    {"key": "transit", "name": "中转", "group": "use", "hint": "钱只是路过（购汇用的内地卡、Wise）：收进最后一行，问数时不列"},
 ]
 # 自动的：不存，页面上标出来（看 auto）
 AUTO: list[dict] = [

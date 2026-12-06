@@ -350,9 +350,8 @@ def test_chat_and_feishu_read_the_same(conn, monkeypatch):
     """对话里看数、问数，飞书早上推的提醒、休息日的「这周的账户」：读算好的和现算的一样；读的时候一份「每月」都不现算。"""
     w = world(conn)
     EDITS["加一笔流水"](conn, w)
-    # 「这周的账户」列常用的、中转的：招行、富途常用（招行 11-15 要还车贷），汇丰当中转
+    # 「这周的账户」列常用的：招行、富途（招行 11-15 要还车贷）
     conn.execute("UPDATE accounts SET tags = '[\"frequent\"]' WHERE id = ANY(%s)", ([w["cmb"], w["futu"]],))
-    conn.execute("UPDATE accounts SET tags = '[\"transit\"]' WHERE id = %s", (w["hsbc"],))
     assert dirty(conn)
     spec = {"cn": {"since": "2026-10-01", "end": "2026-11-20"}, "us": None}
     run = lambda: {"chat": chat_says(conn, w), "push": feishu.collect(conn, TODAY, "CNY"),  # noqa: E731
@@ -367,7 +366,7 @@ def test_chat_and_feishu_read_the_same(conn, monkeypatch):
         want = run()
     assert diffs(got, want) == []
     # 真填出了数，不是都对不上、都是空的
-    assert any(v[1].get("data") for v in got["chat"].values()) and got["push"][1] and got["week"]["rows"] and got["week"]["transit"]
+    assert any(v[1].get("data") for v in got["chat"].values()) and got["push"][1] and got["week"]["rows"]
 
 
 def test_chat_replacing_a_saved_draft_computes_live(conn):

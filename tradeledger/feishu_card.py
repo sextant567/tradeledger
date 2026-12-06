@@ -1276,7 +1276,7 @@ _WEEK_DONE = {"saved": "已记录", "filled": "已更新", "gone": "无需核对
 
 def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
     """休息日推的「这周的账户」（weekly.collect 算好的几块）：嘉信导到哪天了；常用账户按流水算的现金，跟 App 里的对一下，
-    「都对上了」按卡片上的数记成点的那天的余额（feishu.Bot.week_ok）；下周要扣的不够的；中转账户剩着钱的；还没销户的。
+    「都对上了」按卡片上的数记成点的那天的余额（feishu.Bot.week_ok）；下周要扣的不够的；还没销户的。
     spec 是这张管哪几块、按哪几天算（weekly.spec_for），rows 是推的时候列了哪几行（重画时这几行填了的打勾）；
     status 是点了「都对上了」以后每行怎样（{(账户, 货币): {"status": saved / changed / gone, "was": 卡片上原来的}}）。"""
     status = status or {}
@@ -1331,20 +1331,13 @@ def weekly_card(spec: dict, parts: dict, status: dict | None = None) -> dict:
         if elements:
             elements.append(HR)
         elements += [md(f"**扣款余额不足 · 截至 {n.day_week(end)}**"), md("\n".join(lines))]
-    if parts.get("transit"):
-        lines = [f"- {plain(r['name'])} {amt(r['amount'], r['currency'])}"
-                 + (f" · {n.day(r['since'])} 起无变动" if r["since"] else "") for r in parts["transit"]]
-        if elements:
-            elements.append(HR)
-        elements += [md("**中转账户余额未清**"), md("\n".join(lines)),
-                     md("多为漏记转出；确为留存的，请更新余额", size="notation", grey=True)]
     if parts.get("to_close"):
         names = "、".join(plain(r["name"]) + (f"（剩余 {'、'.join(amt(v, c) for c, v in r['left'])}）" if r["left"] else "")
                          for r in parts["to_close"])
         elements.append(md(f"待销户：{names}；销户后在网页填写销户日期", size="notation", grey=True))
-    # 标题栏（docs/ui.md 第 13 节）：扣款余额不足是有期限、不处理会扣款失败的（橙）；中转账户余额未清多半是漏记、没有损失，
-    # 和只等你导入、核对的一样蓝（等你操作）；都办完了灰（完成不上色）
-    pending = bool((s and not s["done"]) or waiting or parts.get("transit"))
+    # 标题栏（docs/ui.md 第 13 节）：扣款余额不足是有期限、不处理会扣款失败的（橙）；只等你导入、核对的蓝（等你操作）；
+    # 都办完了灰（完成不上色）
+    pending = bool((s and not s["done"]) or waiting)
     color = "orange" if parts.get("short") else "blue" if pending else "grey"
     title = f"本周账户核对 · {n.day_week(today)}" + ("（今日最后一次）" if spec.get("last") and pending else "")
     return card(elements, title, color)

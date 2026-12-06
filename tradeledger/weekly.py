@@ -1,9 +1,9 @@
 """每周维护账户（方案第 28 节，12-05 定的）：休息日在飞书上推一张「这周的账户」，代替每月 1–7 号的月初对余额。
 
-两套日历各管各的：嘉信的导入按美股的收市日期（美股连着不开盘、带周末的几天算一段），常用账户的余额、下周要扣的够不够、
-中转账户剩着钱按内地的休息日（周末、国务院放假，调休上班的周末不算；TradingDays.cn_rest）。每套在自己的一段里推三次：
+两套日历各管各的：嘉信的导入按美股的收市日期（美股连着不开盘、带周末的几天算一段），常用账户的余额、下周要扣的够不够
+按内地的休息日（周末、国务院放假，调休上班的周末不算；TradingDays.cn_rest）。每套在自己的一段里推三次：
 第一天 9:00，最后一天 9:00 和 20:00（北京时间；美股的日子对到北京的同一天）；只休一天的没有最后一天的 9:00。
-两套撞在同一个时间点的合成一张。这套要弄的弄完了，后面几次不推；只剩看一眼的（下周要扣的、中转剩着的）只在第一次推。
+两套撞在同一个时间点的合成一张。这套要弄的弄完了，后面几次不推；只剩看一眼的（下周要扣的、待销户）只在第一次推。
 
 这里只算推什么（collect）、什么时候推（current、next_push）；推是 feishu.Pusher.week_tick，卡片是 feishu_card.weekly_card，
 「都对上了」是 feishu.Bot.week_ok。
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import calc, db, ledger
@@ -24,7 +23,6 @@ CN, US = "cn", "us"
 FIRST, LAST_AM, LAST_PM = "first", "last_am", "last_pm"
 MORNING, EVENING = 9, 20  # 北京时间几点推
 LOOK = 40  # 往前、往后找上一段、下一段休息最多看几天（春节、国庆连着调休也够）
-TRANSIT_IDLE_DAYS = 7  # 中转账户剩着钱、这么多天没动的写出来
 SETTING = "feishu_weekly"  # 推过哪几次、最近那张的消息编号和样子
 NEW_YORK = ZoneInfo("America/New_York")
 US_CLOSE = time(16)  # 美股收盘（美东）
@@ -173,8 +171,8 @@ def spec_for(cal: calc.TradingDays, systems: dict[str, Break], today: date) -> d
 
 def collect(conn, data: dict, today: date, spec: dict) -> dict:
     """卡片上的几块（都是账本算好的数）：schwab 嘉信导到哪天了；rows 常用账户每种货币按流水算的现金和这周填过没有；
-    short 到 end 那天要扣的比按流水算的多的；transit 中转账户剩着钱、7 天以上没动的；to_close 打了待销户、还没销的。"""
-    out: dict = {"schwab": None, "rows": [], "short": [], "transit": [], "to_close": []}
+    short 到 end 那天要扣的比按流水算的多的；to_close 打了待销户、还没销的。"""
+    out: dict = {"schwab": None, "rows": [], "short": [], "to_close": []}
     if spec.get("us"):
         out["schwab"] = schwab(conn, data, date.fromisoformat(spec["us"]["target"]))
     if spec.get("cn"):
@@ -186,7 +184,6 @@ def collect(conn, data: dict, today: date, spec: dict) -> dict:
                   if a["method"] != "journal" and not _closed(a, today)}
         out["rows"] = balance_rows(data, ix, states, today, since)
         out["short"] = calc.funding_short(data, states, today, end)
-        out["transit"] = transit(data, states, today, since)
         out["to_close"] = [{"name": a["name"], "left": [(cur, calc.cents(v)) for cur, v in _ranked(states[a["id"]]["values"]) if v]}
                            for a in data["accounts"] if a["id"] in states and account_tags.has(a, "to_close")]
     return out
@@ -198,8 +195,8 @@ def todo(parts: dict) -> bool:
 
 
 def look(parts: dict) -> bool:
-    """只是看一眼的：下周要扣的不够、中转剩着钱、还没销户的。"""
-    return bool(parts["short"] or parts["transit"] or parts["to_close"])
+    """只是看一眼的：下周要扣的不够、还没销户的。"""
+    return bool(parts["short"] or parts["to_close"])
 
 
 def _closed(a: dict, today: date) -> bool:
@@ -242,31 +239,3 @@ def balance_rows(data: dict, ix: dict, states: dict, today: date, since: date) -
                          "cash_word": calc.cash_word(a, ix) if holdings else None,
                          "filled": any(b["currency"] == cur and since < calc.day(b["on_date"]) <= today for b in bals)})
     return rows
-
-
-def transit(data: dict, states: dict, today: date, since: date) -> list[dict]:
-    """打了中转的账户按流水算还剩着钱、TRANSIT_IDLE_DAYS 天以上没动的（多半是漏记了一笔转出）；这周填过这种货币的不写。"""
-    out = []
-    for a in data["accounts"]:
-        if a["id"] not in states or not account_tags.has(a, "transit"):
-            continue
-        last = _last_moved(data, a["id"])
-        if last is not None and last > today - timedelta(days=TRANSIT_IDLE_DAYS):
-            continue
-        for cur, v in _ranked(states[a["id"]]["cash"]):
-            filled = any(b["account_id"] == a["id"] and b["currency"] == cur and since < calc.day(b["on_date"]) <= today
-                         for b in data["balances"])
-            if abs(v) >= Decimal("0.01") and not filled:
-                out.append({"account_id": a["id"], "name": a["name"], "currency": cur, "amount": calc.cents(v), "since": last})
-    return out
-
-
-def _last_moved(data: dict, aid: int) -> date | None:
-    days = [calc.day(b["on_date"]) for b in data["balances"] if b["account_id"] == aid]
-    days += [calc.day(t["on_date"]) for t in data["trades"] if t["account_id"] == aid]
-    for m in data["moves"]:
-        if m["from_account"] == aid:
-            days.append(calc.day(m["on_date"]))
-        if m["to_account"] == aid:
-            days.append(calc.day(m["arrived_on"] or m["on_date"]))
-    return max(days, default=None)
