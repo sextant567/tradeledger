@@ -935,7 +935,7 @@ def create_app(db_path: str | Path | None = None, port: int = PORT, static_dir: 
                 m = db.get(c, "moves", id)
                 plan = db.get(c, "dca_plans", m["dca_plan_id"]) if m and m["dca_plan_id"] else None
                 if plan and plan["freq"] == "daily":
-                    raise db.Refused("每个交易日扣款的定投自动入账，流水不能删除；当天未扣款的，在账户页点「未扣款日」标记")
+                    raise db.Refused(f"每个交易日扣款的定投自动入账，流水不能删除；当天未扣款的，在账户页点「{_days_button(c, plan)}」标记")
             if table == "dca_plans":
                 plan = db.get(c, "dca_plans", id)
                 if plan and plan["freq"] == "daily" and (version is None or plan["version"] == version):
@@ -1071,12 +1071,18 @@ def confirm_dca_due(c, id: int, body: ConfirmDcaIn) -> dict:
         raise
 
 
+def _days_button(c, plan: dict) -> str:
+    """每个交易日扣的计划在页面上标未扣款的那个按钮：买场外基金的叫「扣款明细」（方案第 7 节），别的叫「未扣款日」。"""
+    acct = db.get(c, "accounts", plan["account_id"])
+    return "扣款明细" if acct and calc.fund_symbol(plan, {acct["id"]: acct}) else "未扣款日"
+
+
 def dca_move_row(c, id: int, body: ConfirmDcaIn) -> dict:
     plan = db.get(c, "dca_plans", id)
     if plan is None:
         raise db.NotFound(f"没有编号 {id} 的定投计划")
     if plan["freq"] == "daily":
-        raise HTTPException(422, "每个交易日扣款的定投自动入账，无需点「确认扣款」；未扣款的在账户页点「未扣款日」标记")
+        raise HTTPException(422, f"每个交易日扣款的定投自动入账，无需点「确认扣款」；未扣款的在账户页点「{_days_button(c, plan)}」标记")
     if body.due not in calc.dca_dues(plan, body.due, body.due):
         raise HTTPException(422, f"{body.due} 不是本计划的扣款日")
     amount = str(body.amount if body.amount is not None else plan["amount"])

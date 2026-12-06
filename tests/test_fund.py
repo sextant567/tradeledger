@@ -9,7 +9,7 @@ import pytest
 from tradeledger import calc, db, dca, market, monthly
 
 from .conftest import add, fake_rates, price
-from .test_dca import HOLIDAYS_2026, put_holidays
+from .test_dca import HOLIDAYS_2026, JSON, app, auto, daily_plan, put_holidays  # noqa: F401（app 是夹具）
 
 CODE = "100001"
 SYM = "100001.OF"
@@ -202,3 +202,16 @@ def test_confirm_lag_and_trading_days():
     cal = calc.TradingDays({2026: {date(2026, 10, d) for d in range(1, 8)}})
     assert cal.cn_after(date(2026, 9, 30), 1) == date(2026, 10, 8)  # 国庆
     assert cal.cn_after(date(2026, 12, 3), 2) == date(2026, 12, 7)  # 跨周末
+
+
+def test_refusals_name_the_dialog_to_use(app):
+    """每个交易日扣的流水不能删、不用点「确认扣款」：拦下来的话叫你去点的按钮，买场外基金的是「扣款明细」，别的还是「未扣款日」。"""
+    client, c, today, cmb, nf = app
+    for symbol, button in ((CODE, "扣款明细"), (None, "未扣款日")):
+        plan = daily_plan(client, cmb, nf, symbol=symbol)
+        client.get("/api/summary")  # 打开页面时记到今天
+        mid = auto(c, plan["id"])["2026-10-12"]["id"]
+        r = client.delete(f"/api/moves/{mid}", headers=JSON)
+        assert r.status_code == 422 and f"「{button}」" in r.json()["detail"]
+        r = client.post(f"/api/dca_plans/{plan['id']}/confirm", json={"due": "2026-10-13"})
+        assert r.status_code == 422 and f"「{button}」" in r.json()["detail"]
