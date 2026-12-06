@@ -249,7 +249,7 @@ export default function Monthly({ s, reload, open }: PageProps) {
             <MonthBars months={bs.map((x) => x.key)} series={series} values={values} net={bs.map((x) => x.p.net_end - x.p.net_prev)} netLabel="净资产变动"
               currency={base} partialLast={lastPartial} picked={pickedAt} onPick={(i) => toggle(bs[i].key)}
               axisOf={(i) => (lastPartial && i === bs.length - 1 ? NOW_NAME[grain] : bs[i].axis)} titleOf={(i) => bs[i].label}
-              label={`${GRAIN_NAME[grain]}净资产变动按新纳入账户、收入、其他流入、支出、利息与费用、投资盈亏、汇兑盈亏堆叠`} />
+              label={`${GRAIN_NAME[grain]}净资产变动按新纳入账户、收入、其他流入、支出、利息与费用、投资盈亏、汇兑盈亏堆叠，中间一根窄柱是净资产变动`} />
           </div>
           <Sheet start={start} end={end} endDay={endDay} by={by} setBy={setBy} r={r} base={base} />
         </div>
