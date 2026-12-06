@@ -1,6 +1,6 @@
-// 「报表」的归因图：一期一根柱，按类别叠起来：往上的从 0 往上叠，往下的从 0 往下叠，一类一个分类色（docs/ui.md 第 6.3 节），调淡了当底；
-// 色块中间嵌一根窄的实心柱，从 0 到净资产变动，涨绿跌红，叠完剩下多少一眼看得出。
-// 12-05 改的：以前净资产变动是压在色块上的一道横线，最要看的数画得最细，看不出涨跌
+// 「报表」的归因图：一期一根柱，按类别叠起来：往上的从 0 往上叠，往下的从 0 往下叠，一类一个分类色（docs/ui.md 第 6.3 节）；
+// 净资产变动是压在柱子上的一个圆点，涨绿跌红，外面描一圈底色。
+// 12-05 改的：以前是一道正文色的横线，看不出涨跌；中间试过色块调淡、嵌一根净额柱，色块淡了不好认，撤了
 import { useCallback, useState } from 'react'
 import { niceTicks, useWidth } from './charts'
 import { axisText, baseOption, type ChartColors, EChart, tipBox, tipHtml } from './echart'
@@ -8,6 +8,15 @@ import { cls, compact, money, num, signed } from './fmt'
 
 // down：这一块是负数（往下）时用的颜色，不填和往上一样
 export type BarSeries = { key: string; label: string; color: string; down?: string }
+
+// 柱头写的数有多宽：按图上的字体量（数字比汉字窄一半，一律按 11px 一个字估，写得下的也当成写不下）
+let ruler: CanvasRenderingContext2D | null = null
+function textWidth(text: string, font: string): number {
+  ruler ??= document.createElement('canvas').getContext('2d')
+  if (!ruler) return [...text].length * 11
+  ruler.font = font
+  return ruler.measureText(text).width
+}
 
 // renderItem 拿到的东西：图上用到的几样
 type RenderApi = { value: (i: number) => number; coord: (v: number[]) => number[] }
@@ -51,9 +60,8 @@ export function MonthBars(props: {
     const y = (val: number) => m.t + ih - pad - ((val - y0) / (y1 - y0)) * (ih - pad * 2)
     const slot = iw / months.length
     const bw = Math.max(4, Math.min(24, slot * 0.6))
-    // 净额柱是色块的四成宽，最窄 3px；色块够宽（12px 以上）才在净额柱外面描一圈底色，窄了描边会把色块盖没
-    const nw = Math.max(3, Math.round(bw * 0.42))
-    const ring = bw >= 12
+    // 圆点的半径跟着柱子宽，4 到 6px
+    const dot = Math.max(4, Math.min(6, bw * 0.3))
     const cx = (i: number) => m.l + slot * (i + 0.5)
     const every = Math.max(1, Math.ceil(months.length / Math.max(2, Math.floor(iw / 56))))
     const last = months.length - 1
@@ -61,8 +69,6 @@ export function MonthBars(props: {
     const axisLabeled = (i: number) => (i % every === 0 || i === last) && (Math.abs(cx(i) - cx(last)) > 30 || i === last)
     const fill = (s: BarSeries, x: number) => c.css(x < 0 && s.down ? s.down : s.color)
     const tiny = (x: number) => Math.abs(x) < 0.5
-    // 色块调淡当底，净额柱压在上面看得清、类别还认得出；深色底上少调一点（styles.css 的 --ghost）
-    const ghost = Number(c.v('--ghost')) || 0.5
 
     // 柱子头上写净资产变动：涨的在往上那摞的上面，跌的在往下那摞的下面，红绿和表里一样。写得下才写：
     // 不压左右两个月的柱子、不压已经写了的数、不出图；从最近一个月往前排，最近一个月总先占位
@@ -75,7 +81,7 @@ export function MonthBars(props: {
       const n = net[i]
       if (tiny(n)) continue
       const text = (n > 0 ? '+' : '') + (Math.abs(n) >= 1e4 ? compact(n) : num(Math.round(n), 0))
-      const w = [...text].reduce((a, ch) => a + (ch > ' ' ? 11 : 6.5), 0)
+      const w = textWidth(text, `600 11px ${c.font}`)
       const ly = n > 0 ? y(ups[i]) - 8 : y(downs[i]) + 15
       const box: Box = [cx(i) - w / 2, cx(i) + w / 2, ly - 11, ly + 3]
       // 数比一根柱子宽：它盖得到的每个月都要看（月份多的时候一个数盖好几个月）
@@ -116,18 +122,16 @@ export function MonthBars(props: {
         ...series.map((s, k) => ({
           type: 'bar', name: s.label, stack: 'm', barWidth: bw, z: 2, emphasis: { disabled: true },
           data: months.map((_, i) => v(s.key, i) || null),
-          itemStyle: { color: (p: { value: number }) => fill(s, p.value), opacity: ghost, borderColor: c.surface, borderWidth: 1, borderRadius: 2 },
+          itemStyle: { color: (p: { value: number }) => fill(s, p.value), borderColor: c.surface, borderWidth: 1, borderRadius: 2 },
           ...(k === 0 ? { markLine: { silent: true, symbol: 'none', label: { show: false }, data: [{ yAxis: 0 }], lineStyle: { color: c.v('--line-strong'), type: 'solid', width: 1 } } } : {}),
         })),
-        // 净额柱：从 0 到净资产变动，压在色块中间
-        { type: 'custom', silent: true, z: 3, data: net.map((n, i) => [i, tiny(n) ? 0 : n]), encode: { x: 0, y: 1 },
+        // 净资产变动的圆点：涨绿跌红，没变的灰；外面描一圈底色，压在哪块颜色上都看得清
+        { type: 'custom', silent: true, z: 3, data: net.map((n, i) => [i, n]), encode: { x: 0, y: 1 },
           renderItem: (params: { dataIndex: number }, api: RenderApi) => {
             const n = net[params.dataIndex]
-            if (tiny(n)) return null
-            const [px, a] = api.coord([api.value(0), 0])
-            const [, z] = api.coord([api.value(0), n])
-            return { type: 'rect', shape: { x: px - nw / 2, y: Math.min(a, z), width: nw, height: Math.max(1, Math.abs(a - z)), r: nw >= 6 ? 2 : 1 },
-              style: { fill: n > 0 ? c.up : c.down, ...(ring ? { stroke: c.surface, lineWidth: 2 } : {}) } }
+            const [px, py] = api.coord([api.value(0), api.value(1)])
+            return { type: 'circle', shape: { cx: px, cy: py, r: dot },
+              style: { fill: tiny(n) ? c.muted : n > 0 ? c.up : c.down, stroke: c.surface, lineWidth: 2.5 } }
           } },
         // 头上写的数：红绿和表里的数一样
         { type: 'custom', silent: true, z: 4, data: labels.map((l) => [l.i, net[l.i] > 0 ? ups[l.i] : downs[l.i]]), encode: { x: 0, y: 1 }, clip: false,
@@ -142,13 +146,13 @@ export function MonthBars(props: {
     }
   }, [signature])
   if (!months.length) return <div ref={ref} className="muted">暂无数据</div>
-  const sq = (background: string, opacity: number | string = 1) => <span style={{ width: 10, height: 10, borderRadius: 2, background, opacity, display: 'inline-block' }} />
+  const sq = (background: string, round = false) => <span style={{ width: 10, height: 10, borderRadius: round ? '50%' : 2, background, display: 'inline-block' }} />
   return (
     <div className="chart" ref={ref}>
       <div className="legend">
-        {series.map((s) => <span className="key" key={s.key}>{sq(s.color, 'var(--ghost)')}{s.label}</span>)}
-        {/* 净额柱：涨的绿、跌的红，方块左绿右红 */}
-        <span className="key">{sq('linear-gradient(90deg, var(--up-fill) 50%, var(--down-fill) 50%)')}{props.netLabel}</span>
+        {series.map((s) => <span className="key" key={s.key}>{sq(s.color)}{s.label}</span>)}
+        {/* 净资产变动的圆点：涨的绿、跌的红，图例是左绿右红的圆 */}
+        <span className="key">{sq('linear-gradient(90deg, var(--up-fill) 50%, var(--down-fill) 50%)', true)}{props.netLabel}</span>
       </div>
       <EChart build={build} height={own} label={props.label} onSize={setDrawn} onPick={props.onPick ? (i) => props.onPick!(Math.round(i)) : undefined} />
     </div>
