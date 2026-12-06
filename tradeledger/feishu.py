@@ -1052,7 +1052,7 @@ class Pusher:
 
     def week_tick(self) -> bool:
         """每周维护账户（第 28 节）：到了哪套的一个时间点、还没看过的看一次，有要弄的推一张（两套撞在一起的合成一张）；推了回 True。
-        这套的事弄完了不推；只剩看一眼的（要扣的不够、中转剩着钱）只在第一次推。看过哪几次记在 settings 的 feishu_weekly，
+        这套的事弄完了不推；只剩看一眼的（要扣的不够、待销户）只在第一次推。看过哪几次记在 settings 的 feishu_weekly，
         推的那张的消息编号和样子也记着（飞书上导入了嘉信的记录，照它重画）。推不出去的半小时后再试。"""
         now = _bj(self.now())
         if time.time() - self.week_tried < PUSH_RETRY:
@@ -1079,7 +1079,7 @@ class Pusher:
             show_us = us and parts["schwab"] and not parts["schwab"]["done"]
             if not show_cn:
                 spec.pop("cn", None)
-                parts.update(rows=[], short=[], transit=[], to_close=[])
+                parts.update(rows=[], short=[], to_close=[])
             if not show_us:
                 spec.pop("us", None)
                 parts["schwab"] = None
